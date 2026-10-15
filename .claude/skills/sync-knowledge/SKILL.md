@@ -13,5 +13,5 @@ Claude Code on a developer machine cannot write to the claude.ai project, so pre
    sections at the end; say "explicit change, not silent" for any structural change).
 3. Write `docs/knowledge-updates/README.md`: which files to upload to the claude.ai project, replacing which, and a
    one-line summary each.
-4. After the owner confirms the upload, copy the updated files into `docs/knowledge/claude/` and delete
-   `docs/knowledge-updates/`.
+4. After the owner confirms the upload, copy the updated files into `docs/knowledge/` (same paths), run
+   `node tools/knowledge/build-index.ts`, delete `docs/knowledge-updates/`, and commit.

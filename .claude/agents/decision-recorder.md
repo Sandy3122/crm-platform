@@ -17,7 +17,7 @@ authoritative, with the date read); Classification (Build for launch / Design th
 measurements justify).
 
 Rules:
-- Use the next number shown in CLAUDE.md (PADR-070 onward) and say which decisions it refines or amends.
+- Use the next number shown in AGENTS.md (PADR-070 onward) and say which decisions it refines or amends.
 - If it changes an accepted decision, label it AMENDMENT (PROPOSED) and list exactly what text changes.
 - Separate the five layers: core platform capability, tenant configuration, domain logic, reusable platform
   capability, vertical module. Do not make things dynamic that should be code, or code that should be configuration.

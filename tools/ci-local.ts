@@ -8,6 +8,10 @@ const steps: [string, string][] = [
   ['types', 'npm run typecheck'],
   ['boundaries', 'npm run boundaries'],
   ['repo rules', 'npm run check:repo'],
+  [
+    'knowledge index current',
+    'node tools/knowledge/build-index.ts && git diff --exit-code docs/architecture',
+  ],
   ['dependency audit', 'npm run security:audit'],
   [
     'migrations from empty + catalog',

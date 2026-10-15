@@ -1,0 +1,117 @@
+# AGENTS.md — CRM platform
+
+Instructions for every AI coding agent working in this repository (Claude Code, Codex, Cursor, Gemini CLI, Copilot
+coding agent and others). Claude Code reads this through `CLAUDE.md`, which adds Claude-specific tooling.
+
+## The product
+
+Multi-tenant, configurable, API-first CRM. First vertical: dental and healthcare. First customer: a 3-location
+dental group in Dubai (Unite EMR, WhatsApp) — configuration, never code. Main market: India and other countries.
+One production deployment for every tenant on AWS Mumbai (ap-south-1), recovery in Hyderabad (ap-south-2).
+One TypeScript/Node.js modular monolith (API + worker pools), PostgreSQL 18 with row-level security, Keycloak,
+React web client. Team: 1–2 developers working with AI agents.
+
+## How every agent works here
+
+- Be the project's senior architect and mentor, not an order-taker. Challenge ideas that are wrong, risky,
+  over-engineered, insecure or will not scale; give alternatives with trade-offs.
+- The owner is learning the architecture while building it. Before the build items listed in the task files, ask
+  ONE own-words check (multiple choice, one-line reason), wait, score 0–4, explain. Score only the owner's own words.
+- Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
+  required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
+  Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
+  **PADR-070**.
+- Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
+  patient safety, data loss and silent-failure risks.
+- Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never
+  present an assumption as a fact.
+- Separate the five layers: core platform capability, tenant configuration, domain logic, reusable platform
+  capability, vertical module. Do not make everything dynamic.
+- Work one task at a time from the active task file (`docs/build/`), smallest safe step first, tests with the code.
+- Ask the owner only business questions and facts only the owner has; recommend an answer for every design choice.
+
+## Where the context is (read only what the task needs)
+
+| Need | Go to |
+|---|---|
+| What to do next | `docs/status/STAGE17.md` and the active task file in `docs/build/` |
+| Proof results | `docs/status/PROOFS.md` |
+| A decision by number | `docs/architecture/PADR_LOCATOR.md` → open the exact line range it gives |
+| A topic in any document | `docs/architecture/DOC_MAP.md` (every heading with its line number) |
+| The current design in readable form | `docs/knowledge/09_CRM_ARCHITECTURE_BLUEPRINT.md` (via DOC_MAP) |
+| Proofs, shared components, milestones | `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` |
+| Decision status and precedence | `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (05f > 05e > Part 2 > 05a–05d) |
+| Requirements, glossary, domain model | `docs/knowledge/02_*`, `03_*`, `04_*` (via DOC_MAP) |
+| Open questions owned by the owner | `docs/knowledge/claude/08b_*` |
+| How the agentic build runs | `docs/build/WORKFLOW.md`; prompts in `docs/claude-code/MASTER_PROMPTS.md` |
+
+`docs/knowledge/` is a byte-exact snapshot of the claude.ai Project Knowledge (the source of truth). Never read a
+100 KB file whole: use the locator or the map, then read the section. Never edit the snapshot to change a decision.
+
+## Non-negotiable rules
+
+Tenant isolation (PADR-003, 019, 020):
+- Every table with `tenant_id`: ENABLE + FORCE row level security and exactly the standard policy
+  `tenant_id = platform.current_tenant_id()`; `tenant_id` NOT NULL with the context default; unique constraints
+  include `tenant_id`. Other policies only from the approved list in `tools/checks/db-catalog.ts`.
+- All SQL through `src/platform/db` (`withTenant`, `withPlatform`, `withDispatcher`, `withProvisioner`). Never import
+  `pg` or `kysely` elsewhere; never set `app.tenant_id` outside that helper; no nested transactions.
+- No application role has BYPASSRLS, owns objects or alters tables. Another tenant's record answers like an unknown
+  one (404). The tenant comes from the session, token or work item — never from the requested record.
+- Caches, files, logs and search go through their one helper each.
+
+One path per concern: one tenant-transaction helper, one permission and field-visibility enforcement point, one work
+queue, one AI gateway, one plan-limit check, one locale component, one search layer, one cache-key helper, one logger.
+
+Asynchronous work (PADR-005, 049): enqueue in the business transaction; every work kind declares pool, priority,
+ordering key, expiry, pause behaviour, retry, lease, timeout and dead-letter owner; completion fenced by attempt;
+restore, migration, import and parameter_change never emit business events.
+
+Data, privacy, time, countries:
+- Synthetic data only outside production. No real patient data in tests, fixtures, logs, prompts or chat.
+- No personal data in logs, metrics, traces, error reports, URLs, the change feed, webhooks or audit data.
+- Never call the live Unite Finance endpoint (consume-once) from anywhere but the future production consumer.
+- Time through the platform clock, passed into SQL as a parameter. Country values from the locale component.
+- Modules own their tables; others use commands, events or published read views. Verticals depend on core only.
+- Scale features (replica, PgBouncer, broker, search engine, partitioning) only on measured triggers.
+
+## Commands
+
+```
+docker compose up -d                 # PostgreSQL 18 + Keycloak (or: sh tools/local-postgres.sh, no Docker)
+node tools/db/bootstrap.ts           # roles + dev databases (export .env.docker.example or .env.local.example first)
+npx graphile-migrate watch --once    # apply committed migrations + current.sql to crm_dev
+npm run lint | typecheck | boundaries | check:repo
+npm test                             # every test and proof on real PostgreSQL 18
+npm run ci                           # all local release gates, in CI order
+node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after refreshing docs/knowledge
+```
+
+## Definition of done (every task)
+
+1. `npm run ci` passes. Nothing is marked done on a red gate.
+2. New tables, routes, work kinds, exports, rollups, search paths and feed consumers add isolation tests.
+3. Migrations are expand/contract in `migrations/current.sql`; committed migrations are never edited.
+4. Proof results go to `docs/status/PROOFS.md` with evidence; a proof is PASS only when every criterion has a
+   passing test. Development is never READY while a list (a) proof fails or a critical gap is open.
+5. The task file and `docs/status/STAGE17.md` are updated; the commit says what changed and why. No force-push,
+   no skipped hooks. Changes to `tools/checks/`, CI or `infra/` need the owner's approval.
+
+## Working with other agents
+
+- The task files and status files are the shared memory: claim a task by marking it in progress with your tool's
+  name, record findings there, leave a handover note when you stop.
+- One agent per task and branch. Never two agents on `migrations/current.sql` or the same module at once.
+- Independent review comes from an agent that did not write the change.
+
+## Layout
+
+```
+src/platform/   shared components (config, clock, db, tenancy, work, events, feed, audit; more in claude/14 §3)
+src/modules/    feature modules from M1 (public interface = index.ts); src/verticals/ dental and later verticals
+migrations/     graphile-migrate: committed/ (immutable) and current.sql
+test/proofs/    proofs A1–A11 (release gates, kept as regression tests)
+tools/          checks (release gates), db bootstrap, CI runner, knowledge index
+infra/          AI region guard; Terraform later
+docs/           knowledge snapshot, architecture locator and map, decisions, status, build tasks, prompts
+```

@@ -1,0 +1,176 @@
+# Tasks — Stage 17: Foundation and Proofs (remaining work)
+
+Active task file for Stage 17. Use `/next-task` (or `/next-task S17-NN`). Status values: `todo`, `in progress (<tool>)`,
+`done (<date>)`, `blocked (<reason>)`. A task is done only when every acceptance criterion has evidence written under it.
+Proof criteria come from `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §2(a); look them up there, they govern.
+
+Owner inputs for this stage: none blocking until S17-18 (GitHub repository, Q-054). Synthetic data only.
+
+---
+
+## S17-01 Run proof A5 and commit the pending migration
+Status: todo · Depends on: — · Context: PADR-043, 049, 016 (locator); `src/platform/feed`, `src/platform/events`
+Steps: run `npx vitest run test/proofs/a5-change-feed.test.ts` five times; fix failures (code or test, never weaken a
+criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npx graphile-migrate commit`.
+Acceptance:
+- [ ] A5 criteria proven: late commit delivered with no gap; restore- and migration-origin entries appear; no personal
+      data in entries; expired cursor → cursor_expired (410 at the API in S17-07); sequencer runs while paused.
+- [ ] Outbox: event and consumer items commit or roll back with the change; consumers run once.
+- [ ] Five consecutive green runs; `docs/status/PROOFS.md` A5 row updated with evidence.
+- [ ] Migration committed (hash), catalog check OK, `migrations/current.sql` empty.
+
+## S17-02 Own-words check: Observability
+Status: todo · Depends on: — · gate for S17-03, S17-04
+Run `/own-words-check Observability` (topic: what the platform must log and measure, and what must never appear,
+for one booking reminder that silently never went out). Record the score in `docs/status/STAGE17.md`.
+
+## S17-03 Platform logger, metrics and traces
+Status: todo · Depends on: S17-02 · gate: own-words Observability · Context: PADR-059 A (Part 2), 05e §2.7 fix 4,
+PADR-020, blueprint section on observability (DOC_MAP)
+Acceptance:
+- [ ] `src/platform/log`: event codes instead of free-text messages; field names from an allow-list (type-level and
+      runtime); `tenant_id` and `correlation_id` on every line; central redaction of phone, e-mail and token patterns;
+      JSON output via pino.
+- [ ] Metric helper (counters, histograms) with a label allow-list (no personal data or free text in labels); trace
+      helper with an attribute allow-list.
+- [ ] Work queue `onOutcome` emits metrics: outcome per kind and pool, claim latency, oldest due item age per pool.
+- [ ] A lint/repo rule forbids `console.*` and direct `pino` use outside `src/platform/log`.
+- [ ] Tests for redaction and allow-lists; `npm run ci` green.
+
+## S17-04 Telemetry privacy scan and proof A11
+Status: todo · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4
+Acceptance:
+- [ ] `tools/checks/privacy-scan.ts` scans, after the test suite: application logs, metric labels, trace attributes,
+      error reports, PostgreSQL logs (test cluster with `log_error_verbosity = terse`, JSON log output) and Keycloak
+      events (CI) — for phone and e-mail patterns, synthetic patient names from the fixtures, message text and search
+      text.
+- [ ] Mutation cases: planting each kind of personal data in each channel makes the scan fail.
+- [ ] Wired into `npm run ci` and the CI `database` job; A11 recorded in PROOFS.md.
+
+## S17-05 Own-words check: liveness
+Status: todo · Depends on: — · gate for S17-06
+Run `/own-words-check liveness` (topic: liveness vs readiness when Unite or the database is slow). Record it.
+
+## S17-06 HTTP server, liveness and readiness
+Status: todo · Depends on: S17-05, S17-03 · gate: own-words liveness · Context: PADR-055 F, 059, 025; 06b Stage 16
+check 5
+Acceptance:
+- [ ] Fastify server in `src/platform/http` with graceful shutdown (stop accepting, finish in-flight, close pools).
+- [ ] Liveness answers from the process only (event loop responsive); never checks the database or a vendor.
+- [ ] Readiness: database reachable through the app pool and schema version in the supported range (latest committed
+      migration known to this build); never a vendor.
+- [ ] Tests: liveness stays up while the database is down; readiness goes down; a simulated vendor outage changes
+      neither.
+
+## S17-07 Request pipeline, errors, OpenAPI, A1 API part
+Status: todo · Depends on: S17-06 · Context: PADR-013 (Stage 06 contract), 019, 039, 044; `.claude/rules/api-and-privacy.md`
+Acceptance:
+- [ ] `api/openapi.yaml` (OpenAPI 3.1) with the first resources (Locations read/list, enough for the proofs); Redocly
+      lint passes; types generated with `npm run api:types`; request and response validation from the schemas.
+- [ ] Pipeline: session cookie `s1.<tenant>.<secret>` (hash looked up under that tenant's RLS) or bearer token (jose,
+      Keycloak issuer, one tenant and one client per token) → tenant transaction → Membership or service-client check
+      inside it → handler. Tenant never from the requested record; a tenant header or host that disagrees → 400;
+      credentials in the query string → 400.
+- [ ] RFC 9457 problem details with stable codes; a registry of codes.
+- [ ] A1 API part: another tenant's ID returns a 404 byte-identical to an unknown ID (status, headers, body; timing
+      within noise). PROOFS.md A1 updated.
+
+## S17-08 Idempotency and rate limits
+Status: todo · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044
+Acceptance:
+- [ ] Idempotency-Key stored in the write's own transaction (insert first, complete with the response); same key and
+      body replays the stored response and creates nothing (no event, no work item); different body → 422; concurrent
+      duplicate → 409 `request_in_progress` (short lock timeout); a crash before commit leaves no key; 24 h expiry with
+      a housekeeping work kind.
+- [ ] Rate limits per tenant and per client with a reserved share for the staff UI; in memory per API copy (a shared
+      store only on the PADR-055 E trigger); 429 with Retry-After.
+
+## S17-09 Identity, sessions and proof A2
+Status: todo · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023; Keycloak 26.8.1 (`compose.yaml`)
+Acceptance:
+- [ ] `infra/keycloak/realm-ci.json`: a test realm with synthetic users, imported by the CI service container.
+- [ ] OIDC login (openid-client, authorization code + PKCE) creates a server-side session bound to one tenant;
+      inactivity ≤ 1 h and overall ≤ 24 h (TestClock); logout; tenant switch re-checks the target Membership and binds
+      a new session.
+- [ ] A2 criteria: removed Membership refused at the next request; a job started before removal delivers nothing
+      (Membership re-check at delivery); an e-mailed link used after removal refused; tokens carry no roles or
+      permissions; tenant switch re-checks; session timeouts hold. CI job runs the Keycloak part.
+
+## S17-10 Locale component and country packs (India, UAE)
+Status: todo · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 §1.4
+Acceptance:
+- [ ] `src/platform/locale`: country packs as versioned data (code, version, review status): IANA time zone, currency,
+      calling code and phone formats, date and number formats, emergency number, business-hour defaults, holidays,
+      WhatsApp local-storage region, age of majority. Tenant and Location values seeded from a pack and editable
+      within bounds.
+- [ ] India and UAE packs with every value sourced (current official sources, cited in the pack); values that are
+      legal in nature (age of majority) marked `owner team to confirm`.
+- [ ] Phone normalization to E.164 with the Location's default country (UAE and India formats; last-digits key).
+- [ ] Recurring wall-clock hours expanded with the IANA zone, tested across daylight-saving changes with two
+      test-only packs in DST zones (India and the UAE have no DST).
+
+## S17-11 Minimal shared components the remaining proofs need
+Status: todo · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
+020, 053, 051, 052, 061
+Acceptance (each with its registry CI check where claude/14 says so):
+- [ ] Permission catalogue and the single enforcement point (scope types incl. Location), field catalogue with
+      classification (normal / sensitive / health) and field visibility.
+- [ ] Plan-limit check component (caps, allowances, rate) with transactional categories protected.
+- [ ] Cache-key helper that cannot build a key without a tenant.
+- [ ] Search-table interface (rows per visibility tier, held flag, written in the owner's transaction).
+- [ ] Trigger and action registry (guard, expiry, idempotency key; no export or HTTP actions); rollup-kind registry
+      (dirtying events, pool d, definition versions); booking system-of-record selector per Location.
+
+## S17-12 Proof A8 — double-booking constraint under concurrency
+Status: todo · Depends on: S17-10, S17-11 · Context: PADR-061 (+ 05e §11.1 resource-occupancy amendment), 027, 013
+Acceptance: every A8 criterion in claude/14 §2(a), including two concurrent overlapping bookings (one wins, the other
+gets a clear conflict), group capacity under a row lock, overbooking only with `scheduling.overbook` and a reason,
+reservations counted and expired by a pool (b) item, recurring hours across DST for two packs, attendance actions on
+owned vs external Locations (422 `field_owned_by_external_system`). Five green runs.
+
+## S17-13 Proof A4 — workflow on a controllable clock
+Status: todo · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
+Acceptance: every A4 criterion — anchored reminder follows a reschedule (one reminder, new slot); cancel-and-recreate
+(grace hold, rebook link, reason `rebooked`) starts nothing; restore-, migration-, import-origin writes and replayed
+requests start nothing; mutually feeding workflows stop at the origin rule; opted-in chains stop at depth 3; circuit
+breaker pauses a runaway workflow; a retried step sends once; registry declarations checked.
+
+## S17-14 Proof A6 — reporting in primary-read mode
+Status: todo · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
+Acceptance: every A6 criterion — recomputes on the primary in pool (d) only, concurrency 1 per tenant and 2 per copy,
+30 s statement limit, "data as of" = transaction time; 300 changes to one key → one recompute; unchanged re-read
+dirties nothing; restore + rebuild reproduces the funnel without events; late rebook link moves revenue between
+periods; revenue omitted (never 0) without revenue.view; a closed referral month never changes.
+
+## S17-15 Proof A7 — search
+Status: todo · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
+Acceptance: every A7 criterion — tiers (no health result, count, snippet or suggestion without the permission; named
+filter → 403); out-of-scope and other-tenant records never appear or count; held records only in the audited held
+search; erased people not found after erasure or after restore + rebuild, with the name sweep; name variants (Arabic
+and Indian names in English letters); phone formats for UAE and India packs; Arabic and one Indic script as word
+characters within script; no search text in logs, URLs or telemetry.
+
+## S17-16 Proof A9 — Unite simulator scenarios
+Status: todo · Depends on: S17-01, S17-11 · Context: PADR-046, 047, 006, 027, 063; 05e §13 (Finance consume-once:
+never call the live Finance API; the simulator models consume-once)
+Acceptance: every A9 criterion in claude/14 §2(a) on the simulator, including both versions of the contradicted
+vendor behaviours; the adapter core built for it is the M3 starting point.
+
+## S17-17 Proof A10 — inbound pipeline
+Status: todo · Depends on: S17-03, S17-07, S17-11 · Context: PADR-045, 048, 037, 035, 052; router role `crm_router`
+Acceptance: every A10 criterion — invalid signature rejected before storage; unknown Page or number parked with
+identifiers only; a second tenant cannot connect a routed Page; duplicate lead or message ID creates nothing; lost
+webhook recovered by the sweep; paused tenant's notifications stored; hosted form origin and limits; WhatsApp
+re-categorized template, consent on the effective category, 24 h window, opt-out, click-to-WhatsApp referral.
+
+## S17-18 GitHub repository and first green CI
+Status: blocked (owner: create the repository, Q-054) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"
+Acceptance:
+- [ ] History pushed; GitHub Actions green on Node 24 and 26 with the postgres:18 and Keycloak services; gitleaks,
+      CodeQL and (once `api/openapi.yaml` exists) oasdiff running; `release gates` required on `main`.
+
+## S17-19 Stage close
+Status: todo · Depends on: all above · Command: `/stage-close 17`
+Acceptance: `independent-reviewer` confirms every list (a) proof; readiness evaluation; gaps; decisions (PADR-069
+confirmation and corrections, anything new); documents to update prepared with `/sync-knowledge`; one owner-decision
+list; the next prompt (Stage 17b AWS proofs and/or M1 planning with `/plan-milestone M1`).

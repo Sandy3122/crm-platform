@@ -2,6 +2,7 @@
 
 Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (most list (a) proofs not run).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
+**Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
 
 ## Context check (2026-10-16)
 
@@ -27,32 +28,16 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 - [x] Outbox (`src/platform/events`), change feed and sequencer (`src/platform/feed`), audit helper
       (`src/platform/audit`) — written; A5 not yet run.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
+- [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
+      document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
+      subagent, `/next-task`, `/plan-milestone`, `/lookup`, Stop hook, `docs/build/` workflow and Stage 17 task file.
 
-## Next steps (in order)
+## Next steps
 
-1. [ ] Run proof A5 five times; fix what fails; then `npx graphile-migrate commit` for parts 2–4 (after
-       `migration-reviewer`).
-2. [ ] Own-words check: **Observability** (before telemetry).
-3. [ ] Telemetry: platform logger (pino; event codes; allow-listed fields; central redaction), metric and trace
-       helpers; `tools/checks/privacy-scan.ts` over app logs, PostgreSQL logs (`log_error_verbosity = terse`) and
-       Keycloak events; proof A11.
-4. [ ] Own-words check: **liveness** (before health endpoints).
-5. [ ] HTTP layer (Fastify): liveness (process only) and readiness (database reachable, schema in the supported
-       range); request pipeline (session cookie `s1.<tenant>.<secret>` or bearer token → tenant transaction →
-       Membership or service-client check); RFC 9457 errors; Idempotency-Key in the write's transaction; rate
-       limits; `api/openapi.yaml` and generated types; A1 API part (byte-identical 404).
-6. [ ] Identity: Keycloak realm for CI (`quay.io/keycloak/keycloak:26.8.1`), OIDC login with openid-client,
-       sessions (inactivity ≤ 1 h, overall ≤ 24 h), tenant switch re-checks the Membership; proof A2.
-7. [ ] Locale component and the India and UAE country packs (time zone, currency, calling code, formats,
-       emergency number, holidays, WhatsApp storage region); values that are legal in nature (age of majority)
-       marked for the owner's team to confirm; tests per pack including daylight-saving rules.
-8. [ ] Minimal shared components the remaining proofs need: permission catalogue and enforcement point, field
-       catalogue, plan-limit check, cache-key helper, search-table interface, trigger/action and rollup registries,
-       booking system-of-record selector.
-9. [ ] Proofs A4, A6, A7, A8, A9, A10 on those components (each with its criteria from claude/14 §2(a)).
-10. [ ] Connect GitHub (Q-054), push, and record the first green GitHub Actions run (gitleaks, CodeQL, oasdiff,
-        Keycloak service included).
-11. [ ] `/stage-close 17`.
+The ordered, agent-sized tasks with acceptance criteria are in `docs/build/TASKS-S17.md` (S17-01 … S17-19):
+A5 run and migration commit → Observability check → telemetry and A11 → liveness check → HTTP layer → request
+pipeline and A1 API part → idempotency and rate limits → identity and A2 → locale packs → minimal shared components →
+A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage close.
 
 ## Own-words checks (Stage 17)
 

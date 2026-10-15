@@ -35,6 +35,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run boundaries
       - run: npm run check:repo
+      - name: Knowledge locator and map are current
+        run: node tools/knowledge/build-index.ts && git diff --exit-code docs/architecture
       - run: npm run security:audit
 
   database:
