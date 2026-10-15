@@ -788,7 +788,7 @@
   - 400: Document Paths (Stage 06)
   - 408: Current Stage
 
-## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (8 KB, 61 lines)
+## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (9 KB, 61 lines)
 - 1: CRM Stage Status — Part 2 (Stage 15 onward)
   - 5: Stage 15 — Final Architecture Audit
   - 15: Stage 16 — Development Blueprint
@@ -836,42 +836,78 @@
   - 392: 10. Resolution of the gaps (owner decisions, 2026-10-15)
   - 406: 11. Unite Finance feed — consume-once (owner fact, 2026-10-15)
 
-## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (35 KB, 541 lines)
-- 1: CRM — Claude Code setup and master prompts (Stage 17)
-  - 7: Part A — Claude Code setup for this repository
-  - 11: What is included
-  - 25: One-time setup on your computer
-  - 44: When GitHub is connected (Q-054)
-  - 50: Keeping the claude.ai project in step
-  - 64: Part B — Master prompts for Claude Code
-  - 81: 1. Master prompt (paste at the start of a session)
-  - 116: 2. Stage 17 — continue Foundation and Proofs (next session)
-  - 143: 3. Stage 17b — AWS proofs (list b), once the accounts exist
-  - 169: 4. Feature milestones (after every list (a) proof passes)
-    - 173: M1 — Core records
-    - 192: M2 — Scheduling and calendar
-    - 209: M3 — Unite adapter, simulator first
-    - 226: M4 — Inbound pipeline and WhatsApp
-    - 242: M5 — Meta lead ads and hosted forms
-    - 255: M6 — Workflows and templates
-    - 270: M7 — Reporting and dashboards
-    - 284: M8 — Search
-    - 296: M9 — Tenant admin and settings
-    - 310: M10 — Signup, plans, usage, lifecycle
-    - 323: M11 — Public API docs, partner feed, sandbox
-    - 337: M12 — Import tooling
-    - 352: M13 — AI features, built and off
-    - 368: M14 — Operations readiness and go-live
-  - 383: 5. Utility prompts
-  - 423: Part C — CLAUDE.md as committed (2026-10-16)
-- 426: CRM platform — instructions for Claude Code
-  - 432: Your role
-  - 449: Source of truth
-  - 460: Non-negotiable architecture rules
-  - 493: Commands
-  - 507: Definition of done for any change
-  - 518: Layout
-  - 532: Working rules in Claude Code
+## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (63 KB, 923 lines)
+- 1: CRM — building with Claude Code: setup, operating model and master prompts
+  - 9: Part A — Building this CRM with Claude Code — setup and guide
+  - 14: What is in the repository for agents
+  - 31: One-time setup on your computer
+  - 48: Day-to-day
+  - 57: When GitHub is connected (Q-054)
+  - 63: Using other agentic tools
+  - 78: Part B — Building this product with Claude Code (and other agents)
+  - 83: Roles
+  - 92: The task loop (one task per session)
+  - 106: Planning work
+  - 115: Verification is the agent's job, evidence is the output
+  - 123: Parallel work (when tasks are independent)
+  - 130: Context management
+  - 140: The owner in the loop (learning stays first)
+  - 148: Keeping the claude.ai project in step
+  - 156: Claude Max usage
+  - 166: Part C — Master prompts for Claude Code (and other agentic tools)
+  - 186: 1. Master prompt (paste at the start of a session)
+  - 223: 2. Stage 17 — continue Foundation and Proofs (next session)
+  - 246: 3. Stage 17b — AWS proofs (list b), once the accounts exist
+  - 272: 4. Feature milestones (after every list (a) proof passes)
+    - 280: M1 — Core records
+    - 301: M2 — Scheduling and calendar
+    - 320: M3 — Unite adapter, simulator first
+    - 339: M4 — Inbound pipeline and WhatsApp
+    - 357: M5 — Meta lead ads and hosted forms
+    - 372: M6 — Workflows and templates
+    - 389: M7 — Reporting and dashboards
+    - 405: M8 — Search
+    - 419: M9 — Tenant admin and settings
+    - 435: M10 — Signup, plans, usage, lifecycle
+    - 450: M11 — Public API docs, partner feed, sandbox
+    - 466: M12 — Import tooling
+    - 483: M13 — AI features, built and off
+    - 501: M14 — Operations readiness and go-live
+  - 518: 5. Utility prompts
+  - 557: 6. Using other agentic tools on this repository
+  - 581: Part D — AGENTS.md as committed (2026-10-16)
+- 584: AGENTS.md — CRM platform
+  - 589: The product
+  - 597: How every agent works here
+  - 616: Where the context is (read only what the task needs)
+  - 634: Non-negotiable rules
+  - 661: Commands
+  - 673: Definition of done (every task)
+  - 683: Working with other agents
+  - 690: Layout
+  - 705: Part E — CLAUDE.md as committed (2026-10-16)
+- 708: CLAUDE.md
+  - 712: Claude Code specifics
+  - 747: Part F — Tasks — Stage 17: Foundation and Proofs (remaining work)
+  - 757: S17-01 Run proof A5 and commit the pending migration
+  - 768: S17-02 Own-words check: Observability
+  - 773: S17-03 Platform logger, metrics and traces
+  - 786: S17-04 Telemetry privacy scan and proof A11
+  - 796: S17-05 Own-words check: liveness
+  - 800: S17-06 HTTP server, liveness and readiness
+  - 811: S17-07 Request pipeline, errors, OpenAPI, A1 API part
+  - 824: S17-08 Idempotency and rate limits
+  - 834: S17-09 Identity, sessions and proof A2
+  - 845: S17-10 Locale component and country packs (India, UAE)
+  - 858: S17-11 Minimal shared components the remaining proofs need
+  - 870: S17-12 Proof A8 — double-booking constraint under concurrency
+  - 877: S17-13 Proof A4 — workflow on a controllable clock
+  - 884: S17-14 Proof A6 — reporting in primary-read mode
+  - 891: S17-15 Proof A7 — search
+  - 899: S17-16 Proof A9 — Unite simulator scenarios
+  - 905: S17-17 Proof A10 — inbound pipeline
+  - 912: S17-18 GitHub repository and first green CI
+  - 918: S17-19 Stage close
 
 ## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (14 KB, 101 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)

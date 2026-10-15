@@ -42,7 +42,7 @@ Progress (2026-10-16):
 - Context check: Q-054 repository not created (work in a local git repository; archive delivered); AWS accounts not created; clinic inputs held by the owner and supplied at each milestone (owner fact); Q-053 accepted (India and UAE packs at launch); Q-052 later.
 - Done: PADR-069 recorded (claude/05f) with the work-queue spike (own dispatcher chosen; pg-boss 12 fails tenant isolation by construction and gives caps instead of fairness); Testing own-words check 3/4 counted; repository, CI workflow with the PADR-057 C gates, local CI runner; migration 000001 and the current migration parts 2–4; the data-access layer; catalog and repository checks; work queue; outbox, change feed and audit helpers (written).
 - Proofs: A1 PARTIAL (database part passes, 38 tests; API part waits for the HTTP layer); A3 PASS at platform level (12 tests, stable over 5 runs); A5 written, not run; the others not started (claude/06b).
-- Claude Code setup and master prompts written at the owner's request (claude/15; repository `CLAUDE.md`, `.claude/`, `docs/claude-code/`). Further Stage 17 work continues in Claude Code with the Stage 17 continuation prompt in claude/15 Part B §2.
+- Owner goal recorded (2026-10-16): build the whole product with Claude Code (Claude Max) and other agentic tools. The repository now carries the complete context: a byte-exact snapshot of this Project Knowledge (`docs/knowledge/`), a generated decision locator and document map (`docs/architecture/`), `AGENTS.md` for every agent with `CLAUDE.md` importing it, subagents, slash commands, hooks, the operating model (`docs/build/WORKFLOW.md`) and the Stage 17 task queue (`docs/build/TASKS-S17.md`, 19 tasks with acceptance criteria). Record copy and master prompts: claude/15. Further Stage 17 work continues in Claude Code with `/next-task` (claude/15 Part C §2).
 - Not yet done: A5 run; Observability and liveness own-words checks; telemetry and A11; HTTP layer and the A1 API part; identity and A2; locale packs; shared components for A4, A6–A10 and those proofs; first GitHub Actions run; stage close.
 
 ## Current Stage
@@ -53,7 +53,7 @@ Next: continue Stage 17 in Claude Code (claude/15 Part B §2), starting with the
 
 Next actions (owner):
 1. Create a private code repository (for example on GitHub) and connect it, so the history can be pushed and CI can run (Q-054).
-2. Set up Claude Code on your computer (claude/15 Part A), unpack the repository archive, fill `docs/knowledge/` from this project, run `/gates`, then paste the master prompt and the Stage 17 continuation prompt.
+2. Set up Claude Code on your computer (claude/15 Part A), unpack the repository archive (it already contains this Project Knowledge), run `/gates`, then paste the master prompt and the Stage 17 continuation prompt; afterwards a working session is `/next-task`.
 3. Create the AWS accounts when ready: production, non-production and backup under AWS Organizations; enable Hyderabad (needed only for proof list (b)).
 4. Business input when convenient: payment provider per market (Q-052).
 5. Unite: forward their answer to the Finance questions (consume-once handling, Q-055) when it arrives.
