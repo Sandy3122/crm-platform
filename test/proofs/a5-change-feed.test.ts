@@ -1,0 +1,235 @@
+// Proof A5 — change feed late commit (claude/14 section 2a; PADR-043, PADR-049, PADR-016).
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import { sql } from '../../src/platform/db/index.ts';
+import { consumeOnce, EventBus } from '../../src/platform/events/index.ts';
+import {
+  CursorExpired,
+  feedSequencerKind,
+  purgeFeed,
+  readFeed,
+  recordChange,
+  sequence,
+} from '../../src/platform/feed/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
+import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+
+let t: TestDb;
+let A: string;
+const clock = new TestClock('2026-04-01T10:00:00Z');
+const registry = new WorkRegistry();
+registry.register(feedSequencerKind(clock, () => registry));
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 6 });
+  A = (await makeTenant(t.db, 'Feed clinic')).tenantId;
+});
+afterAll(async () => t?.dispose());
+
+const change = (entityId: string, origin: Parameters<typeof recordChange>[3]['origin'] = 'user') => ({
+  entityType: 'contact',
+  entityId,
+  entityVersion: 1,
+  op: 'created' as const,
+  origin,
+  correlationId: entityId,
+});
+
+describe('A5 late commit', () => {
+  it('a slow transaction that commits after a later one is still delivered: no gap behind a cursor', async () => {
+    const slowId = uuidv7();
+    const fastId = uuidv7();
+    let releaseSlow: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      releaseSlow = r;
+    });
+    let slowWrote: () => void = () => undefined;
+    const wrote = new Promise<void>((r) => {
+      slowWrote = r;
+    });
+
+    // T1 starts first (lower transaction id), writes its entry, and stays open
+    const slow = t.db.withTenant(A, async (tx) => {
+      await recordChange(tx, registry, clock, change(slowId));
+      slowWrote();
+      await gate;
+    });
+    await wrote;
+    // T2 starts later, writes and commits first
+    await t.db.withTenant(A, (tx) => recordChange(tx, registry, clock, change(fastId)));
+
+    // the sequencer runs while T1 is still open: T2's entry must wait, or a reader would pass T1
+    const during = await t.db.withTenant(A, (tx) => sequence(tx, clock));
+    expect(during.numbered).toBe(0);
+    let cursor = 0n;
+    const seenDuring = await t.db.withTenant(A, (tx) => readFeed(tx, cursor));
+    expect(seenDuring).toEqual([]);
+
+    releaseSlow();
+    await slow;
+    const after = await t.db.withTenant(A, (tx) => sequence(tx, clock));
+    expect(after).toEqual({ numbered: 2, waiting: 0 });
+    const entries = await t.db.withTenant(A, (tx) => readFeed(tx, cursor));
+    expect(entries.map((e) => e.entity_id)).toEqual([slowId, fastId]);
+    expect(entries.map((e) => e.seq)).toEqual(['1', '2']);
+    cursor = BigInt(entries.at(-1)?.seq ?? '0');
+    expect(await t.db.withTenant(A, (tx) => readFeed(tx, cursor))).toEqual([]);
+  });
+
+  it('under concurrent writers, every committed entry is numbered once, without gaps', async () => {
+    const ids = Array.from({ length: 60 }, () => uuidv7());
+    await Promise.all(
+      ids.map((id, i) =>
+        t.db
+          .withTenant(A, async (tx) => {
+            await recordChange(tx, registry, clock, change(id));
+            await sql`select pg_sleep(${(i % 5) * 0.01})`.execute(tx.db);
+            if (i % 7 === 0) throw new Error('rolled back on purpose');
+          })
+          .catch(() => undefined),
+      ),
+    );
+    let total = 0;
+    for (let i = 0; i < 5; i++) total += (await t.db.withTenant(A, (tx) => sequence(tx, clock))).numbered;
+    const all = await t.db.withTenant(A, (tx) => readFeed(tx, 0n, 10_000));
+    const seqs = all.map((e) => Number(e.seq));
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1)); // 1..n, no gap, no duplicate
+    const committed = ids.filter((_, i) => i % 7 !== 0);
+    expect(all.filter((e) => committed.includes(e.entity_id))).toHaveLength(committed.length);
+    expect(all.some((e) => ids.filter((_, i) => i % 7 === 0).includes(e.entity_id))).toBe(false);
+    expect(total).toBe(committed.length);
+  });
+});
+
+describe('A5 origins, contents, cursor expiry, pause', () => {
+  it('restore- and migration-origin entries appear in the feed but never become business events', async () => {
+    const restored = uuidv7();
+    const migrated = uuidv7();
+    await t.db.withTenant(A, async (tx) => {
+      await recordChange(tx, registry, clock, change(restored, 'restore'));
+      await recordChange(tx, registry, clock, change(migrated, 'migration'));
+    });
+    await t.db.withTenant(A, (tx) => sequence(tx, clock));
+    const entries = await t.db.withTenant(A, (tx) => readFeed(tx, 0n, 10_000));
+    expect(entries.find((e) => e.entity_id === restored)?.origin).toBe('restore');
+    expect(entries.find((e) => e.entity_id === migrated)?.origin).toBe('migration');
+
+    const bus = new EventBus(registry, clock);
+    await expect(
+      t.db.withTenant(A, (tx) =>
+        bus.emit(tx, {
+          type: 'contact.created',
+          origin: 'restore' as never,
+          entityType: 'contact',
+          entityId: restored,
+          entityVersion: 1,
+          correlationId: restored,
+        }),
+      ),
+    ).rejects.toThrow(/never emits business events/);
+  });
+
+  it('entries carry no personal data: the table holds IDs, versions and codes only', async () => {
+    const su = await t.raw('postgres');
+    const cols = (
+      await su.query(`select column_name, data_type from information_schema.columns
+                                   where table_schema = 'platform' and table_name = 'change_entry' order by ordinal_position`)
+    ).rows;
+    expect(cols.map((c) => `${c.column_name}:${c.data_type}`)).toEqual([
+      'tenant_id:uuid',
+      'id:uuid',
+      'xid:xid8',
+      'seq:bigint',
+      'entity_type:text',
+      'entity_id:uuid',
+      'entity_version:bigint',
+      'op:text',
+      'origin:text',
+      'created_at:timestamp with time zone',
+      'sequenced_at:timestamp with time zone',
+    ]);
+    const texts = (await su.query(`select distinct entity_type, op, origin from platform.change_entry`)).rows;
+    for (const r of texts) for (const v of Object.values(r)) expect(String(v)).toMatch(/^[a-z_]{1,40}$/);
+  });
+
+  it('a cursor older than the retention gets cursor_expired (410), never a silent skip', async () => {
+    const su = await t.raw('postgres');
+    await su.query(`update platform.change_entry set sequenced_at = '2026-01-01' where seq <= 3`);
+    await t.db.withTenant(A, (tx) => purgeFeed(tx, new Date('2026-03-01')));
+    await expect(t.db.withTenant(A, (tx) => readFeed(tx, 1n))).rejects.toBeInstanceOf(CursorExpired);
+    const fromPurgePoint = await t.db.withTenant(A, (tx) => readFeed(tx, 3n));
+    expect(fromPurgePoint[0]?.seq).toBe('4');
+  });
+
+  it('the sequencer runs while the tenant is paused (maintenance), through the work queue', async () => {
+    const su = await t.raw('postgres');
+    await su.query(`update platform.tenant set mode = 'maintenance' where id = $1`, [A]);
+    const id = uuidv7();
+    await t.db.withTenant(A, (tx) => recordChange(tx, registry, clock, change(id, 'restore')));
+    const pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'seq', concurrency: 2 });
+    for (let i = 0; i < 3; i++) await pool.runOnce();
+    const entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+    expect(entries.find((e) => e.entity_id === id)?.seq).toBeTruthy();
+    await su.query(`update platform.tenant set mode = 'normal' where id = $1`, [A]);
+  });
+});
+
+describe('outbox: events and their consumers', () => {
+  it('an event and its consumer items commit or roll back with the business change; consumers run once', async () => {
+    const reg = new WorkRegistry();
+    const effects: string[] = [];
+    reg.register({
+      name: 'test.reminder_consumer',
+      pool: 'b',
+      priority: 1,
+      orderingKey: 'none',
+      expiry: { kind: 'after', ms: 3_600_000 },
+      pause: { maintenance: 'hold', suspended: 'hold' },
+      retry: { maxAttempts: 5, baseDelayMs: 100, maxDelayMs: 1000 },
+      leaseMs: 30_000,
+      timeoutMs: 5_000,
+      deadLetterOwner: 'platform_operations',
+      handler: async (ctx) => {
+        const { refId } = await ctx.details();
+        await ctx.inTenant(async (tx) => {
+          await consumeOnce(tx, 'reminders', String(refId), async () => {
+            effects.push(String(refId));
+          });
+          await consumeOnce(tx, 'reminders', String(refId), async () => {
+            effects.push('DUPLICATE');
+          });
+          await ctx.completeIn(tx);
+        });
+        return { status: 'done' };
+      },
+    });
+    const bus = new EventBus(reg, clock);
+    bus.subscribe({
+      consumer: 'reminders',
+      eventTypes: ['booking.scheduled'],
+      kind: 'test.reminder_consumer',
+    });
+    const ev = (entityId: string) => ({
+      type: 'booking.scheduled',
+      origin: 'user' as const,
+      entityType: 'booking',
+      entityId,
+      entityVersion: 1,
+      correlationId: entityId,
+    });
+
+    await expect(
+      t.db.withTenant(A, async (tx) => {
+        await bus.emit(tx, ev(uuidv7()));
+        throw new Error('business change failed');
+      }),
+    ).rejects.toThrow();
+    const kept = uuidv7();
+    const eventId = await t.db.withTenant(A, (tx) => bus.emit(tx, ev(kept)));
+    await t.db.withTenant(A, (tx) => bus.emit(tx, { ...ev(uuidv7()), type: 'contact.updated' })); // nobody subscribed
+
+    await new WorkerPool(t.db, reg, clock, { pool: 'b', workerId: 'c', concurrency: 4 }).runOnce();
+    expect(effects).toEqual([eventId]);
+  });
+});

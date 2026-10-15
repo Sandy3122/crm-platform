@@ -1,0 +1,158 @@
+// Change feed (PADR-043): thin entries written in the changing transaction; a per-tenant sequencer
+// numbers them in a way that never skips a transaction that commits late.
+//
+// Rule: an entry is numbered only when its transaction ID is below the oldest transaction still
+// running (pg_snapshot_xmin). Every transaction that could still add an entry with a lower ID has then
+// finished, so numbers never get a gap behind a reader's cursor. The watermark is cluster-wide: a long
+// transaction anywhere delays numbering (alert: oldest unsequenced entry > 60 s, PADR-059).
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
+import type { FeedOrigin } from '../db/schema.ts';
+import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+
+export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
+
+export interface ChangeInput {
+  entityType: string;
+  entityId: string;
+  entityVersion: number | bigint;
+  op: 'created' | 'updated' | 'deleted' | 'merged' | 'erased';
+  origin: FeedOrigin;
+  correlationId: string;
+}
+
+/** Record a change entry and make sure the tenant's sequencer will run. IDs and codes only. */
+export async function recordChange(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  c: ChangeInput,
+): Promise<void> {
+  await tx.db
+    .insertInto('platform.change_entry')
+    .values({
+      entity_type: c.entityType,
+      entity_id: c.entityId,
+      entity_version: c.entityVersion,
+      op: c.op,
+      origin: c.origin,
+    })
+    .execute();
+  await enqueue(tx, registry, clock, {
+    kind: FEED_SEQUENCE_KIND,
+    correlationId: c.correlationId,
+    orderingKey: 'feed',
+    dedupeKey: 'feed',
+  });
+}
+
+/** Number every entry that can no longer be overtaken. Returns how many were numbered and how many wait. */
+export async function sequence(
+  tx: TenantTx,
+  clock: Clock,
+  batch = 1000,
+): Promise<{ numbered: number; waiting: number }> {
+  const state = await sql<{ last_seq: string }>`
+    select last_seq from platform.feed_state for update`.execute(tx.db);
+  const last = BigInt(state.rows[0]?.last_seq ?? '0');
+  const r = await sql<{ n: string }>`
+    with ready as (
+      select id, row_number() over (order by xid, id) as rn
+        from platform.change_entry
+       where seq is null and xid < pg_snapshot_xmin(pg_current_snapshot())
+       order by xid, id
+       limit ${batch}
+    ), numbered as (
+      update platform.change_entry c
+         set seq = ${last.toString()}::bigint + ready.rn, sequenced_at = ${clock.now()}
+        from ready where c.id = ready.id
+      returning c.seq
+    )
+    select count(*)::text as n from numbered`.execute(tx.db);
+  const numbered = Number(r.rows[0]?.n ?? 0);
+  if (numbered > 0) {
+    await sql`update platform.feed_state set last_seq = last_seq + ${numbered}::bigint`.execute(tx.db);
+  }
+  const waiting = await sql<{ n: string }>`
+    select count(*)::text as n from platform.change_entry where seq is null`.execute(tx.db);
+  return { numbered, waiting: Number(waiting.rows[0]?.n ?? 0) };
+}
+
+export class CursorExpired extends Error {
+  readonly code = 'cursor_expired';
+  constructor() {
+    super('the cursor is older than the feed retention; restart from a full read');
+  }
+}
+
+export interface FeedEntry {
+  seq: string;
+  entity_type: string;
+  entity_id: string;
+  entity_version: string;
+  op: string;
+  origin: string;
+}
+
+export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Promise<FeedEntry[]> {
+  const st = await sql<{
+    purged: string;
+  }>`select purged_through_seq::text as purged from platform.feed_state`.execute(tx.db);
+  if (afterSeq < BigInt(st.rows[0]?.purged ?? '0')) throw new CursorExpired();
+  const r = await sql<FeedEntry>`
+    select seq::text, entity_type, entity_id, entity_version::text, op, origin
+      from platform.change_entry
+     where seq > ${afterSeq.toString()}::bigint
+     order by seq limit ${limit}`.execute(tx.db);
+  return r.rows;
+}
+
+/** Purge entries older than the retention; later cursors before that point get 410. */
+export async function purgeFeed(tx: TenantTx, before: Date): Promise<void> {
+  const r = await sql<{ max: string | null }>`
+    with gone as (
+      delete from platform.change_entry where seq is not null and sequenced_at < ${before} returning seq
+    ) select max(seq)::text as max from gone`.execute(tx.db);
+  const max = r.rows[0]?.max;
+  if (max) {
+    await sql`update platform.feed_state set purged_through_seq = greatest(purged_through_seq, ${max}::bigint)`.execute(
+      tx.db,
+    );
+  }
+}
+
+/** The sequencer as a work kind: pool (b), runs while the tenant is paused (PADR-043, PADR-031). */
+export function feedSequencerKind(clock: Clock, registry: () => WorkRegistry): WorkKind {
+  return {
+    name: FEED_SEQUENCE_KIND,
+    pool: 'b',
+    priority: 1,
+    orderingKey: 'required',
+    expiry: { kind: 'never', reason: 'numbering must eventually happen; a dropped run would stall the feed' },
+    pause: { maintenance: 'run', suspended: 'run' },
+    retry: { maxAttempts: 20, baseDelayMs: 500, maxDelayMs: 30_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const result = await ctx.inTenant(async (tx) => {
+        const r = await sequence(tx, clock);
+        await ctx.completeIn(tx);
+        return r;
+      });
+      if (result.waiting > 0) {
+        // entries behind a still-running transaction: run again shortly (a new coalesced item)
+        await ctx.inTenant((tx) =>
+          enqueue(tx, registry(), clock, {
+            kind: FEED_SEQUENCE_KIND,
+            correlationId: ctx.item.id,
+            orderingKey: 'feed',
+            dedupeKey: 'feed',
+            notBefore: new Date(clock.now().getTime() + 1000),
+          }),
+        );
+      }
+      return { status: 'done' };
+    },
+  };
+}

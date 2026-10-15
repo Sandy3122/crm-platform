@@ -18,3 +18,8 @@ grant update (response_status, response_body) on platform.idempotency_record to 
 -- Work items: failures counted apart from attempts. attempt increases on every claim (it is the
 -- fencing token); failures increases only on a failed run, so rescheduling never exhausts retries.
 alter table platform.work_item add column failures integer not null default 0;
+
+-- Change feed retention (PADR-043: 30 days): entries up to purged_through_seq are gone, so a cursor
+-- older than that answers 410 cursor_expired instead of silently skipping entries.
+alter table platform.feed_state add column purged_through_seq bigint not null default 0;
+grant delete on platform.change_entry to crm_app;

@@ -1,0 +1,25 @@
+# Local development services (developer machines with Docker). Synthetic data only.
+# PostgreSQL 18 with the RDS-like locale (libc en_US.UTF-8) on port 54318; Keycloak for OIDC login tests.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: dev-only-not-secret
+      POSTGRES_INITDB_ARGS: --locale-provider=libc --locale=en_US.UTF-8
+    ports: ['54318:5432']
+    volumes: ['pgdata:/var/lib/postgresql']
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres']
+      interval: 2s
+      retries: 30
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: start-dev
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: dev-only-not-secret
+    ports: ['8080:8080']
+
+volumes:
+  pgdata:

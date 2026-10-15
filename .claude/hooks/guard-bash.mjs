@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// PreToolUse (Bash): refuse commands that could touch production, real patient data, the consume-once Unite
+// Finance endpoint, or weaken isolation. Best effort by pattern; the real protections are credentials that never
+// reach a development machine and the database roles. Exit code 2 blocks the call.
+const input = JSON.parse(await new Response(process.stdin).text() || '{}');
+const cmd = String(input.tool_input?.command ?? '');
+
+const blocked = [
+  [/rds\.amazonaws\.com|crm-prod|\bprod(uction)?[-_.]?db\b/i, 'no connection to a production database from a development session (PADR-055 B)'],
+  [/unite.*finance|finance.*unite/i, 'the Unite Finance API is consume-once: only the future production consumer may call it (claude/05e §13)'],
+  [/\bbypassrls\b(?!.*\bno)/i, 'no role gets BYPASSRLS (PADR-003)'],
+  [/\bset\s+(session\s+)?"?app\.tenant_id"?\s*(=|\bto\b)/i, 'the tenant setting is set only by the tenant-transaction helper'],
+  [/git\s+push\s+.*(--force|-f\b)/, 'never force-push'],
+  [/--no-verify\b/, 'never skip hooks or checks'],
+  [/\bdrop\s+database\b(?!.*\bcrm_(t_|mut|test|upgrade|shadow|dev))/i, 'only throwaway test, shadow and dev databases may be dropped'],
+];
+for (const [pattern, why] of blocked) {
+  if (pattern.test(cmd)) {
+    console.error(`Blocked: ${why}.`);
+    process.exit(2);
+  }
+}
+process.exit(0);

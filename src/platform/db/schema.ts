@@ -132,6 +132,7 @@ export interface ChangeEntryTable {
 export interface FeedStateTable {
   tenant_id: TenantId;
   last_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
+  purged_through_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
 }
 
 export interface AuditLogTable {

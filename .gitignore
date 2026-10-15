@@ -5,3 +5,7 @@ coverage/
 .env.*
 *.log
 !.env.local.example
+!.env.docker.example
+CLAUDE.local.md
+.claude/settings.local.json
+docs/knowledge-updates/

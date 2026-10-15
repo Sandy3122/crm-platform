@@ -86,3 +86,15 @@ Sources (read 2026-10-16):
 - PADR-003, 008, 013, 019, 025, 039, 049, 057, 068; spike `spikes/work-queue/README.md`.
 
 Classification: Build for launch (all of the above).
+
+Corrections recorded while building (2026-10-16, explicit, not silent; on the owner-decision list):
+- Item 2 (language): TypeScript **5.9.3** is used instead of 6.0.x, because openapi-typescript 7.13 (the contract type
+  generator, item 4) accepts only TypeScript 5.x as a peer, and forcing the install is unsafe. Every compiler option the
+  design relies on (`erasableSyntaxOnly`, `rewriteRelativeImportExtensions`, strict mode) exists in 5.9. Move to 6.x or
+  7.x when the tools in use support it.
+- Implementation note 1 (standard policy): the expression lives in one function, `platform.current_tenant_id()`
+  (`select nullif(pg_catalog.current_setting('app.tenant_id', true), '')::uuid`), and every policy reads
+  `tenant_id = platform.current_tenant_id()`. The catalog check verifies the function body, so a changed function fails
+  the build.
+- Work queue, found by proof A3: a worker pool claims only the kinds registered in its own deployment, so during a
+  rolling deploy an old worker never takes a kind that only the new release knows.

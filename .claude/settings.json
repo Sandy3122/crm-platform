@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run boundaries)",
+      "Bash(npm run check:repo)",
+      "Bash(npm run ci)",
+      "Bash(npm test)",
+      "Bash(npm test *)",
+      "Bash(npm run test:proofs)",
+      "Bash(npx vitest *)",
+      "Bash(npx tsc *)",
+      "Bash(npx biome *)",
+      "Bash(npx depcruise *)",
+      "Bash(npx graphile-migrate watch --once)",
+      "Bash(npx graphile-migrate migrate)",
+      "Bash(node tools/checks/*)",
+      "Bash(node tools/db/bootstrap.ts)",
+      "Bash(sh tools/local-postgres.sh)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git commit *)",
+      "Bash(npm install *)",
+      "Bash(npx graphile-migrate commit *)",
+      "Bash(npx graphile-migrate reset *)",
+      "Bash(psql *)",
+      "Edit(./tools/checks/**)",
+      "Edit(./.github/workflows/**)",
+      "Edit(./.claude/**)",
+      "Edit(./infra/**)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.production*)",
+      "Edit(./migrations/committed/**)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-files.mjs\"" }]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.mjs\"" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/after-edit.mjs\"" }]
+      }
+    ]
+  }
+}
