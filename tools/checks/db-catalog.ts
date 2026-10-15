@@ -1,0 +1,374 @@
+// Structural isolation check on a migrated database (PADR-003, PADR-019, PADR-057 A4; release gate).
+// Behavioural tests run as crm_app, which is always under RLS, so they cannot see a missing FORCE,
+// an extra grant or a deviating policy. This reads the catalog instead.
+//
+//   DATABASE_URL=postgres://postgres@localhost:54318/crm_dev?host=/tmp node tools/checks/db-catalog.ts
+import pg from 'pg';
+
+export const STANDARD_POLICY = '(tenant_id = platform.current_tenant_id())';
+const APP_ROLES = ['crm_app', 'crm_dispatcher', 'crm_router', 'crm_provisioner'] as const;
+const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast'];
+
+// Tables without tenant_id, each approved with a reason.
+const NON_TENANT_TABLES: Record<string, string> = {
+  'platform.tenant': 'the tenant registry itself; row-level policies below',
+  'iam.identity': 'global identity (PADR-010): issuer and subject only, no personal data',
+};
+
+// Policies other than the standard one, each approved (PADR-003: deviations need approval).
+type Approved = {
+  table: string;
+  policy: string;
+  cmd: string;
+  roles: string[];
+  qual: string | null;
+  check: string | null;
+};
+const APPROVED_POLICIES: Approved[] = [
+  {
+    table: 'platform.tenant',
+    policy: 'tenant_self',
+    cmd: '*',
+    roles: ['public'],
+    qual: '(id = platform.current_tenant_id())',
+    check: null,
+  },
+  {
+    table: 'platform.tenant',
+    policy: 'dispatcher_runtime',
+    cmd: 'r',
+    roles: ['crm_dispatcher'],
+    qual: 'true',
+    check: null,
+  },
+  {
+    table: 'platform.tenant',
+    policy: 'provisioner_create',
+    cmd: 'a',
+    roles: ['crm_provisioner'],
+    qual: null,
+    check: 'true',
+  },
+  {
+    table: 'platform.tenant',
+    policy: 'provisioner_read_own',
+    cmd: 'r',
+    roles: ['crm_provisioner'],
+    qual: '(id = platform.current_tenant_id())',
+    check: null,
+  },
+  {
+    table: 'platform.tenant',
+    policy: 'provisioner_activate',
+    cmd: 'w',
+    roles: ['crm_provisioner'],
+    qual: "((id = platform.current_tenant_id()) AND (state = 'provisioning'::text))",
+    check: "(state = ANY (ARRAY['provisioning'::text, 'active'::text]))",
+  },
+  {
+    table: 'platform.work_item',
+    policy: 'dispatcher_discovery',
+    cmd: 'r',
+    roles: ['crm_dispatcher'],
+    qual: 'true',
+    check: null,
+  },
+  {
+    table: 'platform.work_item',
+    policy: 'dispatcher_claim',
+    cmd: 'w',
+    roles: ['crm_dispatcher'],
+    qual: 'true',
+    check: 'true',
+  },
+];
+
+// Column privileges the dispatcher may hold, and nothing else anywhere (PADR-019 Stage 08).
+const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }> = {
+  'platform.work_item': {
+    select: [
+      'id',
+      'tenant_id',
+      'kind',
+      'pool',
+      'priority',
+      'ordering_key',
+      'runs_in_maintenance',
+      'runs_when_suspended',
+      'not_before',
+      'drop_after',
+      'state',
+      'attempt',
+      'lease_until',
+      'claimed_at',
+    ],
+    update: ['state', 'attempt', 'claimed_by', 'claimed_at', 'lease_until'],
+  },
+  'platform.tenant': { select: ['id', 'state', 'mode'], update: [] },
+};
+
+// Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
+const APPEND_ONLY = ['platform.audit_log', 'platform.business_event'];
+
+// Roles: no superuser, BYPASSRLS, role creation, memberships or ownership for application roles.
+async function roleProblems(db: pg.Client, appRoles: string[], ownerRole?: string): Promise<string[]> {
+  const out: string[] = [];
+  const fail = (m: string) => out.push(m);
+  const all = ownerRole ? [...appRoles, ownerRole] : appRoles;
+  const roles = (
+    await db.query<{
+      name: string;
+      superuser: boolean;
+      bypass: boolean;
+      createrole: boolean;
+      createdb: boolean;
+      memberof: string[];
+    }>(
+      `select r.rolname as name, r.rolsuper as superuser, r.rolbypassrls as bypass, r.rolcreaterole as createrole,
+              r.rolcreatedb as createdb,
+              array(select pg_get_userbyid(m.roleid) from pg_auth_members m where m.member = r.oid)::text[] as memberof
+         from pg_roles r where r.rolname = any($1)`,
+      [all],
+    )
+  ).rows;
+  for (const name of all) {
+    const r = roles.find((x) => x.name === name);
+    if (!r) {
+      fail(`role ${name} missing`);
+      continue;
+    }
+    if (r.superuser || r.bypass || r.createrole) fail(`role ${name}: superuser, BYPASSRLS or CREATEROLE`);
+    if (r.memberof.length) fail(`role ${name}: member of ${r.memberof.join(', ')}`);
+    if (name !== ownerRole && r.createdb) fail(`role ${name}: CREATEDB`);
+  }
+  const owned = await db.query(
+    `select c.relname from pg_class c where pg_get_userbyid(c.relowner) = any($1)
+      union all select n.nspname from pg_namespace n where pg_get_userbyid(n.nspowner) = any($1)
+      union all select p.proname from pg_proc p where pg_get_userbyid(p.proowner) = any($1)`,
+    [appRoles],
+  );
+  if (owned.rowCount) fail(`application roles own objects: ${owned.rows.map((r) => r.relname).join(', ')}`);
+  return out;
+}
+
+/** Role checks on any set of roles (tests use throwaway roles instead of altering shared ones). */
+export async function checkRoles(databaseUrl: string, appRoles: string[]): Promise<string[]> {
+  const db = new pg.Client({ connectionString: databaseUrl });
+  await db.connect();
+  try {
+    return await roleProblems(db, appRoles);
+  } finally {
+    await db.end();
+  }
+}
+
+export async function checkCatalog(databaseUrl: string): Promise<string[]> {
+  const db = new pg.Client({ connectionString: databaseUrl });
+  await db.connect();
+  const problems: string[] = [];
+  const fail = (m: string) => problems.push(m);
+  try {
+    const tables = (
+      await db.query<{ oid: number; name: string; rls: boolean; force: boolean; owner: string }>(
+        `select c.oid, n.nspname || '.' || c.relname as name, c.relrowsecurity as rls,
+                c.relforcerowsecurity as force, pg_get_userbyid(c.relowner) as owner
+           from pg_class c join pg_namespace n on n.oid = c.relnamespace
+          where c.relkind in ('r', 'p') and n.nspname <> all($1) order by 1`,
+        [SKIP_SCHEMAS],
+      )
+    ).rows;
+
+    for (const t of tables) {
+      if (t.name.startsWith('public.')) fail(`${t.name}: tables in schema public are not allowed`);
+      if (t.owner !== 'crm_owner') fail(`${t.name}: owned by ${t.owner}, expected crm_owner`);
+
+      const tenantCol = (
+        await db.query<{ notnull: boolean; def: string | null }>(
+          `select a.attnotnull as notnull, pg_get_expr(d.adbin, d.adrelid) as def
+             from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+            where a.attrelid = $1 and a.attname = 'tenant_id' and not a.attisdropped`,
+          [t.oid],
+        )
+      ).rows[0];
+
+      const policies = (
+        await db.query<{
+          policy: string;
+          cmd: string;
+          permissive: boolean;
+          roles: string[];
+          qual: string | null;
+          check: string | null;
+        }>(
+          `select p.polname as policy, p.polcmd as cmd, p.polpermissive as permissive,
+                  array(select case when r = 0 then 'public' else pg_get_userbyid(r) end
+                          from unnest(p.polroles) r order by 1)::text[] as roles,
+                  pg_get_expr(p.polqual, p.polrelid) as qual, pg_get_expr(p.polwithcheck, p.polrelid) as check
+             from pg_policy p where p.polrelid = $1 order by 1`,
+          [t.oid],
+        )
+      ).rows;
+
+      if (!tenantCol) {
+        if (!(t.name in NON_TENANT_TABLES))
+          fail(`${t.name}: no tenant_id and not an approved platform table`);
+      } else {
+        if (!t.rls) fail(`${t.name}: row level security not enabled`);
+        if (!t.force) fail(`${t.name}: FORCE row level security missing`);
+        if (!tenantCol.notnull) fail(`${t.name}: tenant_id must be NOT NULL`);
+        if (tenantCol.def !== 'platform.current_tenant_id()') {
+          fail(`${t.name}: tenant_id default must be platform.current_tenant_id(), found ${tenantCol.def}`);
+        }
+        const std = policies.find((p) => p.policy === 'tenant_isolation');
+        if (!std) fail(`${t.name}: standard policy tenant_isolation missing`);
+        else if (
+          std.cmd !== '*' ||
+          !std.permissive ||
+          std.roles.join() !== 'public' ||
+          std.qual !== STANDARD_POLICY ||
+          std.check !== null
+        ) {
+          fail(`${t.name}: tenant_isolation deviates from the standard form (${JSON.stringify(std)})`);
+        }
+        // unique constraints are per tenant, except a primary key on a single uuid id
+        const uniques = (
+          await db.query<{ name: string; cols: string[]; primary: boolean }>(
+            `select i.indexrelid::regclass::text as name, i.indisprimary as primary,
+                    array(select a.attname from unnest(i.indkey) k join pg_attribute a
+                            on a.attrelid = i.indrelid and a.attnum = k)::text[] as cols
+               from pg_index i where i.indrelid = $1 and i.indisunique`,
+            [t.oid],
+          )
+        ).rows;
+        for (const u of uniques) {
+          const pkOnId = u.primary && u.cols.length === 1 && u.cols[0] === 'id';
+          if (!pkOnId && !u.cols.includes('tenant_id'))
+            fail(`${t.name}: unique index ${u.name} does not include tenant_id`);
+        }
+      }
+
+      for (const p of policies) {
+        if (tenantCol && p.policy === 'tenant_isolation') continue;
+        const ok = APPROVED_POLICIES.some(
+          (a) =>
+            a.table === t.name &&
+            a.policy === p.policy &&
+            a.cmd === p.cmd &&
+            a.roles.join() === p.roles.join() &&
+            a.qual === p.qual &&
+            a.check === p.check &&
+            p.permissive,
+        );
+        if (!ok) fail(`${t.name}: policy ${p.policy} is not on the approved list (${JSON.stringify(p)})`);
+      }
+      if (t.name in NON_TENANT_TABLES && t.rls && !t.force) fail(`${t.name}: RLS enabled without FORCE`);
+    }
+
+    problems.push(...(await roleProblems(db, [...APP_ROLES], 'crm_owner')));
+
+    const schemas = (
+      await db.query<{ nspname: string }>(
+        `select nspname from pg_namespace where nspname <> all($1) and nspname not like 'pg_%'`,
+        [SKIP_SCHEMAS],
+      )
+    ).rows.map((r) => r.nspname);
+    for (const role of APP_ROLES) {
+      for (const s of schemas) {
+        const can = (await db.query(`select has_schema_privilege($1, $2, 'CREATE') as c`, [role, s])).rows[0]
+          .c;
+        if (can) fail(`role ${role} can CREATE in schema ${s}`);
+      }
+    }
+
+    // Table and column privileges.
+    for (const t of tables) {
+      const tableId = t.name;
+      for (const role of APP_ROLES) {
+        for (const priv of ['TRUNCATE', 'REFERENCES', 'TRIGGER']) {
+          const has = (
+            await db.query(`select has_table_privilege($1, $2::regclass, $3) as h`, [role, tableId, priv])
+          ).rows[0].h;
+          if (has) fail(`${tableId}: ${role} has ${priv}`);
+        }
+      }
+      if (APPEND_ONLY.includes(tableId)) {
+        for (const priv of ['UPDATE', 'DELETE']) {
+          const has = (
+            await db.query(`select has_table_privilege('crm_app', $1::regclass, $2) as h`, [tableId, priv])
+          ).rows[0].h;
+          if (has) fail(`${tableId}: crm_app has ${priv} on an append-only table`);
+        }
+      }
+      // dispatcher: nothing at table level; only the listed columns
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+        const acl = (
+          await db.query(
+            `select exists (select 1 from pg_class c, aclexplode(c.relacl) a
+                             where c.oid = $1::regclass and a.grantee = 'crm_dispatcher'::regrole and a.privilege_type = $2) as h`,
+            [tableId, priv],
+          )
+        ).rows[0].h;
+        if (acl) fail(`${tableId}: crm_dispatcher has table-level ${priv}`);
+      }
+      const cols = (
+        await db.query<{ attname: string; sel: boolean; upd: boolean; ins: boolean }>(
+          `select a.attname, has_column_privilege('crm_dispatcher', a.attrelid, a.attnum, 'SELECT') as sel,
+                  has_column_privilege('crm_dispatcher', a.attrelid, a.attnum, 'UPDATE') as upd,
+                  has_column_privilege('crm_dispatcher', a.attrelid, a.attnum, 'INSERT') as ins
+             from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped`,
+          [tableId],
+        )
+      ).rows;
+      const allowed = DISPATCHER_COLUMNS[tableId] ?? { select: [], update: [] };
+      for (const c of cols) {
+        if (c.sel !== allowed.select.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_dispatcher SELECT=${c.sel}`);
+        if (c.upd !== allowed.update.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_dispatcher UPDATE=${c.upd}`);
+        if (c.ins) fail(`${tableId}.${c.attname}: crm_dispatcher INSERT`);
+      }
+      // provisioner creates rows but never reads tenant data
+      if (t.name !== 'platform.tenant' && t.name !== 'iam.identity') {
+        const reads = (
+          await db.query(
+            `select bool_or(has_column_privilege('crm_provisioner', a.attrelid, a.attnum, 'SELECT')) as r
+               from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped`,
+            [tableId],
+          )
+        ).rows[0].r;
+        if (reads) fail(`${tableId}: crm_provisioner can read tenant data`);
+      }
+    }
+
+    // The tenant-context function itself (every policy depends on it).
+    const fn = (
+      await db.query<{ src: string; volatile: string; secdef: boolean }>(
+        `select p.prosrc as src, p.provolatile as volatile, p.prosecdef as secdef
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'platform' and p.proname = 'current_tenant_id'`,
+      )
+    ).rows[0];
+    const expected = "select nullif(pg_catalog.current_setting('app.tenant_id', true), '')::uuid";
+    if (!fn || fn.src.trim() !== expected || fn.volatile !== 's' || fn.secdef) {
+      fail(`platform.current_tenant_id() differs from the reviewed definition`);
+    }
+    const secdef = await db.query(
+      `select n.nspname || '.' || p.proname as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prosecdef and n.nspname <> all($1)`,
+      [SKIP_SCHEMAS],
+    );
+    for (const r of secdef.rows) fail(`${r.f}: SECURITY DEFINER functions are not allowed`);
+  } finally {
+    await db.end();
+  }
+  return problems;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const url = process.env.CATALOG_DATABASE_URL ?? process.env.DATABASE_URL;
+  if (!url) throw new Error('CATALOG_DATABASE_URL or DATABASE_URL is required');
+  const problems = await checkCatalog(url);
+  for (const p of problems) console.log(`FAIL  ${p}`);
+  console.log(problems.length ? `db-catalog: ${problems.length} problem(s)` : 'db-catalog: OK');
+  process.exitCode = problems.length ? 1 : 0;
+}

@@ -1,0 +1,49 @@
+{
+  "name": "crm-platform",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Multi-tenant CRM platform: one modular-monolith backend (API and worker pools).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "boundaries": "depcruise src --config .dependency-cruiser.cjs",
+    "check:repo": "node tools/checks/repo-rules.ts",
+    "db:local": "sh tools/local-postgres.sh",
+    "db:bootstrap": "node tools/db/bootstrap.ts",
+    "db:migrate": "graphile-migrate migrate",
+    "check:db": "node tools/checks/db-catalog.ts",
+    "test": "vitest run",
+    "test:proofs": "vitest run test/proofs",
+    "privacy:scan": "node tools/checks/privacy-scan.ts",
+    "api:lint": "redocly lint api/openapi.yaml",
+    "api:bundle": "redocly bundle api/openapi.yaml -o dist/openapi.json",
+    "api:types": "openapi-typescript api/openapi.yaml -o src/platform/http/api-types.gen.ts",
+    "security:audit": "npm audit --audit-level=high",
+    "ci": "node tools/ci-local.ts"
+  },
+  "dependencies": {
+    "fastify": "5.12.7",
+    "jose": "6.2.12",
+    "kysely": "0.29.6",
+    "openid-client": "6.8.8",
+    "pg": "8.23.1",
+    "pino": "10.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
+    "@redocly/cli": "2.64.0",
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "dependency-cruiser": "18.6.0",
+    "graphile-migrate": "1.4.1",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "vitest": "5.0.5"
+  }
+}

@@ -1,0 +1,16 @@
+-- M0 foundation, part 2: provisioning can create and activate a tenant without reading tenant data
+-- (PADR-021); idempotency records are inserted first and completed in the same transaction (PADR-013).
+
+-- The provisioner works inside the new tenant's context and sees only that tenant's id and state.
+create policy provisioner_read_own on platform.tenant for select to crm_provisioner
+  using (id = platform.current_tenant_id());
+create policy provisioner_activate on platform.tenant for update to crm_provisioner
+  using (id = platform.current_tenant_id() and state = 'provisioning')
+  with check (state in ('provisioning', 'active'));
+grant select (state) on platform.tenant to crm_provisioner;
+grant update (state, state_changed_at) on platform.tenant to crm_provisioner;
+
+-- Idempotency: the record is inserted at the start of the write's transaction (a concurrent duplicate
+-- waits on it and is answered 409 request_in_progress), then completed with the response.
+alter table platform.idempotency_record alter column response_status drop not null;
+grant update (response_status, response_body) on platform.idempotency_record to crm_app;

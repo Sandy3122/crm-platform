@@ -1,0 +1,19 @@
+/*
+ * graphile-migrate configuration (PADR-025, PADR-069).
+ * Connection strings come from the environment:
+ *   DATABASE_URL         the database to migrate, as crm_owner (owner/migration role)
+ *   SHADOW_DATABASE_URL  development and CI only: checks committed migrations from empty
+ *   ROOT_DATABASE_URL    development and CI only: superuser, to reset the shadow database
+ * Production runs only `graphile-migrate migrate`, as crm_owner, before the rolling deploy.
+ */
+{
+  "pgSettings": {
+    "search_path": "pg_catalog",
+    "lock_timeout": "5s"
+  },
+  "afterReset": [
+    { "_": "sql", "file": "../tools/db/after-reset.sql", "root": true }
+  ],
+  "afterAllMigrations": [],
+  "blankMigrationContent": "-- Write the migration here. Expand/contract only (PADR-025).\n"
+}

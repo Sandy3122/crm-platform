@@ -1,0 +1,124 @@
+// The one data-access entry point (PADR-003, PADR-019, PADR-068, PADR-069).
+// - Every statement runs inside a transaction opened here; pools and the query builder never leave
+//   this folder (dependency-cruiser rule db-driver-only-in-platform-db).
+// - Tenant context is set with set_config(..., true) — SET LOCAL semantics — inside the transaction,
+//   so it ends with the transaction and never stays on a pooled connection. Plain SET is banned.
+// - Transactions do not nest. A finished transaction cannot be used again: Kysely refuses
+//   ("Transaction is already committed"); test/proofs/a1 keeps that pinned as a regression test.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
+import pg from 'pg';
+import type { Config, DbRoleConfig } from '../config/index.ts';
+import { isUuid } from '../ids.ts';
+import type { DB } from './schema.ts';
+
+export type { DB } from './schema.ts';
+export { sql };
+export type Tx = Transaction<DB>;
+
+/** A transaction bound to one tenant. Tenant tables show only that tenant's rows. */
+export interface TenantTx {
+  readonly tenantId: string;
+  readonly db: Tx;
+}
+/** A transaction with no tenant context: only platform tables; tenant tables return nothing. */
+export interface PlatformTx {
+  readonly db: Tx;
+}
+/** The dispatcher's narrow cross-tenant view (PADR-019): scheduling and claim columns only. */
+export interface DispatcherTx {
+  readonly db: Tx;
+}
+
+export type Isolation = 'read committed' | 'repeatable read' | 'serializable';
+export interface TxOptions {
+  isolation?: Isolation;
+  statementTimeoutMs?: number;
+}
+
+export class NestedTransactionError extends Error {
+  constructor() {
+    super('a database transaction is already open in this unit of work; pass the transaction instead');
+  }
+}
+
+const openTransaction = new AsyncLocalStorage<true>();
+
+function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<DB> {
+  const pool = new pg.Pool({
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: role.user,
+    password: role.password,
+    max: role.poolSize,
+    application_name: `crm:${name}`,
+    statement_timeout: cfg.statementTimeoutMs,
+    idle_in_transaction_session_timeout: Math.max(cfg.statementTimeoutMs * 2, 10_000),
+  });
+  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+}
+
+async function run<T>(
+  db: Kysely<DB>,
+  opts: TxOptions | undefined,
+  body: (trx: Tx) => Promise<T>,
+): Promise<T> {
+  if (openTransaction.getStore()) throw new NestedTransactionError();
+  return openTransaction.run(true, () => {
+    let builder = db.transaction();
+    if (opts?.isolation) builder = builder.setIsolationLevel(opts.isolation);
+    return builder.execute(async (trx) => {
+      if (opts?.statementTimeoutMs !== undefined) {
+        await sql`select pg_catalog.set_config('statement_timeout', ${String(opts.statementTimeoutMs)}, true)`.execute(
+          trx,
+        );
+      }
+      return body(trx);
+    });
+  });
+}
+
+export class Database {
+  readonly #app: Kysely<DB>;
+  readonly #dispatcher: Kysely<DB>;
+  readonly #provisioner: Kysely<DB>;
+
+  constructor(cfg: Config['db']) {
+    this.#app = makePool(cfg, cfg.app, 'app');
+    this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
+    this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
+  }
+
+  /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
+  withTenant<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#app, opts, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
+  /** Application role without tenant context: platform tables only (identity lookup and the like). */
+  withPlatform<T>(fn: (tx: PlatformTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    return run(this.#app, opts, (trx) => fn({ db: trx }));
+  }
+
+  /** Dispatcher role (crm_dispatcher): discovery and claims only. */
+  withDispatcher<T>(fn: (tx: DispatcherTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    return run(this.#dispatcher, opts, (trx) => fn({ db: trx }));
+  }
+
+  /** Provisioning role: creates a tenant's first rows inside that tenant's context; cannot read them. */
+  withProvisioner<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#provisioner, undefined, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([this.#app.destroy(), this.#dispatcher.destroy(), this.#provisioner.destroy()]);
+  }
+}

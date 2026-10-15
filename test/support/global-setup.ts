@@ -1,0 +1,39 @@
+// Once per test run: roles, a template database migrated from empty with the committed migrations
+// plus current.sql, and the structural catalog check on it (a failure stops the run).
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+import { checkCatalog } from '../../tools/checks/db-catalog.ts';
+import { bootstrapRoles, createDatabase } from '../../tools/db/bootstrap.ts';
+import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
+
+export default async function setup(): Promise<void> {
+  await bootstrapRoles(ROOT_DATABASE_URL, DB_PASSWORD);
+  await createDatabase(ROOT_DATABASE_URL, TEMPLATE_DB);
+
+  // Apply committed migrations in order, then current.sql (work in progress), as the owner role.
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../../migrations/', import.meta.url);
+  const committed = readdirSync(new URL('committed/', dir))
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  const owner = new pg.Client({ connectionString: urlFor(TEMPLATE_DB, 'crm_owner') });
+  await owner.connect();
+  try {
+    for (const f of committed) {
+      await owner.query('begin');
+      await owner.query(readFileSync(new URL(`committed/${f}`, dir), 'utf8'));
+      await owner.query('commit');
+    }
+    const current = readFileSync(new URL('current.sql', dir), 'utf8');
+    if (current.replace(/--.*$/gm, '').trim()) {
+      await owner.query('begin');
+      await owner.query(current);
+      await owner.query('commit');
+    }
+  } finally {
+    await owner.end();
+  }
+
+  const problems = await checkCatalog(urlFor(TEMPLATE_DB, 'postgres'));
+  if (problems.length) throw new Error(`catalog check failed on the test template:\n${problems.join('\n')}`);
+}

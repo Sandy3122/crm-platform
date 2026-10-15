@@ -1,0 +1,174 @@
+// Table types for the query builder. Written by hand during M0; generated from the migrated schema
+// (kysely-codegen) and checked in CI once the M0 schema settles (PADR-069 item 5).
+import type { ColumnType, Generated } from 'kysely';
+
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+type TenantId = Generated<string>; // defaults from the tenant context; code never sets it
+
+export interface TenantTable {
+  id: Generated<string>;
+  name: string;
+  country_code: string;
+  state: Generated<'provisioning' | 'active' | 'suspended' | 'offboarding' | 'deleted'>;
+  mode: Generated<'normal' | 'maintenance'>;
+  created_at: Generated<Date>;
+  state_changed_at: Generated<Date>;
+}
+
+export interface LocationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  country_code: string;
+  time_zone: string;
+  phone_country: string;
+  created_at: Generated<Date>;
+}
+
+export interface IdentityTable {
+  id: Generated<string>;
+  issuer: string;
+  subject: string;
+  created_at: Generated<Date>;
+}
+
+export interface MembershipTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  identity_id: string;
+  kind: Generated<'staff' | 'operator'>;
+  status: Generated<'active' | 'removed'>;
+  expires_at: Timestamp | null;
+  created_at: Generated<Date>;
+  removed_at: Timestamp | null;
+}
+
+export interface SessionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  token_hash: Buffer;
+  membership_id: string;
+  authenticated_at: Timestamp;
+  last_seen_at: Timestamp;
+  ended_at: Timestamp | null;
+  end_reason: 'logout' | 'idle' | 'overall' | 'switched' | 'revoked' | null;
+}
+
+export interface ServiceClientTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  client_id: string;
+  status: Generated<'active' | 'disabled'>;
+  created_at: Generated<Date>;
+  disabled_at: Timestamp | null;
+}
+
+export type WorkState = 'ready' | 'claimed' | 'done' | 'failed' | 'dead' | 'dropped';
+export interface WorkItemTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  kind: string;
+  pool: 'a' | 'b' | 'c' | 'd' | 'e';
+  priority: number;
+  ordering_key: string | null;
+  dedupe_key: string | null;
+  runs_in_maintenance: boolean;
+  runs_when_suspended: boolean;
+  not_before: Timestamp;
+  drop_after: Timestamp | null;
+  state: Generated<WorkState>;
+  attempt: Generated<number>;
+  claimed_by: string | null;
+  claimed_at: Timestamp | null;
+  lease_until: Timestamp | null;
+  ref_type: string | null;
+  ref_id: string | null;
+  membership_id: string | null;
+  correlation_id: string;
+  last_error_code: string | null;
+  created_at: Generated<Date>;
+  finished_at: Timestamp | null;
+}
+
+export type Origin = 'user' | 'integration' | 'automation' | 'assistant' | 'sync' | 'system';
+export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change';
+
+export interface BusinessEventTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  type: string;
+  origin: Origin;
+  entity_type: string;
+  entity_id: string;
+  entity_version: ColumnType<string, number | string | bigint, never>;
+  correlation_id: string;
+  causation_id: string | null;
+  chain_depth: Generated<number>;
+  created_at: Generated<Date>;
+}
+
+export interface ProcessedEventTable {
+  tenant_id: TenantId;
+  consumer: string;
+  event_id: string;
+  processed_at: Generated<Date>;
+}
+
+export interface ChangeEntryTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  xid: Generated<string>;
+  seq: ColumnType<string | null, never, number | string | bigint>;
+  entity_type: string;
+  entity_id: string;
+  entity_version: ColumnType<string, number | string | bigint, never>;
+  op: 'created' | 'updated' | 'deleted' | 'merged' | 'erased';
+  origin: FeedOrigin;
+  created_at: Generated<Date>;
+  sequenced_at: Timestamp | null;
+}
+
+export interface FeedStateTable {
+  tenant_id: TenantId;
+  last_seq: ColumnType<string, number | string | bigint | undefined, number | string | bigint>;
+}
+
+export interface AuditLogTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  at: Generated<Date>;
+  actor_type: 'membership' | 'service_client' | 'automation' | 'assistant' | 'system' | 'operator';
+  actor_id: string | null;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  correlation_id: string;
+  data: Generated<Record<string, unknown>>;
+}
+
+export interface IdempotencyRecordTable {
+  tenant_id: TenantId;
+  principal_id: string;
+  key: string;
+  request_hash: Buffer;
+  response_status: number;
+  response_body: unknown;
+  created_at: Generated<Date>;
+  expires_at: Timestamp;
+}
+
+export interface DB {
+  'platform.tenant': TenantTable;
+  'platform.location': LocationTable;
+  'iam.identity': IdentityTable;
+  'iam.membership': MembershipTable;
+  'iam.session': SessionTable;
+  'iam.service_client': ServiceClientTable;
+  'platform.work_item': WorkItemTable;
+  'platform.business_event': BusinessEventTable;
+  'platform.processed_event': ProcessedEventTable;
+  'platform.change_entry': ChangeEntryTable;
+  'platform.feed_state': FeedStateTable;
+  'platform.audit_log': AuditLogTable;
+  'platform.idempotency_record': IdempotencyRecordTable;
+}

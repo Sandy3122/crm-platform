@@ -1,0 +1,95 @@
+// Repository rules that a type checker or linter cannot express (PADR-003, PADR-025; release gate).
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+export interface Rule {
+  id: string;
+  appliesTo: RegExp; // path relative to the repository root
+  allowIn?: RegExp;
+  pattern: RegExp;
+  message: string;
+}
+
+export const RULES: Rule[] = [
+  {
+    id: 'no-plain-set-tenant',
+    appliesTo: /\.(ts|sql)$/,
+    pattern: /\bset\s+(session\s+|local\s+)?"?app\.tenant_id"?\s*(=|\bto\b)/i,
+    message: 'the tenant setting is set only by the tenant-transaction helper (set_config(..., true))',
+  },
+  {
+    id: 'no-session-level-set-config',
+    appliesTo: /\.(ts|sql)$/,
+    pattern: /set_config\(\s*'app\.tenant_id'[^)]*,\s*false\s*\)/i,
+    message: 'set_config with is_local = false would leave the tenant on a pooled connection',
+  },
+  {
+    id: 'tenant-context-only-in-helper',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/db\/index\.ts$/,
+    pattern: /set_config\(\s*'app\.tenant_id'/i,
+    message: 'only src/platform/db/index.ts sets the tenant context',
+  },
+  {
+    id: 'env-only-in-config',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/config\//,
+    pattern: /process\.env\b/,
+    message: 'read configuration through src/platform/config',
+  },
+  {
+    id: 'migrations-never-weaken-rls',
+    appliesTo: /^migrations\/.*\.sql$/,
+    pattern: /(disable\s+row\s+level\s+security|no\s+force\s+row\s+level\s+security|\bbypassrls\b)/i,
+    message: 'migrations never disable RLS, remove FORCE or grant BYPASSRLS',
+  },
+  {
+    id: 'migrations-no-roles',
+    appliesTo: /^migrations\/.*\.sql$/,
+    pattern: /\b(create|alter|drop)\s+role\b/i,
+    message: 'roles are created by the bootstrap, not by migrations',
+  },
+  {
+    id: 'no-security-definer',
+    appliesTo: /^migrations\/.*\.sql$/,
+    pattern: /\bsecurity\s+definer\b/i,
+    message: "SECURITY DEFINER functions run with the owner's rights and bypass RLS",
+  },
+];
+
+function walk(dir: string, root: string, out: string[]): void {
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name === 'dist' || name.startsWith('.')) continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walk(p, root, out);
+    else out.push(relative(root, p));
+  }
+}
+
+export function checkFiles(files: { path: string; text: string }[], rules: Rule[] = RULES): string[] {
+  const problems: string[] = [];
+  for (const f of files) {
+    for (const r of rules) {
+      if (!r.appliesTo.test(f.path) || r.allowIn?.test(f.path)) continue;
+      const lines = f.text.split('\n');
+      lines.forEach((line, i) => {
+        const code = f.path.endsWith('.sql') ? line.replace(/--.*$/, '') : line.replace(/\/\/.*$/, '');
+        if (r.pattern.test(code)) problems.push(`${f.path}:${i + 1} [${r.id}] ${r.message}`);
+      });
+    }
+  }
+  return problems;
+}
+
+export function checkRepository(root: string): string[] {
+  const files: string[] = [];
+  for (const d of ['src', 'migrations']) walk(join(root, d), root, files);
+  return checkFiles(files.map((p) => ({ path: p, text: readFileSync(join(root, p), 'utf8') })));
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const problems = checkRepository(process.cwd());
+  for (const p of problems) console.log(`FAIL  ${p}`);
+  console.log(problems.length ? `repo-rules: ${problems.length} problem(s)` : 'repo-rules: OK');
+  process.exitCode = problems.length ? 1 : 0;
+}

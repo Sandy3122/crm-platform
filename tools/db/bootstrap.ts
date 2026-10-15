@@ -1,0 +1,77 @@
+// Cluster bootstrap for local development and CI (PADR-003, PADR-019, PADR-021, PADR-045).
+// Runs as a superuser. On RDS the same statements run once from infrastructure code as the master
+// user; the application never connects as a superuser, the owner or an rds_superuser member.
+//
+//   node tools/db/bootstrap.ts            create roles and the development databases
+//   ROOT_DATABASE_URL=postgres://postgres@/postgres?host=/tmp&port=54318
+import pg from 'pg';
+
+const ROLES = [
+  // owner/migration role: owns every table; used only by migrations and audited tooling
+  { name: 'crm_owner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // API and workers: owns nothing, no BYPASSRLS, cannot alter tables or policies
+  { name: 'crm_app', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // cross-tenant discovery: scheduling columns and claim columns only
+  { name: 'crm_dispatcher', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // inbound router: reads the routing table only (PADR-045)
+  { name: 'crm_router', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // provisioning: creates tenants, cannot read tenant data (PADR-021)
+  { name: 'crm_provisioner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+] as const;
+
+export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
+  const c = new pg.Client({ connectionString: rootUrl });
+  await c.connect();
+  try {
+    for (const r of ROLES) {
+      const exists = await c.query('select 1 from pg_roles where rolname = $1', [r.name]);
+      const verb = exists.rowCount ? 'alter' : 'create';
+      // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
+      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(password)}`);
+    }
+  } finally {
+    await c.end();
+  }
+}
+
+export async function createDatabase(rootUrl: string, name: string, template?: string): Promise<void> {
+  const c = new pg.Client({ connectionString: rootUrl });
+  await c.connect();
+  try {
+    const id = pg.escapeIdentifier(name);
+    await c.query(`drop database if exists ${id} with (force)`);
+    await c.query(
+      `create database ${id} owner crm_owner ${template ? `template ${pg.escapeIdentifier(template)}` : ''}`,
+    );
+    if (!template) await prepareDatabase(rootUrl, name);
+  } finally {
+    await c.end();
+  }
+}
+
+// Extensions are created by the superuser (on RDS: rds_superuser); only the PADR-055 C list.
+export async function prepareDatabase(rootUrl: string, name: string): Promise<void> {
+  const url = new URL(rootUrl);
+  url.pathname = `/${name}`;
+  const c = new pg.Client({ connectionString: url.toString() });
+  await c.connect();
+  try {
+    for (const ext of ['pg_trgm', 'unaccent', 'btree_gin', 'btree_gist']) {
+      await c.query(`create extension if not exists ${ext}`);
+    }
+    const db = pg.escapeIdentifier(name);
+    await c.query(`revoke all on database ${db} from public`);
+    await c.query(`grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner`);
+    await c.query('revoke all on schema public from public');
+  } finally {
+    await c.end();
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const root = process.env.ROOT_DATABASE_URL ?? 'postgres://postgres@localhost:54318/postgres?host=/tmp';
+  const password = process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret';
+  await bootstrapRoles(root, password);
+  for (const name of ['crm_dev', 'crm_shadow']) await createDatabase(root, name);
+  console.log('bootstrap: roles and databases crm_dev, crm_shadow ready');
+}

@@ -1,0 +1,69 @@
+// Per-test-file database cloned from the migrated template.
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
+import type { Config } from '../../src/platform/config/index.ts';
+import { Database } from '../../src/platform/db/index.ts';
+import { provisionTenant } from '../../src/platform/tenancy/index.ts';
+import { DB_HOST, DB_PASSWORD, DB_PORT, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
+
+export interface TestDb {
+  name: string;
+  db: Database;
+  config: Config['db'];
+  /** a raw client for a role, outside the application's helper (for proofs only) */
+  raw(role: 'postgres' | 'crm_app' | 'crm_dispatcher' | 'crm_owner' | 'crm_provisioner'): Promise<pg.Client>;
+  dispose(): Promise<void>;
+}
+
+export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise<TestDb> {
+  const name = `crm_t_${randomBytes(6).toString('hex')}`;
+  const root = new pg.Client({ connectionString: ROOT_DATABASE_URL });
+  await root.connect();
+  await root.query(`create database ${name} template ${TEMPLATE_DB} owner crm_owner`);
+  await root.end();
+
+  const role = (user: string, poolSize: number) => ({ user, password: DB_PASSWORD, poolSize });
+  const config: Config['db'] = {
+    host: DB_HOST,
+    port: DB_PORT,
+    database: name,
+    statementTimeoutMs: 10_000,
+    app: role('crm_app', opts.appPoolSize ?? 5),
+    dispatcher: role('crm_dispatcher', 2),
+    provisioner: role('crm_provisioner', 1),
+  };
+  const db = new Database(config);
+  const clients: pg.Client[] = [];
+  return {
+    name,
+    db,
+    config,
+    async raw(user) {
+      const c = new pg.Client({ connectionString: urlFor(name, user) });
+      await c.connect();
+      clients.push(c);
+      return c;
+    },
+    async dispose() {
+      await Promise.all(clients.map((c) => c.end().catch(() => undefined)));
+      await db.close();
+      const r = new pg.Client({ connectionString: ROOT_DATABASE_URL });
+      await r.connect();
+      await r.query(`drop database if exists ${name} with (force)`);
+      await r.end();
+    },
+  };
+}
+
+export const UAE_LOCATION = { countryCode: 'AE', timeZone: 'Asia/Dubai', phoneCountry: 'AE' };
+export const INDIA_LOCATION = { countryCode: 'IN', timeZone: 'Asia/Kolkata', phoneCountry: 'IN' };
+
+export async function makeTenant(db: Database, name: string, country: 'AE' | 'IN' = 'AE') {
+  const loc = country === 'AE' ? UAE_LOCATION : INDIA_LOCATION;
+  return provisionTenant(db, {
+    name,
+    countryCode: country,
+    locations: [{ name: `${name} main`, ...loc }],
+    firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: `admin-of-${name}` },
+  });
+}
