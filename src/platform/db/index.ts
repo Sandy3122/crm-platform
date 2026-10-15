@@ -12,6 +12,7 @@ import type { Config, DbRoleConfig } from '../config/index.ts';
 import { isUuid } from '../ids.ts';
 import type { DB } from './schema.ts';
 
+export type { Insertable, Selectable, Updateable } from 'kysely';
 export type { DB } from './schema.ts';
 export { sql };
 export type Tx = Transaction<DB>;

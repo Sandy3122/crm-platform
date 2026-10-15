@@ -1,0 +1,413 @@
+// Work queue (PADR-049): enqueue in the business transaction; claims by crm_dispatcher; processing,
+// completion and retries under crm_app inside the item's tenant transaction, fenced by attempt.
+import { randomInt } from 'node:crypto';
+import type { Clock } from '../clock/index.ts';
+import { type Database, sql, type TenantTx, type Updateable } from '../db/index.ts';
+import type { WorkItemTable } from '../db/schema.ts';
+import {
+  type ClaimedItem,
+  FencedOut,
+  type Outcome,
+  type Pool,
+  type WorkContext,
+  type WorkItemDetails,
+  type WorkKind,
+  type WorkRegistry,
+} from './registry.ts';
+
+export * from './registry.ts';
+
+export interface EnqueueInput {
+  kind: string;
+  correlationId: string;
+  refType?: string;
+  refId?: string;
+  orderingKey?: string;
+  dedupeKey?: string;
+  notBefore?: Date;
+  dropAfter?: Date;
+  membershipId?: string;
+}
+
+/** Insert a work item in the caller's (business) transaction. Returns null when coalesced. */
+export async function enqueue(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  input: EnqueueInput,
+): Promise<string | null> {
+  const k = registry.get(input.kind);
+  if (k.orderingKey === 'required' && !input.orderingKey) throw new Error(`${k.name} needs an ordering key`);
+  if (k.orderingKey === 'none' && input.orderingKey) throw new Error(`${k.name} takes no ordering key`);
+  const notBefore = input.notBefore ?? clock.now();
+  let dropAfter = input.dropAfter ?? null;
+  if (k.expiry.kind === 'caller' && !dropAfter) throw new Error(`${k.name} needs drop_after`);
+  if (k.expiry.kind === 'after' && !dropAfter) dropAfter = new Date(notBefore.getTime() + k.expiry.ms);
+  const r = await sql<{ id: string }>`
+    insert into platform.work_item
+      (kind, pool, priority, ordering_key, dedupe_key, runs_in_maintenance, runs_when_suspended,
+       not_before, drop_after, ref_type, ref_id, membership_id, correlation_id)
+    values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
+            ${k.pause.maintenance === 'run'}, ${k.pause.suspended === 'run'}, ${notBefore}, ${dropAfter},
+            ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null}, ${input.correlationId})
+    on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null do nothing
+    returning id`.execute(tx.db);
+  return r.rows[0]?.id ?? null;
+}
+
+export interface ClaimOptions {
+  pool: Pool;
+  workerId: string;
+  batch: number;
+  perTenantPerRound: number;
+  inflightCapPerTenant: number;
+  leaseMsByKind: Map<string, number>;
+  defaultLeaseMs: number;
+  now: Date;
+}
+
+// Claim rules (PADR-049 as built, PADR-069 spike findings):
+// - tenants with ready work found by a loose index scan; per tenant at most perTenantPerRound items
+//   and never above its in-flight cap in this pool;
+// - within the round: priority class, then the tenant served least recently, then age;
+// - ordering key: only the oldest ready item of a key, and only while none of that key is claimed;
+// - only kinds registered in this deployment's pool (an old worker never takes a new kind);
+// - tenant state: provisioning, offboarding and deleted tenants are not served; maintenance holds every
+//   kind that does not run in maintenance; suspension holds every kind that does not run when suspended;
+// - expired leases are reclaimed (attempt + 1 fences the previous worker);
+// - the lock step repeats the whole eligibility rule (READ COMMITTED re-check on the newest row).
+const CLAIM = (o: ClaimOptions) => {
+  const kinds = [...o.leaseMsByKind.keys()];
+  const leases = [...o.leaseMsByKind.values()].map((ms) => ms / 1000);
+  return sql<{
+    id: string;
+    tenant_id: string;
+    kind: string;
+    attempt: number;
+    ordering_key: string | null;
+    drop_after: Date | null;
+  }>`
+with recursive tenants as (
+  (select w.tenant_id from platform.work_item w
+     where w.pool = ${o.pool} and w.state = 'ready' order by w.tenant_id limit 1)
+  union all
+  select (select w.tenant_id from platform.work_item w
+            where w.pool = ${o.pool} and w.state = 'ready' and w.tenant_id > t.tenant_id
+            order by w.tenant_id limit 1)
+    from tenants t where t.tenant_id is not null
+),
+eligible as (
+  select t.tenant_id, tn.state as tstate, tn.mode as tmode,
+         greatest(${o.inflightCapPerTenant}::int - (select count(*) from platform.work_item c
+                   where c.pool = ${o.pool} and c.tenant_id = t.tenant_id
+                     and c.state = 'claimed' and c.lease_until > ${o.now}), 0) as room,
+         (select max(c.claimed_at) from platform.work_item c
+           where c.pool = ${o.pool} and c.tenant_id = t.tenant_id) as last_served
+    from tenants t join platform.tenant tn on tn.id = t.tenant_id
+   where t.tenant_id is not null and tn.state in ('active', 'suspended')
+),
+picked as (
+  select c.id, c.priority, e.last_served, c.not_before
+    from eligible e
+   cross join lateral (
+     select w.id, w.priority, w.not_before
+       from platform.work_item w
+      where w.pool = ${o.pool} and w.tenant_id = e.tenant_id and w.state = 'ready'
+        and w.kind = any(${kinds}::text[]) -- only kinds this deployment knows (rolling deploys)
+        and w.not_before <= ${o.now}
+        and (e.tmode <> 'maintenance' or w.runs_in_maintenance)
+        and (e.tstate <> 'suspended' or w.runs_when_suspended)
+        and (w.ordering_key is null or (
+               not exists (select 1 from platform.work_item k
+                            where k.tenant_id = w.tenant_id and k.ordering_key = w.ordering_key
+                              and k.state = 'claimed')
+           and not exists (select 1 from platform.work_item k
+                            where k.tenant_id = w.tenant_id and k.ordering_key = w.ordering_key
+                              and k.state = 'ready' and k.id < w.id)))
+      order by w.priority, w.not_before, w.id
+      limit least(${o.perTenantPerRound}::int, e.room)
+   ) c
+  union all
+  select x.id, x.priority, null::timestamptz, x.not_before
+    from platform.work_item x join platform.tenant tn on tn.id = x.tenant_id
+   where x.pool = ${o.pool} and x.state = 'claimed' and x.lease_until < ${o.now}
+     and x.kind = any(${kinds}::text[])
+     and tn.state in ('active', 'suspended')
+     and (tn.mode <> 'maintenance' or x.runs_in_maintenance)
+     and (tn.state <> 'suspended' or x.runs_when_suspended)
+),
+chosen as (
+  select id from picked order by priority, last_served nulls first, not_before, id limit ${o.batch}
+),
+locked as (
+  select w.id from platform.work_item w join chosen using (id)
+   where (w.state = 'ready' and w.not_before <= ${o.now})
+      or (w.state = 'claimed' and w.lease_until < ${o.now})
+     for update of w skip locked
+)
+update platform.work_item w
+   set state = 'claimed', attempt = w.attempt + 1, claimed_by = ${o.workerId}, claimed_at = ${o.now},
+       lease_until = ${o.now}::timestamptz + make_interval(secs => coalesce(
+         (select l.secs from unnest(${kinds}::text[], ${leases}::float8[]) as l(kind, secs) where l.kind = w.kind),
+         ${o.defaultLeaseMs / 1000}::float8))
+  from locked
+ where w.id = locked.id
+returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after`;
+};
+
+export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      const r = await db.withDispatcher(({ db: d }) => CLAIM(o).execute(d));
+      return r.rows.map((x) => ({
+        id: x.id,
+        tenantId: x.tenant_id,
+        kind: x.kind,
+        attempt: x.attempt,
+        orderingKey: x.ordering_key,
+        dropAfter: x.drop_after,
+      }));
+    } catch (e) {
+      // two dispatchers raced on one ordering key; the unique index refused the second: retry the round
+      if ((e as { code?: string }).code === '23505') continue;
+      throw e;
+    }
+  }
+  return [];
+}
+
+export interface WorkerPoolOptions {
+  pool: Pool;
+  workerId: string;
+  concurrency: number;
+  perTenantPerRound?: number;
+  inflightCapPerTenant?: number;
+  pollMs?: number;
+  /** injectable for tests: returns an integer in [0, max) */
+  random?: (max: number) => number;
+  /** called after every outcome is recorded (metrics hook; telemetry helpers attach here) */
+  onOutcome?: (item: ClaimedItem, outcome: Outcome | { status: 'fenced' }) => void;
+}
+
+export class WorkerPool {
+  readonly #db: Database;
+  readonly #registry: WorkRegistry;
+  readonly #clock: Clock;
+  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome'>> & Pick<WorkerPoolOptions, 'onOutcome'>;
+  readonly #inFlight = new Set<Promise<void>>();
+  #running = false;
+  #abandoned = false;
+  #loop: Promise<void> | undefined;
+
+  constructor(db: Database, registry: WorkRegistry, clock: Clock, o: WorkerPoolOptions) {
+    this.#db = db;
+    this.#registry = registry;
+    this.#clock = clock;
+    this.#o = {
+      perTenantPerRound: 2,
+      inflightCapPerTenant: Math.max(1, Math.ceil(o.concurrency / 2)),
+      pollMs: 1000,
+      random: (max) => (max <= 0 ? 0 : randomInt(max)),
+      ...o,
+    };
+  }
+
+  async #claimRound(): Promise<ClaimedItem[]> {
+    const free = this.#o.concurrency - this.#inFlight.size;
+    if (free <= 0) return [];
+    const kinds = this.#registry.all().filter((k) => k.pool === this.#o.pool);
+    return claim(this.#db, {
+      pool: this.#o.pool,
+      workerId: this.#o.workerId,
+      batch: free,
+      perTenantPerRound: this.#o.perTenantPerRound,
+      inflightCapPerTenant: this.#o.inflightCapPerTenant,
+      leaseMsByKind: new Map(kinds.map((k) => [k.name, k.leaseMs])),
+      defaultLeaseMs: 60_000,
+      now: this.#clock.now(),
+    });
+  }
+
+  /** One claim round; processes what it claimed and waits for it (tests drive the queue with this). */
+  async runOnce(): Promise<ClaimedItem[]> {
+    const items = await this.#claimRound();
+    await Promise.all(items.map((i) => this.#track(this.process(i))));
+    return items;
+  }
+
+  /** Claim without waiting for completion (used by the loop and by crash tests). */
+  async dispatchOnce(): Promise<ClaimedItem[]> {
+    const items = await this.#claimRound();
+    for (const i of items) void this.#track(this.process(i));
+    return items;
+  }
+
+  start(): void {
+    if (this.#running) return;
+    this.#running = true;
+    this.#loop = (async () => {
+      while (this.#running) {
+        const got = await this.dispatchOnce().catch(() => []);
+        if (got.length === 0) await new Promise((r) => setTimeout(r, this.#o.pollMs));
+      }
+    })();
+  }
+
+  /** Graceful stop: no new claims; in-flight items finish and record their outcome. */
+  async stop(): Promise<void> {
+    this.#running = false;
+    await this.#loop;
+    await Promise.all(this.#inFlight);
+  }
+
+  /** Hard stop, as if the process were killed: in-flight items record nothing; their leases expire. */
+  abandon(): void {
+    this.#running = false;
+    this.#abandoned = true;
+  }
+
+  #track(p: Promise<void>): Promise<void> {
+    const t = p.finally(() => this.#inFlight.delete(t));
+    this.#inFlight.add(t);
+    return t;
+  }
+
+  async process(item: ClaimedItem): Promise<void> {
+    const kind = this.#registry.get(item.kind);
+    const now = this.#clock.now();
+    if (item.dropAfter && item.dropAfter.getTime() <= now.getTime()) {
+      return this.#record(item, kind, { status: 'dropped', reason: 'expired' });
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error('timeout')), kind.timeoutMs);
+    let completed = false;
+    const ctx: WorkContext = {
+      item,
+      clock: this.#clock,
+      signal: ac.signal,
+      details: () => this.#details(item),
+      inTenant: (fn) => this.#db.withTenant(item.tenantId, fn),
+      completeIn: async (tx) => {
+        const r = await tx.db
+          .updateTable('platform.work_item')
+          .set({ state: 'done', finished_at: this.#clock.now(), lease_until: null, last_error_code: null })
+          .where('id', '=', item.id)
+          .where('attempt', '=', item.attempt)
+          .where('state', '=', 'claimed')
+          .executeTakeFirst();
+        if (r.numUpdatedRows !== 1n) throw new FencedOut(item.id, item.attempt);
+        completed = true;
+      },
+      heartbeat: () =>
+        this.#db.withTenant(item.tenantId, async (tx) => {
+          const r = await tx.db
+            .updateTable('platform.work_item')
+            .set({ lease_until: new Date(this.#clock.now().getTime() + kind.leaseMs) })
+            .where('id', '=', item.id)
+            .where('attempt', '=', item.attempt)
+            .where('state', '=', 'claimed')
+            .executeTakeFirst();
+          return r.numUpdatedRows === 1n;
+        }),
+    };
+    let outcome: Outcome;
+    try {
+      outcome = await Promise.race([
+        kind.handler(ctx),
+        new Promise<never>((_, reject) =>
+          ac.signal.addEventListener('abort', () => reject(ac.signal.reason)),
+        ),
+      ]);
+    } catch (e) {
+      if (e instanceof FencedOut) {
+        this.#o.onOutcome?.(item, { status: 'fenced' });
+        return;
+      }
+      const code = ac.signal.aborted ? 'timeout' : ((e as { code?: string }).code ?? 'handler_error');
+      outcome = { status: 'retry', errorCode: code };
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.#abandoned) return; // the process "died": nothing is recorded
+    if (outcome.status === 'done' && completed) {
+      this.#o.onOutcome?.(item, outcome);
+      return;
+    }
+    await this.#record(item, kind, outcome);
+  }
+
+  async #details(item: ClaimedItem): Promise<WorkItemDetails> {
+    return this.#db.withTenant(item.tenantId, async (tx) => {
+      const r = await tx.db
+        .selectFrom('platform.work_item')
+        .select(['ref_type', 'ref_id', 'membership_id', 'correlation_id'])
+        .where('id', '=', item.id)
+        .executeTakeFirstOrThrow();
+      return {
+        refType: r.ref_type,
+        refId: r.ref_id,
+        membershipId: r.membership_id,
+        correlationId: r.correlation_id,
+      };
+    });
+  }
+
+  async #record(item: ClaimedItem, kind: WorkKind, outcome: Outcome): Promise<void> {
+    const now = this.#clock.now();
+    const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
+      let set: Updateable<WorkItemTable>;
+      switch (outcome.status) {
+        case 'done':
+          set = { state: 'done', finished_at: now, lease_until: null, last_error_code: null };
+          break;
+        case 'dropped':
+          set = { state: 'dropped', finished_at: now, lease_until: null, last_error_code: outcome.reason };
+          break;
+        case 'dead':
+          set = {
+            state: 'dead',
+            lease_until: null,
+            last_error_code: outcome.errorCode,
+            failures: sql<number>`failures + 1` as never,
+          };
+          break;
+        case 'reschedule':
+          set = { state: 'ready', not_before: outcome.notBefore, lease_until: null, claimed_by: null };
+          break;
+        case 'retry': {
+          const current = await tx.db
+            .selectFrom('platform.work_item')
+            .select('failures')
+            .where('id', '=', item.id)
+            .executeTakeFirstOrThrow();
+          const failures = current.failures + 1;
+          if (failures >= kind.retry.maxAttempts) {
+            set = { state: 'dead', lease_until: null, last_error_code: outcome.errorCode, failures };
+          } else {
+            // exponential backoff with full jitter, honouring a vendor's Retry-After
+            const cap = Math.min(kind.retry.maxDelayMs, kind.retry.baseDelayMs * 2 ** (failures - 1));
+            const delay = Math.max(this.#o.random(cap + 1), outcome.retryAfterMs ?? 0);
+            set = {
+              state: 'ready',
+              not_before: new Date(now.getTime() + delay),
+              lease_until: null,
+              claimed_by: null,
+              last_error_code: outcome.errorCode,
+              failures,
+            };
+          }
+          break;
+        }
+      }
+      const r = await tx.db
+        .updateTable('platform.work_item')
+        .set(set)
+        .where('id', '=', item.id)
+        .where('attempt', '=', item.attempt)
+        .where('state', '=', 'claimed')
+        .executeTakeFirst();
+      return r.numUpdatedRows !== 1n;
+    });
+    this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
+  }
+}

@@ -14,3 +14,7 @@ grant update (state, state_changed_at) on platform.tenant to crm_provisioner;
 -- waits on it and is answered 409 request_in_progress), then completed with the response.
 alter table platform.idempotency_record alter column response_status drop not null;
 grant update (response_status, response_body) on platform.idempotency_record to crm_app;
+
+-- Work items: failures counted apart from attempts. attempt increases on every claim (it is the
+-- fencing token); failures increases only on a failed run, so rescheduling never exhausts retries.
+alter table platform.work_item add column failures integer not null default 0;

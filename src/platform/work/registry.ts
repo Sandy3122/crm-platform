@@ -1,0 +1,103 @@
+// Work-kind registry (PADR-049): every kind declares pool, priority, ordering key, expiry, pause
+// behaviour, retry policy, lease, timeout and dead-letter owner. TypeScript makes each field required;
+// validateKind() checks values, and test/proofs/a3 checks every registered kind (CI).
+import type { Clock } from '../clock/index.ts';
+import type { TenantTx } from '../db/index.ts';
+
+export type Pool = 'a' | 'b' | 'c' | 'd' | 'e';
+export type Priority = 0 | 1 | 2 | 3;
+export type DeadLetterOwner = 'clinic_needs_attention' | 'tenant_admin' | 'platform_operations';
+export type PauseBehaviour = 'hold' | 'run';
+
+export interface ClaimedItem {
+  id: string;
+  tenantId: string;
+  kind: string;
+  attempt: number;
+  orderingKey: string | null;
+  dropAfter: Date | null;
+}
+
+export interface WorkItemDetails {
+  refType: string | null;
+  refId: string | null;
+  membershipId: string | null;
+  correlationId: string;
+}
+
+export interface WorkContext {
+  readonly item: ClaimedItem;
+  readonly clock: Clock;
+  readonly signal: AbortSignal; // aborted when the kind's timeout passes
+  /** Item details read under the item's tenant (RLS). */
+  details(): Promise<WorkItemDetails>;
+  /** A transaction in the item's tenant. */
+  inTenant<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T>;
+  /**
+   * Record success inside the caller's transaction, fenced by attempt: if this worker's claim was
+   * lost (lease expired and another worker took the item) it throws FencedOut and the effects of
+   * the same transaction roll back.
+   */
+  completeIn(tx: TenantTx): Promise<void>;
+  /** Extend the lease for long work; false if the claim was lost. */
+  heartbeat(): Promise<boolean>;
+}
+
+export type Outcome =
+  | { status: 'done' } // completeIn() already ran, or nothing to record
+  | { status: 'retry'; errorCode: string; retryAfterMs?: number }
+  | { status: 'dead'; errorCode: string } // non-retryable: straight to its owner
+  | { status: 'dropped'; reason: string }
+  | { status: 'reschedule'; notBefore: Date };
+
+export interface WorkKind {
+  name: string;
+  pool: Pool;
+  priority: Priority;
+  /** whether items of this kind carry an ordering key (one at a time, FIFO per key) */
+  orderingKey: 'required' | 'none';
+  /** how items expire: the caller must give drop_after, a default age, or never (justify it) */
+  expiry: { kind: 'caller' } | { kind: 'after'; ms: number } | { kind: 'never'; reason: string };
+  pause: { maintenance: PauseBehaviour; suspended: PauseBehaviour };
+  retry: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number };
+  leaseMs: number;
+  timeoutMs: number;
+  deadLetterOwner: DeadLetterOwner;
+  handler: (ctx: WorkContext) => Promise<Outcome>;
+}
+
+export class FencedOut extends Error {
+  constructor(itemId: string, attempt: number) {
+    super(`work item ${itemId} attempt ${attempt} lost its claim; its effects were rolled back`);
+  }
+}
+
+export function validateKind(k: WorkKind): string[] {
+  const p: string[] = [];
+  if (!/^[a-z][a-z0-9_.]{2,63}$/.test(k.name)) p.push(`${k.name}: name must be lower_snake (dots allowed)`);
+  if (k.retry.maxAttempts < 1 || k.retry.maxAttempts > 50) p.push(`${k.name}: maxAttempts 1..50`);
+  if (k.retry.baseDelayMs <= 0 || k.retry.maxDelayMs < k.retry.baseDelayMs) p.push(`${k.name}: retry delays`);
+  if (k.timeoutMs <= 0 || k.leaseMs <= k.timeoutMs) p.push(`${k.name}: lease must exceed the timeout`);
+  if (k.expiry.kind === 'never' && k.expiry.reason.trim().length < 10)
+    p.push(`${k.name}: say why it never expires`);
+  if (k.pool === 'e' && k.pause.maintenance === 'run') p.push(`${k.name}: AI work never runs in maintenance`);
+  return p;
+}
+
+export class WorkRegistry {
+  readonly #kinds = new Map<string, WorkKind>();
+  register(kind: WorkKind): void {
+    const problems = validateKind(kind);
+    if (problems.length) throw new Error(problems.join('; '));
+    if (this.#kinds.has(kind.name)) throw new Error(`work kind ${kind.name} registered twice`);
+    this.#kinds.set(kind.name, kind);
+  }
+  get(name: string): WorkKind {
+    const k = this.#kinds.get(name);
+    if (!k) throw new Error(`unknown work kind ${name}`);
+    return k;
+  }
+  all(): WorkKind[] {
+    return [...this.#kinds.values()];
+  }
+}

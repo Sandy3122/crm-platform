@@ -1,0 +1,153 @@
+# CI and release gates (PADR-057 C, PADR-069). A release is blocked if any gate fails:
+# tenant-isolation suite, telemetry privacy test, migrations (from empty and from the previous
+# release), contract tests, security scans, and the AI region guard for AWS-policy or AI-gateway changes.
+# Synthetic data only: no job ever reads production data or calls a live vendor (PADR-055 B).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['release-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: lint, types, boundaries, repo rules, audit
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['24', '26'] # 26 becomes Active LTS on 2026-10-28; production moves then (PADR-069)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run boundaries
+      - run: npm run check:repo
+      - run: npm run security:audit
+
+  database:
+    name: migrations, isolation suite, proofs, privacy test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only-not-secret
+          POSTGRES_INITDB_ARGS: --locale-provider=libc --locale=en_US.UTF-8
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      ROOT_DATABASE_URL: postgres://postgres:ci-only-not-secret@localhost:5432/postgres
+      CRM_DB_HOST: localhost
+      CRM_DB_PORT: '5432'
+      CRM_DB_PASSWORD: ci-only-not-secret
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release tags for the upgrade gate
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Extensions available (PADR-055 C list only)
+        run: psql "$ROOT_DATABASE_URL" -c "select name, default_version from pg_available_extensions where name in ('pg_trgm','unaccent','btree_gin','btree_gist') order by 1"
+      - name: Bootstrap roles and databases
+        run: node tools/db/bootstrap.ts
+      - name: Gate — migrations from empty (graphile-migrate) and catalog check
+        env:
+          DATABASE_URL: postgres://crm_owner:ci-only-not-secret@localhost:5432/crm_dev
+          SHADOW_DATABASE_URL: postgres://crm_owner:ci-only-not-secret@localhost:5432/crm_shadow
+        run: |
+          npx graphile-migrate migrate
+          CATALOG_DATABASE_URL=postgres://postgres:ci-only-not-secret@localhost:5432/crm_dev node tools/checks/db-catalog.ts
+      - name: Gate — nothing uncommitted in migrations/current.sql on main and release tags
+        if: github.event_name == 'push'
+        run: test -z "$(sed 's/--.*$//' migrations/current.sql | tr -d '[:space:]')"
+      - name: Gate — migrations from the previous release
+        run: sh tools/ci/migrate-from-previous.sh
+      - name: Gate — tenant-isolation suite and proofs (list a), integration tests
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=test-results.xml
+      - name: Gate — telemetry privacy test (scans what the test run wrote)
+        run: npm run privacy:scan
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
+
+  contract:
+    name: OpenAPI lint and breaking-change check
+    runs-on: ubuntu-latest
+    if: hashFiles('api/openapi.yaml') != ''
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run api:lint
+      - run: npm run api:bundle
+      - if: github.event_name == 'pull_request'
+        run: git fetch --depth=1 origin ${{ github.base_ref }}
+      - if: github.event_name == 'pull_request'
+        uses: oasdiff/oasdiff-action/breaking@v0
+        with:
+          base: 'origin/${{ github.base_ref }}:api/openapi.yaml'
+          revision: 'HEAD:api/openapi.yaml'
+          fail-on: ERR
+
+  security:
+    name: secret scan and static analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }} # free key, required for organisation accounts
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/analyze@v4
+
+  region-guard:
+    name: AI region guard (offline tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Policy logic and guard self-test (live run needs the AWS accounts, claude/12)
+        working-directory: infra/ai-region-guard
+        run: |
+          python3 -I policy_logic_test.py
+          python3 -I guard_check.py --selftest
+
+  release-gates:
+    name: release gates
+    runs-on: ubuntu-latest
+    needs: [static, database, contract, security, region-guard]
+    if: always()
+    steps:
+      - name: Every gate passed
+        run: |
+          echo '${{ toJSON(needs) }}' > needs.json
+          node -e "const n=require('./needs.json');const bad=Object.entries(n).filter(([,v])=>!['success','skipped'].includes(v.result));if(bad.length){console.error('blocked by',bad.map(([k,v])=>k+':'+v.result).join(', '));process.exit(1)}"

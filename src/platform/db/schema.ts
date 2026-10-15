@@ -78,6 +78,7 @@ export interface WorkItemTable {
   drop_after: Timestamp | null;
   state: Generated<WorkState>;
   attempt: Generated<number>;
+  failures: Generated<number>;
   claimed_by: string | null;
   claimed_at: Timestamp | null;
   lease_until: Timestamp | null;
