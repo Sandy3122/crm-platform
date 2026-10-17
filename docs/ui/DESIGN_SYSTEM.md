@@ -1,0 +1,145 @@
+# Staff UI design system (PADR-070)
+
+Status: v0 proposal (2026-10-17). The rules in sections 1, 4, 5, 6 and 7 apply from the first screen. The palette and
+type in section 2 are a starting proposal: the owner approves the direction from real screens in task UI0-06, and this
+file is updated with what was approved.
+
+## 1. Brief
+
+- **Product**: a CRM for clinic groups — enquiries, patients, WhatsApp conversations, bookings, automations, reports.
+  First vertical dental; first customer a three-branch group; main market India and other countries.
+- **People**: front-desk staff (fast, interrupted, often on a shared computer or tablet), call-centre agents
+  (keyboard-heavy, many conversations), doctors (read-mostly, own patients), managers (reports), clinic admins
+  (settings).
+- **Primary job of the UI**: find the right patient and act correctly within seconds — reply, book, move, confirm —
+  without mistakes and without exposing what the person should not see.
+- **Character**: calm, exact, quick. "Very clear and very professional" (owner, 2026-10-17) means: nothing decorative
+  competes with patient data; every state is explicit; the same thing always looks and is named the same way.
+
+## 2. Tokens (proposal v0)
+
+Colour — light theme (all text pairs WCAG 2.2 AA or better; computed 2026-10-17):
+
+| Token | Value | Use | Contrast |
+|---|---|---|---|
+| `canvas` | `#F6F8F8` | page background (cool porcelain, not cream) | — |
+| `surface` | `#FFFFFF` | panels, tables, dialogs | — |
+| `ink` | `#17232E` | primary text | 15.0 on canvas |
+| `muted` | `#56616C` | secondary text, labels | 5.9 on canvas |
+| `line` | `#D9DFE3` | dividers (decorative) | — |
+| `control-border` | `#7D8891` | input and control outlines | 3.6 on surface (≥ 3:1 required) |
+| `accent` | `#0E6F68` | primary action, selection, links | 6.0 on surface; white text on it 6.0 |
+| `focus` | `#2563EB` | focus ring (2 px, offset) | 5.2 on surface |
+| `success` / `warning` / `danger` / `info` | `#17703A` / `#9A4A06` / `#B42318` / `#1F4FBF` | status text and icons, always with an icon or word | 5.8 – 6.7 on canvas |
+
+Dark theme: `canvas #0F1519`, `surface #161E24`, `ink #E6ECEF` (15.4), `muted #9AA6B0` (7.4), `line #2A353D`,
+`control-border #66737D` (3.5), `accent #3FB8AE` with `#06201D` text on it (7.0), `focus #7AA2F7`, status
+`#4ADE80` / `#F5A524` / `#F87171` / `#7AA2F7` (6.1 – 10.6).
+
+Tenant branding (tenant configuration): logo and one accent colour. The accent is accepted only if it keeps every
+accent pair at AA; otherwise the default accent is used and the admin is told why. Nothing else is tenant-styled.
+
+Type: **IBM Plex Sans** with **IBM Plex Sans Arabic** and **IBM Plex Sans Devanagari** — one family across the
+scripts of the first markets (OFL-1.1, self-hosted through Fontsource, no font CDN). Base size 14 px / 20 px line for
+data screens, 16 px for long-form text and touch-first forms. Scale: 12, 13, 14, 16, 18, 22, 28. Weights 400, 500, 600.
+Tabular figures for times, amounts and counts (verify the `tnum` feature in UI0-04). Sentence case everywhere; no
+all-caps labels; no monospace for small labels (IDs that people read aloud, such as a Unite file number, use the body
+face with tabular figures).
+
+Space and shape: 4 px grid. Radius tiers by role, not one radius for everything: controls 6 px, panels 8 px, dialogs
+and sheets 12 px, badges full. Elevation only for things that float (popovers, menus, dialogs, toasts); panels in the
+page are separated by lines and space, not shadows.
+
+Density: `comfortable` (44 px rows and targets — tablets, touch) and `compact` (32 px rows — call centre, managers);
+a per-user setting with the same layout.
+
+Motion: only in answer to an action (open, expand, move, confirm), 120–200 ms, and none when the user prefers reduced
+motion. No entrance animations, parallax or decorative motion.
+
+## 3. Layout
+
+```
+┌──────────┬──────────────────────────────────────────────────────────────┐
+│ Clinic ▾ │  Search or go to…  Ctrl K                 Location: Marina ▾  │
+│          ├────────────────────────────────────┬─────────────────────────┤
+│ Today    │  Work area                         │  Patient context panel  │
+│ Inbox  3 │  list · table · calendar · record  │  who · next booking ·   │
+│ Calendar │                                    │  consent · open enquiry │
+│ Patients │                                    │  · last messages ·      │
+│ Enquiries│                                    │  timeline               │
+│ Reports  │                                    │                         │
+│ ──────── │                                    │                         │
+│ Settings │                                    │                         │
+│ Lock     │                                    │                         │
+└──────────┴────────────────────────────────────┴─────────────────────────┘
+```
+
+- **Sidebar**: work areas in a fixed order, counts only where someone must act (unread inbox, needs-attention queue).
+  Collapses to icons; on phones it becomes a bottom bar with five items.
+- **Top bar**: one search (the command palette), Location switcher, tenant switcher (only for people with several
+  Memberships), user menu with density, theme and lock.
+- **Patient context panel** — the one memorable thing: the same panel opens beside the inbox, calendar, enquiries and
+  search results, so staff never lose the patient while working. It shows only what the viewer may read.
+- Content is left-aligned (start-aligned in right-to-left); tables align numbers to the end.
+- Phones and tablets: the context panel becomes a sheet; the calendar shows one resource at a time.
+
+## 4. Patterns (built once, used everywhere)
+
+- **Lists and tables**: TanStack Table with virtual scrolling; column choice, sorting and filters from the field
+  catalogue; saved views evaluated with the viewer's permissions; bulk actions only for holders of the bulk permission.
+- **Record page**: header (name, key facts, primary actions), tabs or sections, timeline at the side or bottom; edits
+  in place with explicit Save; version conflicts (412) explained with "reload and reapply".
+- **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
+  validation derived from the OpenAPI schema; the server's answer is final.
+- **Command palette**: go to a patient, booking or screen; run an action. It never stores search history (PADR-053);
+  "recent" means recently opened records by ID.
+- **Inbox**: conversation list, thread, composer, patient context panel. The composer shows the message category,
+  consent and the 24-hour window state before sending, and switches to approved templates outside the window.
+- **Calendar**: day and week per Location and per resource (built at M2 after its spike).
+- **Dashboards**: sections with clear headings, not a wall of identical cards; every figure shows "data as of"; cells
+  with a pending recompute are marked.
+- **Toasts** only for confirmations of the person's own action; anything that needs action stays visible on the page.
+
+## 5. States every screen designs (and tests)
+
+| State | Rule |
+|---|---|
+| Loading | Skeleton in the final layout; never a blank screen or a spinner over the whole page |
+| Empty | Says what this place is for and offers the next action |
+| Error | Maps the RFC 9457 code to words: what happened and what to do; the correlation ID available to copy for support |
+| Saved, waiting for Unite | Booking changes on Unite Locations show this state; the patient is told only after Unite confirms (PADR-047) |
+| Externally owned field | Read-only on Unite Locations with a short reason; actions that would return 422 `field_owned_by_external_system` are not offered |
+| Not permitted | Unreadable fields and revenue columns are omitted — not blank, not zero, not "hidden" (PADR-036, PADR-052) |
+| Data as of | Reports show freshness; stale or pending cells are marked |
+| Merged / erased | A merged record redirects to the survivor with a note; an erased one shows "This record was erased" with no data |
+| Offline / connection lost | The banner says what still works; nothing is queued silently for later sending |
+| Suspended tenant | Read-only with the reason and what continues for patients (PADR-031) |
+
+## 6. Writing
+
+- Name things by what staff understand: "Patients", "Enquiries", "Bookings", "Messages" — not internal terms
+  (`Contact`, `Inquiry`, `work item`). Glossary terms map to labels in the i18n catalogue.
+- Buttons say exactly what happens and keep the name through the flow: "Book appointment" → toast "Appointment booked".
+- Errors never apologise and are never vague; they say what happened and how to fix it.
+- Sentence case; plain verbs; no filler; numbers and dates in the Location's formats.
+
+## 7. Rules that protect patients and the clinic
+
+- No personal data in URLs or page titles (browser history and sync keep both); routes carry IDs only.
+- No third-party requests: fonts, icons and scripts are bundled; strict CSP; CI fails on any request to another origin.
+- The service worker caches static files only, never API responses. Lock-and-switch, tenant switch and logout clear
+  in-memory data, the query cache and any drafts.
+- Times show the Location's time zone, labelled when it differs from the user's.
+- Accessibility: WCAG 2.2 AA; full keyboard use; visible focus; screen-reader names for every control; colour never
+  carries meaning alone; touch targets ≥ 24 px (44 px in comfortable density).
+- Right-to-left: logical properties only (`ms-`, `me-`, `ps-`, `pe-`, `start`, `end`); direction-aware icons flip;
+  tested with a right-to-left smoke test in CI.
+
+## 8. What would make it look unprofessional (review checklist)
+
+- Components from different authors with different radii, shadows, spacing or motion side by side.
+- Decorative gradients, glow, glassmorphism or entrance animations on work screens.
+- Identical rounded cards with soft shadows as the layout for everything.
+- Colour as the only signal; red used for anything other than danger.
+- Truncated patient names without a tooltip or full view; ambiguous dates (always show the year when not this year).
+- Inconsistent words for the same thing (Appointment / Booking / Visit) — the catalogue decides.

@@ -12,6 +12,8 @@ const blocked = [
   [/\bset\s+(session\s+)?"?app\.tenant_id"?\s*(=|\bto\b)/i, 'the tenant setting is set only by the tenant-transaction helper'],
   [/git\s+push\s+.*(--force|-f\b)/, 'never force-push'],
   [/--no-verify\b/, 'never skip hooks or checks'],
+  [/api_key=(?!\$)[A-Za-z0-9_-]{8,}/i, 'pass API keys from the environment ($API_KEY_21ST), never typed into a command'],
+  [/npx\s+shadcn@\S+\s+eject\b/, 'shadcn eject cannot be undone; it needs an owner decision'],
   [/\bdrop\s+database\b(?!.*\bcrm_(t_|mut|test|upgrade|shadow|dev))/i, 'only throwaway test, shadow and dev databases may be dropped'],
 ];
 for (const [pattern, why] of blocked) {

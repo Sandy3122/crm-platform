@@ -3,6 +3,8 @@
 Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (most list (a) proofs not run).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
+**Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17); its first task is
+an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 
 ## Context check (2026-10-16)
 
@@ -46,6 +48,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 | 2026-10-16 | Testing (missing FORCE on a new table) | B (correct) | 3/4 | yes | Why behavioural tests running as crm_app cannot see it (always under RLS); FORCE does not stop superusers or BYPASSRLS roles |
 | — | Observability | — | — | — | — |
 | — | Liveness | — | — | — | — |
+| — | UI component sourcing (UI0-01) | — | — | — | — |
 
 ## Findings so far (keep for the stage close)
 
@@ -64,6 +67,14 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
    TypeScript 5.x; move up when the tools support it. Recommendation: yes.
 3. Create the GitHub repository and connect it (Q-054). Needed for CI.
 4. Create the AWS accounts (production, non-production, backup; Hyderabad enabled) when ready, for list (b).
+5. Accept PADR-070 (staff UI: shadcn/ui as the owned foundation; 21st.dev as a vetted source; Vite SPA; design
+   system, states, client privacy rules; UI0 alongside Stage 17). Recommendation: yes. If no: say which part to change.
+6. PADR-057 C amendment: add the UI gates (axe, keyboard flows, own-origin requests, screenshots, bundle budget,
+   token contrast). Recommendation: yes. If no: UI quality depends on review alone.
+7. Q-056 staff-UI languages at launch. Recommendation: English at launch, built i18n- and RTL-ready and tested;
+   Arabic added when a customer needs it. If Arabic is required at launch: translation and RTL review join UI0 and M1.
+8. Product name and logo for the staff UI (placeholder until supplied). 21st.dev membership: not yet (free tier is
+   enough for UI0).
 
 ## Environment notes
 

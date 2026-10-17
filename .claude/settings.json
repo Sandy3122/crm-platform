@@ -23,7 +23,11 @@
       "Bash(git diff *)",
       "Bash(git log *)",
       "Bash(git show *)",
-      "Bash(node tools/knowledge/build-index.ts)"
+      "Bash(node tools/knowledge/build-index.ts)",
+      "Bash(npx shadcn@latest search *)",
+      "Bash(npx shadcn@latest view *)",
+      "Bash(npx shadcn@latest docs *)",
+      "Bash(npx shadcn@latest info *)"
     ],
     "ask": [
       "Bash(git push *)",
@@ -35,14 +39,21 @@
       "Edit(./tools/checks/**)",
       "Edit(./.github/workflows/**)",
       "Edit(./.claude/**)",
-      "Edit(./infra/**)"
+      "Edit(./infra/**)",
+      "Bash(npx shadcn@latest add *)",
+      "Bash(npx shadcn@latest init *)",
+      "Bash(npx shadcn@latest apply *)",
+      "Bash(npx shadcn@latest migrate *)",
+      "Edit(./apps/web/src/components/ui/**)",
+      "Edit(./.mcp.json)"
     ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.production*)",
       "Edit(./migrations/committed/**)",
       "Bash(git push --force *)",
-      "Bash(git push -f *)"
+      "Bash(git push -f *)",
+      "Bash(npx shadcn@latest eject *)"
     ]
   },
   "hooks": {

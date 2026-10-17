@@ -12,9 +12,10 @@ How the build runs (full model: `docs/build/WORKFLOW.md`):
   stage or milestone, not before every task.
 
 Slash commands: `/next-task`, `/plan-milestone <id>`, `/lookup <PADR|topic>`, `/own-words-check <topic>`,
-`/new-tenant-table`, `/new-work-kind`, `/run-proof <id>`, `/record-decision <title>`, `/gates`, `/stage-close <id>`,
-`/sync-knowledge`. Subagents: `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`,
-`decision-recorder`, `proof-runner`.
+`/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof <id>`, `/record-decision <title>`,
+`/gates`, `/stage-close <id>`, `/sync-knowledge`. Subagents: `context-scout`, `isolation-auditor`, `migration-reviewer`,
+`independent-reviewer`, `decision-recorder`, `proof-runner`, `ui-reviewer`. MCP servers: `shadcn`, `playwright`
+(project), 21st (per developer).
 
 ---
 
@@ -76,6 +77,24 @@ fails or a critical gap is open.
 
 Single-task form (any later session): `/next-task` — or `/next-task S17-07` for a specific task.
 
+## 2b. UI0 — staff UI foundation (parallel track; separate session)
+
+```text
+Start UI0 — the staff UI foundation (PADR-070). I explicitly request code for it. The UI must be very clear and very
+professional, built on shadcn/ui with vetted 21st.dev components.
+
+Read CLAUDE.md, docs/ui/DESIGN_SYSTEM.md, docs/ui/COMPONENT_POLICY.md and docs/build/TASKS-UI0.md. Work through the
+task file with /next-task, one task at a time. UI0-01 is an own-words check: ask it and wait for my answer. UI0-02 is a
+spike between Base UI and React Aria: run it, record the result with /record-decision, and wait for my approval.
+UI0-06 shows me three real screens (Today, Inbox, Patient record) with synthetic data, in light, dark and
+right-to-left, desktop and phone: wait for my approval of the direction before UI0-07.
+For every component: /add-ui-component (reuse → shadcn → vetted 21st.dev; licence, dependencies, no network calls,
+accessibility, RTL, tokens; recorded in apps/web/COMPONENTS.md). For every UI task: npm run ci, /ui-check, and the
+ui-reviewer subagent; look at the screenshots yourself. Never put real patient data in fixtures, screenshots or
+prompts, including the 21st MCP. Do not touch backend code; UI0-09 waits for S17-07 and S17-09.
+Finish with UI0-11: reviews, PADR-070 updated with the base choice, and ONE owner-decision list.
+```
+
 ---
 
 ## 3. Stage 17b — AWS proofs (list b), once the accounts exist
@@ -105,6 +124,10 @@ Finish with /stage-close 17b.
 ---
 
 ## 4. Feature milestones (after every list (a) proof passes)
+
+Every screen in these milestones follows `docs/ui/DESIGN_SYSTEM.md` and the patterns built in UI0; components come in
+through `/add-ui-component`; UI tasks end with `/ui-check` and `ui-reviewer`. Feature milestones need UI0 done for
+their screens (the API side does not wait).
 
 Each milestone runs in two steps:
 1. **Plan session**: paste the milestone's block below. It runs the own-words check, then `/plan-milestone <M>` writes

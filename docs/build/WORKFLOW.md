@@ -43,8 +43,20 @@ changed code fails the type check or the rules (Stop hook). CI repeats every gat
 - Independent review comes from a context that did not write the change (a subagent, a new session, or another tool).
   Ask reviewers for gaps that affect correctness or the criteria, not style; do not over-engineer to satisfy them.
 
+## The UI track
+
+- The staff UI is built in `apps/web` under PADR-070: `docs/ui/DESIGN_SYSTEM.md` (look, layout, states, writing,
+  privacy) and `docs/ui/COMPONENT_POLICY.md` (reuse → shadcn → vetted 21st.dev). Components arrive through
+  `/add-ui-component`; every UI task ends with `/ui-check` (screenshots in light, dark and right-to-left) and the
+  `ui-reviewer` subagent.
+- UI0 (`docs/build/TASKS-UI0.md`) builds the foundation alongside Stage 17. The owner approves the design direction
+  from real screens (UI0-06) before the app shell and patterns are built on it.
+- Agents check their own UI visually: the Playwright MCP opens the app and takes screenshots; Claude reads them and
+  compares them with the design system. Approved looks are locked in by screenshot baselines.
+
 ## Parallel work (when tasks are independent)
 
+- UI0 tasks and backend Stage 17 tasks touch different folders and can run in parallel sessions.
 - Independent tasks (different modules, no shared migration) can run in parallel sessions on separate git worktrees
   (see https://code.claude.com/docs/en/worktrees). Each claims its task in the task file first.
 - Never two sessions on `migrations/current.sql` at once: migrations are serialized through one session.

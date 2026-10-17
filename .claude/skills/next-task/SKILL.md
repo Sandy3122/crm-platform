@@ -16,8 +16,8 @@ dependencies are `done` in the active task file named in `docs/status/STAGE17.md
    `docs/status/STAGE17.md`, run `/own-words-check <topic>` and stop until the owner answers.
 5. **Plan.** Unless the task is a one-sentence change, present a plan (files, tables, tests, risks) and wait for the
    owner's approval. Flag anything that would change an accepted decision: that needs `/record-decision` first.
-6. **Implement** with tests alongside the code, smallest safe steps. Use `/new-tenant-table` and `/new-work-kind`
-   where they apply.
+6. **Implement** with tests alongside the code, smallest safe steps. Use `/new-tenant-table`, `/new-work-kind` and
+   `/add-ui-component` where they apply; UI tasks end with `/ui-check` and `ui-reviewer`.
 7. **Verify.** `npm run ci` must pass. For concurrency work, run the relevant proof five times. Show the evidence
    (commands and summary lines), not a claim.
 8. **Review.** `isolation-auditor` for data access or migrations; `migration-reviewer` before committing a migration;

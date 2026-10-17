@@ -14,7 +14,7 @@ Stage 17 (2026-10-16, explicit structure change, not silent): Stage 17 decisions
 | `claude/05d_CRM_DECISIONS_049-053_SCOPE.md` | PADR-049 to 053; v1 Scope Classification; v1 Feature Scope; Launch Scope Decision (2026-10-07); Observability and Testing Principles with additions up to Stage 11 |
 | `claude/05_CRM_ARCHITECTURE_DECISIONS_PART2.md` | PADR-054 to 059; notes, changes and additions from Stages 12–14 (unchanged; its header still describes the old two-part layout) |
 | `claude/05e_CRM_DECISIONS_STAGE15-16.md` | Stage 15 records (merged from the retired checkpoint claude/13), Stage 16 owner decisions, the standing legal rule, the consolidated readings of the 26 decisions accepted on 2026-10-14, PADR-060 to PADR-068, amendments (including the 2026-10-15 corrections and safety additions), country-neutral changes |
-| `claude/05f_CRM_DECISIONS_STAGE17-.md` | Stage 17 context check, PADR-069 (stack choices inside PADR-068 and the own work-queue dispatcher, with the spike) and its recorded corrections |
+| `claude/05f_CRM_DECISIONS_STAGE17-.md` | Stage 17 context check, PADR-069 (stack choices inside PADR-068 and the own work-queue dispatcher, with the spike) and its recorded corrections, PADR-070 (staff UI: design system, shadcn/ui and 21st.dev, frontend stack) |
 
 Precedence: a later record overrides an earlier one where they differ: 05f > 05e > Part 2 > 05a–05d. Inside a decision, later notes (Stage NN note, Launch Scope note, RECORDED CHANGE, AMENDMENT) refine the original Decision text. For the decisions accepted on 2026-10-14, the consolidated reading in 05e section 4 governs.
 
@@ -24,9 +24,9 @@ Precedence: a later record overrides an earlier one where they differ: 05f > 05e
 - Nothing changes silently. An Accepted decision changes only through a recorded amendment approved by the owner.
 - "v1" and "Build in v1" mean the launch release ("Build for launch", Launch Scope Decision).
 - Standing owner rule (2026-10-14): legal and regulatory matters belong to the owner's team; the product hard-codes no jurisdiction's rules and ships compliance mechanisms as settings; no legal question is a development gate (05e section 1).
-- Next number: PADR-070.
+- Next number: PADR-071.
 
-## Status of every decision (68 Accepted, 1 Recorded, 0 Proposed — 2026-10-16)
+## Status of every decision (68 Accepted, 1 Recorded, 1 Proposed — 2026-10-17)
 
 | PADR | Title | Accepted | File |
 |---|---|---|---|
@@ -99,6 +99,7 @@ Precedence: a later record overrides an earlier one where they differ: 05f > 05e
 | 067 | Import tooling details (with the erasure fingerprint, option b) | 2026-10-15 | 05e §11.7, §12 |
 | 068 | Technology stack and client scope (TypeScript, React, responsive web first) | 2026-10-15 | 05e §12.2 |
 | 069 | Stack choices inside PADR-068 and the own work-queue dispatcher (with recorded corrections: TypeScript 5.9.3) | Recorded 2026-10-16 (mentor decision within PADR-068's delegation; owner confirmation on the Stage 17 decision list) | 05f §2 |
+| 070 | Staff UI: design system, component sources (shadcn/ui foundation, vetted 21st.dev) and frontend stack (Vite SPA); proposed amendment to PADR-057 C (UI gates) | PROPOSED 2026-10-17 (owner direction for shadcn and 21st.dev; rest mentor design, on the Stage 17 decision list) | 05f §3 |
 
 ## Where to find common topics
 
@@ -106,4 +107,4 @@ Precedence: a later record overrides an earlier one where they differ: 05f > 05e
 - Bookings: 014, 027, 006, 046, 047 (external systems), 061 (CRM as system of record). Messaging: 035, 048, 045. Workflows: 009, 051.
 - Async and events: 005, 016, 043, 049, 050. Reporting and search: 012, 018, 034, 052, 053. AI: 054, 056.
 - Lifecycle, erasure, recovery: 021, 029, 030, 031, 032, 042, 011, 058. Infrastructure and operations: 008, 055, 057, 059, 060. Plans and limits: 022.
-- Notifications, campaigns, first sync, imports, billing, stack: 062–068 (05e §11–12); framework, libraries and the work queue as built: 069 (05f).
+- Notifications, campaigns, first sync, imports, billing, stack: 062–068 (05e §11–12); framework, libraries and the work queue as built: 069 (05f); staff UI, design system and components: 070 (05f).

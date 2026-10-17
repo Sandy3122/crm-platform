@@ -598,12 +598,12 @@
   - 739: Stage 14 notes on earlier decisions (2026-10-13)
   - 762: Stage 14 classification, feature-scope, observability and testing additions
 
-## `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (10 KB, 110 lines)
+## `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (10 KB, 111 lines)
 - 1: CRM Architecture Decisions — Index (read this first)
   - 6: Files and reading order
   - 21: Rules (unchanged)
-  - 29: Status of every decision (68 Accepted, 1 Recorded, 0 Proposed — 2026-10-16)
-  - 103: Where to find common topics
+  - 29: Status of every decision (68 Accepted, 1 Recorded, 1 Proposed — 2026-10-17)
+  - 104: Where to find common topics
 
 ## `docs/knowledge/claude/05a_CRM_DECISIONS_001-018.md` (104 KB, 584 lines)
 - 3: CRM Architecture Decisions
@@ -730,10 +730,11 @@
     - 343: 12.3 Totals
   - 348: 13. Unite Finance API is consume-once (owner fact, 2026-10-15) — design deferred to the Finance milestone
 
-## `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md` (14 KB, 101 lines)
+## `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md` (26 KB, 144 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
+  - 104: 3. PADR-070 — Staff UI: design system, component sources and frontend stack
 
 ## `docs/knowledge/claude/06b_CRM_ASSESSMENT_STAGE15-.md` (13 KB, 110 lines)
 - 1: CRM Architecture Learning Assessment — Part 2 (Stage 15 onward)
@@ -752,7 +753,7 @@
   - 53: R-027 — Unite Finance API returns each record once (owner-reported, 2026-10-15)
   - 59: Backlog (carried)
 
-## `docs/knowledge/claude/08b_CRM_OPEN_QUESTIONS_STAGE15-.md` (10 KB, 83 lines)
+## `docs/knowledge/claude/08b_CRM_OPEN_QUESTIONS_STAGE15-.md` (11 KB, 95 lines)
 - 1: CRM Open Questions — Part 2 (Stage 15 onward)
   - 5: 1. Standing owner rule (2026-10-14)
   - 12: 2. Status updates to existing questions
@@ -761,6 +762,8 @@
     - 60: Q-053 — Countries at launch: self-serve list and country packs
     - 69: Q-054 — Code repository and hosting of the source
     - 75: Q-055 — How the CRM consumes Unite's consume-once Finance API
+  - 84: 4. New questions (Stage 17)
+    - 86: Q-056 — Staff-UI languages at launch
 
 ## `docs/knowledge/claude/10_CRM_STAGE_STATUS.md` (82 KB, 422 lines)
 - 1: CRM Stage Status
@@ -788,12 +791,12 @@
   - 400: Document Paths (Stage 06)
   - 408: Current Stage
 
-## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (9 KB, 61 lines)
+## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (10 KB, 62 lines)
 - 1: CRM Stage Status — Part 2 (Stage 15 onward)
   - 5: Stage 15 — Final Architecture Audit
   - 15: Stage 16 — Development Blueprint
   - 29: Stage 17 — Foundation and Proofs (build mode)
-  - 48: Current Stage
+  - 49: Current Stage
 
 ## `docs/knowledge/claude/12_CRM_AI_REGION_GUARD.md` (19 KB, 385 lines)
 - 1: CRM AI Region Guard (Bedrock India-only) — policies and proof
@@ -836,81 +839,112 @@
   - 392: 10. Resolution of the gaps (owner decisions, 2026-10-15)
   - 406: 11. Unite Finance feed — consume-once (owner fact, 2026-10-15)
 
-## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (63 KB, 923 lines)
-- 1: CRM — building with Claude Code: setup, operating model and master prompts
+## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (90 KB, 1314 lines)
+- 1: CRM — building with Claude Code: setup, operating model, master prompts and staff-UI rules
   - 9: Part A — Building this CRM with Claude Code — setup and guide
   - 14: What is in the repository for agents
-  - 31: One-time setup on your computer
-  - 48: Day-to-day
-  - 57: When GitHub is connected (Q-054)
-  - 63: Using other agentic tools
-  - 78: Part B — Building this product with Claude Code (and other agents)
-  - 83: Roles
-  - 92: The task loop (one task per session)
-  - 106: Planning work
-  - 115: Verification is the agent's job, evidence is the output
-  - 123: Parallel work (when tasks are independent)
-  - 130: Context management
-  - 140: The owner in the loop (learning stays first)
-  - 148: Keeping the claude.ai project in step
-  - 156: Claude Max usage
-  - 166: Part C — Master prompts for Claude Code (and other agentic tools)
-  - 186: 1. Master prompt (paste at the start of a session)
-  - 223: 2. Stage 17 — continue Foundation and Proofs (next session)
-  - 246: 3. Stage 17b — AWS proofs (list b), once the accounts exist
-  - 272: 4. Feature milestones (after every list (a) proof passes)
-    - 280: M1 — Core records
-    - 301: M2 — Scheduling and calendar
-    - 320: M3 — Unite adapter, simulator first
-    - 339: M4 — Inbound pipeline and WhatsApp
-    - 357: M5 — Meta lead ads and hosted forms
-    - 372: M6 — Workflows and templates
-    - 389: M7 — Reporting and dashboards
-    - 405: M8 — Search
-    - 419: M9 — Tenant admin and settings
-    - 435: M10 — Signup, plans, usage, lifecycle
-    - 450: M11 — Public API docs, partner feed, sandbox
-    - 466: M12 — Import tooling
-    - 483: M13 — AI features, built and off
-    - 501: M14 — Operations readiness and go-live
-  - 518: 5. Utility prompts
-  - 557: 6. Using other agentic tools on this repository
-  - 581: Part D — AGENTS.md as committed (2026-10-16)
-- 584: AGENTS.md — CRM platform
-  - 589: The product
-  - 597: How every agent works here
-  - 616: Where the context is (read only what the task needs)
-  - 634: Non-negotiable rules
-  - 661: Commands
-  - 673: Definition of done (every task)
-  - 683: Working with other agents
-  - 690: Layout
-  - 705: Part E — CLAUDE.md as committed (2026-10-16)
-- 708: CLAUDE.md
-  - 712: Claude Code specifics
-  - 747: Part F — Tasks — Stage 17: Foundation and Proofs (remaining work)
-  - 757: S17-01 Run proof A5 and commit the pending migration
-  - 768: S17-02 Own-words check: Observability
-  - 773: S17-03 Platform logger, metrics and traces
-  - 786: S17-04 Telemetry privacy scan and proof A11
-  - 796: S17-05 Own-words check: liveness
-  - 800: S17-06 HTTP server, liveness and readiness
-  - 811: S17-07 Request pipeline, errors, OpenAPI, A1 API part
-  - 824: S17-08 Idempotency and rate limits
-  - 834: S17-09 Identity, sessions and proof A2
-  - 845: S17-10 Locale component and country packs (India, UAE)
-  - 858: S17-11 Minimal shared components the remaining proofs need
-  - 870: S17-12 Proof A8 — double-booking constraint under concurrency
-  - 877: S17-13 Proof A4 — workflow on a controllable clock
-  - 884: S17-14 Proof A6 — reporting in primary-read mode
-  - 891: S17-15 Proof A7 — search
-  - 899: S17-16 Proof A9 — Unite simulator scenarios
-  - 905: S17-17 Proof A10 — inbound pipeline
-  - 912: S17-18 GitHub repository and first green CI
-  - 918: S17-19 Stage close
+  - 33: One-time setup on your computer
+  - 54: Day-to-day
+  - 63: When GitHub is connected (Q-054)
+  - 69: Using other agentic tools
+  - 84: Part B — Building this product with Claude Code (and other agents)
+  - 89: Roles
+  - 98: The task loop (one task per session)
+  - 112: Planning work
+  - 121: Verification is the agent's job, evidence is the output
+  - 129: The UI track
+  - 140: Parallel work (when tasks are independent)
+  - 148: Context management
+  - 158: The owner in the loop (learning stays first)
+  - 166: Keeping the claude.ai project in step
+  - 174: Claude Max usage
+  - 184: Part C — Master prompts for Claude Code (and other agentic tools)
+  - 205: 1. Master prompt (paste at the start of a session)
+  - 242: 2. Stage 17 — continue Foundation and Proofs (next session)
+  - 263: 2b. UI0 — staff UI foundation (parallel track; separate session)
+  - 283: 3. Stage 17b — AWS proofs (list b), once the accounts exist
+  - 309: 4. Feature milestones (after every list (a) proof passes)
+    - 321: M1 — Core records
+    - 342: M2 — Scheduling and calendar
+    - 361: M3 — Unite adapter, simulator first
+    - 380: M4 — Inbound pipeline and WhatsApp
+    - 398: M5 — Meta lead ads and hosted forms
+    - 413: M6 — Workflows and templates
+    - 430: M7 — Reporting and dashboards
+    - 446: M8 — Search
+    - 460: M9 — Tenant admin and settings
+    - 476: M10 — Signup, plans, usage, lifecycle
+    - 491: M11 — Public API docs, partner feed, sandbox
+    - 507: M12 — Import tooling
+    - 524: M13 — AI features, built and off
+    - 542: M14 — Operations readiness and go-live
+  - 559: 5. Utility prompts
+  - 598: 6. Using other agentic tools on this repository
+  - 622: Part D — AGENTS.md as committed
+- 625: AGENTS.md — CRM platform
+  - 630: The product
+  - 638: How every agent works here
+  - 657: Where the context is (read only what the task needs)
+  - 676: Non-negotiable rules
+  - 709: Commands
+  - 721: Definition of done (every task)
+  - 731: Working with other agents
+  - 738: Layout
+  - 753: Part E — CLAUDE.md as committed
+- 756: CLAUDE.md
+  - 760: Claude Code specifics
+  - 801: Part F — Tasks — Stage 17: Foundation and Proofs (remaining work)
+  - 811: S17-01 Run proof A5 and commit the pending migration
+  - 822: S17-02 Own-words check: Observability
+  - 827: S17-03 Platform logger, metrics and traces
+  - 840: S17-04 Telemetry privacy scan and proof A11
+  - 850: S17-05 Own-words check: liveness
+  - 854: S17-06 HTTP server, liveness and readiness
+  - 865: S17-07 Request pipeline, errors, OpenAPI, A1 API part
+  - 878: S17-08 Idempotency and rate limits
+  - 888: S17-09 Identity, sessions and proof A2
+  - 899: S17-10 Locale component and country packs (India, UAE)
+  - 912: S17-11 Minimal shared components the remaining proofs need
+  - 924: S17-12 Proof A8 — double-booking constraint under concurrency
+  - 931: S17-13 Proof A4 — workflow on a controllable clock
+  - 938: S17-14 Proof A6 — reporting in primary-read mode
+  - 945: S17-15 Proof A7 — search
+  - 953: S17-16 Proof A9 — Unite simulator scenarios
+  - 959: S17-17 Proof A10 — inbound pipeline
+  - 966: S17-18 GitHub repository and first green CI
+  - 972: S17-19 Stage close
+  - 981: Part G — Staff UI design system (PADR-070)
+  - 987: 1. Brief
+  - 999: 2. Tokens (proposal v0)
+  - 1039: 3. Layout
+  - 1066: 4. Patterns (built once, used everywhere)
+  - 1083: 5. States every screen designs (and tests)
+  - 1098: 6. Writing
+  - 1106: 7. Rules that protect patients and the clinic
+  - 1118: 8. What would make it look unprofessional (review checklist)
+  - 1130: Part H — UI component policy — shadcn/ui and 21st.dev (PADR-070)
+  - 1132: Sources, in order of preference
+  - 1147: Vetting checklist (all must pass; record the answers in `apps/web/COMPONENTS.md`)
+  - 1162: After installing
+  - 1170: `apps/web/COMPONENTS.md` entry format
+    - 1173: <Component name>
+  - 1183: Tools
+  - 1195: Part I — Tasks — UI0: staff UI foundation (PADR-070)
+  - 1208: UI0-01 Own-words check: component sources
+  - 1213: UI0-02 Spike: primitive base (Base UI vs React Aria)
+  - 1226: UI0-03 Scaffold `apps/web`
+  - 1238: UI0-04 Design tokens, themes, type, density
+  - 1249: UI0-05 Component gallery and the first core components
+  - 1260: UI0-06 Design direction review with the owner
+  - 1271: UI0-07 App shell
+  - 1282: UI0-08 Core patterns
+  - 1291: UI0-09 API client, session and caches
+  - 1301: UI0-10 UI release gates in CI
+  - 1309: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (14 KB, 101 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (26 KB, 144 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
+  - 104: 3. PADR-070 — Staff UI: design system, component sources and frontend stack
 

@@ -1,8 +1,8 @@
-# CRM — building with Claude Code: setup, operating model and master prompts
+# CRM — building with Claude Code: setup, operating model, master prompts and staff-UI rules
 
-Status: rewritten 2026-10-16 (Stage 17) for the owner's goal: build the whole product with Claude Code (Claude Max) and other agentic tools. Every file below lives in the code repository, which carries the complete context: a byte-exact snapshot of this Project Knowledge in `docs/knowledge/`, a generated decision locator and document map, `AGENTS.md` for every agent, `CLAUDE.md` for Claude Code, the task queue and the status files. The repository copy is what the agents load; this copy is the record. Repository archive delivered in the Stage 17 chat (crm-platform.zip, full git history; GitHub not yet connected, Q-054).
+Status: updated 2026-10-17 (Stage 17). Owner goals: build the whole product with Claude Code (Claude Max) and other agentic tools (2026-10-16); a very clear, very professional staff UI on shadcn/ui and 21st.dev components (2026-10-17, PADR-070 proposed). Every file below lives in the code repository, which carries the complete context: a byte-exact snapshot of this Project Knowledge in `docs/knowledge/`, a generated decision locator and document map, `AGENTS.md` for every agent, `CLAUDE.md` for Claude Code, the task queues and the status files. The repository copy is what the agents load; this copy is the record.
 
-Contents: Part A setup guide · Part B operating model (WORKFLOW) · Part C master prompts · Part D AGENTS.md · Part E CLAUDE.md · Part F Stage 17 task queue
+Contents: Part A setup guide · Part B operating model (WORKFLOW) · Part C master prompts · Part D AGENTS.md · Part E CLAUDE.md · Part F Stage 17 task queue · Part G staff-UI design system · Part H UI component policy · Part I UI0 task queue
 
 ---
 
@@ -24,8 +24,10 @@ tools. All the context the agents need is inside the repository; nothing has to 
 | Status and evidence | `docs/status/STAGE17.md`, `PROOFS.md`; `docs/decisions/05f_*.md` | Shared memory between sessions and tools. |
 | Path-scoped rules | `.claude/rules/*.md` | Load only when Claude touches migrations, data access, the work queue, tests or the API. |
 | Guard rails | `.claude/settings.json`, `.claude/hooks/*.mjs` | Permissions (allow gate commands; ask before commits, pushes, migration commits, gate/CI/infra/`.claude` edits; deny `.env`, committed-migration edits, force-push). Hooks block dangerous edits and commands, check each edited file against the repository rules, and stop a turn from ending while changed code fails the type check or the rules. Node scripts: Windows, macOS, Linux. |
-| Subagents | `.claude/agents/` | `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`, `decision-recorder`, `proof-runner`. |
-| Slash commands | `.claude/skills/` | `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/run-proof`, `/record-decision`, `/gates`, `/stage-close`, `/sync-knowledge`. |
+| Subagents | `.claude/agents/` | `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`, `decision-recorder`, `proof-runner`, `ui-reviewer`. |
+| Slash commands | `.claude/skills/` | `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof`, `/record-decision`, `/gates`, `/stage-close`, `/sync-knowledge`. |
+| MCP servers | `.mcp.json` | `shadcn` (search and install components) and `playwright` (open the app and take screenshots). The 21st MCP is added per developer with their own key. |
+| Staff UI | `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md` | Look, layout, states, writing and privacy rules; shadcn first, 21st.dev vetted; the UI foundation tasks. |
 | Master prompts | `docs/claude-code/MASTER_PROMPTS.md` | Master prompt, Stage 17 continuation, AWS proofs, M1–M14 (check → plan → approve → build), utility prompts, prompts for other tools. |
 
 ## One-time setup on your computer
@@ -43,7 +45,11 @@ tools. All the context the agents need is inside the repository; nothing has to 
 6. `claude` in the repository root → `/gates`. Everything passes except what `docs/status/STAGE17.md` lists as not
    done (proof A5 has not been run yet).
 7. Paste prompt 1 (master) and prompt 2 (Stage 17 continuation) from `MASTER_PROMPTS.md`. From then on, a normal
-   working session is just `/next-task`.
+   working session is just `/next-task`. For the UI, open a second session and paste prompt 2b (UI0).
+8. When Claude Code starts, approve the project MCP servers (`shadcn`, `playwright`) and check them with `/mcp`.
+   Optional for 21st.dev: create a free account and API key at https://21st.dev/mcp, put it in your environment as
+   `API_KEY_21ST` (never in the repository), and add the 21st MCP for yourself:
+   `claude mcp add --transport http 21st https://21st.dev/api/mcp --header "x-api-key: $API_KEY_21ST"`.
 
 ## Day-to-day
 
@@ -120,8 +126,20 @@ changed code fails the type check or the rules (Stop hook). CI repeats every gat
 - Independent review comes from a context that did not write the change (a subagent, a new session, or another tool).
   Ask reviewers for gaps that affect correctness or the criteria, not style; do not over-engineer to satisfy them.
 
+## The UI track
+
+- The staff UI is built in `apps/web` under PADR-070: `docs/ui/DESIGN_SYSTEM.md` (look, layout, states, writing,
+  privacy) and `docs/ui/COMPONENT_POLICY.md` (reuse → shadcn → vetted 21st.dev). Components arrive through
+  `/add-ui-component`; every UI task ends with `/ui-check` (screenshots in light, dark and right-to-left) and the
+  `ui-reviewer` subagent.
+- UI0 (`docs/build/TASKS-UI0.md`) builds the foundation alongside Stage 17. The owner approves the design direction
+  from real screens (UI0-06) before the app shell and patterns are built on it.
+- Agents check their own UI visually: the Playwright MCP opens the app and takes screenshots; Claude reads them and
+  compares them with the design system. Approved looks are locked in by screenshot baselines.
+
 ## Parallel work (when tasks are independent)
 
+- UI0 tasks and backend Stage 17 tasks touch different folders and can run in parallel sessions.
 - Independent tasks (different modules, no shared migration) can run in parallel sessions on separate git worktrees
   (see https://code.claude.com/docs/en/worktrees). Each claims its task in the task file first.
 - Never two sessions on `migrations/current.sql` at once: migrations are serialized through one session.
@@ -177,9 +195,10 @@ How the build runs (full model: `docs/build/WORKFLOW.md`):
   stage or milestone, not before every task.
 
 Slash commands: `/next-task`, `/plan-milestone <id>`, `/lookup <PADR|topic>`, `/own-words-check <topic>`,
-`/new-tenant-table`, `/new-work-kind`, `/run-proof <id>`, `/record-decision <title>`, `/gates`, `/stage-close <id>`,
-`/sync-knowledge`. Subagents: `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`,
-`decision-recorder`, `proof-runner`.
+`/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof <id>`, `/record-decision <title>`,
+`/gates`, `/stage-close <id>`, `/sync-knowledge`. Subagents: `context-scout`, `isolation-auditor`, `migration-reviewer`,
+`independent-reviewer`, `decision-recorder`, `proof-runner`, `ui-reviewer`. MCP servers: `shadcn`, `playwright`
+(project), 21st (per developer).
 
 ---
 
@@ -241,6 +260,24 @@ fails or a critical gap is open.
 
 Single-task form (any later session): `/next-task` — or `/next-task S17-07` for a specific task.
 
+## 2b. UI0 — staff UI foundation (parallel track; separate session)
+
+```text
+Start UI0 — the staff UI foundation (PADR-070). I explicitly request code for it. The UI must be very clear and very
+professional, built on shadcn/ui with vetted 21st.dev components.
+
+Read CLAUDE.md, docs/ui/DESIGN_SYSTEM.md, docs/ui/COMPONENT_POLICY.md and docs/build/TASKS-UI0.md. Work through the
+task file with /next-task, one task at a time. UI0-01 is an own-words check: ask it and wait for my answer. UI0-02 is a
+spike between Base UI and React Aria: run it, record the result with /record-decision, and wait for my approval.
+UI0-06 shows me three real screens (Today, Inbox, Patient record) with synthetic data, in light, dark and
+right-to-left, desktop and phone: wait for my approval of the direction before UI0-07.
+For every component: /add-ui-component (reuse → shadcn → vetted 21st.dev; licence, dependencies, no network calls,
+accessibility, RTL, tokens; recorded in apps/web/COMPONENTS.md). For every UI task: npm run ci, /ui-check, and the
+ui-reviewer subagent; look at the screenshots yourself. Never put real patient data in fixtures, screenshots or
+prompts, including the 21st MCP. Do not touch backend code; UI0-09 waits for S17-07 and S17-09.
+Finish with UI0-11: reviews, PADR-070 updated with the base choice, and ONE owner-decision list.
+```
+
 ---
 
 ## 3. Stage 17b — AWS proofs (list b), once the accounts exist
@@ -270,6 +307,10 @@ Finish with /stage-close 17b.
 ---
 
 ## 4. Feature milestones (after every list (a) proof passes)
+
+Every screen in these milestones follows `docs/ui/DESIGN_SYSTEM.md` and the patterns built in UI0; components come in
+through `/add-ui-component`; UI tasks end with `/ui-check` and `ui-reviewer`. Feature milestones need UI0 done for
+their screens (the API side does not wait).
 
 Each milestone runs in two steps:
 1. **Plan session**: paste the milestone's block below. It runs the own-words check, then `/plan-milestone <M>` writes
@@ -578,7 +619,7 @@ the evidence under the task, and stop. Do not touch migrations/current.sql unles
 
 ---
 
-## Part D — AGENTS.md as committed (2026-10-16)
+## Part D — AGENTS.md as committed
 
 ````markdown
 # AGENTS.md — CRM platform
@@ -603,7 +644,7 @@ React web client. Team: 1–2 developers working with AI agents.
 - Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
   required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
   Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
-  **PADR-070**.
+  **PADR-071**.
 - Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
   patient safety, data loss and silent-failure risks.
 - Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never
@@ -627,6 +668,7 @@ React web client. Team: 1–2 developers working with AI agents.
 | Requirements, glossary, domain model | `docs/knowledge/02_*`, `03_*`, `04_*` (via DOC_MAP) |
 | Open questions owned by the owner | `docs/knowledge/claude/08b_*` |
 | How the agentic build runs | `docs/build/WORKFLOW.md`; prompts in `docs/claude-code/MASTER_PROMPTS.md` |
+| Staff UI rules, look and components | `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`; tasks `docs/build/TASKS-UI0.md` |
 
 `docs/knowledge/` is a byte-exact snapshot of the claude.ai Project Knowledge (the source of truth). Never read a
 100 KB file whole: use the locator or the map, then read the section. Never edit the snapshot to change a decision.
@@ -657,6 +699,12 @@ Data, privacy, time, countries:
 - Time through the platform clock, passed into SQL as a parameter. Country values from the locale component.
 - Modules own their tables; others use commands, events or published read views. Verticals depend on core only.
 - Scale features (replica, PgBouncer, broker, search engine, partitioning) only on measured triggers.
+
+Staff UI (PADR-070, proposed): React SPA in `apps/web` (Vite, Tailwind 4, shadcn/ui owned in the repo; one primitive
+base). Reuse first, then shadcn, then a 21st.dev component only after the vetting checklist in
+`docs/ui/COMPONENT_POLICY.md`. Tokens only, logical CSS properties, every string through i18n, every screen with its
+designed states, WCAG 2.2 AA. No personal data in URLs, page titles, browser storage or client logs; no third-party
+requests; the service worker never caches API responses; caches cleared on lock-and-switch, tenant switch and logout.
 
 ## Commands
 
@@ -702,7 +750,7 @@ docs/           knowledge snapshot, architecture locator and map, decisions, sta
 
 ---
 
-## Part E — CLAUDE.md as committed (2026-10-16)
+## Part E — CLAUDE.md as committed
 
 ````markdown
 # CLAUDE.md
@@ -728,15 +776,21 @@ Subagents (`.claude/agents/`) — use them; they keep the main context small and
 - `decision-recorder` — to draft a decision record or amendment.
 - `proof-runner` — to run a proof and record its result with evidence.
 - `context-scout` — to find and summarise the decisions and sections a task needs, without loading whole documents.
+- `ui-reviewer` — after any change under `apps/web`, with screenshots (light, dark, right-to-left).
 
-Slash commands (`.claude/skills/`): `/next-task`, `/plan-milestone`, `/lookup`, `/continue-build`,
-`/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/run-proof`, `/record-decision`, `/gates`,
+Slash commands (`.claude/skills/`): `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`,
+`/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof`, `/record-decision`, `/gates`,
 `/stage-close`, `/sync-knowledge`.
+
+MCP servers (`.mcp.json`, approve on first start): `shadcn` (search and install components from the shadcn registry
+and the registries in `components.json`) and `playwright` (open the app, take screenshots, check what you built).
+The 21st MCP is per developer with their own key (`docs/ui/COMPONENT_POLICY.md` → Tools); never send it real data.
+For UI work, look at the screenshots yourself before calling a task done.
 
 Guard rails: `.claude/settings.json` allows the gate commands, asks before commits, pushes, migration commits and edits
 to release gates, CI, infra and `.claude/`, and denies reading `.env`, editing committed migrations and force-pushing.
 Hooks in `.claude/hooks/` block dangerous edits and commands and check every edited file against the repository rules.
-Path-scoped rules in `.claude/rules/` load when you touch migrations, data access, the work queue, tests or the API.
+Path-scoped rules in `.claude/rules/` load when you touch migrations, data access, the work queue, tests, the API or the staff UI.
 
 Context hygiene: never read a whole knowledge document; use `docs/architecture/PADR_LOCATOR.md`,
 `docs/architecture/DOC_MAP.md` or the `context-scout` subagent and read only the line ranges you need.
@@ -920,3 +974,340 @@ Status: todo · Depends on: all above · Command: `/stage-close 17`
 Acceptance: `independent-reviewer` confirms every list (a) proof; readiness evaluation; gaps; decisions (PADR-069
 confirmation and corrections, anything new); documents to update prepared with `/sync-knowledge`; one owner-decision
 list; the next prompt (Stage 17b AWS proofs and/or M1 planning with `/plan-milestone M1`).
+
+
+---
+
+## Part G — Staff UI design system (PADR-070)
+
+Status: v0 proposal (2026-10-17). The rules in sections 1, 4, 5, 6 and 7 apply from the first screen. The palette and
+type in section 2 are a starting proposal: the owner approves the direction from real screens in task UI0-06, and this
+file is updated with what was approved.
+
+## 1. Brief
+
+- **Product**: a CRM for clinic groups — enquiries, patients, WhatsApp conversations, bookings, automations, reports.
+  First vertical dental; first customer a three-branch group; main market India and other countries.
+- **People**: front-desk staff (fast, interrupted, often on a shared computer or tablet), call-centre agents
+  (keyboard-heavy, many conversations), doctors (read-mostly, own patients), managers (reports), clinic admins
+  (settings).
+- **Primary job of the UI**: find the right patient and act correctly within seconds — reply, book, move, confirm —
+  without mistakes and without exposing what the person should not see.
+- **Character**: calm, exact, quick. "Very clear and very professional" (owner, 2026-10-17) means: nothing decorative
+  competes with patient data; every state is explicit; the same thing always looks and is named the same way.
+
+## 2. Tokens (proposal v0)
+
+Colour — light theme (all text pairs WCAG 2.2 AA or better; computed 2026-10-17):
+
+| Token | Value | Use | Contrast |
+|---|---|---|---|
+| `canvas` | `#F6F8F8` | page background (cool porcelain, not cream) | — |
+| `surface` | `#FFFFFF` | panels, tables, dialogs | — |
+| `ink` | `#17232E` | primary text | 15.0 on canvas |
+| `muted` | `#56616C` | secondary text, labels | 5.9 on canvas |
+| `line` | `#D9DFE3` | dividers (decorative) | — |
+| `control-border` | `#7D8891` | input and control outlines | 3.6 on surface (≥ 3:1 required) |
+| `accent` | `#0E6F68` | primary action, selection, links | 6.0 on surface; white text on it 6.0 |
+| `focus` | `#2563EB` | focus ring (2 px, offset) | 5.2 on surface |
+| `success` / `warning` / `danger` / `info` | `#17703A` / `#9A4A06` / `#B42318` / `#1F4FBF` | status text and icons, always with an icon or word | 5.8 – 6.7 on canvas |
+
+Dark theme: `canvas #0F1519`, `surface #161E24`, `ink #E6ECEF` (15.4), `muted #9AA6B0` (7.4), `line #2A353D`,
+`control-border #66737D` (3.5), `accent #3FB8AE` with `#06201D` text on it (7.0), `focus #7AA2F7`, status
+`#4ADE80` / `#F5A524` / `#F87171` / `#7AA2F7` (6.1 – 10.6).
+
+Tenant branding (tenant configuration): logo and one accent colour. The accent is accepted only if it keeps every
+accent pair at AA; otherwise the default accent is used and the admin is told why. Nothing else is tenant-styled.
+
+Type: **IBM Plex Sans** with **IBM Plex Sans Arabic** and **IBM Plex Sans Devanagari** — one family across the
+scripts of the first markets (OFL-1.1, self-hosted through Fontsource, no font CDN). Base size 14 px / 20 px line for
+data screens, 16 px for long-form text and touch-first forms. Scale: 12, 13, 14, 16, 18, 22, 28. Weights 400, 500, 600.
+Tabular figures for times, amounts and counts (verify the `tnum` feature in UI0-04). Sentence case everywhere; no
+all-caps labels; no monospace for small labels (IDs that people read aloud, such as a Unite file number, use the body
+face with tabular figures).
+
+Space and shape: 4 px grid. Radius tiers by role, not one radius for everything: controls 6 px, panels 8 px, dialogs
+and sheets 12 px, badges full. Elevation only for things that float (popovers, menus, dialogs, toasts); panels in the
+page are separated by lines and space, not shadows.
+
+Density: `comfortable` (44 px rows and targets — tablets, touch) and `compact` (32 px rows — call centre, managers);
+a per-user setting with the same layout.
+
+Motion: only in answer to an action (open, expand, move, confirm), 120–200 ms, and none when the user prefers reduced
+motion. No entrance animations, parallax or decorative motion.
+
+## 3. Layout
+
+```
+┌──────────┬──────────────────────────────────────────────────────────────┐
+│ Clinic ▾ │  Search or go to…  Ctrl K                 Location: Marina ▾  │
+│          ├────────────────────────────────────┬─────────────────────────┤
+│ Today    │  Work area                         │  Patient context panel  │
+│ Inbox  3 │  list · table · calendar · record  │  who · next booking ·   │
+│ Calendar │                                    │  consent · open enquiry │
+│ Patients │                                    │  · last messages ·      │
+│ Enquiries│                                    │  timeline               │
+│ Reports  │                                    │                         │
+│ ──────── │                                    │                         │
+│ Settings │                                    │                         │
+│ Lock     │                                    │                         │
+└──────────┴────────────────────────────────────┴─────────────────────────┘
+```
+
+- **Sidebar**: work areas in a fixed order, counts only where someone must act (unread inbox, needs-attention queue).
+  Collapses to icons; on phones it becomes a bottom bar with five items.
+- **Top bar**: one search (the command palette), Location switcher, tenant switcher (only for people with several
+  Memberships), user menu with density, theme and lock.
+- **Patient context panel** — the one memorable thing: the same panel opens beside the inbox, calendar, enquiries and
+  search results, so staff never lose the patient while working. It shows only what the viewer may read.
+- Content is left-aligned (start-aligned in right-to-left); tables align numbers to the end.
+- Phones and tablets: the context panel becomes a sheet; the calendar shows one resource at a time.
+
+## 4. Patterns (built once, used everywhere)
+
+- **Lists and tables**: TanStack Table with virtual scrolling; column choice, sorting and filters from the field
+  catalogue; saved views evaluated with the viewer's permissions; bulk actions only for holders of the bulk permission.
+- **Record page**: header (name, key facts, primary actions), tabs or sections, timeline at the side or bottom; edits
+  in place with explicit Save; version conflicts (412) explained with "reload and reapply".
+- **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
+  validation derived from the OpenAPI schema; the server's answer is final.
+- **Command palette**: go to a patient, booking or screen; run an action. It never stores search history (PADR-053);
+  "recent" means recently opened records by ID.
+- **Inbox**: conversation list, thread, composer, patient context panel. The composer shows the message category,
+  consent and the 24-hour window state before sending, and switches to approved templates outside the window.
+- **Calendar**: day and week per Location and per resource (built at M2 after its spike).
+- **Dashboards**: sections with clear headings, not a wall of identical cards; every figure shows "data as of"; cells
+  with a pending recompute are marked.
+- **Toasts** only for confirmations of the person's own action; anything that needs action stays visible on the page.
+
+## 5. States every screen designs (and tests)
+
+| State | Rule |
+|---|---|
+| Loading | Skeleton in the final layout; never a blank screen or a spinner over the whole page |
+| Empty | Says what this place is for and offers the next action |
+| Error | Maps the RFC 9457 code to words: what happened and what to do; the correlation ID available to copy for support |
+| Saved, waiting for Unite | Booking changes on Unite Locations show this state; the patient is told only after Unite confirms (PADR-047) |
+| Externally owned field | Read-only on Unite Locations with a short reason; actions that would return 422 `field_owned_by_external_system` are not offered |
+| Not permitted | Unreadable fields and revenue columns are omitted — not blank, not zero, not "hidden" (PADR-036, PADR-052) |
+| Data as of | Reports show freshness; stale or pending cells are marked |
+| Merged / erased | A merged record redirects to the survivor with a note; an erased one shows "This record was erased" with no data |
+| Offline / connection lost | The banner says what still works; nothing is queued silently for later sending |
+| Suspended tenant | Read-only with the reason and what continues for patients (PADR-031) |
+
+## 6. Writing
+
+- Name things by what staff understand: "Patients", "Enquiries", "Bookings", "Messages" — not internal terms
+  (`Contact`, `Inquiry`, `work item`). Glossary terms map to labels in the i18n catalogue.
+- Buttons say exactly what happens and keep the name through the flow: "Book appointment" → toast "Appointment booked".
+- Errors never apologise and are never vague; they say what happened and how to fix it.
+- Sentence case; plain verbs; no filler; numbers and dates in the Location's formats.
+
+## 7. Rules that protect patients and the clinic
+
+- No personal data in URLs or page titles (browser history and sync keep both); routes carry IDs only.
+- No third-party requests: fonts, icons and scripts are bundled; strict CSP; CI fails on any request to another origin.
+- The service worker caches static files only, never API responses. Lock-and-switch, tenant switch and logout clear
+  in-memory data, the query cache and any drafts.
+- Times show the Location's time zone, labelled when it differs from the user's.
+- Accessibility: WCAG 2.2 AA; full keyboard use; visible focus; screen-reader names for every control; colour never
+  carries meaning alone; touch targets ≥ 24 px (44 px in comfortable density).
+- Right-to-left: logical properties only (`ms-`, `me-`, `ps-`, `pe-`, `start`, `end`); direction-aware icons flip;
+  tested with a right-to-left smoke test in CI.
+
+## 8. What would make it look unprofessional (review checklist)
+
+- Components from different authors with different radii, shadows, spacing or motion side by side.
+- Decorative gradients, glow, glassmorphism or entrance animations on work screens.
+- Identical rounded cards with soft shadows as the layout for everything.
+- Colour as the only signal; red used for anything other than danger.
+- Truncated patient names without a tooltip or full view; ambiguous dates (always show the year when not this year).
+- Inconsistent words for the same thing (Appointment / Booking / Visit) — the catalogue decides.
+
+
+---
+
+## Part H — UI component policy — shadcn/ui and 21st.dev (PADR-070)
+
+## Sources, in order of preference
+
+1. **A component that already exists in `apps/web/src/components`** (ui primitives or project patterns). Reuse first.
+2. **shadcn/ui** (`npx shadcn@latest add <name>`), for the project's chosen base (Base UI or React Aria, decided in
+   UI0-02). Copied into `apps/web/src/components/ui` and owned.
+3. **21st.dev**, vetted (below), for non-core screens or a pattern shadcn does not have. Inspected first with
+   `npx shadcn@latest add "<url>" --dry-run` and `--view` (files and dependencies, nothing written), then installed
+   only through the shadcn CLI: `npx shadcn@latest add "https://21st.dev/r/<author>/<component>?api_key=$API_KEY_21ST"` (the key comes
+   from the developer's environment; never typed into a command or committed).
+4. **Built in the project** from shadcn primitives when nothing above fits — often the right answer for dense daily
+   screens.
+
+Never: runtime loading of components, CDNs, iframes of third-party widgets, a second primitive library without a
+recorded decision, or copying code from a page without its licence.
+
+## Vetting checklist (all must pass; record the answers in `apps/web/COMPONENTS.md`)
+
+| # | Check | How |
+|---|---|---|
+| 1 | Licence allows commercial use and is recorded (author, source URL, licence) | Component page / repository; no licence → not used until the owner's team clears it |
+| 2 | Needed: no existing component or shadcn component does the job | Search the register and `components/` first |
+| 3 | Dependencies acceptable | `package.json` diff: no second primitive library (Radix in a Base UI project, or the reverse) unless rewritten onto ours; no animation library on daily screens; no Next.js-only imports (`next/*`); no new dependency without a pinned version |
+| 4 | No network or third-party calls | No remote fonts, images, CDNs, analytics, `fetch` to other origins; CI's own-origin test passes |
+| 5 | Accessible | Keyboard operable; focus visible and trapped where it should be; screen-reader names; axe zero serious/critical; reduced motion respected |
+| 6 | Right-to-left ready | Logical properties only after adaptation; renders correctly in the RTL gallery screenshot |
+| 7 | Uses the project's tokens | No hard-coded colours, radii, shadows or font families after adaptation; light and dark themes both correct |
+| 8 | Fits the design language | Matches DESIGN_SYSTEM.md (radius tiers, elevation only for floating layers, motion rules, writing rules) |
+| 9 | Cost | Bundle size added (gzip) noted; within the budget |
+| 10 | Privacy | Renders no personal data into URLs, titles, storage or logs |
+
+## After installing
+
+- Adapt to tokens and RTL; delete unused variants; add the component to the gallery with light, dark, RTL and
+  both densities; add keyboard and axe tests; record it in `apps/web/COMPONENTS.md`.
+- The `ui-reviewer` subagent reviews the pull request.
+- Updates to copied components are deliberate: `npx shadcn@latest add <name> --diff` shows what changed upstream;
+  review it like any code, apply, and re-run the gallery checks.
+
+## `apps/web/COMPONENTS.md` entry format
+
+```
+### <Component name>
+- Source: shadcn | 21st.dev/<author>/<component> | project
+- URL: <source URL> · Version / date pulled: <date>
+- Licence: <licence> (checked <date>)
+- Dependencies added: <packages with versions> · Bundle cost: <KB gzip>
+- Adaptations: <tokens, RTL, removed variants, rewritten onto our base, ...>
+- Gallery: <route> · Tests: <files>
+- Used in: <screens>
+```
+
+## Tools
+
+- shadcn MCP (in `.mcp.json`): search and install from the shadcn registry and any registry in `components.json`.
+- 21st MCP (per developer, not committed): `claude mcp add --transport http 21st https://21st.dev/api/mcp --header "x-api-key: $API_KEY_21ST"`
+  or the 21st plugin (`claude plugin marketplace add 21st-dev/magic-mcp`, then `/plugin install 21st`). Search and
+  fetch work with a free key; hosted generation needs 21st's paid AI add-on. Never send real patient data, screenshots
+  with real data, or secrets to it.
+- Playwright MCP (in `.mcp.json`): lets the agent open the app, take screenshots and compare them to the design.
+
+
+---
+
+## Part I — Tasks — UI0: staff UI foundation (PADR-070)
+
+Runs alongside the rest of Stage 17 (it adds no feature and changes no backend code). Tasks UI0-09 onward that talk to
+the real API wait for S17-07 (request pipeline) and S17-09 (identity). Use `/next-task UI0-NN`. Read
+`docs/ui/DESIGN_SYSTEM.md` and `docs/ui/COMPONENT_POLICY.md` first. Synthetic data only.
+
+Owner inputs (recommended answers in brackets): Q-056 staff-UI languages at launch [English at launch, i18n- and
+RTL-ready; Arabic when a customer needs it]; product name and logo [placeholder "Clinic CRM" and a text logo until
+supplied]; whether to buy 21st.dev membership [not yet — the free tier (two copies a day) is enough for UI0; decide
+after UI0-06]. PADR-070 acceptance (owner-decision list).
+
+---
+
+## UI0-01 Own-words check: component sources
+Status: todo · Depends on: — · gate for UI0-02 onward
+`/own-words-check UI component sourcing` (a beautiful 21st.dev component that brings its own primitive library,
+remote fonts and entrance animations, for the patient list). Record it in `docs/status/STAGE17.md`.
+
+## UI0-02 Spike: primitive base (Base UI vs React Aria)
+Status: todo · Depends on: UI0-01 · Context: PADR-070 §2, §6; `spikes/work-queue/README.md` as the spike format
+Steps: two throwaway Vite apps under `spikes/ui-base/{base,aria}` (`npx shadcn@latest init -t vite -b base --rtl` and
+`-b aria --rtl`); in each build the same five hard widgets: (1) date-and-time picker that books in a Location's time
+zone (Asia/Dubai) while the user's browser is in Asia/Kolkata; (2) async combobox searching patients by name or phone
+(POST body, no history); (3) dialog + dropdown menu + popover in right-to-left with keyboard only; (4) data table
+with row selection and keyboard navigation (TanStack Table); (5) a form with field errors from a problem-details
+response. Measure: axe findings, keyboard path, screen-reader names (Playwright accessibility snapshot), RTL
+screenshots, gzip bundle size, lines of code needed, how many shadcn components exist for that base.
+Acceptance:
+- [ ] `spikes/ui-base/README.md` with a results table and a recommendation; recorded in PADR-070 as the base choice
+      (`/record-decision`), owner approves.
+
+## UI0-03 Scaffold `apps/web`
+Status: todo · Depends on: UI0-02 · Context: PADR-070 §1, §2; PADR-069 (tooling)
+Acceptance:
+- [ ] npm workspace `apps/web` (root `package.json` gains `"workspaces": ["apps/*"]`); Vite 8, React 19, TypeScript
+      (same version as the root), Tailwind CSS 4 via `@tailwindcss/vite`; `npx shadcn@latest init -t vite -b <base>
+      --rtl`; `components.json` committed; exact versions pinned.
+- [ ] Root gates include the web app: Biome, `tsc`, dependency-cruiser rules for `apps/web` (UI never imports
+      backend code; only the generated API types), repo rules (no `process.env` in the client except `import.meta.env`
+      through one config module).
+- [ ] Dev server proxies `/v1` to the local API; production build outputs static files only.
+- [ ] Strict CSP in `index.html` and the static-hosting headers file (`default-src 'self'`; no inline scripts).
+
+## UI0-04 Design tokens, themes, type, density
+Status: todo · Depends on: UI0-03 · Context: DESIGN_SYSTEM.md §2
+Acceptance:
+- [ ] Tokens from DESIGN_SYSTEM.md §2 as CSS variables (light, dark), mapped to Tailwind and shadcn variables;
+      radius tiers; elevation tokens for floating layers only; density classes (`comfortable`, `compact`).
+- [ ] IBM Plex Sans, Plex Sans Arabic and Plex Sans Devanagari self-hosted via Fontsource with `unicode-range`
+      subsets; tabular figures verified; font stacks per script.
+- [ ] A contrast test (Vitest) computes every text and control pair for both themes and fails below AA / 3:1; the same
+      function validates a tenant accent colour (fallback to default when it fails).
+- [ ] lucide icons; direction-aware icons flip in RTL.
+
+## UI0-05 Component gallery and the first core components
+Status: todo · Depends on: UI0-04
+Acceptance:
+- [ ] A dev-only gallery route (`/_gallery`, excluded from production builds) showing every component in every state,
+      light/dark, LTR/RTL, both densities.
+- [ ] shadcn components added for the foundation: button, input, textarea, select, combobox, checkbox, radio group,
+      switch, label/field, form errors, dialog, sheet, popover, dropdown menu, tooltip, tabs, table, badge, avatar,
+      skeleton, toast (sonner), command, calendar/date picker, breadcrumb, separator, scroll area, kbd, empty state,
+      spinner — each adapted to tokens and recorded in `apps/web/COMPONENTS.md`.
+- [ ] Screenshot baselines (Playwright) for the gallery.
+
+## UI0-06 Design direction review with the owner
+Status: todo · Depends on: UI0-05 · gate: owner approval
+Build three screens with synthetic data from real components (no API yet; typed fixtures shaped by the OpenAPI
+types): **Today** (front desk: today's bookings by Location, arrivals, needs-attention queue), **Inbox** (conversation
+list, thread, composer with category/consent/window state, patient context panel), **Patient record** (header, key
+facts, bookings, enquiries, consent, timeline). Screenshots light/dark, LTR/RTL, desktop and phone.
+Acceptance:
+- [ ] `ui-reviewer` passes; `/ui-check` clean.
+- [ ] Owner reviews the screenshots (and the running gallery) and approves the direction or lists changes;
+      DESIGN_SYSTEM.md §2 updated to the approved values and marked approved.
+
+## UI0-07 App shell
+Status: todo · Depends on: UI0-06 · Context: DESIGN_SYSTEM.md §3; PADR-039 (front desk), PADR-019 (tenant switch)
+Acceptance:
+- [ ] Sidebar (collapsible; bottom bar on phones), top bar, Location switcher, tenant switcher (only with several
+      Memberships), user menu (density, theme, lock), command palette with no stored search history.
+- [ ] Lock-and-switch: one action locks the screen and clears in-memory data, the query cache and drafts; screen lock
+      after the platform-bounded idle time.
+- [ ] i18n layer (Lingui unless UI0-02 found a reason otherwise) with ICU messages, extraction script, a pseudo-locale
+      and an RTL pseudo-locale; glossary label mapping (Patients, Enquiries, Bookings, Messages).
+- [ ] Error boundary and the problem-details → message mapping with the correlation ID to copy.
+
+## UI0-08 Core patterns
+Status: todo · Depends on: UI0-07 · Context: DESIGN_SYSTEM.md §4, §5
+Acceptance:
+- [ ] Data table pattern (TanStack Table + virtual rows, column choice, sort, filters from a field-catalogue shape,
+      saved-view shape, bulk-action slot); record-page layout with timeline; form pattern with OpenAPI-derived client
+      validation and server errors mapped to fields; dashboard section with "data as of".
+- [ ] Every state in DESIGN_SYSTEM.md §5 implemented as a reusable component and shown in the gallery.
+- [ ] Omitted-field rendering: fields and columns absent from the API response are not rendered at all (test).
+
+## UI0-09 API client, session and caches
+Status: todo · Depends on: UI0-08, S17-07, S17-09 · Context: PADR-013, 039, 053; PADR-070 §7
+Acceptance:
+- [ ] Typed client from the OpenAPI document (`openapi-fetch`) and TanStack Query; idempotency keys on creates and
+      actions; `If-Match` on edits with 412 handling.
+- [ ] Login through the API's OIDC flow (Keycloak), session cookie, CSRF token on state changes; tenant switch and
+      logout clear every cache.
+- [ ] Service worker (vite-plugin-pwa) caches static assets only; a test proves API responses are never cached.
+- [ ] Route params are IDs only; `document.title` never contains personal data (test over all routes).
+
+## UI0-10 UI release gates in CI
+Status: todo · Depends on: UI0-05 (gates grow as UI0 proceeds) · Context: PADR-070 §8 (proposed amendment to PADR-057 C)
+Acceptance:
+- [ ] `npm run test:ui -w apps/web`: Playwright + axe on every gallery entry and route (0 serious/critical), keyboard
+      flows for the core screens, own-origin network assertion, RTL smoke, token contrast test.
+- [ ] Screenshot comparisons for the gallery; bundle budget (size-limit) on the production build.
+- [ ] Wired into `.github/workflows/ci.yml` (a `web` job in the release gates) and `tools/ci-local.ts`.
+
+## UI0-11 Close UI0
+Status: todo · Depends on: all above
+Acceptance: `independent-reviewer` and `ui-reviewer` on the whole of UI0; PADR-070 updated with the base choice and
+any changes; owner-decision list (PADR-070 acceptance, the PADR-057 C amendment, 21st.dev membership); the M1 UI
+tasks use these patterns (`/plan-milestone M1` reads this file).

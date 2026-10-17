@@ -16,8 +16,10 @@ tools. All the context the agents need is inside the repository; nothing has to 
 | Status and evidence | `docs/status/STAGE17.md`, `PROOFS.md`; `docs/decisions/05f_*.md` | Shared memory between sessions and tools. |
 | Path-scoped rules | `.claude/rules/*.md` | Load only when Claude touches migrations, data access, the work queue, tests or the API. |
 | Guard rails | `.claude/settings.json`, `.claude/hooks/*.mjs` | Permissions (allow gate commands; ask before commits, pushes, migration commits, gate/CI/infra/`.claude` edits; deny `.env`, committed-migration edits, force-push). Hooks block dangerous edits and commands, check each edited file against the repository rules, and stop a turn from ending while changed code fails the type check or the rules. Node scripts: Windows, macOS, Linux. |
-| Subagents | `.claude/agents/` | `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`, `decision-recorder`, `proof-runner`. |
-| Slash commands | `.claude/skills/` | `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/run-proof`, `/record-decision`, `/gates`, `/stage-close`, `/sync-knowledge`. |
+| Subagents | `.claude/agents/` | `context-scout`, `isolation-auditor`, `migration-reviewer`, `independent-reviewer`, `decision-recorder`, `proof-runner`, `ui-reviewer`. |
+| Slash commands | `.claude/skills/` | `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof`, `/record-decision`, `/gates`, `/stage-close`, `/sync-knowledge`. |
+| MCP servers | `.mcp.json` | `shadcn` (search and install components) and `playwright` (open the app and take screenshots). The 21st MCP is added per developer with their own key. |
+| Staff UI | `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md` | Look, layout, states, writing and privacy rules; shadcn first, 21st.dev vetted; the UI foundation tasks. |
 | Master prompts | `docs/claude-code/MASTER_PROMPTS.md` | Master prompt, Stage 17 continuation, AWS proofs, M1–M14 (check → plan → approve → build), utility prompts, prompts for other tools. |
 
 ## One-time setup on your computer
@@ -35,7 +37,11 @@ tools. All the context the agents need is inside the repository; nothing has to 
 6. `claude` in the repository root → `/gates`. Everything passes except what `docs/status/STAGE17.md` lists as not
    done (proof A5 has not been run yet).
 7. Paste prompt 1 (master) and prompt 2 (Stage 17 continuation) from `MASTER_PROMPTS.md`. From then on, a normal
-   working session is just `/next-task`.
+   working session is just `/next-task`. For the UI, open a second session and paste prompt 2b (UI0).
+8. When Claude Code starts, approve the project MCP servers (`shadcn`, `playwright`) and check them with `/mcp`.
+   Optional for 21st.dev: create a free account and API key at https://21st.dev/mcp, put it in your environment as
+   `API_KEY_21ST` (never in the repository), and add the 21st MCP for yourself:
+   `claude mcp add --transport http 21st https://21st.dev/api/mcp --header "x-api-key: $API_KEY_21ST"`.
 
 ## Day-to-day
 

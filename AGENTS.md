@@ -20,7 +20,7 @@ React web client. Team: 1–2 developers working with AI agents.
 - Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
   required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
   Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
-  **PADR-070**.
+  **PADR-071**.
 - Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
   patient safety, data loss and silent-failure risks.
 - Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never
@@ -44,6 +44,7 @@ React web client. Team: 1–2 developers working with AI agents.
 | Requirements, glossary, domain model | `docs/knowledge/02_*`, `03_*`, `04_*` (via DOC_MAP) |
 | Open questions owned by the owner | `docs/knowledge/claude/08b_*` |
 | How the agentic build runs | `docs/build/WORKFLOW.md`; prompts in `docs/claude-code/MASTER_PROMPTS.md` |
+| Staff UI rules, look and components | `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`; tasks `docs/build/TASKS-UI0.md` |
 
 `docs/knowledge/` is a byte-exact snapshot of the claude.ai Project Knowledge (the source of truth). Never read a
 100 KB file whole: use the locator or the map, then read the section. Never edit the snapshot to change a decision.
@@ -74,6 +75,12 @@ Data, privacy, time, countries:
 - Time through the platform clock, passed into SQL as a parameter. Country values from the locale component.
 - Modules own their tables; others use commands, events or published read views. Verticals depend on core only.
 - Scale features (replica, PgBouncer, broker, search engine, partitioning) only on measured triggers.
+
+Staff UI (PADR-070, proposed): React SPA in `apps/web` (Vite, Tailwind 4, shadcn/ui owned in the repo; one primitive
+base). Reuse first, then shadcn, then a 21st.dev component only after the vetting checklist in
+`docs/ui/COMPONENT_POLICY.md`. Tokens only, logical CSS properties, every string through i18n, every screen with its
+designed states, WCAG 2.2 AA. No personal data in URLs, page titles, browser storage or client logs; no third-party
+requests; the service worker never caches API responses; caches cleared on lock-and-switch, tenant switch and logout.
 
 ## Commands
 

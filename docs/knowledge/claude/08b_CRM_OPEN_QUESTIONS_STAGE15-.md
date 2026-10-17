@@ -80,3 +80,15 @@ Unknowns (asked of Unite by the owner, 2026-10-15): per App ID or global consump
 Decision Needed By: before the Finance part of the Unite adapter milestone (claude/14).
 Status: Open — owner decision: not a blocker; decide when the feature is built.
 Related ADR: PADR-046 (Finance bullet suspended), PADR-018, PADR-030, PADR-058.
+
+## 4. New questions (Stage 17)
+
+### Q-056 — Staff-UI languages at launch
+Category: Product (owner)
+Why It Matters: PADR-070 builds the staff UI internationalisation- and right-to-left-ready from the first screen, but which languages ship translated at launch decides translation work, right-to-left review and testing in UI0 and M1. Patient-facing message languages are separate (tenant templates, PADR-054, PADR-062).
+Options: English only at launch, other languages added as message catalogues; English and Arabic at launch; English, Arabic and an Indian language at launch.
+Mentor recommendation: English at launch, built and tested i18n- and RTL-ready (pseudo-locale and RTL smoke tests in CI); Arabic added when a customer needs it.
+Decision Needed By: before UI0-07 (app shell and i18n layer).
+Status: Open — owner.
+Related ADR: PADR-070, PADR-060.
+

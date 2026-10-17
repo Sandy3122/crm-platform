@@ -815,9 +815,10 @@ Status: 2026-10-13 · index points to: Part 2, 05e §7
 - blueprint (current design, readable): `docs/knowledge/09_CRM_ARCHITECTURE_BLUEPRINT.md:819` Gateway and region guard (PADR-054 B, PADR-056, PADR-057 D)
 - blueprint (current design, readable): `docs/knowledge/09_CRM_ARCHITECTURE_BLUEPRINT.md:1009` Security testing (PADR-057 A11)
 - blueprint (current design, readable): `docs/knowledge/09_CRM_ARCHITECTURE_BLUEPRINT.md:1022` Layers (PADR-057 A, amended)
-- later notes and changes (2):
+- later notes and changes (3):
   - `docs/knowledge/claude/05_CRM_ARCHITECTURE_DECISIONS_PART2.md:11` Totals after Stage 14: 33 Accepted, 26 Proposed (PADR-001 to PADR-059). The Stage 14 records (summary, owner decisions, 
   - `docs/knowledge/claude/05_CRM_ARCHITECTURE_DECISIONS_PART2.md:503` - Owner decisions of 2026-10-13: PADR-056 ACCEPTED, with a recorded change for Target B (OpenAI UAE regional project rep
+  - `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md:116` 8. **UI release gates** (proposed amendment to PADR-057 C, added to CI in UI0): automated accessibility checks (axe) on 
 
 ## PADR-058 — Backups, recovery targets, drills and the restore follow-up (amended 2026-10-14)
 Status: 2026-10-13 · index points to: Part 2, 05e §7
@@ -892,5 +893,9 @@ Status: 2026-10-15 · index points to: 05e §12.2
 
 ## PADR-069 — Stack choices inside PADR-068 and the own work-queue dispatcher (with recorded corrections: TypeScript 5.9.3)
 Status: Recorded 2026-10-16 (mentor decision within PADR-068's delegation; owner confirmation on the Stage 17 decision list) · index points to: 05f §2
-- defined: `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md:20` (lines 20-101, includes its own stage notes)
+- defined: `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md:20` (lines 20-103, includes its own stage notes)
+
+## PADR-070 — Staff UI: design system, component sources (shadcn/ui foundation, vetted 21st.dev) and frontend stack (Vite SPA); proposed amendment to PADR-057 C (UI gates)
+Status: PROPOSED 2026-10-17 (owner direction for shadcn and 21st.dev; rest mentor design, on the Stage 17 decision list) · index points to: 05f §3
+- defined: `docs/knowledge/claude/05f_CRM_DECISIONS_STAGE17-.md:104` (lines 104-144, includes its own stage notes)
 

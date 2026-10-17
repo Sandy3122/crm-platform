@@ -21,15 +21,21 @@ Subagents (`.claude/agents/`) — use them; they keep the main context small and
 - `decision-recorder` — to draft a decision record or amendment.
 - `proof-runner` — to run a proof and record its result with evidence.
 - `context-scout` — to find and summarise the decisions and sections a task needs, without loading whole documents.
+- `ui-reviewer` — after any change under `apps/web`, with screenshots (light, dark, right-to-left).
 
-Slash commands (`.claude/skills/`): `/next-task`, `/plan-milestone`, `/lookup`, `/continue-build`,
-`/own-words-check`, `/new-tenant-table`, `/new-work-kind`, `/run-proof`, `/record-decision`, `/gates`,
+Slash commands (`.claude/skills/`): `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`,
+`/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof`, `/record-decision`, `/gates`,
 `/stage-close`, `/sync-knowledge`.
+
+MCP servers (`.mcp.json`, approve on first start): `shadcn` (search and install components from the shadcn registry
+and the registries in `components.json`) and `playwright` (open the app, take screenshots, check what you built).
+The 21st MCP is per developer with their own key (`docs/ui/COMPONENT_POLICY.md` → Tools); never send it real data.
+For UI work, look at the screenshots yourself before calling a task done.
 
 Guard rails: `.claude/settings.json` allows the gate commands, asks before commits, pushes, migration commits and edits
 to release gates, CI, infra and `.claude/`, and denies reading `.env`, editing committed migrations and force-pushing.
 Hooks in `.claude/hooks/` block dangerous edits and commands and check every edited file against the repository rules.
-Path-scoped rules in `.claude/rules/` load when you touch migrations, data access, the work queue, tests or the API.
+Path-scoped rules in `.claude/rules/` load when you touch migrations, data access, the work queue, tests, the API or the staff UI.
 
 Context hygiene: never read a whole knowledge document; use `docs/architecture/PADR_LOCATOR.md`,
 `docs/architecture/DOC_MAP.md` or the `context-scout` subagent and read only the line ranges you need.
