@@ -19,6 +19,22 @@ Slash commands: `/next-task`, `/plan-milestone <id>`, `/lookup <PADR|topic>`, `/
 
 ---
 
+## 0. First session on a new computer (paste once, after `npm run setup:dev`)
+
+```text
+This is my first Claude Code session for this repository on this computer. I explicitly request code for the
+Stage 17 foundation and proofs.
+
+1. Check the setup: Node.js version, `docker compose ps`, and `npm run setup:dev` (safe to repeat). Fix any setup
+   problem you find, explaining each fix in one line.
+2. Run /gates. Compare the result with "Known red gates" in docs/status/STAGE17.md. Tell me in plain words what is
+   green, what is red, and whether any red is NEW (not on that list). A new red comes first.
+3. Explain in five lines how a normal working day goes in this repository (/next-task, plan approval, commit approval,
+   /clear), and which decisions on the owner-decision list in docs/status/STAGE17.md are waiting for me.
+4. Then continue with prompt 2 (Stage 17): start S17-01 with /next-task S17-01.
+Keep to AGENTS.md: one question at a time, synthetic data only, never weaken a gate or a proof criterion.
+```
+
 ## 1. Master prompt (paste at the start of a session)
 
 ```text

@@ -4,6 +4,7 @@
 //
 //   DATABASE_URL=postgres://postgres@localhost:54318/crm_dev?host=/tmp node tools/checks/db-catalog.ts
 import pg from 'pg';
+import { loadLocalEnv } from '../env.ts';
 
 export const STANDARD_POLICY = '(tenant_id = platform.current_tenant_id())';
 const APP_ROLES = ['crm_app', 'crm_dispatcher', 'crm_router', 'crm_provisioner'] as const;
@@ -365,8 +366,14 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const url = process.env.CATALOG_DATABASE_URL ?? process.env.DATABASE_URL;
-  if (!url) throw new Error('CATALOG_DATABASE_URL or DATABASE_URL is required');
+  loadLocalEnv();
+  let url = process.env.CATALOG_DATABASE_URL;
+  if (!url && process.env.ROOT_DATABASE_URL) {
+    const u = new URL(process.env.ROOT_DATABASE_URL);
+    u.pathname = '/crm_dev';
+    url = u.toString();
+  }
+  if (!url) throw new Error('CATALOG_DATABASE_URL or ROOT_DATABASE_URL is required');
   const problems = await checkCatalog(url);
   for (const p of problems) console.log(`FAIL  ${p}`);
   console.log(problems.length ? `db-catalog: ${problems.length} problem(s)` : 'db-catalog: OK');

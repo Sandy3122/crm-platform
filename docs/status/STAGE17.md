@@ -1,6 +1,7 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (most list (a) proofs not run).
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 fails on its first run; most list (a)
+proofs not run).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17); its first task is
@@ -28,11 +29,21 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Proof A1 (database part) and proof A3 — see PROOFS.md.
 - [x] Work queue: registry, claims, worker pools, retries, dead letters, pause, timeouts.
 - [x] Outbox (`src/platform/events`), change feed and sequencer (`src/platform/feed`), audit helper
-      (`src/platform/audit`) — written; A5 not yet run.
+      (`src/platform/audit`) — written; A5 first run 2026-10-17: 4 of 7 pass, 3 fail (S17-01).
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
       subagent, `/next-task`, `/plan-milestone`, `/lookup`, Stop hook, `docs/build/` workflow and Stage 17 task file.
+- [x] One-command developer setup (2026-10-17): `npm run setup:dev` creates `.env.local` from the Docker example,
+      checks Node.js and PostgreSQL 18, creates roles and dev databases if missing (never drops them), applies
+      migrations and runs the catalog check; every tool and the test run read `.env.local`. Tested twice here,
+      including from no `.env.local` and no dev databases.
+
+## Known red gates on a fresh checkout (2026-10-17)
+
+`npm run ci` / `/gates` currently shows two FAILs. Both are real and are the first work, not setup problems:
+- `isolation suite, proofs, tests` — proof A5 fails 3 of 7 tests → task S17-01.
+- `dependency audit` — a new high advisory in a development-only tool → task S17-20, owner decision 9.
 
 ## Next steps
 
@@ -75,6 +86,13 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
    Arabic added when a customer needs it. If Arabic is required at launch: translation and RTL review join UI0 and M1.
 8. Product name and logo for the staff UI (placeholder until supplied). 21st.dev membership: not yet (free tier is
    enough for UI0).
+9. Dependency audit gate (S17-20): new high advisory GHSA-vfj7-8cjw-p6xm in braces 3.0.3, reached only through
+   graphile-migrate (development tool); no fixed version exists. Options: (A) gate production dependencies at high and
+   development dependencies at critical; (B) keep the high bar for everything and add a written, dated exception for
+   this one advisory (reviewed weekly, removed when a fix ships); (C) leave the gate red until upstream fixes it.
+   Recommendation: B — development tools run in CI next to secrets, so a high advisory there should still stop the
+   build by default; this one needs attacker-controlled glob patterns, which our own migration paths are not.
+   If C: every CI run stays red and real failures hide behind it.
 
 ## Environment notes
 

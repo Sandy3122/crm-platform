@@ -2,6 +2,9 @@
 // PostgreSQL 18 (tools/local-postgres.sh). GitHub-only scanners (gitleaks, CodeQL, oasdiff) run in CI.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { loadLocalEnv } from './env.ts';
+
+loadLocalEnv();
 
 const steps: [string, string][] = [
   ['lint', 'npm run lint'],
@@ -14,8 +17,8 @@ const steps: [string, string][] = [
   ],
   ['dependency audit', 'npm run security:audit'],
   [
-    'migrations from empty + catalog',
-    'node tools/db/bootstrap.ts && npx graphile-migrate migrate && npx graphile-migrate watch --once && CATALOG_DATABASE_URL="postgres://postgres@localhost:54318/crm_dev?host=/tmp" node tools/checks/db-catalog.ts',
+    'migrations + catalog (from empty: the test template)',
+    'node tools/db/bootstrap.ts && node tools/db/migrate.ts migrate && node tools/db/migrate.ts watch --once && node tools/checks/db-catalog.ts',
   ],
   ['isolation suite, proofs, tests', 'npx vitest run'],
   [

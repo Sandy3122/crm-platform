@@ -11,13 +11,18 @@ Owner inputs for this stage: none blocking until S17-18 (GitHub repository, Q-05
 ## S17-01 Run proof A5 and commit the pending migration
 Status: todo · Depends on: — · Context: PADR-043, 049, 016 (locator); `src/platform/feed`, `src/platform/events`
 Steps: run `npx vitest run test/proofs/a5-change-feed.test.ts` five times; fix failures (code or test, never weaken a
-criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npx graphile-migrate commit`.
+criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npm run db:commit -- --message "..."`.
 Acceptance:
 - [ ] A5 criteria proven: late commit delivered with no gap; restore- and migration-origin entries appear; no personal
       data in entries; expired cursor → cursor_expired (410 at the API in S17-07); sequencer runs while paused.
 - [ ] Outbox: event and consumer items commit or roll back with the change; consumers run once.
 - [ ] Five consecutive green runs; `docs/status/PROOFS.md` A5 row updated with evidence.
 - [ ] Migration committed (hash), catalog check OK, `migrations/current.sql` empty.
+
+First-run evidence (2026-10-17, Claude in the Stage 17 workspace): 4 of 7 tests pass and 3 fail — details and leads in
+the A5 row of `docs/status/PROOFS.md`. Start with the late-commit test: it fails at exactly the 10 s
+idle-in-transaction limit, so check whether the slow transaction waits on something that only happens after it
+commits.
 
 ## S17-02 Own-words check: Observability
 Status: todo · Depends on: — · gate for S17-03, S17-04
@@ -162,6 +167,17 @@ Acceptance: every A10 criterion — invalid signature rejected before storage; u
 identifiers only; a second tenant cannot connect a routed Page; duplicate lead or message ID creates nothing; lost
 webhook recovered by the sweep; paused tenant's notifications stored; hosted form origin and limits; WhatsApp
 re-categorized template, consent on the effective category, 24 h window, opt-out, click-to-WhatsApp referral.
+
+## S17-20 Dependency audit: new advisory in a development-only tool
+Status: blocked (owner decision 9 in `docs/status/STAGE17.md`) · Depends on: — · Found: 2026-10-17
+`npm run security:audit` (part of `npm run ci`) fails: GHSA-vfj7-8cjw-p6xm (high), braces ≤ 3.0.3, stack exhaustion
+from deeply nested patterns. Path: graphile-migrate 1.4.1 (development dependency) → chokidar 3.6.0 → braces 3.0.3.
+No fixed braces version is published. Production code does not depend on it; graphile-migrate reads only our own
+migration file paths.
+Steps once the owner decides: apply the chosen gate change in `package.json` and CI (both need the owner's approval);
+recheck each week for a fixed braces or chokidar 4+ in graphile-migrate and remove the exception then.
+Acceptance:
+- [ ] `npm run ci` green with the owner's chosen option; the exception (if any) is written down with its review date.
 
 ## S17-18 GitHub repository and first green CI
 Status: blocked (owner: create the repository, Q-054) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"

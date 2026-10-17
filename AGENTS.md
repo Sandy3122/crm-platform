@@ -85,12 +85,13 @@ requests; the service worker never caches API responses; caches cleared on lock-
 ## Commands
 
 ```
-docker compose up -d                 # PostgreSQL 18 + Keycloak (or: sh tools/local-postgres.sh, no Docker)
-node tools/db/bootstrap.ts           # roles + dev databases (export .env.docker.example or .env.local.example first)
-npx graphile-migrate watch --once    # apply committed migrations + current.sql to crm_dev
+docker compose up -d                 # PostgreSQL 18 + Keycloak (or: npm run db:local in the no-Docker workspace)
+npm run setup:dev                    # first run and safe to repeat: .env.local, roles, dev databases, migrations, catalog
+npm run db:watch                     # apply committed migrations + current.sql to crm_dev (reads .env.local)
+npm run db:commit -- --message "…"   # commit current.sql (after migration-reviewer; asks first)
 npm run lint | typecheck | boundaries | check:repo
 npm test                             # every test and proof on real PostgreSQL 18
-npm run ci                           # all local release gates, in CI order
+npm run ci                           # all local release gates, in CI order (known reds: docs/status/STAGE17.md)
 node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after refreshing docs/knowledge
 ```
 
@@ -118,7 +119,7 @@ src/platform/   shared components (config, clock, db, tenancy, work, events, fee
 src/modules/    feature modules from M1 (public interface = index.ts); src/verticals/ dental and later verticals
 migrations/     graphile-migrate: committed/ (immutable) and current.sql
 test/proofs/    proofs A1–A11 (release gates, kept as regression tests)
-tools/          checks (release gates), db bootstrap, CI runner, knowledge index
+tools/          checks (release gates), db bootstrap and migrate, dev setup, env loader, CI runner, knowledge index
 infra/          AI region guard; Terraform later
 docs/           knowledge snapshot, architecture locator and map, decisions, status, build tasks, prompts
 ```

@@ -21,6 +21,6 @@ Check:
 3. Isolation: every new tenant table follows `.claude/rules/migrations.md`; no RLS weakening, roles, BYPASSRLS,
    SECURITY DEFINER or tables in `public`; grants are minimal; append-only tables stay append-only.
 4. Data: no personal data in seed rows; no real clinic data; defaults that do not hard-code a country.
-5. Verification: run `npx graphile-migrate watch --once`, the catalog check and `npm test`; report the results.
+5. Verification: run `npm run db:watch`, the catalog check and `npm test`; report the results.
 
 End with: COMMIT, COMMIT AFTER FIXES, or DO NOT COMMIT.

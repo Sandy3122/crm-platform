@@ -1,0 +1,88 @@
+// One-time (and safe to repeat) developer setup:  npm run setup:dev
+// 1. checks Node.js; 2. creates .env.local from the Docker example if missing; 3. checks the database is up;
+// 4. creates roles and the dev databases if missing (never drops existing ones); 5. applies migrations;
+// 6. runs the structural isolation check. Synthetic data only.
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import { checkCatalog } from './checks/db-catalog.ts';
+import { bootstrapRoles, ensureDatabase } from './db/bootstrap.ts';
+import { ENV_FILE, loadLocalEnv } from './env.ts';
+
+const ok = (m: string) => console.log(`  ok   ${m}`);
+const fail = (m: string, fix: string): never => {
+  console.error(`  FAIL ${m}\n       → ${fix}`);
+  process.exit(1);
+};
+
+console.log('Developer setup');
+
+const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && minor < 18)) {
+  fail(
+    `Node.js ${process.versions.node}`,
+    'install Node.js 24 LTS (https://nodejs.org) and open a new terminal',
+  );
+}
+ok(`Node.js ${process.versions.node}${major < 24 ? ' (works; Node.js 24 LTS recommended)' : ''}`);
+
+if (!existsSync(ENV_FILE)) {
+  copyFileSync(fileURLToPath(new URL('../.env.docker.example', import.meta.url)), ENV_FILE);
+  ok(
+    'created .env.local from .env.docker.example (Docker settings; edit it if you run PostgreSQL another way)',
+  );
+} else ok('.env.local found');
+loadLocalEnv();
+
+const root = process.env.ROOT_DATABASE_URL;
+if (!root) fail('ROOT_DATABASE_URL is not set', 'add it to .env.local (see .env.docker.example)');
+const rootUrl = root as string;
+const probe = new pg.Client({ connectionString: rootUrl, connectionTimeoutMillis: 5000 });
+try {
+  await probe.connect();
+  const v =
+    (await probe.query<{ v: string }>("select current_setting('server_version') as v")).rows[0]?.v ?? '?';
+  if (!v.startsWith('18'))
+    fail(`PostgreSQL ${v}`, 'this project needs PostgreSQL 18 (docker compose up -d starts it)');
+  ok(`PostgreSQL ${v} reachable`);
+} catch (e) {
+  fail(
+    `cannot reach PostgreSQL (${(e as Error).message})`,
+    'start it with: docker compose up -d   (wait ~10 seconds, then run this again)',
+  );
+} finally {
+  await probe.end().catch(() => undefined);
+}
+
+await bootstrapRoles(rootUrl, process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret');
+ok('database roles (crm_owner, crm_app, crm_dispatcher, crm_router, crm_provisioner)');
+
+for (const name of ['crm_dev', 'crm_shadow']) {
+  const created = await ensureDatabase(rootUrl, name);
+  ok(`database ${name}${created ? ' (created)' : ' (kept)'}`);
+}
+
+for (const args of [['migrate'], ['watch', '--once']]) {
+  const r = spawnSync('npx', ['graphile-migrate', ...args], {
+    stdio: 'inherit',
+    env: process.env,
+    shell: process.platform === 'win32',
+  });
+  if (r.status !== 0)
+    fail(`graphile-migrate ${args.join(' ')}`, 'read the error above; ask Claude Code to fix it');
+}
+ok('migrations applied to crm_dev');
+
+const devUrl = new URL(rootUrl);
+devUrl.pathname = '/crm_dev';
+const problems = await checkCatalog(devUrl.toString());
+if (problems.length)
+  fail(`isolation catalog check: ${problems.join('; ')}`, 'do not continue; ask Claude Code to investigate');
+ok('isolation catalog check');
+
+console.log(`
+Ready. Next:
+  claude              start Claude Code in this folder (approve the shadcn and playwright MCP servers)
+  /gates              inside Claude Code: run every local release gate
+Then paste prompt 1 and prompt 2 from docs/claude-code/MASTER_PROMPTS.md.`);

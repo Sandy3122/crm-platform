@@ -5,6 +5,7 @@
 //   node tools/db/bootstrap.ts            create roles and the development databases
 //   ROOT_DATABASE_URL=postgres://postgres@/postgres?host=/tmp&port=54318
 import pg from 'pg';
+import { loadLocalEnv } from '../env.ts';
 
 const ROLES = [
   // owner/migration role: owns every table; used only by migrations and audited tooling
@@ -68,10 +69,28 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
   }
 }
 
+/** Create the database only if it does not exist (never drops). */
+export async function ensureDatabase(rootUrl: string, name: string): Promise<boolean> {
+  const c = new pg.Client({ connectionString: rootUrl });
+  await c.connect();
+  try {
+    const exists = (await c.query('select 1 from pg_database where datname = $1', [name])).rowCount;
+    if (exists) return false;
+  } finally {
+    await c.end();
+  }
+  await createDatabase(rootUrl, name);
+  return true;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
+  loadLocalEnv();
   const root = process.env.ROOT_DATABASE_URL ?? 'postgres://postgres@localhost:54318/postgres?host=/tmp';
   const password = process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret';
   await bootstrapRoles(root, password);
-  for (const name of ['crm_dev', 'crm_shadow']) await createDatabase(root, name);
-  console.log('bootstrap: roles and databases crm_dev, crm_shadow ready');
+  for (const name of ['crm_dev', 'crm_shadow']) {
+    const created = await ensureDatabase(root, name);
+    console.log(`bootstrap: ${name} ${created ? 'created' : 'kept'}`);
+  }
+  console.log('bootstrap: roles ready');
 }

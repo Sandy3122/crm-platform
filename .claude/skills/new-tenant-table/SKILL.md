@@ -26,5 +26,5 @@ Add the tenant table $table owned by module $module ($purpose).
 3. Add the table to `src/platform/db/schema.ts` (or the generated types).
 4. Add isolation cases to `test/proofs/a1-tenant-isolation.test.ts` (or the module's proof): another tenant cannot
    read, update or insert; no-context returns nothing.
-5. Run `npx graphile-migrate watch --once`, the catalog check, `npm test`, then ask `isolation-auditor` and
+5. Run `npm run db:watch`, the catalog check, `npm test`, then ask `isolation-auditor` and
    `migration-reviewer` to review. Commit the migration only when all pass.

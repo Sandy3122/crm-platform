@@ -1,5 +1,8 @@
-// Test database settings. Locally: the workspace PostgreSQL 18 on the /tmp socket (trust auth).
-// In CI: the postgres:18 service container (TCP with passwords), set through the same variables.
+// Test database settings: from .env.local on a developer machine (Docker), from the job environment in CI,
+// otherwise the Stage 17 workspace defaults (PostgreSQL 18 on the /tmp socket).
+import { loadLocalEnv } from '../../tools/env.ts';
+
+loadLocalEnv();
 export const ROOT_DATABASE_URL =
   process.env.ROOT_DATABASE_URL ?? 'postgres://postgres@localhost:54318/postgres?host=/tmp';
 export const DB_HOST = process.env.CRM_DB_HOST ?? '/tmp';
