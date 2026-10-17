@@ -41,16 +41,18 @@ Exit: development readiness re-evaluated — READY for full feature development 
 Progress (2026-10-16):
 - Context check: Q-054 repository not created (work in a local git repository; archive delivered); AWS accounts not created; clinic inputs held by the owner and supplied at each milestone (owner fact); Q-053 accepted (India and UAE packs at launch); Q-052 later.
 - Done: PADR-069 recorded (claude/05f) with the work-queue spike (own dispatcher chosen; pg-boss 12 fails tenant isolation by construction and gives caps instead of fairness); Testing own-words check 3/4 counted; repository, CI workflow with the PADR-057 C gates, local CI runner; migration 000001 and the current migration parts 2–4; the data-access layer; catalog and repository checks; work queue; outbox, change feed and audit helpers (written).
-- Proofs: A1 PARTIAL (database part passes, 38 tests; API part waits for the HTTP layer); A3 PASS at platform level (12 tests, stable over 5 runs); A5 written, not run; the others not started (claude/06b).
+- Proofs: A1 PARTIAL (database part passes, 38 tests; API part waits for the HTTP layer); A3 PASS at platform level (12 tests, stable over 5 runs); A5 FAIL on its first run 2026-10-17 (4 of 7 tests pass; S17-01); the others not started (claude/06b).
 - Owner goal recorded (2026-10-16): build the whole product with Claude Code (Claude Max) and other agentic tools. The repository now carries the complete context: a byte-exact snapshot of this Project Knowledge (`docs/knowledge/`), a generated decision locator and document map (`docs/architecture/`), `AGENTS.md` for every agent with `CLAUDE.md` importing it, subagents, slash commands, hooks, the operating model (`docs/build/WORKFLOW.md`) and the Stage 17 task queue (`docs/build/TASKS-S17.md`, 19 tasks with acceptance criteria). Record copy and master prompts: claude/15. Further Stage 17 work continues in Claude Code with `/next-task` (claude/15 Part C §2).
 - Owner direction (2026-10-17): "The UI should be very clear and very professional, and we should use the latest components from 21st.dev and shadcn." Recorded as PADR-070 (PROPOSED; claude/05f §3): shadcn/ui as the owned foundation, 21st.dev as a vetted secondary source, a Vite single-page app, a design system with designed states and client-side privacy rules, UI release gates, and a UI foundation track UI0 (`docs/build/TASKS-UI0.md`) alongside Stage 17. New open question Q-056 (staff-UI languages at launch). Repository additions: `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `ui-reviewer` subagent, `/add-ui-component` and `/ui-check`, shadcn and Playwright MCP servers.
-- Not yet done: A5 run; Observability and liveness own-words checks; telemetry and A11; HTTP layer and the A1 API part; identity and A2; locale packs; shared components for A4, A6–A10 and those proofs; first GitHub Actions run; stage close.
+- Done 2026-10-17: one-command developer setup (`npm run setup:dev`), first-run guide and prompt 0 (claude/15).
+- New finding 2026-10-17: high advisory GHSA-vfj7-8cjw-p6xm in a development-only dependency (braces via graphile-migrate; no fix published) turns the audit gate red; owner decision 9 (recommendation: a dated exception), task S17-20.
+- Not yet done: A5 fix; Observability and liveness own-words checks; telemetry and A11; HTTP layer and the A1 API part; identity and A2; locale packs; shared components for A4, A6–A10 and those proofs; first GitHub Actions run; stage close.
 
 ## Current Stage
 
 Stage: 17 — Foundation and Proofs (build mode) — IN PROGRESS (2026-10-16).
-Current status: development readiness NOT READY (list (a) proofs incomplete: A1 partial, A3 pass, A5 not run, others not started).
-Next: continue Stage 17 in Claude Code (claude/15 Part B §2), starting with the A5 run.
+Current status: development readiness NOT READY (list (a) proofs incomplete: A1 partial, A3 pass, A5 fail, others not started).
+Next: continue Stage 17 in Claude Code (claude/15 Part B §2), starting with prompt 0 (first session on a new computer), then S17-01 (fix A5).
 
 Next actions (owner):
 1. Create a private code repository (for example on GitHub) and connect it, so the history can be pushed and CI can run (Q-054).

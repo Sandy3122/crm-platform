@@ -791,12 +791,12 @@
   - 400: Document Paths (Stage 06)
   - 408: Current Stage
 
-## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (10 KB, 62 lines)
+## `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` (10 KB, 64 lines)
 - 1: CRM Stage Status — Part 2 (Stage 15 onward)
   - 5: Stage 15 — Final Architecture Audit
   - 15: Stage 16 — Development Blueprint
   - 29: Stage 17 — Foundation and Proofs (build mode)
-  - 49: Current Stage
+  - 51: Current Stage
 
 ## `docs/knowledge/claude/12_CRM_AI_REGION_GUARD.md` (19 KB, 385 lines)
 - 1: CRM AI Region Guard (Bedrock India-only) — policies and proof
@@ -839,108 +839,110 @@
   - 392: 10. Resolution of the gaps (owner decisions, 2026-10-15)
   - 406: 11. Unite Finance feed — consume-once (owner fact, 2026-10-15)
 
-## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (90 KB, 1314 lines)
+## `docs/knowledge/claude/15_CRM_CLAUDE_CODE_SETUP_AND_MASTER_PROMPTS.md` (94 KB, 1376 lines)
 - 1: CRM — building with Claude Code: setup, operating model, master prompts and staff-UI rules
   - 9: Part A — Building this CRM with Claude Code — setup and guide
   - 14: What is in the repository for agents
-  - 33: One-time setup on your computer
-  - 54: Day-to-day
-  - 63: When GitHub is connected (Q-054)
-  - 69: Using other agentic tools
-  - 84: Part B — Building this product with Claude Code (and other agents)
-  - 89: Roles
-  - 98: The task loop (one task per session)
-  - 112: Planning work
-  - 121: Verification is the agent's job, evidence is the output
-  - 129: The UI track
-  - 140: Parallel work (when tasks are independent)
-  - 148: Context management
-  - 158: The owner in the loop (learning stays first)
-  - 166: Keeping the claude.ai project in step
-  - 174: Claude Max usage
-  - 184: Part C — Master prompts for Claude Code (and other agentic tools)
-  - 205: 1. Master prompt (paste at the start of a session)
-  - 242: 2. Stage 17 — continue Foundation and Proofs (next session)
-  - 263: 2b. UI0 — staff UI foundation (parallel track; separate session)
-  - 283: 3. Stage 17b — AWS proofs (list b), once the accounts exist
-  - 309: 4. Feature milestones (after every list (a) proof passes)
-    - 321: M1 — Core records
-    - 342: M2 — Scheduling and calendar
-    - 361: M3 — Unite adapter, simulator first
-    - 380: M4 — Inbound pipeline and WhatsApp
-    - 398: M5 — Meta lead ads and hosted forms
-    - 413: M6 — Workflows and templates
-    - 430: M7 — Reporting and dashboards
-    - 446: M8 — Search
-    - 460: M9 — Tenant admin and settings
-    - 476: M10 — Signup, plans, usage, lifecycle
-    - 491: M11 — Public API docs, partner feed, sandbox
-    - 507: M12 — Import tooling
-    - 524: M13 — AI features, built and off
-    - 542: M14 — Operations readiness and go-live
-  - 559: 5. Utility prompts
-  - 598: 6. Using other agentic tools on this repository
-  - 622: Part D — AGENTS.md as committed
-- 625: AGENTS.md — CRM platform
-  - 630: The product
-  - 638: How every agent works here
-  - 657: Where the context is (read only what the task needs)
-  - 676: Non-negotiable rules
-  - 709: Commands
-  - 721: Definition of done (every task)
-  - 731: Working with other agents
-  - 738: Layout
-  - 753: Part E — CLAUDE.md as committed
-- 756: CLAUDE.md
-  - 760: Claude Code specifics
-  - 801: Part F — Tasks — Stage 17: Foundation and Proofs (remaining work)
-  - 811: S17-01 Run proof A5 and commit the pending migration
-  - 822: S17-02 Own-words check: Observability
-  - 827: S17-03 Platform logger, metrics and traces
-  - 840: S17-04 Telemetry privacy scan and proof A11
-  - 850: S17-05 Own-words check: liveness
-  - 854: S17-06 HTTP server, liveness and readiness
-  - 865: S17-07 Request pipeline, errors, OpenAPI, A1 API part
-  - 878: S17-08 Idempotency and rate limits
-  - 888: S17-09 Identity, sessions and proof A2
-  - 899: S17-10 Locale component and country packs (India, UAE)
-  - 912: S17-11 Minimal shared components the remaining proofs need
-  - 924: S17-12 Proof A8 — double-booking constraint under concurrency
-  - 931: S17-13 Proof A4 — workflow on a controllable clock
-  - 938: S17-14 Proof A6 — reporting in primary-read mode
-  - 945: S17-15 Proof A7 — search
-  - 953: S17-16 Proof A9 — Unite simulator scenarios
-  - 959: S17-17 Proof A10 — inbound pipeline
-  - 966: S17-18 GitHub repository and first green CI
-  - 972: S17-19 Stage close
-  - 981: Part G — Staff UI design system (PADR-070)
-  - 987: 1. Brief
-  - 999: 2. Tokens (proposal v0)
-  - 1039: 3. Layout
-  - 1066: 4. Patterns (built once, used everywhere)
-  - 1083: 5. States every screen designs (and tests)
-  - 1098: 6. Writing
-  - 1106: 7. Rules that protect patients and the clinic
-  - 1118: 8. What would make it look unprofessional (review checklist)
-  - 1130: Part H — UI component policy — shadcn/ui and 21st.dev (PADR-070)
-  - 1132: Sources, in order of preference
-  - 1147: Vetting checklist (all must pass; record the answers in `apps/web/COMPONENTS.md`)
-  - 1162: After installing
-  - 1170: `apps/web/COMPONENTS.md` entry format
-    - 1173: <Component name>
-  - 1183: Tools
-  - 1195: Part I — Tasks — UI0: staff UI foundation (PADR-070)
-  - 1208: UI0-01 Own-words check: component sources
-  - 1213: UI0-02 Spike: primitive base (Base UI vs React Aria)
-  - 1226: UI0-03 Scaffold `apps/web`
-  - 1238: UI0-04 Design tokens, themes, type, density
-  - 1249: UI0-05 Component gallery and the first core components
-  - 1260: UI0-06 Design direction review with the owner
-  - 1271: UI0-07 App shell
-  - 1282: UI0-08 Core patterns
-  - 1291: UI0-09 API client, session and caches
-  - 1301: UI0-10 UI release gates in CI
-  - 1309: UI0-11 Close UI0
+  - 33: After downloading — first run on your computer (about 30 minutes, once)
+  - 82: Day-to-day
+  - 92: When GitHub is connected (Q-054)
+  - 98: Using other agentic tools
+  - 113: Part B — Building this product with Claude Code (and other agents)
+  - 118: Roles
+  - 127: The task loop (one task per session)
+  - 141: Planning work
+  - 150: Verification is the agent's job, evidence is the output
+  - 158: The UI track
+  - 169: Parallel work (when tasks are independent)
+  - 177: Context management
+  - 187: The owner in the loop (learning stays first)
+  - 195: Keeping the claude.ai project in step
+  - 203: Claude Max usage
+  - 213: Part C — Master prompts for Claude Code (and other agentic tools)
+  - 234: 0. First session on a new computer (paste once, after `npm run setup:dev`)
+  - 250: 1. Master prompt (paste at the start of a session)
+  - 287: 2. Stage 17 — continue Foundation and Proofs (next session)
+  - 308: 2b. UI0 — staff UI foundation (parallel track; separate session)
+  - 328: 3. Stage 17b — AWS proofs (list b), once the accounts exist
+  - 354: 4. Feature milestones (after every list (a) proof passes)
+    - 366: M1 — Core records
+    - 387: M2 — Scheduling and calendar
+    - 406: M3 — Unite adapter, simulator first
+    - 425: M4 — Inbound pipeline and WhatsApp
+    - 443: M5 — Meta lead ads and hosted forms
+    - 458: M6 — Workflows and templates
+    - 475: M7 — Reporting and dashboards
+    - 491: M8 — Search
+    - 505: M9 — Tenant admin and settings
+    - 521: M10 — Signup, plans, usage, lifecycle
+    - 536: M11 — Public API docs, partner feed, sandbox
+    - 552: M12 — Import tooling
+    - 569: M13 — AI features, built and off
+    - 587: M14 — Operations readiness and go-live
+  - 604: 5. Utility prompts
+  - 643: 6. Using other agentic tools on this repository
+  - 667: Part D — AGENTS.md as committed
+- 670: AGENTS.md — CRM platform
+  - 675: The product
+  - 683: How every agent works here
+  - 702: Where the context is (read only what the task needs)
+  - 721: Non-negotiable rules
+  - 754: Commands
+  - 767: Definition of done (every task)
+  - 777: Working with other agents
+  - 784: Layout
+  - 799: Part E — CLAUDE.md as committed
+- 802: CLAUDE.md
+  - 806: Claude Code specifics
+  - 847: Part F — Tasks — Stage 17: Foundation and Proofs (remaining work)
+  - 857: S17-01 Run proof A5 and commit the pending migration
+  - 873: S17-02 Own-words check: Observability
+  - 878: S17-03 Platform logger, metrics and traces
+  - 891: S17-04 Telemetry privacy scan and proof A11
+  - 901: S17-05 Own-words check: liveness
+  - 905: S17-06 HTTP server, liveness and readiness
+  - 916: S17-07 Request pipeline, errors, OpenAPI, A1 API part
+  - 929: S17-08 Idempotency and rate limits
+  - 939: S17-09 Identity, sessions and proof A2
+  - 950: S17-10 Locale component and country packs (India, UAE)
+  - 963: S17-11 Minimal shared components the remaining proofs need
+  - 975: S17-12 Proof A8 — double-booking constraint under concurrency
+  - 982: S17-13 Proof A4 — workflow on a controllable clock
+  - 989: S17-14 Proof A6 — reporting in primary-read mode
+  - 996: S17-15 Proof A7 — search
+  - 1004: S17-16 Proof A9 — Unite simulator scenarios
+  - 1010: S17-17 Proof A10 — inbound pipeline
+  - 1017: S17-20 Dependency audit: new advisory in a development-only tool
+  - 1028: S17-18 GitHub repository and first green CI
+  - 1034: S17-19 Stage close
+  - 1043: Part G — Staff UI design system (PADR-070)
+  - 1049: 1. Brief
+  - 1061: 2. Tokens (proposal v0)
+  - 1101: 3. Layout
+  - 1128: 4. Patterns (built once, used everywhere)
+  - 1145: 5. States every screen designs (and tests)
+  - 1160: 6. Writing
+  - 1168: 7. Rules that protect patients and the clinic
+  - 1180: 8. What would make it look unprofessional (review checklist)
+  - 1192: Part H — UI component policy — shadcn/ui and 21st.dev (PADR-070)
+  - 1194: Sources, in order of preference
+  - 1209: Vetting checklist (all must pass; record the answers in `apps/web/COMPONENTS.md`)
+  - 1224: After installing
+  - 1232: `apps/web/COMPONENTS.md` entry format
+    - 1235: <Component name>
+  - 1245: Tools
+  - 1257: Part I — Tasks — UI0: staff UI foundation (PADR-070)
+  - 1270: UI0-01 Own-words check: component sources
+  - 1275: UI0-02 Spike: primitive base (Base UI vs React Aria)
+  - 1288: UI0-03 Scaffold `apps/web`
+  - 1300: UI0-04 Design tokens, themes, type, density
+  - 1311: UI0-05 Component gallery and the first core components
+  - 1322: UI0-06 Design direction review with the owner
+  - 1333: UI0-07 App shell
+  - 1344: UI0-08 Core patterns
+  - 1353: UI0-09 API client, session and caches
+  - 1363: UI0-10 UI release gates in CI
+  - 1371: UI0-11 Close UI0
 
 ## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (26 KB, 144 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)

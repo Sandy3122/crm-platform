@@ -1,6 +1,6 @@
 # CRM — building with Claude Code: setup, operating model, master prompts and staff-UI rules
 
-Status: updated 2026-10-17 (Stage 17). Owner goals: build the whole product with Claude Code (Claude Max) and other agentic tools (2026-10-16); a very clear, very professional staff UI on shadcn/ui and 21st.dev components (2026-10-17, PADR-070 proposed). Every file below lives in the code repository, which carries the complete context: a byte-exact snapshot of this Project Knowledge in `docs/knowledge/`, a generated decision locator and document map, `AGENTS.md` for every agent, `CLAUDE.md` for Claude Code, the task queues and the status files. The repository copy is what the agents load; this copy is the record.
+Status: updated 2026-10-17 (Stage 17; one-command setup `npm run setup:dev` and prompt 0 added). Owner goals: build the whole product with Claude Code (Claude Max) and other agentic tools (2026-10-16); a very clear, very professional staff UI on shadcn/ui and 21st.dev components (2026-10-17, PADR-070 proposed). Every file below lives in the code repository, which carries the complete context: a byte-exact snapshot of this Project Knowledge in `docs/knowledge/`, a generated decision locator and document map, `AGENTS.md` for every agent, `CLAUDE.md` for Claude Code, the task queues and the status files. The repository copy is what the agents load; this copy is the record.
 
 Contents: Part A setup guide · Part B operating model (WORKFLOW) · Part C master prompts · Part D AGENTS.md · Part E CLAUDE.md · Part F Stage 17 task queue · Part G staff-UI design system · Part H UI component policy · Part I UI0 task queue
 
@@ -30,31 +30,60 @@ tools. All the context the agents need is inside the repository; nothing has to 
 | Staff UI | `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md` | Look, layout, states, writing and privacy rules; shadcn first, 21st.dev vetted; the UI foundation tasks. |
 | Master prompts | `docs/claude-code/MASTER_PROMPTS.md` | Master prompt, Stage 17 continuation, AWS proofs, M1–M14 (check → plan → approve → build), utility prompts, prompts for other tools. |
 
-## One-time setup on your computer
+## After downloading — first run on your computer (about 30 minutes, once)
 
-1. Install Node.js 24 LTS, Git and Docker Desktop (Docker is optional but simplest). On Windows, Git for Windows is
-   recommended so Claude Code can use Git Bash.
-2. Install Claude Code (official instructions: https://code.claude.com/docs/en/setup):
-   - macOS, Linux, WSL: `curl -fsSL https://claude.ai/install.sh | bash`
-   - Windows PowerShell: `irm https://claude.ai/install.ps1 | iex`
-   - check with `claude --version` and `claude doctor`; sign in with your Claude Max account when `claude` starts.
-3. Unpack the repository archive (it contains the full git history) and, in that folder: `npm ci`.
-4. `docker compose up -d` (PostgreSQL 18 and Keycloak). Copy `.env.docker.example` to `.env.local` (git-ignored) and
-   load it (`set -a; . ./.env.local; set +a` in Bash; in PowerShell set the same variables).
-5. `node tools/db/bootstrap.ts` then `npx graphile-migrate watch --once`.
-6. `claude` in the repository root → `/gates`. Everything passes except what `docs/status/STAGE17.md` lists as not
-   done (proof A5 has not been run yet).
-7. Paste prompt 1 (master) and prompt 2 (Stage 17 continuation) from `MASTER_PROMPTS.md`. From then on, a normal
-   working session is just `/next-task`. For the UI, open a second session and paste prompt 2b (UI0).
-8. When Claude Code starts, approve the project MCP servers (`shadcn`, `playwright`) and check them with `/mcp`.
-   Optional for 21st.dev: create a free account and API key at https://21st.dev/mcp, put it in your environment as
-   `API_KEY_21ST` (never in the repository), and add the 21st MCP for yourself:
-   `claude mcp add --transport http 21st https://21st.dev/api/mcp --header "x-api-key: $API_KEY_21ST"`.
+**1. Install the tools (once).**
+- Node.js 24 LTS (https://nodejs.org), Git, Docker Desktop (https://www.docker.com/products/docker-desktop/).
+- Claude Code (official instructions: https://code.claude.com/docs/en/setup):
+  macOS, Linux, WSL `curl -fsSL https://claude.ai/install.sh | bash` · Windows PowerShell
+  `irm https://claude.ai/install.ps1 | iex`. Check with `claude --version` and `claude doctor`.
+- Windows: both native Windows (with Git for Windows) and WSL 2 work, because every hook and tool is a Node script.
+  WSL 2 (Ubuntu) is recommended: Docker Desktop already uses it, it matches CI, and `npm` is faster there. Keep the
+  folder inside the Linux home (`~/code/...`), not under `/mnt/c`, and not in a OneDrive or Dropbox folder.
+
+**2. Unpack and install.** Unzip `crm-platform.zip` into a folder you will keep (it contains the full git history),
+then in that folder:
+```
+git log --oneline -3        # shows the latest commits: the history came with the archive
+npm ci                      # installs exact dependency versions (a few minutes)
+```
+
+**3. Start the database and set up.**
+```
+docker compose up -d        # PostgreSQL 18 (port 54318) and Keycloak (8080); first time downloads the images
+docker compose ps           # wait until postgres shows "healthy"
+npm run setup:dev           # creates .env.local, roles, dev databases, applies migrations, runs the isolation check
+```
+Every line should say `ok`. If one says `FAIL`, it tells you the fix (usually: Docker is not running yet). It is safe
+to run again at any time; it never deletes data. No Docker? Install PostgreSQL 18 yourself and put its addresses in
+`.env.local` (see `.env.local.example`).
+
+**4. Start Claude Code in the folder.**
+```
+claude
+```
+Sign in with your Claude Max account, trust the folder, and approve the two project MCP servers (`shadcn`,
+`playwright`). Check with `/mcp`.
+
+**5. Paste prompt 0 ("First session on a new computer") from `MASTER_PROMPTS.md`.** It runs `/gates`, explains the
+results and starts the first task. Expect two red gates on day one — both are real work, not setup problems
+(`docs/status/STAGE17.md` → "Known red gates"): proof A5 fails 3 of 7 tests (task S17-01) and the dependency audit
+reports a new advisory in a development tool (task S17-20, waiting for your decision 9). Everything else is green.
+
+**6. Optional, for the UI track:** open a second terminal in the same folder, run `claude`, paste prompt 2b (UI0).
+It starts with an own-words check. For 21st.dev: create a free account and API key at https://21st.dev/mcp, put it
+in your environment as `API_KEY_21ST` (never in the repository), and add the 21st MCP for yourself:
+`claude mcp add --transport http 21st https://21st.dev/api/mcp --header "x-api-key: $API_KEY_21ST"`.
+
+**If something fails:** paste the error into Claude Code and say "fix the setup". Database in a bad state:
+`docker compose down -v` (deletes only the local development databases) then `docker compose up -d` and
+`npm run setup:dev`.
 
 ## Day-to-day
 
-- One task per session: `/next-task` → approve its plan → it builds, tests, reviews, records → approve the commit →
-  `/clear`. Name sessions after tasks (`/rename S17-07`) and resume with `claude --continue`.
+- Each working day: `docker compose up -d` (if Docker was restarted), `claude`, then `/next-task`.
+- One task per session: `/next-task` → answer its own-words check if it has one → approve its plan → it builds,
+  tests, reviews, records → approve the commit → `/clear`. Name sessions after tasks (`/rename S17-07`) and resume with `claude --continue`.
 - Plan mode for anything non-trivial: Shift+Tab until "plan mode on", or `claude --permission-mode plan`.
 - New milestone: paste its block from `MASTER_PROMPTS.md` (own-words check → `/plan-milestone` → your approval).
 - Questions about the design: `/lookup PADR-049` or `/lookup "erasure ledger"`.
@@ -72,7 +101,7 @@ They read `AGENTS.md` and the same task files. Claude Code's hooks and subagents
 are the enforcement; claim tasks in the task file and never work on a task or migration another agent holds.
 Prompts in `MASTER_PROMPTS.md` §6.
 
-Official references (read 2026-10-16): setup https://code.claude.com/docs/en/setup · memory, rules and AGENTS.md
+Official references (read 2026-10-16 and 2026-10-17): setup https://code.claude.com/docs/en/setup · memory, rules and AGENTS.md
 https://code.claude.com/docs/en/memory · skills https://code.claude.com/docs/en/skills · subagents
 https://code.claude.com/docs/en/sub-agents · hooks https://code.claude.com/docs/en/hooks-guide · settings
 https://code.claude.com/docs/en/settings · best practices https://code.claude.com/docs/en/best-practices · AGENTS.md
@@ -201,6 +230,22 @@ Slash commands: `/next-task`, `/plan-milestone <id>`, `/lookup <PADR|topic>`, `/
 (project), 21st (per developer).
 
 ---
+
+## 0. First session on a new computer (paste once, after `npm run setup:dev`)
+
+```text
+This is my first Claude Code session for this repository on this computer. I explicitly request code for the
+Stage 17 foundation and proofs.
+
+1. Check the setup: Node.js version, `docker compose ps`, and `npm run setup:dev` (safe to repeat). Fix any setup
+   problem you find, explaining each fix in one line.
+2. Run /gates. Compare the result with "Known red gates" in docs/status/STAGE17.md. Tell me in plain words what is
+   green, what is red, and whether any red is NEW (not on that list). A new red comes first.
+3. Explain in five lines how a normal working day goes in this repository (/next-task, plan approval, commit approval,
+   /clear), and which decisions on the owner-decision list in docs/status/STAGE17.md are waiting for me.
+4. Then continue with prompt 2 (Stage 17): start S17-01 with /next-task S17-01.
+Keep to AGENTS.md: one question at a time, synthetic data only, never weaken a gate or a proof criterion.
+```
 
 ## 1. Master prompt (paste at the start of a session)
 
@@ -709,12 +754,13 @@ requests; the service worker never caches API responses; caches cleared on lock-
 ## Commands
 
 ```
-docker compose up -d                 # PostgreSQL 18 + Keycloak (or: sh tools/local-postgres.sh, no Docker)
-node tools/db/bootstrap.ts           # roles + dev databases (export .env.docker.example or .env.local.example first)
-npx graphile-migrate watch --once    # apply committed migrations + current.sql to crm_dev
+docker compose up -d                 # PostgreSQL 18 + Keycloak (or: npm run db:local in the no-Docker workspace)
+npm run setup:dev                    # first run and safe to repeat: .env.local, roles, dev databases, migrations, catalog
+npm run db:watch                     # apply committed migrations + current.sql to crm_dev (reads .env.local)
+npm run db:commit -- --message "…"   # commit current.sql (after migration-reviewer; asks first)
 npm run lint | typecheck | boundaries | check:repo
 npm test                             # every test and proof on real PostgreSQL 18
-npm run ci                           # all local release gates, in CI order
+npm run ci                           # all local release gates, in CI order (known reds: docs/status/STAGE17.md)
 node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after refreshing docs/knowledge
 ```
 
@@ -742,7 +788,7 @@ src/platform/   shared components (config, clock, db, tenancy, work, events, fee
 src/modules/    feature modules from M1 (public interface = index.ts); src/verticals/ dental and later verticals
 migrations/     graphile-migrate: committed/ (immutable) and current.sql
 test/proofs/    proofs A1–A11 (release gates, kept as regression tests)
-tools/          checks (release gates), db bootstrap, CI runner, knowledge index
+tools/          checks (release gates), db bootstrap and migrate, dev setup, env loader, CI runner, knowledge index
 infra/          AI region guard; Terraform later
 docs/           knowledge snapshot, architecture locator and map, decisions, status, build tasks, prompts
 ```
@@ -811,13 +857,18 @@ Owner inputs for this stage: none blocking until S17-18 (GitHub repository, Q-05
 ## S17-01 Run proof A5 and commit the pending migration
 Status: todo · Depends on: — · Context: PADR-043, 049, 016 (locator); `src/platform/feed`, `src/platform/events`
 Steps: run `npx vitest run test/proofs/a5-change-feed.test.ts` five times; fix failures (code or test, never weaken a
-criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npx graphile-migrate commit`.
+criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npm run db:commit -- --message "..."`.
 Acceptance:
 - [ ] A5 criteria proven: late commit delivered with no gap; restore- and migration-origin entries appear; no personal
       data in entries; expired cursor → cursor_expired (410 at the API in S17-07); sequencer runs while paused.
 - [ ] Outbox: event and consumer items commit or roll back with the change; consumers run once.
 - [ ] Five consecutive green runs; `docs/status/PROOFS.md` A5 row updated with evidence.
 - [ ] Migration committed (hash), catalog check OK, `migrations/current.sql` empty.
+
+First-run evidence (2026-10-17, Claude in the Stage 17 workspace): 4 of 7 tests pass and 3 fail — details and leads in
+the A5 row of `docs/status/PROOFS.md`. Start with the late-commit test: it fails at exactly the 10 s
+idle-in-transaction limit, so check whether the slow transaction waits on something that only happens after it
+commits.
 
 ## S17-02 Own-words check: Observability
 Status: todo · Depends on: — · gate for S17-03, S17-04
@@ -962,6 +1013,17 @@ Acceptance: every A10 criterion — invalid signature rejected before storage; u
 identifiers only; a second tenant cannot connect a routed Page; duplicate lead or message ID creates nothing; lost
 webhook recovered by the sweep; paused tenant's notifications stored; hosted form origin and limits; WhatsApp
 re-categorized template, consent on the effective category, 24 h window, opt-out, click-to-WhatsApp referral.
+
+## S17-20 Dependency audit: new advisory in a development-only tool
+Status: blocked (owner decision 9 in `docs/status/STAGE17.md`) · Depends on: — · Found: 2026-10-17
+`npm run security:audit` (part of `npm run ci`) fails: GHSA-vfj7-8cjw-p6xm (high), braces ≤ 3.0.3, stack exhaustion
+from deeply nested patterns. Path: graphile-migrate 1.4.1 (development dependency) → chokidar 3.6.0 → braces 3.0.3.
+No fixed braces version is published. Production code does not depend on it; graphile-migrate reads only our own
+migration file paths.
+Steps once the owner decides: apply the chosen gate change in `package.json` and CI (both need the owner's approval);
+recheck each week for a fixed braces or chokidar 4+ in graphile-migrate and remove the exception then.
+Acceptance:
+- [ ] `npm run ci` green with the owner's chosen option; the exception (if any) is written down with its review date.
 
 ## S17-18 GitHub repository and first green CI
 Status: blocked (owner: create the repository, Q-054) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"

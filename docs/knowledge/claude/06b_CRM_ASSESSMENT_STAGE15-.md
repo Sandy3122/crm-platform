@@ -8,7 +8,7 @@ Overall understanding: moderate to solid — average ≈ 2.9 / 4 across 29 asses
 
 Architecture readiness: complete for development — 68 Accepted (PADR-001 to PADR-068) plus PADR-069 recorded in Stage 17 within the scope PADR-068 delegated (claude/05f, on the owner-decision list for confirmation); the blueprint (09) is written from Accepted decisions only; the launch build plan is claude/14.
 
-Development readiness: NOT READY. Critical gap 6 is narrowing but open: list (a) proofs are incomplete (A1 partial, A3 pass, A5 written and not run, the rest not started; table below). Full feature development starts when every local proof in claude/14 section 2(a) passes; production go-live also needs the AWS proofs (section 2(b)).
+Development readiness: NOT READY. Critical gap 6 is narrowing but open: list (a) proofs are incomplete (A1 partial, A3 pass, A5 fails on its first run 2026-10-17, the rest not started; table below). Full feature development starts when every local proof in claude/14 section 2(a) passes; production go-live also needs the AWS proofs (section 2(b)).
 
 Working method and rules: unchanged (06, 10). Scores move only on counted own-words answers. Standing owner rule from 2026-10-14: legal matters belong to the owner's team and are not assessed or gated here.
 
@@ -96,7 +96,7 @@ Results: PASS (every criterion has a passing test), PARTIAL (some criteria prove
 | Identity and revocation (A2) | a | — | not run | needs sessions, the HTTP pipeline and Keycloak in CI |
 | Work queue (A3) | a | 2026-10-16 | PASS (platform level) | 12 tests, stable over 5 runs: crash after the external call reconciles (one appointment, one confirmation); fencing rolls back a lost claim's effects; ordering keys across 4 pools; fairness (P0 ≈ 20–40 ms, same class ≈ 0.7 s behind 10,000 items and 40 busy tenants; target < 30 s); bulkhead with timeout; drop_after; retries and dead letters; pause by maintenance and suspension; registry checks. Found and fixed: pools claim only kinds registered in their deployment. Product-level re-runs at M3 (Unite operations) and M11 (webhook endpoint health). |
 | Workflow on a controllable clock (A4) | a | — | not run | |
-| Change feed late commit (A5) | a | — | not run | test written 2026-10-16; first step of the next session |
+| Change feed late commit (A5) | a | 2026-10-17 | **fail** (first run) | 4 of 7 tests pass (origins, no personal data, sequencer while paused, outbox once); 3 fail: late commit (stops at the 10 s idle-in-transaction limit), concurrent numbering, cursor expiry. Fix is task S17-01; criteria unchanged |
 | Reporting (primary-read mode) (A6) | a | — | not run | |
 | Search (tiers, held/erased, names, phones, scripts) (A7) | a | — | not run | |
 | Double-booking exclusion constraint (A8) | a | — | not run | |
