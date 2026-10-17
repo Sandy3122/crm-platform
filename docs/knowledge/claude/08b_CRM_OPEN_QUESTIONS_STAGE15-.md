@@ -54,7 +54,7 @@ Category: Product / Business (owner)
 Why It Matters: PADR-066 bills tenants through a payment-provider adapter; the provider differs by market (cards, local payment methods, invoicing, tax handling).
 Options: one global provider; a provider per market behind the same adapter.
 Decision Needed By: before the billing milestone (claude/14).
-Status: Open — owner.
+Status: Open — owner; deferred by the owner on 2026-10-16 to before the billing milestone (claude/05f section 1).
 Related ADR: PADR-066, PADR-022.
 
 ### Q-053 — Countries at launch: self-serve list and country packs
@@ -63,7 +63,7 @@ Why It Matters: PADR-060 seeds each tenant's locale values from a country pack a
 Options: India and the UAE at launch, others added as data; all countries with generic defaults and operator review.
 Mentor recommendation: ship packs for India and the UAE at launch; other countries open for operator-activated signup with a generic pack reviewed at onboarding.
 Decision Needed By: before the signup milestone.
-Status: Open — owner.
+Status: Decided 2026-10-16 — the owner accepted the mentor recommendation (Stage 17 context check, claude/05f section 1).
 Related ADR: PADR-060, PADR-053.
 
 ### Q-054 — Code repository and hosting of the source
