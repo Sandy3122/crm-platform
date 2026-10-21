@@ -36,6 +36,21 @@ const change = (entityId: string, origin: Parameters<typeof recordChange>[3]['or
   correlationId: entityId,
 });
 
+// The numbering watermark is cluster-wide (a transaction anywhere delays it, by design), so a test that
+// shares PostgreSQL with other test files waits until nothing is left waiting instead of guessing a count.
+async function sequenceUntilDrained(timeoutMs = 20_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let total = 0;
+  for (;;) {
+    const r = await t.db.withTenant(A, (tx) => sequence(tx, clock));
+    total += r.numbered;
+    if (r.waiting === 0) return total;
+    if (Date.now() > deadline)
+      throw new Error(`feed still has ${r.waiting} entries waiting after ${timeoutMs} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 describe('A5 late commit', () => {
   it('a slow transaction that commits after a later one is still delivered: no gap behind a cursor', async () => {
     const slowId = uuidv7();
@@ -90,8 +105,7 @@ describe('A5 late commit', () => {
           .catch(() => undefined),
       ),
     );
-    let total = 0;
-    for (let i = 0; i < 5; i++) total += (await t.db.withTenant(A, (tx) => sequence(tx, clock))).numbered;
+    const total = await sequenceUntilDrained();
     const all = await t.db.withTenant(A, (tx) => readFeed(tx, 0n, 10_000));
     const seqs = all.map((e) => Number(e.seq));
     expect(seqs).toEqual(seqs.map((_, i) => i + 1)); // 1..n, no gap, no duplicate
@@ -110,7 +124,7 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
       await recordChange(tx, registry, clock, change(restored, 'restore'));
       await recordChange(tx, registry, clock, change(migrated, 'migration'));
     });
-    await t.db.withTenant(A, (tx) => sequence(tx, clock));
+    await sequenceUntilDrained();
     const entries = await t.db.withTenant(A, (tx) => readFeed(tx, 0n, 10_000));
     expect(entries.find((e) => e.entity_id === restored)?.origin).toBe('restore');
     expect(entries.find((e) => e.entity_id === migrated)?.origin).toBe('migration');
@@ -168,8 +182,14 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
     const id = uuidv7();
     await t.db.withTenant(A, (tx) => recordChange(tx, registry, clock, change(id, 'restore')));
     const pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'seq', concurrency: 2 });
-    for (let i = 0; i < 3; i++) await pool.runOnce();
-    const entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+    // a run that finds entries behind a still-open transaction (cluster-wide) reschedules itself 1 s later
+    let entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+    for (let i = 0; i < 400 && !entries.some((e) => e.entity_id === id); i++) {
+      await pool.runOnce();
+      clock.advance(1_000);
+      entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+      if (!entries.some((e) => e.entity_id === id)) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     expect(entries.find((e) => e.entity_id === id)?.seq).toBeTruthy();
     await su.query(`update platform.tenant set mode = 'normal' where id = $1`, [A]);
   });
