@@ -24,6 +24,8 @@ type Approved = {
   roles: string[];
   qual: string | null;
   check: string | null;
+  /** false = restrictive (AND-ed with the other policies). Default true. */
+  permissive?: boolean;
 };
 const APPROVED_POLICIES: Approved[] = [
   {
@@ -65,6 +67,7 @@ const APPROVED_POLICIES: Approved[] = [
     roles: ['crm_provisioner'],
     qual: "((id = platform.current_tenant_id()) AND (state = 'provisioning'::text))",
     check: "(state = ANY (ARRAY['provisioning'::text, 'active'::text]))",
+    permissive: false, // must stay restrictive: tenant_self would otherwise allow any state change
   },
   {
     table: 'platform.work_item',
@@ -258,7 +261,7 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
             a.roles.join() === p.roles.join() &&
             a.qual === p.qual &&
             a.check === p.check &&
-            p.permissive,
+            p.permissive === (a.permissive ?? true),
         );
         if (!ok) fail(`${t.name}: policy ${p.policy} is not on the approved list (${JSON.stringify(p)})`);
       }
