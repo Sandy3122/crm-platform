@@ -9,7 +9,7 @@ Owner inputs for this stage: none blocking until S17-18 (GitHub repository, Q-05
 ---
 
 ## S17-01 Run proof A5 and commit the pending migration
-Status: todo · Depends on: — · Context: PADR-043, 049, 016 (locator); `src/platform/feed`, `src/platform/events`
+Status: done 2026-10-21 (Claude Code; evidence in docs/status/PROOFS.md A5; migration 000002 committed) · Depends on: — · Context: PADR-043, 049, 016 (locator); `src/platform/feed`, `src/platform/events`
 Steps: run `npx vitest run test/proofs/a5-change-feed.test.ts` five times; fix failures (code or test, never weaken a
 criterion); `migration-reviewer` on `migrations/current.sql` (parts 2–4); `npm run db:commit -- --message "..."`.
 Acceptance:
