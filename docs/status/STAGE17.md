@@ -1,7 +1,7 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 fails on its first run; most list (a)
-proofs not run).
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; most other list (a)
+proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17); its first task is
@@ -23,13 +23,13 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Testing own-words check (3/4, counted).
 - [x] Repository skeleton, tooling, CI workflow with the PADR-057 C release gates (`.github/workflows/ci.yml`),
       local CI runner (`npm run ci`).
-- [x] Cluster bootstrap (roles), migration 000001 (committed) and `migrations/current.sql` parts 2–4 (provisioner
-      policies, idempotency update grant, work-item failures column, feed retention) — commit after A5 passes.
+- [x] Cluster bootstrap (roles), migration 000001 (committed) and migration 000002 (provisioner
+      policies, idempotency update grant, work-item failures column, feed retention; committed 2026-10-21).
 - [x] Data-access layer (`src/platform/db`), tenant provisioning, catalog check, repository rules.
 - [x] Proof A1 (database part) and proof A3 — see PROOFS.md.
 - [x] Work queue: registry, claims, worker pools, retries, dead letters, pause, timeouts.
 - [x] Outbox (`src/platform/events`), change feed and sequencer (`src/platform/feed`), audit helper
-      (`src/platform/audit`) — written; A5 first run 2026-10-17: 4 of 7 pass, 3 fail (S17-01).
+      (`src/platform/audit`) — A5 PASS 2026-10-21 (S17-01: dedupe-key lock wait and feed ordering fixed; provisioner policy made restrictive).
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
@@ -39,10 +39,9 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       migrations and runs the catalog check; every tool and the test run read `.env.local`. Tested twice here,
       including from no `.env.local` and no dev databases.
 
-## Known red gates on a fresh checkout (2026-10-17)
+## Known red gates on a fresh checkout (updated 2026-10-21)
 
-`npm run ci` / `/gates` currently shows two FAILs. Both are real and are the first work, not setup problems:
-- `isolation suite, proofs, tests` — proof A5 fails 3 of 7 tests → task S17-01.
+`npm run ci` / `/gates` now shows one FAIL (the A5 gate went green with S17-01). It is real, not a setup problem:
 - `dependency audit` — a new high advisory in a development-only tool → task S17-20, owner decision 9.
 
 ## Next steps
