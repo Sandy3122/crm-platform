@@ -197,6 +197,27 @@ describe('A1 roles: what each role can and cannot do (runtime, in addition to th
     await expect(p.query('select id from iam.membership')).rejects.toThrow(/permission denied/);
     await p.query('rollback');
   });
+
+  it('the provisioner cannot move an active tenant out of active, nor another tenant at all (PADR-021)', async () => {
+    const p = await t.raw('crm_provisioner');
+    for (const state of ['suspended', 'deleted', 'offboarding', 'provisioning']) {
+      await p.query('begin');
+      await p.query(`select set_config('app.tenant_id', $1, true)`, [A.tenantId]);
+      const r = await p.query(`update platform.tenant set state = $1 where id = $2`, [state, A.tenantId]);
+      expect(r.rowCount, `active -> ${state}`).toBe(0);
+      await p.query('rollback');
+    }
+    await p.query('begin');
+    await p.query(`select set_config('app.tenant_id', $1, true)`, [A.tenantId]);
+    const other = await p.query(`update platform.tenant set state = 'active' where id = $1`, [B.tenantId]);
+    expect(other.rowCount).toBe(0);
+    await p.query('rollback');
+    const su = await t.raw('postgres');
+    const rows = await su.query(`select state from platform.tenant where id = any($1)`, [
+      [A.tenantId, B.tenantId],
+    ]);
+    expect(rows.rows.map((r) => r.state)).toEqual(['active', 'active']);
+  });
 });
 
 describe('A1 structure: the catalog check catches every way a table can lose isolation', () => {
