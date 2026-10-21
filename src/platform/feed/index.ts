@@ -21,7 +21,13 @@ export interface ChangeInput {
   correlationId: string;
 }
 
-/** Record a change entry and make sure the tenant's sequencer will run. IDs and codes only. */
+/**
+ * Record a change entry and make sure the tenant's sequencer will run. IDs and codes only.
+ *
+ * The sequencer item carries no dedupe key on purpose: a unique key makes every concurrent writer wait for the
+ * first writer's commit (a unique-index conflict waits for the other transaction), so one slow transaction would
+ * hold up every other write of the tenant. Duplicates are coalesced by the sequencer itself (feedSequencerKind).
+ */
 export async function recordChange(
   tx: TenantTx,
   registry: WorkRegistry,
@@ -42,7 +48,6 @@ export async function recordChange(
     kind: FEED_SEQUENCE_KIND,
     correlationId: c.correlationId,
     orderingKey: 'feed',
-    dedupeKey: 'feed',
   });
 }
 
@@ -100,10 +105,10 @@ export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Pro
   }>`select purged_through_seq::text as purged from platform.feed_state`.execute(tx.db);
   if (afterSeq < BigInt(st.rows[0]?.purged ?? '0')) throw new CursorExpired();
   const r = await sql<FeedEntry>`
-    select seq::text, entity_type, entity_id, entity_version::text, op, origin
-      from platform.change_entry
-     where seq > ${afterSeq.toString()}::bigint
-     order by seq limit ${limit}`.execute(tx.db);
+    select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op, c.origin
+      from platform.change_entry c
+     where c.seq > ${afterSeq.toString()}::bigint
+     order by c.seq limit ${limit}`.execute(tx.db);
   return r.rows;
 }
 
@@ -136,6 +141,17 @@ export function feedSequencerKind(clock: Clock, registry: () => WorkRegistry): W
     deadLetterOwner: 'platform_operations',
     handler: async (ctx) => {
       const result = await ctx.inTenant(async (tx) => {
+        // Coalesce BEFORE numbering: an item visible now belongs to an entry that committed before the
+        // numbering statement below takes its snapshot, so that statement sees the entry. Coalescing after
+        // numbering could finish an item whose entry arrived in between, and nothing would number it.
+        await tx.db
+          .updateTable('platform.work_item')
+          .set({ state: 'done', finished_at: clock.now(), last_error_code: null })
+          .where('kind', '=', FEED_SEQUENCE_KIND)
+          .where('state', '=', 'ready')
+          .where('id', '<>', ctx.item.id)
+          .where('not_before', '<=', clock.now())
+          .execute();
         const r = await sequence(tx, clock);
         await ctx.completeIn(tx);
         return r;
