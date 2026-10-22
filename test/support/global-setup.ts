@@ -1,12 +1,14 @@
 // Once per test run: roles, a template database migrated from empty with the committed migrations
 // plus current.sql, and the structural catalog check on it (a failure stops the run).
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import pg from 'pg';
 import { checkCatalog } from '../../tools/checks/db-catalog.ts';
 import { bootstrapRoles, createDatabase } from '../../tools/db/bootstrap.ts';
+import { CAPTURE_DIR } from './telemetry-capture.ts';
 import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
 
 export default async function setup(): Promise<void> {
+  rmSync(CAPTURE_DIR, { recursive: true, force: true }); // the privacy scan reads only this run's output
   await bootstrapRoles(ROOT_DATABASE_URL, DB_PASSWORD);
   await createDatabase(ROOT_DATABASE_URL, TEMPLATE_DB);
 
