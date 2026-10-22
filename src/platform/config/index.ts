@@ -16,6 +16,8 @@ export interface Config {
     readinessTimeoutMs: number;
     /** how long a duplicate Idempotency-Key waits for the first request before answering 409 */
     idempotencyLockTimeoutMs: number;
+    /** load-balancer hops in front of the API whose X-Forwarded-For is believed (0 = none); sign-in limits key on the client address */
+    trustProxyHops?: number;
     rateLimit: {
       copies: number;
       partnerPerMinute: number;
@@ -51,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       shutdownTimeoutMs: int(env.CRM_HTTP_SHUTDOWN_TIMEOUT_MS, 25_000),
       readinessTimeoutMs: int(env.CRM_HTTP_READINESS_TIMEOUT_MS, 2000),
       idempotencyLockTimeoutMs: Math.max(50, int(env.CRM_IDEMPOTENCY_LOCK_TIMEOUT_MS, 2000)),
+      trustProxyHops: int(env.CRM_HTTP_TRUST_PROXY_HOPS, 0),
       rateLimit: {
         copies: Math.max(1, int(env.CRM_API_COPIES, 1)),
         partnerPerMinute: int(env.CRM_RATE_PARTNER_PER_MINUTE, 60),

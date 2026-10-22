@@ -5,6 +5,7 @@ import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import type { Config } from '../config/index.ts';
 import type { Database } from '../db/index.ts';
+import type { IdentityProvider } from '../identity/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -14,6 +15,7 @@ import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
+import { registerAuthRoutes } from './routes/auth.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -34,13 +36,22 @@ export function buildServer(deps: {
   log: BoundLogger;
   clock?: Clock;
   bearer?: BearerVerifier;
+  /** person sign-in; the /v1/auth routes exist only when a provider is given */
+  identity?: IdentityProvider;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
   // Fastify's own logger stays off: every line goes through the platform logger.
-  const app = Fastify({ logger: false, genReqId: () => uuidv7() });
+  const app = Fastify({
+    logger: false,
+    genReqId: () => uuidv7(),
+    // req.ip is the client only when the known number of balancer hops is trusted; never `true` (spoofable)
+    ...(config.trustProxyHops
+      ? { trustProxy: (_address: string, hop: number) => hop <= (config.trustProxyHops ?? 0) }
+      : {}),
+  });
   let shuttingDown = false;
 
   // While stopping, tell clients to drop the connection after each response so keep-alive sockets cannot
@@ -103,6 +114,7 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
   });
   registerLocationRoutes(app, pipeline);
+  if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
 
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),

@@ -14,6 +14,11 @@ security:
 tags:
   - name: Locations
     description: The tenant's places of work (read only for now).
+  - name: Authentication
+    description: >
+      Staff sign-in with an e-mailed one-time code (PADR-071), sign-out and tenant switch. These actions take no
+      Idempotency-Key: their responses carry a session secret, which is never stored for replay, and a code
+      works once.
 paths:
   /v1/locations:
     get:
@@ -64,6 +69,108 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/code:
+    post:
+      operationId: requestSignInCode
+      tags: [Authentication]
+      summary: Ask for a sign-in code by e-mail
+      description: >
+        Always answers 202, whether or not the address is known, with the same work behind it. A code is mailed
+        only to a known address and only inside the request limits (5 per account and 20 per source address in
+        15 minutes).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInCodeRequest' }
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false }
+        '400': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/session:
+    post:
+      operationId: createSession
+      tags: [Authentication]
+      summary: Sign in with the code
+      description: >
+        201 sets the `crm_session` cookie (HttpOnly, Secure, SameSite=Lax; 24 h overall, 1 h inactivity) bound
+        to one tenant. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not
+        used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code,
+        unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInRequest' }
+      responses:
+        '200':
+          description: The person belongs to several tenants; choose one.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantChoice' }
+        '201':
+          description: Signed in
+          headers:
+            Set-Cookie:
+              description: The session cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/logout:
+    post:
+      operationId: endSession
+      tags: [Authentication]
+      summary: Sign out
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Signed out; the cookie is cleared.
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/switch:
+    post:
+      operationId: switchTenant
+      tags: [Authentication]
+      summary: Switch to another tenant the person belongs to
+      description: >
+        Re-checks the Membership in the target tenant and binds a new session to it; the old session ends only
+        after the new one exists. No Membership, or no such tenant, is the same 403.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchRequest' }
+      responses:
+        '200':
+          description: Switched
+          headers:
+            Set-Cookie:
+              description: The new session cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -108,6 +215,43 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    SignInCodeRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, minLength: 3, maxLength: 254 }
+    SignInRequest:
+      type: object
+      required: [email, code]
+      additionalProperties: false
+      properties:
+        email: { type: string, minLength: 3, maxLength: 254 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+        tenant_id: { type: string, format: uuid }
+    TenantChoice:
+      type: object
+      required: [status, tenant_ids]
+      additionalProperties: false
+      properties:
+        status: { type: string, const: choose_tenant }
+        tenant_ids:
+          type: array
+          items: { type: string, format: uuid }
+    SwitchRequest:
+      type: object
+      required: [tenant_id]
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string, format: uuid }
+    SessionStarted:
+      type: object
+      required: [status, tenant_id, expires_at]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [signed_in, switched] }
+        tenant_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time }
     Problem:
       type: object
       required: [type, title, status, code]
