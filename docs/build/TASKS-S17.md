@@ -59,15 +59,29 @@ Status: done 2026-10-22, score 3/4 (Claude Code) · Depends on: — · gate for 
 Run `/own-words-check liveness` (topic: liveness vs readiness when Unite or the database is slow). Record it.
 
 ## S17-06 HTTP server, liveness and readiness
-Status: todo · Depends on: S17-05, S17-03 · gate: own-words liveness · Context: PADR-055 F, 059, 025; 06b Stage 16
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration pending the owner's commit approval) · Depends on: S17-05, S17-03 · gate: own-words liveness · Context: PADR-055 F, 059, 025; 06b Stage 16
 check 5
 Acceptance:
-- [ ] Fastify server in `src/platform/http` with graceful shutdown (stop accepting, finish in-flight, close pools).
-- [ ] Liveness answers from the process only (event loop responsive); never checks the database or a vendor.
-- [ ] Readiness: database reachable through the app pool and schema version in the supported range (latest committed
+- [x] Fastify server in `src/platform/http` with graceful shutdown (stop accepting, finish in-flight, close pools).
+- [x] Liveness answers from the process only (event loop responsive); never checks the database or a vendor.
+- [x] Readiness: database reachable through the app pool and schema version in the supported range (latest committed
       migration known to this build); never a vendor.
-- [ ] Tests: liveness stays up while the database is down; readiness goes down; a simulated vendor outage changes
+- [x] Tests: liveness stays up while the database is down; readiness goes down; a simulated vendor outage changes
       neither.
+
+Evidence: `test/http-health.test.ts` (9 tests, real PostgreSQL 18). Decisions made here (no PADR needed):
+- Paths `/livez` and `/readyz`, outside `/v1`, no tenant, token or cookie. No HTTP shutdown endpoint. Default bind
+  `127.0.0.1`; deployments set `CRM_HTTP_HOST`, and the load balancer must expose only these two paths internally,
+  never through the public listener once `/v1` exists.
+- Schema version: `platform.schema_version()` (migration 000003, pending commit) instead of reading graphile-migrate's
+  table (absent in test databases, couples the app to the migrator). Range = `version >= min` (`src/platform/db/schema-version.ts`);
+  min = 3 because a database without the function cannot report a version. Raise `min` only when a build needs a migration.
+- Shutdown: readiness 503, listener stops, in-flight finish (25 s bound), keep-alive closed, pools closed.
+Open follow-ups: (1) every migration must replace `schema_version()`; a test checks a pending migration does, but
+generating it after each migrate run (`tools/db/migrate.ts`) would remove the convention. (2) Readiness queries can pile
+up on a slow database (bounded by the statement timeout); add a short cache if probes show it. (3) The vendor-outage
+test is by construction only.
+
 
 ## S17-07 Request pipeline, errors, OpenAPI, A1 API part
 Status: todo · Depends on: S17-06 · Context: PADR-013 (Stage 06 contract), 019, 039, 044; `.claude/rules/api-and-privacy.md`

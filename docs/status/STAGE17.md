@@ -38,6 +38,8 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Liveness own-words check (3/4, counted, 2026-10-22): chose readiness = database + supported schema, no vendor checks; missed the rolling-deploy reason for a range and where vendor slowness is handled.
 - [x] Telemetry privacy scan, proof A11 PARTIAL (S17-04, 2026-10-22): `tools/checks/privacy-scan.ts`, synthetic personal-data set,
       PostgreSQL terse server log; Keycloak events and load-balancer/WAF logs wait for Keycloak in CI and the AWS accounts.
+- [x] HTTP server, liveness and readiness (S17-06, 2026-10-22): `src/platform/http` (Fastify, `/livez`, `/readyz`, graceful
+      shutdown), `platform.schema_version()` and the supported schema range; migration 000003 awaits the owner's commit approval.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
@@ -73,6 +75,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
   dispatcher re-claims live work; fair order is least-recently-served tenant within a priority class.
 - A3: a pool must claim only the kinds it has registered (rolling deploys).
+- Kysely creates its driver lazily: `Database.close()` before first use is a no-op, so shutdown tests must use the pool first.
 - Kysely 0.29 refuses statements on a finished transaction; pinned by an A1 test.
 - Standard policy form uses `nullif(current_setting('app.tenant_id', true), '')` (05f implementation note).
 - The change-feed watermark (`pg_snapshot_xmin`) is cluster-wide: a long transaction anywhere delays numbering for
