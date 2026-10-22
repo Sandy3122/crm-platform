@@ -115,14 +115,37 @@ a tenant transaction (needs the pre-DB limiter in S17-08); no `WWW-Authenticate`
 
 
 ## S17-08 Idempotency and rate limits
-Status: todo · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration in current.sql awaits the owner's commit approval) · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044
 Acceptance:
-- [ ] Idempotency-Key stored in the write's own transaction (insert first, complete with the response); same key and
+- [x] Idempotency-Key stored in the write's own transaction (insert first, complete with the response); same key and
       body replays the stored response and creates nothing (no event, no work item); different body → 422; concurrent
       duplicate → 409 `request_in_progress` (short lock timeout); a crash before commit leaves no key; 24 h expiry with
       a housekeeping work kind.
-- [ ] Rate limits per tenant and per client with a reserved share for the staff UI; in memory per API copy (a shared
+- [x] Rate limits per tenant and per client with a reserved share for the staff UI; in memory per API copy (a shared
       store only on the PADR-055 E trigger); 429 with Retry-After.
+
+Result (2026-10-22, Claude Code): `src/platform/http/idempotency.ts` (key row inserted first in the write's tenant transaction,
+completed with the response; fingerprint = method + URL + canonical body; 422/409 as specified; the 409 waits `lock_timeout`
+2 s, configurable; expired record counts as absent; housekeeping kind `platform.idempotency_expire`, pool d, priority 3, one
+coalesced item per tenant, reschedules itself for the next expiry); `rate-limit.ts` (token buckets in memory per copy,
+divided by `CRM_API_COPIES`; partner 60/min per tenant and 50% per client, staff UI 600/min reserved, values from config until
+plan data exists; bearer limited before the database; session cookies limited per source address + tenant selector before
+the database; hard cap on the bucket map; both buckets checked before either is spent); `Pipeline.runWrite`; four new
+problem codes (`idempotency_key_required`, `idempotency_key_reused`, `request_in_progress`, `rate_limited`) in registry and
+OpenAPI; request ids are now UUIDv7 (`genReqId`) and double as the correlation id. Tests: `test/http-idempotency.test.ts` (17);
+whole suite 162 passed, three more full runs green. Migration (current.sql): index on `(tenant_id, expires_at)` and
+`schema_version()` = 4 (`SUPPORTED_SCHEMA.latest` = 4).
+Isolation audit (independent subagent): no critical/high. Fixed: pre-auth bucket map hard cap; pre-auth key now includes the
+source address so one address cannot lock a tenant's sign-in for others; the client token is not spent when the tenant bucket
+refuses; the server refuses a registry without the clean-up kind and `main.ts` registers it. Accepted/for later: replayed
+bodies are stored verbatim 24 h, so write handlers must return identifiers and minimal fields (comment in code, rule for
+S17-11 onward); behind a load balancer all requests share one source address until `trustProxy` is configured with the
+infrastructure, which makes the pre-auth bucket per tenant again (the WAF holds the real per-IP limit); invalid bearer tokens
+cost signature-verification CPU with no limiter before it (WAF); no worker process starts pools yet, so the clean-up items
+wait in the queue until one does; plan-based limits wait for plan data (config values for now); concurrency cap for
+expensive endpoints waits for the first such endpoint. Found: proof A5 is flaky on its own (1 failure in 8 runs without
+this task's tests) because feed numbering waits on any open transaction in the cluster, so a long transaction in another
+parallel test file can fail it; the idempotency concurrency test keeps its held transaction to ~0.2 s.
 
 ## S17-09 Identity, sessions and proof A2
 Status: todo · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023; Keycloak 26.8.1 (`compose.yaml`)

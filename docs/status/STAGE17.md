@@ -43,6 +43,9 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Request pipeline, problem details, OpenAPI, A1 API part (S17-07, 2026-10-22): `api/openapi.yaml`, `src/platform/http/{auth,identity,problems}.ts`,
       Locations routes; cross-tenant 404 byte-identical to unknown (A1 API part covered). Pending: record the PADR-013 wording
       amendment (correlation id in a header, not the body).
+- [x] Idempotency and rate limits (S17-08, 2026-10-22): `src/platform/http/{idempotency,rate-limit}.ts`, `Pipeline.runWrite`,
+      housekeeping work kind `platform.idempotency_expire`, four new problem codes, pre-database limiter. Migration in
+      `current.sql` (index + schema version 4) awaits the owner's commit approval.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
@@ -74,6 +77,10 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 | — | UI component sourcing (UI0-01) | — | — | — | — |
 
 ## Findings so far (keep for the stage close)
+
+- A5 is sensitive to any long open transaction elsewhere in the cluster (feed numbering waits for it); it failed 1 in 8 runs
+  on its own. Keep test transactions short, or make the proof tolerant (needs the owner's approval: release gate).
+- Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
   dispatcher re-claims live work; fair order is least-recently-served tenant within a priority class.

@@ -38,6 +38,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/locations/{id}:
     get:
@@ -61,6 +62,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
@@ -73,7 +75,29 @@ components:
       type: http
       scheme: bearer
       description: Short-lived client-credentials token, bound to one tenant and one client. Header only.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Required on every create and action request. Same key and same request replays the stored response
+        for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while
+        the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds).
+      schema: { type: string, minLength: 1, maxLength: 255 }
   responses:
+    RateLimited:
+      description: Rate limit reached (per tenant or per client). Retry after the given seconds.
+      headers:
+        Retry-After:
+          description: Seconds until a request can succeed.
+          schema: { type: integer, minimum: 1 }
+        X-Correlation-Id:
+          description: Identifier to quote when reporting a problem.
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Problem:
       description: Problem details (RFC 9457)
       headers:
@@ -97,13 +121,17 @@ components:
           description: Stable snake_case code. Codes are never renamed or reused; new codes are additive.
           enum:
             - bad_request
+            - idempotency_key_required
             - credentials_in_query
             - tenant_mismatch
             - unauthenticated
             - forbidden
             - tenant_suspended
             - not_found
+            - request_in_progress
             - cursor_expired
+            - idempotency_key_reused
+            - rate_limited
             - internal_error
             - database_unavailable
             - schema_out_of_range

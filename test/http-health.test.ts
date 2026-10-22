@@ -20,6 +20,8 @@ const httpConfig: Config['http'] = {
   port: 0,
   shutdownTimeoutMs: 5000,
   readinessTimeoutMs: 1500,
+  idempotencyLockTimeoutMs: 2000,
+  rateLimit: { copies: 1, partnerPerMinute: 60, clientShare: 0.5, uiPerMinute: 600, preAuthPerMinute: 6000 },
 };
 
 function logs() {

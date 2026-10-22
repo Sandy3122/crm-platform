@@ -7,10 +7,13 @@ import type { Config } from '../config/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
-import { createPipeline, rejectQueryCredentials } from './auth.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
+import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
+import { RateLimiter } from './rate-limit.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -18,6 +21,8 @@ export const READINESS_PATH = '/readyz';
 
 export interface ApiServer {
   readonly app: FastifyInstance;
+  /** the one request pipeline; routes added before listen() use it */
+  readonly pipeline: Pipeline;
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -29,11 +34,13 @@ export function buildServer(deps: {
   log: BoundLogger;
   clock?: Clock;
   bearer?: BearerVerifier;
+  /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
+  registry?: WorkRegistry;
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
   // Fastify's own logger stays off: every line goes through the platform logger.
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, genReqId: () => uuidv7() });
   let shuttingDown = false;
 
   // While stopping, tell clients to drop the connection after each response so keep-alive sockets cannot
@@ -45,7 +52,7 @@ export function buildServer(deps: {
   // Every response carries a correlation id in a header (not in the body: a cross-tenant 404 must stay
   // byte-identical to an unknown-id 404). V1 requests may not carry credentials in the URL.
   app.addHook('onRequest', async (req, reply) => {
-    reply.header('x-correlation-id', uuidv7());
+    reply.header('x-correlation-id', req.id);
     if (req.url.startsWith('/v1')) rejectQueryCredentials(req.url);
   });
 
@@ -62,7 +69,10 @@ export function buildServer(deps: {
 
   app.setNotFoundHandler(async (_req, reply) => sendProblem(reply, 'not_found'));
   app.setErrorHandler(async (err: FastifyError | ProblemError, req, reply) => {
-    if (err instanceof ProblemError) return sendProblem(reply, err.code, err.extra);
+    if (err instanceof ProblemError) {
+      if (err.retryAfterSeconds !== undefined) reply.header('retry-after', String(err.retryAfterSeconds));
+      return sendProblem(reply, err.code, err.extra);
+    }
     const validation = (err as FastifyError).validation;
     if (validation) {
       const errors = validation.map((v) => ({
@@ -82,7 +92,16 @@ export function buildServer(deps: {
     return sendProblem(reply, 'internal_error');
   });
 
-  const pipeline = createPipeline({ db, clock, ...(deps.bearer ? { bearer: deps.bearer } : {}) });
+  // A registry given to the server must know the clean-up kind, or every write would fail at enqueue.
+  deps.registry?.get(IDEMPOTENCY_EXPIRE_KIND);
+  const pipeline = createPipeline({
+    db,
+    clock,
+    idempotencyLockTimeoutMs: config.idempotencyLockTimeoutMs,
+    limiter: new RateLimiter(clock, config.rateLimit),
+    ...(deps.bearer ? { bearer: deps.bearer } : {}),
+    ...(deps.registry ? { registry: deps.registry } : {}),
+  });
   registerLocationRoutes(app, pipeline);
 
   app.get(LIVENESS_PATH, async (_req, reply) =>
@@ -102,6 +121,7 @@ export function buildServer(deps: {
   let stopped: Promise<void> | undefined;
   return {
     app,
+    pipeline,
     async listen() {
       await app.listen({ host: config.host, port: config.port });
       const addr = app.server.address();

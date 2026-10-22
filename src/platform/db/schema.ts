@@ -153,7 +153,7 @@ export interface IdempotencyRecordTable {
   principal_id: string;
   key: string;
   request_hash: Buffer;
-  response_status: number;
+  response_status: number | null;
   response_body: unknown;
   created_at: Generated<Date>;
   expires_at: Timestamp;
