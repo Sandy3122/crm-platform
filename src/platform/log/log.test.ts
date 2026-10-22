@@ -1,5 +1,6 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
+import { recordLog, recordMetrics, recordSpan } from '../../../test/support/telemetry-capture.ts';
 import { TestClock } from '../clock/index.ts';
 import { createLogger, type FinishedSpan, MetricsRegistry, redact, Tracer } from './index.ts';
 
@@ -7,7 +8,9 @@ function capture() {
   const lines: string[] = [];
   const destination = new Writable({
     write(chunk, _e, cb) {
-      lines.push(String(chunk).trim());
+      const line = String(chunk).trim();
+      lines.push(line);
+      recordLog(line); // what the logger actually wrote is scanned for personal data after the run (A11)
       cb();
     },
   });
@@ -95,6 +98,7 @@ describe('metrics', () => {
     m.counter('x_total', ['kind']).inc({ kind: 'Asha Rao +971501234567' });
     m.counter('y_total', ['kind']).inc({ kind: 'reminder.send' });
     const snap = m.snapshot();
+    recordMetrics(snap);
     expect(JSON.stringify(snap)).not.toMatch(/Asha|971/);
     expect(snap[0]?.series[0]?.labels).toBe('kind=invalid');
     expect(snap[1]?.series[0]).toEqual({ labels: 'kind=reminder.send', value: 1 });
@@ -102,6 +106,7 @@ describe('metrics', () => {
   it('histograms count into cumulative buckets', () => {
     const m = new MetricsRegistry();
     m.histogram('lat_ms', [10, 100]).observe(50);
+    recordMetrics(m.snapshot());
     expect(m.snapshot()[0]?.series[0]).toMatchObject({
       count: 1,
       sum: 50,
@@ -121,6 +126,7 @@ describe('traces', () => {
     (span.set as (n: string, v: string) => void)('patient_name', 'Asha Rao');
     clock.advance(25);
     span.end();
+    if (done[0]) recordSpan(done[0]);
     expect(done[0]?.attributes).toEqual({ pool: 'a', route: 'invalid' });
     expect(done[0]?.durationMs).toBe(25);
   });
