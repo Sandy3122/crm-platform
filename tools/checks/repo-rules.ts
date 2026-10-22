@@ -38,6 +38,20 @@ export const RULES: Rule[] = [
     message: 'read configuration through src/platform/config',
   },
   {
+    id: 'no-console',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/log\//,
+    pattern: /\bconsole\s*\./,
+    message: 'log through src/platform/log (event codes and allow-listed fields); console.* is not allowed',
+  },
+  {
+    id: 'pino-only-in-log',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/log\//,
+    pattern: /(from\s+['"]pino['"]|require\(\s*['"]pino['"]\s*\))/,
+    message: 'pino is private to src/platform/log',
+  },
+  {
     id: 'migrations-never-weaken-rls',
     appliesTo: /^migrations\/.*\.sql$/,
     pattern: /(disable\s+row\s+level\s+security|no\s+force\s+row\s+level\s+security|\bbypassrls\b)/i,
