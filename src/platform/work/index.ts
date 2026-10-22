@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { WorkItemTable } from '../db/schema.ts';
+import { isMembershipActive } from '../identity/index.ts';
 import {
   type ClaimedItem,
   FencedOut,
@@ -286,6 +287,17 @@ export class WorkerPool {
     if (item.dropAfter && item.dropAfter.getTime() <= now.getTime()) {
       return this.#record(item, kind, { status: 'dropped', reason: 'expired' });
     }
+    // Revocation at use (PADR-039): work a person started is re-checked against their Membership by the
+    // platform, not by each handler, so no kind can forget it. A removed person's work delivers nothing.
+    const stillMember = await this.#db.withTenant(item.tenantId, async (tx) => {
+      const r = await tx.db
+        .selectFrom('platform.work_item')
+        .select('membership_id')
+        .where('id', '=', item.id)
+        .executeTakeFirstOrThrow();
+      return r.membership_id === null || isMembershipActive(tx, r.membership_id, now);
+    });
+    if (!stillMember) return this.#record(item, kind, { status: 'dropped', reason: 'membership_removed' });
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error('timeout')), kind.timeoutMs);
     let completed = false;

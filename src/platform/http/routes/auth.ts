@@ -1,0 +1,142 @@
+// Sign-in, sign-out and tenant switch (PADR-039, 071). The code request answers 202 whatever the address;
+// every refusal at the code check answers the same 401. The cookie is the only place a session secret travels.
+import type { FastifyInstance } from 'fastify';
+import type { Clock } from '../../clock/index.ts';
+import type { Database } from '../../db/index.ts';
+import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
+import { isUuid } from '../../ids.ts';
+import type { Pipeline } from '../auth.ts';
+import { ProblemError } from '../problems.ts';
+import { clearedSessionCookie, createSession, endSession, sessionCookie } from '../session.ts';
+
+const email = { type: 'string', minLength: 3, maxLength: 254 } as const;
+
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  deps: { db: Database; clock: Clock; pipeline: Pipeline; identity: IdentityProvider },
+): void {
+  const { db, clock, pipeline, identity } = deps;
+
+  app.post<{ Body: { email: string } }>(
+    '/v1/auth/code',
+    {
+      schema: {
+        body: { type: 'object', required: ['email'], additionalProperties: false, properties: { email } },
+      },
+    },
+    async (req, reply) => {
+      try {
+        await identity.beginSignIn({ email: req.body.email, source: req.ip });
+      } catch (e) {
+        if (e instanceof InvalidEmail)
+          throw new ProblemError('bad_request', { errors: [{ field: 'email', code: 'format' }] });
+        throw e;
+      }
+      return reply.code(202).header('cache-control', 'no-store').send({});
+    },
+  );
+
+  app.post<{ Body: { email: string; code: string; tenant_id?: string } }>(
+    '/v1/auth/session',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['email', 'code'],
+          additionalProperties: false,
+          properties: {
+            email,
+            code: { type: 'string', pattern: '^[0-9]{6}$' },
+            tenant_id: { type: 'string', format: 'uuid' },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const { tenant_id: wanted } = req.body;
+      if (wanted !== undefined && !isUuid(wanted)) throw new ProblemError('unauthenticated');
+      const r = await identity.completeSignIn({
+        email: req.body.email,
+        code: req.body.code,
+        source: req.ip,
+        ...(wanted ? { tenantId: wanted } : {}),
+      });
+      if (r.status === 'rate_limited') throw new ProblemError('rate_limited', undefined, r.retryAfterSeconds);
+      if (r.status === 'refused') throw new ProblemError('unauthenticated');
+      if (r.status === 'choose_tenant')
+        return reply.code(200).send({ status: 'choose_tenant', tenant_ids: r.tenantIds });
+      const session = await db.withTenant(r.tenantId, (tx) =>
+        createSession(tx, { identityId: r.identityId, now: clock.now(), correlationId: req.id }),
+      );
+      if (!session) throw new ProblemError('unauthenticated');
+      return reply
+        .code(201)
+        .header('set-cookie', sessionCookie(session.cookie))
+        .send({ status: 'signed_in', tenant_id: r.tenantId, expires_at: session.expiresAt.toISOString() });
+    },
+  );
+
+  app.post('/v1/auth/logout', async (req, reply) => {
+    await pipeline.run(req, async ({ tx, principal }) => {
+      if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+      await endSession(tx, {
+        sessionId: principal.sessionId,
+        membershipId: principal.id,
+        reason: 'logout',
+        now: clock.now(),
+        correlationId: req.id,
+      });
+    });
+    return reply.code(204).header('set-cookie', clearedSessionCookie()).send();
+  });
+
+  // The new session is created (and the target Membership re-checked) before the old one ends, so a
+  // refused switch leaves the person where they were.
+  app.post<{ Body: { tenant_id: string } }>(
+    '/v1/auth/switch',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['tenant_id'],
+          additionalProperties: false,
+          properties: { tenant_id: { type: 'string', format: 'uuid' } },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const target = req.body.tenant_id;
+      if (!isUuid(target)) throw new ProblemError('forbidden');
+      const cur = await pipeline.run(req, async ({ tx, principal }) => {
+        if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+        const m = await tx.db
+          .selectFrom('iam.membership')
+          .select('identity_id')
+          .where('id', '=', principal.id)
+          .executeTakeFirstOrThrow();
+        return { ...principal, identityId: m.identity_id };
+      });
+      if (target === cur.tenantId)
+        throw new ProblemError('bad_request', { errors: [{ field: 'tenant_id', code: 'same_tenant' }] });
+      const session = await db.withTenant(target, (tx) =>
+        createSession(tx, { identityId: cur.identityId, now: clock.now(), correlationId: req.id }),
+      );
+      if (!session) throw new ProblemError('forbidden'); // no Membership there, or no such tenant: the same answer
+      await db.withTenant(cur.tenantId, (tx) =>
+        endSession(tx, {
+          sessionId: cur.sessionId,
+          membershipId: cur.id,
+          reason: 'switched',
+          now: clock.now(),
+          correlationId: req.id,
+        }),
+      );
+      return reply
+        .code(200)
+        .header('set-cookie', sessionCookie(session.cookie))
+        .send({ status: 'switched', tenant_id: target, expires_at: session.expiresAt.toISOString() });
+    },
+  );
+}

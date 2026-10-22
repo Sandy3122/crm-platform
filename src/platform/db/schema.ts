@@ -159,10 +159,46 @@ export interface IdempotencyRecordTable {
   expires_at: Timestamp;
 }
 
+export interface IdentityEmailTable {
+  identity_id: string;
+  email_hash: Buffer;
+  email_ciphertext: Buffer;
+  created_at: Generated<Date>;
+}
+
+export interface IdentityTenantTable {
+  identity_id: string;
+  sign_in_tenant: string;
+  created_at: Generated<Date>;
+}
+
+export interface LoginChallengeTable {
+  id: Generated<string>;
+  email_hash: Buffer;
+  identity_id: string | null;
+  code_hash: Buffer;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  wrong_attempts: Generated<number>;
+  consumed_at: Timestamp | null;
+}
+
+export interface LoginAttemptTable {
+  id: Generated<string>;
+  kind: 'request' | 'verify_failed';
+  scope: 'account' | 'source';
+  key_hash: Buffer;
+  at: Timestamp;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
   'iam.identity': IdentityTable;
+  'iam.identity_email': IdentityEmailTable;
+  'iam.identity_tenant': IdentityTenantTable;
+  'iam.login_challenge': LoginChallengeTable;
+  'iam.login_attempt': LoginAttemptTable;
   'iam.membership': MembershipTable;
   'iam.session': SessionTable;
   'iam.service_client': ServiceClientTable;

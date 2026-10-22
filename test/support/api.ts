@@ -7,6 +7,7 @@ import type { Database } from '../../src/platform/db/index.ts';
 import { hashSecret } from '../../src/platform/http/auth.ts';
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
+import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
@@ -41,6 +42,9 @@ export interface StartOptions {
   registry?: WorkRegistry;
   rateLimit?: Partial<Config['http']['rateLimit']>;
   idempotencyLockTimeoutMs?: number;
+  /** person sign-in routes (/v1/auth/*) */
+  identity?: IdentityProvider;
+  trustProxyHops?: number;
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
 }
@@ -65,6 +69,7 @@ export async function startApi(
     ...httpConfig,
     idempotencyLockTimeoutMs: opts.idempotencyLockTimeoutMs ?? httpConfig.idempotencyLockTimeoutMs,
     rateLimit: { ...httpConfig.rateLimit, ...opts.rateLimit },
+    ...(opts.trustProxyHops ? { trustProxyHops: opts.trustProxyHops } : {}),
   };
   const server = buildServer({
     db,
@@ -73,6 +78,7 @@ export async function startApi(
     clock,
     bearer,
     ...(opts.registry ? { registry: opts.registry } : {}),
+    ...(opts.identity ? { identity: opts.identity } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();

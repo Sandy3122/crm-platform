@@ -148,15 +148,22 @@ this task's tests) because feed numbering waits on any open transaction in the c
 parallel test file can fail it; the idempotency concurrency test keeps its held transaction to ~0.2 s.
 
 ## S17-09 Identity, sessions and proof A2
-Status: todo · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023; Keycloak 26.8.1 (`compose.yaml`)
-Acceptance:
-- [ ] `infra/keycloak/realm-ci.json`: a test realm with synthetic users, imported by the CI service container.
-- [ ] OIDC login (openid-client, authorization code + PKCE) creates a server-side session bound to one tenant;
-      inactivity ≤ 1 h and overall ≤ 24 h (TestClock); logout; tenant switch re-checks the target Membership and binds
-      a new session.
-- [ ] A2 criteria: removed Membership refused at the next request; a job started before removal delivers nothing
-      (Membership re-check at delivery); an e-mailed link used after removal refused; tokens carry no roles or
-      permissions; tenant switch re-checks; session timeouts hold. CI job runs the Keycloak part.
+Status: done with partial A2 2026-10-23 (Claude Code; C3 waits for the first real e-mailed link; PADR-071 accepted by the owner 2026-10-23; migration in `current.sql` awaits the owner's commit approval) · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023, 071; replaces the Keycloak version of this task
+Acceptance (rewritten for PADR-071; no `realm-ci.json`, no Keycloak container):
+- [x] `src/platform/identity`: `IdentityProvider` seam, `VerifiedIdentity`, own e-mail one-time-code provider (6 digits, HMAC at rest, single use,
+      10 min, 5 wrong tries, new request voids the old, limits 5 requests and 10 failures per account / 20 and 30 per source in 15 min, counters in PostgreSQL,
+      enumeration-safe), `addStaffMember`, `removeMembership`, `isMembershipActive`. Mail helper `src/platform/mail` (fake outbox in tests; no SES yet).
+- [x] Routes `/v1/auth/code|session|logout|switch` (OpenAPI updated); server-side session bound to one tenant, 24 h / 1 h on `TestClock`; tenant switch re-checks the target Membership.
+- [x] Platform worker re-checks the Membership of user-started work before any handler runs (`membership_removed` drop).
+- [x] Migration (in `current.sql`, version 4 with S17-08): `iam.identity_email`, `identity_tenant`, `login_challenge`, `login_attempt`; catalog entries (owner approved).
+- [~] A2: C1, C2, C4, C5, C6 proven (mutation-tested); C3 (e-mailed link) is exercised only through the shared check, no link feature exists yet. See PROOFS.md.
+Evidence: `test/proofs/a2-identity.test.ts` 12 tests, `test/identity-signin.test.ts` 14 tests; `npm test` 188 passed. Reviews: isolation-auditor, migration-reviewer, independent-reviewer (findings below).
+Follow-ups (not done, recorded for later tasks):
+- Key service: `IdentityKeys` are passed in; nothing constructs the provider in `main.ts` yet (needs PADR-041 key source and the SES sender). Set `CRM_HTTP_TRUST_PROXY_HOPS` to the load-balancer hop count at deployment.
+- Audit rows for `addStaffMember` / `removeMembership` (need an actor, so with the first invite/removal route); `addStaffMember` race on a new address (unique violation).
+- `choose_tenant` lists tenants the person was removed from (ids only, after a valid code); CSRF token and `__Host-` cookie prefix; request-limit count-then-insert is not locked.
+- Front-desk PIN, new-device notice and step-up (PADR-071 decisions 3-4) are deferred by the owner's choice; the third-party PKCE client is out of launch scope.
+- A5 is flaky on this machine in the full parallel run (5 of 8 runs fail at the unchanged baseline, 4 of 8 with this change; green alone). Cause: the change-feed watermark is cluster-wide (known). Worth a look at the stage close.
 
 ## S17-10 Locale component and country packs (India, UAE)
 Status: todo · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 §1.4

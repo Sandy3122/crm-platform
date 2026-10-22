@@ -44,7 +44,7 @@ const CREDENTIAL_PARAMS = new Set([
 ]);
 
 export type Principal =
-  | { kind: 'membership'; id: string; tenantId: string }
+  | { kind: 'membership'; id: string; tenantId: string; sessionId: string }
   | { kind: 'service_client'; id: string; tenantId: string };
 
 export interface PipelineContext {
@@ -159,7 +159,7 @@ export function createPipeline(deps: {
         .where('id', '=', row.session_id)
         .execute();
     }
-    return { kind: 'membership', id: row.membership_id, tenantId: tx.tenantId };
+    return { kind: 'membership', id: row.membership_id, tenantId: tx.tenantId, sessionId: row.session_id };
   }
 
   async function run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T> {

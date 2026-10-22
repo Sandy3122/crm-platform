@@ -1,0 +1,32 @@
+// Helpers for sign-in tests: a mail outbox with synthetic addresses and throwaway keys.
+import { randomBytes } from 'node:crypto';
+import type { IdentityKeys } from '../../src/platform/identity/index.ts';
+import type { LoginCodeMail, Mailer } from '../../src/platform/mail/index.ts';
+
+export class OutboxMailer implements Mailer {
+  readonly sent: LoginCodeMail[] = [];
+  async sendLoginCode(mail: LoginCodeMail): Promise<void> {
+    this.sent.push(mail);
+  }
+  /** the newest code sent to an address */
+  codeFor(to: string): string {
+    const m = [...this.sent].reverse().find((x) => x.to === to);
+    if (!m) throw new Error('no mail was sent to that address');
+    return m.code;
+  }
+}
+
+export const testKeys = (): IdentityKeys => ({ hmacKey: randomBytes(32), encryptionKey: randomBytes(32) });
+
+export const post = (base: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
+  fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+
+/** "crm_session=s1...." from a Set-Cookie header, as a Cookie header value */
+export const cookieFrom = (res: Response): string => {
+  const raw = res.headers.get('set-cookie') ?? '';
+  return raw.split(';')[0] ?? '';
+};
