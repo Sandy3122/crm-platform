@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { MetricsRegistry } from '../src/platform/log/index.ts';
 import { enqueue, WorkerPool, type WorkKind, WorkRegistry, workMetrics } from '../src/platform/work/index.ts';
+import { recordMetrics } from './support/telemetry-capture.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 let t: TestDb;
@@ -54,6 +55,7 @@ describe('work queue telemetry', () => {
     expect(await pool.runOnce()).toHaveLength(1);
 
     const snap = metrics.snapshot();
+    recordMetrics(snap);
     const outcome = snap.find((m) => m.name === 'work_outcome_total');
     expect(outcome?.series).toEqual([{ labels: 'pool=b,kind=test.telemetry,outcome=done', value: 1 }]);
     const latency = snap.find((m) => m.name === 'work_claim_latency_ms')?.series[0];
