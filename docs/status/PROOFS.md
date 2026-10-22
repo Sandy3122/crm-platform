@@ -22,6 +22,7 @@ Results: PASS (every criterion has a passing test), PARTIAL (some criteria prove
 
 Other gates run locally on 2026-10-16: catalog check OK; repo rules OK; boundaries (5 rules, each shown to catch a
 deliberate violation); AI region guard offline tests (policy logic OK, self-test OK, SCP 1,485 characters).
+The AI region guard was removed on 2026-10-22 (PADR-072, proposed): its offline tests and proof B5 no longer exist.
 GitHub Actions has not run yet (no repository, Q-054).
 
 ## List (b) — needs the AWS accounts
