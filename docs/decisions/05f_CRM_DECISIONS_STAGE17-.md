@@ -146,7 +146,7 @@ Classification: Build for launch (all of the above). Design the seam now: native
 
 ## 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
 
-Status: PROPOSED (2026-10-22). Not accepted; the owner accepts. Owner decision in conversation (2026-10-22): at launch staff sign in with the platform's own e-mail + one-time-code login instead of self-hosted Keycloak, because the owner's current system already uses only e-mail + one-time code and that is judged sufficient to start; Keycloak may be integrated later. The mechanism below is mentor design on the owner-decision list. What the owner's current system protects is unverified.
+Status: ACCEPTED by the owner in conversation on 2026-10-23 ("approve the recommendations", at S17-09 planning); the heading keeps PROPOSED until the owner's refresh of the snapshot. Earlier text: PROPOSED (2026-10-22). Owner decision in conversation (2026-10-22): at launch staff sign in with the platform's own e-mail + one-time-code login instead of self-hosted Keycloak, because the owner's current system already uses only e-mail + one-time code and that is judged sufficient to start; Keycloak may be integrated later. The mechanism below is mentor design on the owner-decision list. What the owner's current system protects is unverified.
 
 AMENDMENT (PROPOSED) to PADR-010, PADR-039 and the Keycloak parts of PADR-044. It also amends the matching lines of PADR-068 (Identity), PADR-069 item 10, blueprint section 8 and the Stage 17 tasks S17-07 and S17-09. Under the precedence rule 05f > 05e it governs where it differs, once accepted.
 

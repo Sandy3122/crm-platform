@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -46,6 +46,7 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Idempotency and rate limits (S17-08, 2026-10-22): `src/platform/http/{idempotency,rate-limit}.ts`, `Pipeline.runWrite`,
       housekeeping work kind `platform.idempotency_expire`, four new problem codes, pre-database limiter. Migration in
       `current.sql` (index + schema version 4) awaits the owner's commit approval.
+- [x] Identity, sessions, proof A2 PARTIAL (S17-09, 2026-10-23): `src/platform/identity` (e-mail one-time-code provider behind the seam, PADR-071 accepted by the owner), `src/platform/mail`, `/v1/auth/*` routes, platform Membership re-check for user-started work. Migration (four sign-in tables, in `current.sql` with S17-08) awaits the owner's commit approval. C3 (e-mailed link) waits for a real link feature.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
@@ -113,12 +114,12 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
    Recommendation: B — development tools run in CI next to secrets, so a high advisory there should still stop the
    build by default; this one needs attacker-controlled glob patterns, which our own migration paths are not.
    If C: every CI run stays red and real failures hide behind it.
-10. PADR-071 (PROPOSED 2026-10-22, owner's wish): staff sign in with the platform's own e-mail one-time code at launch,
+10. PADR-071 (ACCEPTED 2026-10-23 by the owner; was proposed 2026-10-22): staff sign in with the platform's own e-mail one-time code at launch,
     behind an identity-provider seam; Keycloak becomes a later provider. Amends PADR-010, 039, 044, 068 and 069 item 10;
     single factor, so PADR-039's MFA/AAL2 is not met (recorded launch exception). Third-party apps (PKCE) leave launch
     scope. Recommendation: accept, and require a passkey or authenticator app for tenant admins and operator support
     access. Open question: tenant admins and operator access, e-mail code only (like today's system) or a stronger method?
-    S17-09 and the CI Keycloak container wait for this decision.
+    Built as S17-09 (no CI Keycloak container). Still open: tenant admins and operator access, e-mail code only or a stronger method?
 
 ## Environment notes
 
