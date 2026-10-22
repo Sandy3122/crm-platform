@@ -25,7 +25,7 @@ idle-in-transaction limit, so check whether the slow transaction waits on someth
 commits.
 
 ## S17-02 Own-words check: Observability
-Status: todo · Depends on: — · gate for S17-03, S17-04
+Status: done 2026-10-21, score 3/4 · Depends on: — · gate for S17-03, S17-04
 Run `/own-words-check Observability` (topic: what the platform must log and measure, and what must never appear,
 for one booking reminder that silently never went out). Record the score in `docs/status/STAGE17.md`.
 
