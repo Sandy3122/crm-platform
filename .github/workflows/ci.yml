@@ -81,10 +81,28 @@ jobs:
         run: test -z "$(sed 's/--.*$//' migrations/current.sql | tr -d '[:space:]')"
       - name: Gate — migrations from the previous release
         run: sh tools/ci/migrate-from-previous.sh
+      - name: PostgreSQL log without row values (05e §2.7 fix 4)
+        run: |
+          psql "$ROOT_DATABASE_URL" \
+            -c "alter system set log_error_verbosity = 'terse'" \
+            -c "alter system set log_min_error_statement = 'panic'" \
+            -c "alter system set log_statement = 'none'" \
+            -c "alter system set log_parameter_max_length = 0" \
+            -c "alter system set log_parameter_max_length_on_error = 0" \
+            -c "select pg_reload_conf()"
+          sleep 2
+          # the settings must be live, or the privacy scan below proves nothing about the server log
+          test "$(psql "$ROOT_DATABASE_URL" -tAc 'show log_error_verbosity')" = terse
+          test "$(psql "$ROOT_DATABASE_URL" -tAc 'show log_min_error_statement')" = panic
       - name: Gate — tenant-isolation suite and proofs (list a), integration tests
         run: npm test -- --reporter=default --reporter=junit --outputFile.junit=test-results.xml
       - name: Gate — telemetry privacy test (scans what the test run wrote)
-        run: npm run privacy:scan
+        env:
+          CRM_DB_PORT: '5432'
+          PRIVACY_SCAN_REQUIRE: postgres # Keycloak and load-balancer logs: not scannable yet (A11 partial)
+        run: |
+          sh tools/ci/capture-pg-log.sh
+          npm run privacy:scan
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -3,6 +3,10 @@
 services:
   postgres:
     image: postgres:18
+    # No row values in the server log (05e §2.7 fix 4, proof A11): terse errors, no statements, no parameters.
+    command: >-
+      postgres -c log_error_verbosity=terse -c log_min_error_statement=panic -c log_statement=none
+      -c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0
     environment:
       POSTGRES_PASSWORD: dev-only-not-secret
       POSTGRES_INITDB_ARGS: --locale-provider=libc --locale=en_US.UTF-8

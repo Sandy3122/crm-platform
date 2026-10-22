@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { MetricsRegistry } from '../src/platform/log/index.ts';
 import { enqueue, WorkerPool, type WorkKind, WorkRegistry, workMetrics } from '../src/platform/work/index.ts';
-import { recordMetrics } from './support/telemetry-capture.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { recordMetrics } from './support/telemetry-capture.ts';
 
 let t: TestDb;
 let tenant: string;

@@ -6,6 +6,7 @@ import { loadLocalEnv } from './env.ts';
 
 loadLocalEnv();
 
+const startedAt = new Date().toISOString(); // PostgreSQL log lines older than this run are not scanned
 const steps: [string, string][] = [
   ['lint', 'npm run lint'],
   ['types', 'npm run typecheck'],
@@ -27,7 +28,10 @@ const steps: [string, string][] = [
   ],
 ];
 if (existsSync('tools/checks/privacy-scan.ts'))
-  steps.push(['telemetry privacy test', 'npm run privacy:scan']);
+  steps.push([
+    'telemetry privacy test',
+    `sh tools/ci/capture-pg-log.sh ${startedAt} && PRIVACY_SCAN_REQUIRE=$([ -s test-output/telemetry/postgres.log ] && echo postgres) npm run privacy:scan`,
+  ]);
 if (existsSync('api/openapi.yaml')) steps.push(['OpenAPI lint', 'npm run api:lint']);
 
 const env = {

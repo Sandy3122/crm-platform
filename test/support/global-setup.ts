@@ -4,8 +4,8 @@ import { readFileSync, rmSync } from 'node:fs';
 import pg from 'pg';
 import { checkCatalog } from '../../tools/checks/db-catalog.ts';
 import { bootstrapRoles, createDatabase } from '../../tools/db/bootstrap.ts';
-import { CAPTURE_DIR } from './telemetry-capture.ts';
 import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
+import { CAPTURE_DIR } from './telemetry-capture.ts';
 
 export default async function setup(): Promise<void> {
   rmSync(CAPTURE_DIR, { recursive: true, force: true }); // the privacy scan reads only this run's output

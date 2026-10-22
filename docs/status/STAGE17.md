@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -35,6 +35,8 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Platform logger, metrics and traces (S17-03, 2026-10-22): `src/platform/log` (event codes, field/label/attribute
       allow-lists, central redaction, pino private), work-queue metrics (`src/platform/work/telemetry.ts`), repo rules
       `no-console` and `pino-only-in-log`.
+- [x] Telemetry privacy scan, proof A11 PARTIAL (S17-04, 2026-10-22): `tools/checks/privacy-scan.ts`, synthetic personal-data set,
+      PostgreSQL terse server log; Keycloak events and load-balancer/WAF logs wait for Keycloak in CI and the AWS accounts.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`

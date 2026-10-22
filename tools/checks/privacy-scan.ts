@@ -31,8 +31,12 @@ const ALLOWED_DIGITS: RegExp[] = [
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   /\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z| ?UTC|[+-]\d\d(?::?\d\d)?)?/g,
   /\[\d+\]/g, // PostgreSQL process id prefix
+  /\blsn[= ]\s*[0-9A-F]+\/[0-9A-F]+/gi, // PostgreSQL write-ahead-log position, for example lsn=0/97544750
 ];
-const PHONE = /(?<![\w.])\+?\d[\d\s().-]{5,}\d(?![\w])/g;
+const PHONE = /(?<![A-Za-z0-9.])\+?\d[\d\s().-]{5,}\d(?![A-Za-z0-9])/g;
+
+// The server's start-up line carries version numbers (PostgreSQL 18.6, gcc 14.2.0) and no data.
+const STARTUP_BANNER = /\bLOG:\s+starting PostgreSQL \d+\.\d+ /;
 
 function digitCount(s: string): number {
   return s.replace(/\D/g, '').length;
@@ -51,11 +55,27 @@ function includesAny(haystack: string, needles: readonly string[]): boolean {
 }
 
 /** What is wrong with one line of one channel (every kind found, once each). */
-export function scanLine(line: string, deny: SyntheticSet = SYNTHETIC): FindingKind[] {
+function nameParts(names: readonly string[]): string[] {
+  const parts = names
+    .flatMap((n) => n.split(/[\s-]+/))
+    .filter((p) => p.length >= 4 && p.toLowerCase() !== 'test');
+  return [...new Set(parts)];
+}
+
+function urlDecoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text; // a stray % is not an escape: scan the text as it is
+  }
+}
+
+export function scanLine(raw: string, deny: SyntheticSet = SYNTHETIC): FindingKind[] {
   const kinds: FindingKind[] = [];
+  const line = urlDecoded(raw);
   if (EMAIL.test(line) || includesAny(line, deny.emails)) kinds.push('email');
   if (hasPhone(line) || includesAny(line, deny.phones)) kinds.push('phone');
-  if (includesAny(line, deny.names)) kinds.push('name');
+  if (includesAny(line, deny.names) || includesAny(line, nameParts(deny.names))) kinds.push('name');
   if (includesAny(line, deny.messages)) kinds.push('message');
   if (includesAny(line, deny.searches)) kinds.push('search');
   return kinds;
@@ -88,6 +108,7 @@ export function scanText(channel: Channel, text: string, deny: SyntheticSet = SY
   const out: Finding[] = [];
   text.split('\n').forEach((line, i) => {
     if (!line.trim()) return;
+    if (channel === 'postgres' && STARTUP_BANNER.test(line)) return;
     for (const kind of kindsOfLine(line, deny)) out.push({ channel, line: i + 1, kind });
   });
   return out;

@@ -45,14 +45,14 @@ Acceptance:
 Evidence: `src/platform/log/log.test.ts` (redaction, allow-lists, event codes, metrics, traces), `test/work-telemetry.test.ts` (outcome, claim latency, oldest due age on real PostgreSQL), `test/repo-rules.test.ts` (console and pino rules fail on purpose). A3 run 5 times after the claim SQL gained `not_before`: 12/12 each time.
 
 ## S17-04 Telemetry privacy scan and proof A11
-Status: in progress (Claude Code) · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4
+Status: done with partial A11 2026-10-22 (Claude Code; Keycloak events and load-balancer/WAF logs not yet scannable, see PROOFS.md A11) · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4
 Acceptance:
-- [ ] `tools/checks/privacy-scan.ts` scans, after the test suite: application logs, metric labels, trace attributes,
+- [~] `tools/checks/privacy-scan.ts` scans (app logs, metrics, traces, errors, PostgreSQL log: done; Keycloak: scanner ready, no event source in CI yet), after the test suite: application logs, metric labels, trace attributes,
       error reports, PostgreSQL logs (test cluster with `log_error_verbosity = terse`, JSON log output) and Keycloak
       events (CI) — for phone and e-mail patterns, synthetic patient names from the fixtures, message text and search
       text.
-- [ ] Mutation cases: planting each kind of personal data in each channel makes the scan fail.
-- [ ] Wired into `npm run ci` and the CI `database` job; A11 recorded in PROOFS.md.
+- [x] Mutation cases: planting each kind of personal data in each channel makes the scan fail.
+- [x] Wired into `npm run ci` and the CI `database` job; A11 recorded in PROOFS.md.
 
 ## S17-05 Own-words check: liveness
 Status: todo · Depends on: — · gate for S17-06
