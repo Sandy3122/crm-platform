@@ -14,6 +14,15 @@ export interface Config {
     shutdownTimeoutMs: number;
     /** upper bound for the readiness database check */
     readinessTimeoutMs: number;
+    /** how long a duplicate Idempotency-Key waits for the first request before answering 409 */
+    idempotencyLockTimeoutMs: number;
+    rateLimit: {
+      copies: number;
+      partnerPerMinute: number;
+      clientShare: number;
+      uiPerMinute: number;
+      preAuthPerMinute: number;
+    };
   };
   db: {
     host: string;
@@ -41,6 +50,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       port: int(env.CRM_HTTP_PORT, 3000),
       shutdownTimeoutMs: int(env.CRM_HTTP_SHUTDOWN_TIMEOUT_MS, 25_000),
       readinessTimeoutMs: int(env.CRM_HTTP_READINESS_TIMEOUT_MS, 2000),
+      idempotencyLockTimeoutMs: Math.max(50, int(env.CRM_IDEMPOTENCY_LOCK_TIMEOUT_MS, 2000)),
+      rateLimit: {
+        copies: Math.max(1, int(env.CRM_API_COPIES, 1)),
+        partnerPerMinute: int(env.CRM_RATE_PARTNER_PER_MINUTE, 60),
+        clientShare: 0.5,
+        uiPerMinute: int(env.CRM_RATE_UI_PER_MINUTE, 600),
+        preAuthPerMinute: int(env.CRM_RATE_PREAUTH_PER_MINUTE, 6000),
+      },
     },
     db: {
       host: env.CRM_DB_HOST ?? 'localhost',
