@@ -6,13 +6,17 @@
 
 export const PROBLEMS = {
   bad_request: { status: 400, title: 'Bad request' },
+  idempotency_key_required: { status: 400, title: 'Idempotency-Key header required' },
   credentials_in_query: { status: 400, title: 'Credentials must be sent in the Authorization header' },
   tenant_mismatch: { status: 400, title: 'Tenant header does not match the credential' },
   unauthenticated: { status: 401, title: 'Authentication required' },
   forbidden: { status: 403, title: 'Forbidden' },
   tenant_suspended: { status: 403, title: 'Tenant suspended' },
   not_found: { status: 404, title: 'Not found' },
+  request_in_progress: { status: 409, title: 'A request with this Idempotency-Key is still running' },
   cursor_expired: { status: 410, title: 'Cursor expired' },
+  idempotency_key_reused: { status: 422, title: 'Idempotency-Key was used with a different request' },
+  rate_limited: { status: 429, title: 'Too many requests' },
   internal_error: { status: 500, title: 'Internal error' },
   database_unavailable: { status: 503, title: 'Service not ready' },
   schema_out_of_range: { status: 503, title: 'Service not ready' },
@@ -41,9 +45,12 @@ export function problemBody(code: ProblemCode, extra?: Pick<ProblemBody, 'detail
 export class ProblemError extends Error {
   readonly code: ProblemCode;
   readonly extra: Pick<ProblemBody, 'detail' | 'errors'> | undefined;
-  constructor(code: ProblemCode, extra?: Pick<ProblemBody, 'detail' | 'errors'>) {
+  /** seconds for the Retry-After header (429 and 409 request_in_progress) */
+  readonly retryAfterSeconds: number | undefined;
+  constructor(code: ProblemCode, extra?: Pick<ProblemBody, 'detail' | 'errors'>, retryAfterSeconds?: number) {
     super(code);
     this.code = code;
     this.extra = extra;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }

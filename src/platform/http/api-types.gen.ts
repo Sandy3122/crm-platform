@@ -54,7 +54,7 @@ export interface components {
              * @description Stable snake_case code. Codes are never renamed or reused; new codes are additive.
              * @enum {string}
              */
-            code: "bad_request" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "not_found" | "cursor_expired" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
+            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "not_found" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
             detail?: string;
             /** @description Field errors, by field name only (never values). */
             errors?: {
@@ -78,6 +78,19 @@ export interface components {
         };
     };
     responses: {
+        /** @description Rate limit reached (per tenant or per client). Retry after the given seconds. */
+        RateLimited: {
+            headers: {
+                /** @description Seconds until a request can succeed. */
+                "Retry-After"?: number;
+                /** @description Identifier to quote when reporting a problem. */
+                "X-Correlation-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Problem details (RFC 9457) */
         Problem: {
             headers: {
@@ -90,7 +103,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+        IdempotencyKey: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -123,6 +139,7 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
     };
@@ -150,6 +167,7 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
     };
