@@ -1,0 +1,123 @@
+// Helpers for API tests: a running server, sessions, service clients and signed bearer tokens.
+import { randomBytes } from 'node:crypto';
+import { generateKeyPair, SignJWT } from 'jose';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import type { Config } from '../../src/platform/config/index.ts';
+import type { Database } from '../../src/platform/db/index.ts';
+import { hashSecret } from '../../src/platform/http/auth.ts';
+import { createJoseVerifier } from '../../src/platform/http/identity.ts';
+import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { createLogger } from '../../src/platform/log/index.ts';
+
+export const AUDIENCE = 'crm-api';
+export const ISSUER = 'https://id.test.invalid/realms/crm';
+
+export const httpConfig: Config['http'] = {
+  host: '127.0.0.1',
+  port: 0,
+  shutdownTimeoutMs: 5000,
+  readinessTimeoutMs: 1500,
+};
+
+export interface ApiHarness {
+  server: ApiServer;
+  base: string;
+  clock: TestClock;
+  token(claims: {
+    tenantId: string;
+    clientId: string;
+    issuer?: string;
+    audience?: string;
+    ttlSeconds?: number;
+  }): Promise<string>;
+  stop(): Promise<void>;
+}
+
+export async function startApi(db: Database, clock = new TestClock()): Promise<ApiHarness> {
+  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const bearer = createJoseVerifier({
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    key: publicKey,
+    now: () => clock.now(),
+  });
+  const log = createLogger({ clock, destination: { write: () => true } as never }).with({
+    tenantId: 'platform',
+    correlationId: 'test',
+  });
+  const server = buildServer({ db, config: httpConfig, log, clock, bearer });
+  const port = await server.listen();
+  return {
+    server,
+    clock,
+    base: `http://127.0.0.1:${port}`,
+    async token({ tenantId, clientId, issuer = ISSUER, audience = AUDIENCE, ttlSeconds = 900 }) {
+      const iat = Math.floor(clock.now().getTime() / 1000);
+      return new SignJWT({ tenant_id: tenantId, client_id: clientId })
+        .setProtectedHeader({ alg: 'ES256' })
+        .setIssuer(issuer)
+        .setAudience(audience)
+        .setIssuedAt(iat)
+        .setExpirationTime(iat + ttlSeconds)
+        .sign(privateKey);
+    },
+    stop: () => server.shutdown(),
+  };
+}
+
+/** Creates a session row for a Membership and returns the cookie value `s1.<tenant>.<secret>`. */
+export async function makeSession(
+  db: Database,
+  tenantId: string,
+  membershipId: string,
+  at: Date,
+): Promise<string> {
+  const secret = randomBytes(32).toString('base64url');
+  await db.withTenant(tenantId, async ({ db: tx }) => {
+    await tx
+      .insertInto('iam.session')
+      .values({
+        id: uuidv7(),
+        token_hash: hashSecret(secret),
+        membership_id: membershipId,
+        authenticated_at: at,
+        last_seen_at: at,
+      })
+      .execute();
+  });
+  return `s1.${tenantId}.${secret}`;
+}
+
+export async function makeServiceClient(db: Database, tenantId: string, clientId: string): Promise<void> {
+  await db.withTenant(tenantId, async ({ db: tx }) => {
+    await tx.insertInto('iam.service_client').values({ id: uuidv7(), client_id: clientId }).execute();
+  });
+}
+
+export const withSession = (cookie: string, extra: Record<string, string> = {}) => ({
+  headers: { cookie: `crm_session=${cookie}`, ...extra },
+});
+
+export interface Captured {
+  status: number;
+  headers: [string, string][];
+  body: string;
+}
+
+/** The whole response, for byte-level comparisons. */
+export async function capture(url: string, init?: RequestInit): Promise<Captured> {
+  const res = await fetch(url, init);
+  return {
+    status: res.status,
+    headers: [...res.headers.entries()],
+    body: await res.text(),
+  };
+}
+
+/** Headers that legitimately differ between two responses. */
+const VOLATILE = new Set(['date', 'x-correlation-id']);
+export const stable = (c: Captured) => ({
+  ...c,
+  headers: c.headers.filter(([k]) => !VOLATILE.has(k)),
+});
