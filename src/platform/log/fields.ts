@@ -1,0 +1,57 @@
+// Allow-lists for log fields, metric labels and trace attributes (PADR-059 A). A name that is not here
+// cannot be logged: the types refuse it at compile time and the runtime drops it. Add a name only if
+// its value can never hold personal data or free text.
+
+export const LOG_FIELDS = {
+  work_item_id: 'string',
+  work_kind: 'string',
+  pool: 'string',
+  outcome: 'string',
+  error_code: 'string',
+  attempt: 'number',
+  duration_ms: 'number',
+  count: 'number',
+  status_code: 'number',
+  method: 'string',
+  route: 'string', // the route template, never the URL
+  ref_type: 'string',
+  ref_id: 'string',
+  worker_id: 'string',
+  reason_code: 'string',
+} as const;
+
+export type LogFieldName = keyof typeof LOG_FIELDS;
+type Kind = { string: string; number: number };
+export type LogFields = { [K in LogFieldName]?: Kind[(typeof LOG_FIELDS)[K]] | null };
+
+export const METRIC_LABELS = [
+  'pool',
+  'kind',
+  'outcome',
+  'route',
+  'method',
+  'status_class',
+  'result',
+] as const;
+export type MetricLabelName = (typeof METRIC_LABELS)[number];
+
+export const TRACE_ATTRIBUTES = [
+  'pool',
+  'kind',
+  'outcome',
+  'route',
+  'method',
+  'status_code',
+  'attempt',
+  'work_item_id',
+  'ref_type',
+  'ref_id',
+] as const;
+export type TraceAttributeName = (typeof TRACE_ATTRIBUTES)[number];
+
+/** Label and attribute values are short codes, never text: lower-case letters, digits and . _ : - only. */
+export const CODE_VALUE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/;
+
+/** Event codes: dotted lower_snake words, for example `work.item_done`. */
+export const EVENT_CODE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
+export type EventCode = `${string}.${string}`;
