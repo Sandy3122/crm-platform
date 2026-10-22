@@ -1,6 +1,6 @@
 ---
 name: gates
-description: Run every local release gate (lint, types, boundaries, repo rules, audit, migrations, catalog, tests and proofs, region guard, privacy scan) and summarise.
+description: Run every local release gate (lint, types, boundaries, repo rules, audit, migrations, catalog, tests and proofs, privacy scan) and summarise.
 disable-model-invocation: true
 ---
 

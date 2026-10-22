@@ -20,7 +20,7 @@ React web client. Team: 1–2 developers working with AI agents.
 - Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
   required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
   Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
-  **PADR-071**.
+  **PADR-073**.
 - Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
   patient safety, data loss and silent-failure risks.
 - Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never
@@ -120,6 +120,6 @@ src/modules/    feature modules from M1 (public interface = index.ts); src/verti
 migrations/     graphile-migrate: committed/ (immutable) and current.sql
 test/proofs/    proofs A1–A11 (release gates, kept as regression tests)
 tools/          checks (release gates), db bootstrap and migrate, dev setup, env loader, CI runner, knowledge index
-infra/          AI region guard; Terraform later
+infra/          Terraform later
 docs/           knowledge snapshot, architecture locator and map, decisions, status, build tasks, prompts
 ```
