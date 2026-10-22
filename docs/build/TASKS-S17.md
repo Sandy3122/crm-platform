@@ -45,7 +45,7 @@ Acceptance:
 Evidence: `src/platform/log/log.test.ts` (redaction, allow-lists, event codes, metrics, traces), `test/work-telemetry.test.ts` (outcome, claim latency, oldest due age on real PostgreSQL), `test/repo-rules.test.ts` (console and pino rules fail on purpose). A3 run 5 times after the claim SQL gained `not_before`: 12/12 each time.
 
 ## S17-04 Telemetry privacy scan and proof A11
-Status: todo · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4
+Status: in progress (Claude Code) · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4
 Acceptance:
 - [ ] `tools/checks/privacy-scan.ts` scans, after the test suite: application logs, metric labels, trace attributes,
       error reports, PostgreSQL logs (test cluster with `log_error_verbosity = terse`, JSON log output) and Keycloak
