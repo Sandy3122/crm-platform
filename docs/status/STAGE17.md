@@ -35,6 +35,7 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Platform logger, metrics and traces (S17-03, 2026-10-22): `src/platform/log` (event codes, field/label/attribute
       allow-lists, central redaction, pino private), work-queue metrics (`src/platform/work/telemetry.ts`), repo rules
       `no-console` and `pino-only-in-log`.
+- [x] Liveness own-words check (3/4, counted, 2026-10-22): chose readiness = database + supported schema, no vendor checks; missed the rolling-deploy reason for a range and where vendor slowness is handled.
 - [x] Telemetry privacy scan, proof A11 PARTIAL (S17-04, 2026-10-22): `tools/checks/privacy-scan.ts`, synthetic personal-data set,
       PostgreSQL terse server log; Keycloak events and load-balancer/WAF logs wait for Keycloak in CI and the AWS accounts.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
@@ -64,7 +65,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 |---|---|---|---|---|---|
 | 2026-10-16 | Testing (missing FORCE on a new table) | B (correct) | 3/4 | yes | Why behavioural tests running as crm_app cannot see it (always under RLS); FORCE does not stop superusers or BYPASSRLS roles |
 | — | Observability | — | — | — | — |
-| — | Liveness | — | — | — | — |
+| 2026-10-22 | Liveness (readiness vs liveness when Unite is slow) | B (correct) | 3/4 | yes | Why the schema check is a range (old and new copies share one schema in a rolling deploy); that vendor slowness is handled by timeouts, retries and the work queue, not by health checks |
 | — | UI component sourcing (UI0-01) | — | — | — | — |
 
 ## Findings so far (keep for the stage close)

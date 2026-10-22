@@ -55,7 +55,7 @@ Acceptance:
 - [x] Wired into `npm run ci` and the CI `database` job; A11 recorded in PROOFS.md.
 
 ## S17-05 Own-words check: liveness
-Status: todo · Depends on: — · gate for S17-06
+Status: done 2026-10-22, score 3/4 (Claude Code) · Depends on: — · gate for S17-06
 Run `/own-words-check liveness` (topic: liveness vs readiness when Unite or the database is slow). Record it.
 
 ## S17-06 HTTP server, liveness and readiness
