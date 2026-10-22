@@ -7,6 +7,14 @@ export interface DbRoleConfig {
 }
 
 export interface Config {
+  http: {
+    host: string;
+    port: number;
+    /** how long shutdown waits for in-flight requests before closing connections */
+    shutdownTimeoutMs: number;
+    /** upper bound for the readiness database check */
+    readinessTimeoutMs: number;
+  };
   db: {
     host: string;
     port: number;
@@ -28,6 +36,12 @@ function int(value: string | undefined, fallback: number): number {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
+    http: {
+      host: env.CRM_HTTP_HOST ?? '127.0.0.1',
+      port: int(env.CRM_HTTP_PORT, 3000),
+      shutdownTimeoutMs: int(env.CRM_HTTP_SHUTDOWN_TIMEOUT_MS, 25_000),
+      readinessTimeoutMs: int(env.CRM_HTTP_READINESS_TIMEOUT_MS, 2000),
+    },
     db: {
       host: env.CRM_DB_HOST ?? 'localhost',
       port: int(env.CRM_DB_PORT, 5432),
