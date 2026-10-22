@@ -14,6 +14,12 @@ const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'p
 const NON_TENANT_TABLES: Record<string, string> = {
   'platform.tenant': 'the tenant registry itself; row-level policies below',
   'iam.identity': 'global identity (PADR-010): issuer and subject only, no personal data',
+  'iam.identity_email': 'sign-in address of a global identity (PADR-071): encrypted, found by HMAC only',
+  'iam.identity_tenant':
+    'which tenants a global identity may try at sign-in (PADR-071); an index, Membership decides',
+  'iam.login_challenge': 'e-mail one-time codes before any tenant is chosen (PADR-071): code HMAC only',
+  'iam.login_attempt':
+    'sign-in request and failure counters before any tenant is chosen (PADR-071): hashes only',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
