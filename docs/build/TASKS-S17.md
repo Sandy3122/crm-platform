@@ -30,17 +30,19 @@ Run `/own-words-check Observability` (topic: what the platform must log and meas
 for one booking reminder that silently never went out). Record the score in `docs/status/STAGE17.md`.
 
 ## S17-03 Platform logger, metrics and traces
-Status: todo · Depends on: S17-02 · gate: own-words Observability · Context: PADR-059 A (Part 2), 05e §2.7 fix 4,
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20) · Depends on: S17-02 · gate: own-words Observability · Context: PADR-059 A (Part 2), 05e §2.7 fix 4,
 PADR-020, blueprint section on observability (DOC_MAP)
 Acceptance:
-- [ ] `src/platform/log`: event codes instead of free-text messages; field names from an allow-list (type-level and
+- [x] `src/platform/log`: event codes instead of free-text messages; field names from an allow-list (type-level and
       runtime); `tenant_id` and `correlation_id` on every line; central redaction of phone, e-mail and token patterns;
       JSON output via pino.
-- [ ] Metric helper (counters, histograms) with a label allow-list (no personal data or free text in labels); trace
+- [x] Metric helper (counters, histograms) with a label allow-list (no personal data or free text in labels); trace
       helper with an attribute allow-list.
-- [ ] Work queue `onOutcome` emits metrics: outcome per kind and pool, claim latency, oldest due item age per pool.
-- [ ] A lint/repo rule forbids `console.*` and direct `pino` use outside `src/platform/log`.
-- [ ] Tests for redaction and allow-lists; `npm run ci` green.
+- [x] Work queue `onOutcome` emits metrics: outcome per kind and pool, claim latency, oldest due item age per pool.
+- [x] A lint/repo rule forbids `console.*` and direct `pino` use outside `src/platform/log`.
+- [x] Tests for redaction and allow-lists; `npm run ci` green.
+
+Evidence: `src/platform/log/log.test.ts` (redaction, allow-lists, event codes, metrics, traces), `test/work-telemetry.test.ts` (outcome, claim latency, oldest due age on real PostgreSQL), `test/repo-rules.test.ts` (console and pino rules fail on purpose). A3 run 5 times after the claim SQL gained `not_before`: 12/12 each time.
 
 ## S17-04 Telemetry privacy scan and proof A11
 Status: todo · Depends on: S17-03 · Context: PADR-057 A6 (amended), 059 A, 05e §2.7 fix 4

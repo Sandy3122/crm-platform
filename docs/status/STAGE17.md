@@ -21,6 +21,8 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       construction and gives caps instead of fairness). `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md`,
       `spikes/work-queue/README.md`.
 - [x] Testing own-words check (3/4, counted).
+- [x] Observability own-words check (3/4, counted, 2026-10-21): chose IDs and event codes plus an alert on a reminder
+      that is stuck or never sent; wrongly allowed names "if needed" (rule: no personal data in logs, ever).
 - [x] Repository skeleton, tooling, CI workflow with the PADR-057 C release gates (`.github/workflows/ci.yml`),
       local CI runner (`npm run ci`).
 - [x] Cluster bootstrap (roles), migration 000001 (committed) and migration 000002 (provisioner
@@ -30,6 +32,9 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Work queue: registry, claims, worker pools, retries, dead letters, pause, timeouts.
 - [x] Outbox (`src/platform/events`), change feed and sequencer (`src/platform/feed`), audit helper
       (`src/platform/audit`) — A5 PASS 2026-10-21 (S17-01: dedupe-key lock wait and feed ordering fixed; provisioner policy made restrictive).
+- [x] Platform logger, metrics and traces (S17-03, 2026-10-22): `src/platform/log` (event codes, field/label/attribute
+      allow-lists, central redaction, pino private), work-queue metrics (`src/platform/work/telemetry.ts`), repo rules
+      `no-console` and `pino-only-in-log`.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
