@@ -16,6 +16,7 @@ import {
 } from './registry.ts';
 
 export * from './registry.ts';
+export { workMetrics } from './telemetry.ts';
 
 export interface EnqueueInput {
   kind: string;
@@ -86,6 +87,7 @@ const CLAIM = (o: ClaimOptions) => {
     attempt: number;
     ordering_key: string | null;
     drop_after: Date | null;
+    not_before: Date;
   }>`
 with recursive tenants as (
   (select w.tenant_id from platform.work_item w
@@ -152,7 +154,7 @@ update platform.work_item w
          ${o.defaultLeaseMs / 1000}::float8))
   from locked
  where w.id = locked.id
-returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after`;
+returning w.id, w.tenant_id, w.kind, w.attempt, w.ordering_key, w.drop_after, w.not_before`;
 };
 
 export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[]> {
@@ -166,6 +168,7 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
         attempt: x.attempt,
         orderingKey: x.ordering_key,
         dropAfter: x.drop_after,
+        notBefore: x.not_before,
       }));
     } catch (e) {
       // two dispatchers raced on one ordering key; the unique index refused the second: retry the round
@@ -187,13 +190,16 @@ export interface WorkerPoolOptions {
   random?: (max: number) => number;
   /** called after every outcome is recorded (metrics hook; telemetry helpers attach here) */
   onOutcome?: (item: ClaimedItem, outcome: Outcome | { status: 'fenced' }) => void;
+  /** called for every claimed item (claim-latency metric) */
+  onClaim?: (item: ClaimedItem) => void;
 }
 
 export class WorkerPool {
   readonly #db: Database;
   readonly #registry: WorkRegistry;
   readonly #clock: Clock;
-  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome'>> & Pick<WorkerPoolOptions, 'onOutcome'>;
+  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome' | 'onClaim'>> &
+    Pick<WorkerPoolOptions, 'onOutcome' | 'onClaim'>;
   readonly #inFlight = new Set<Promise<void>>();
   #running = false;
   #abandoned = false;
@@ -216,7 +222,7 @@ export class WorkerPool {
     const free = this.#o.concurrency - this.#inFlight.size;
     if (free <= 0) return [];
     const kinds = this.#registry.all().filter((k) => k.pool === this.#o.pool);
-    return claim(this.#db, {
+    const claimed = await claim(this.#db, {
       pool: this.#o.pool,
       workerId: this.#o.workerId,
       batch: free,
@@ -226,6 +232,8 @@ export class WorkerPool {
       defaultLeaseMs: 60_000,
       now: this.#clock.now(),
     });
+    for (const item of claimed) this.#o.onClaim?.(item);
+    return claimed;
   }
 
   /** One claim round; processes what it claimed and waits for it (tests drive the queue with this). */
