@@ -1,0 +1,361 @@
+// Identity (PADR-010, 039, 071). Sign-in sits behind an IdentityProvider; at launch the provider is the
+// platform's own e-mail one-time code. Everything downstream sees a VerifiedIdentity (who, never roles or
+// permissions): sessions, Membership checks and the audit log use iam.identity (issuer, subject).
+//
+// Code rules: 6 digits from a CSPRNG, stored only as an HMAC with a server key, single use, 10 minutes,
+// 5 wrong tries per code, a new request voids earlier codes, constant-time compare. Limits and counters
+// live in PostgreSQL (every API copy sees them). "Request a code" answers the same, with the same work,
+// whether or not the address is known. The address is encrypted at rest and found by HMAC; it never
+// appears in logs, URLs, audit rows or the change feed.
+import { createCipheriv, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import type { Clock } from '../clock/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
+import { uuidv7 } from '../ids.ts';
+import type { Mailer } from '../mail/index.ts';
+
+export const LOCAL_ISSUER = 'crm-local';
+export const CODE_TTL_MS = 10 * 60_000;
+export const MAX_WRONG_ATTEMPTS = 5;
+export const LIMIT_WINDOW_MS = 15 * 60_000;
+/** how long attempts and challenges are kept; longer than any window or code lifetime */
+export const RETENTION_MS = 24 * 3_600_000;
+export const LIMITS = {
+  requestPerAccount: 5,
+  requestPerSource: 20,
+  verifyFailedPerAccount: 10,
+  verifyFailedPerSource: 30,
+} as const;
+
+export interface VerifiedIdentity {
+  issuer: string;
+  subject: string;
+  authenticatedAt: Date;
+  methods: ('email_otp' | 'passkey' | 'totp')[];
+}
+
+export type SignInResult =
+  | { status: 'verified'; identity: VerifiedIdentity; identityId: string; tenantId: string }
+  | { status: 'choose_tenant'; tenantIds: string[] }
+  | { status: 'refused' }
+  | { status: 'rate_limited'; retryAfterSeconds: number };
+
+export interface IdentityProvider {
+  readonly issuer: string;
+  /** Always resolves the same way; a code is sent only when the address is known and not rate limited. */
+  beginSignIn(input: { email: string; source: string }): Promise<void>;
+  completeSignIn(input: {
+    email: string;
+    code: string;
+    source: string;
+    tenantId?: string;
+  }): Promise<SignInResult>;
+}
+
+export interface IdentityKeys {
+  /** HMAC key for lookups and code hashes; PADR-041 keeps the real one in the key service */
+  hmacKey: Buffer;
+  /** 32-byte AES-256-GCM key for the stored address */
+  encryptionKey: Buffer;
+}
+
+export class InvalidEmail extends Error {
+  constructor() {
+    super('not an e-mail address');
+  }
+}
+
+export function normalizeEmail(raw: string): string {
+  const email = raw.normalize('NFKC').trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new InvalidEmail();
+  return email;
+}
+
+const mac = (keys: IdentityKeys, label: string, value: string): Buffer =>
+  createHmac('sha256', keys.hmacKey).update(`${label}:${value}`).digest();
+
+const emailHash = (keys: IdentityKeys, email: string) => mac(keys, 'email', email);
+const sourceHash = (keys: IdentityKeys, source: string) => mac(keys, 'source', source);
+const codeHash = (keys: IdentityKeys, emailH: Buffer, code: string) =>
+  mac(keys, 'code', `${emailH.toString('hex')}:${code}`);
+
+function encryptAddress(keys: IdentityKeys, email: string): Buffer {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', keys.encryptionKey, iv);
+  const body = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]);
+}
+
+export interface EmailCodeProviderDeps {
+  db: Database;
+  clock: Clock;
+  mailer: Mailer;
+  keys: IdentityKeys;
+  /** called with no detail when a mail could not be sent (log an event code; never the address) */
+  onMailFailure?: () => void;
+}
+
+export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityProvider {
+  const { db, clock, mailer, keys } = deps;
+  const ZERO = Buffer.alloc(32);
+
+  return {
+    issuer: LOCAL_ISSUER,
+
+    async beginSignIn({ email: raw, source }) {
+      const email = normalizeEmail(raw);
+      const emailH = emailHash(keys, email);
+      const sourceH = sourceHash(keys, source);
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const now = clock.now();
+      const since = new Date(now.getTime() - LIMIT_WINDOW_MS);
+
+      const send = await db.withPlatform(async ({ db: tx }) => {
+        const count = async (scope: 'account' | 'source', key: Buffer) => {
+          const r = await tx
+            .selectFrom('iam.login_attempt')
+            .select((eb) => eb.fn.countAll<string>().as('n'))
+            .where('kind', '=', 'request')
+            .where('scope', '=', scope)
+            .where('key_hash', '=', key)
+            .where('at', '>', since)
+            .executeTakeFirstOrThrow();
+          return Number(r.n);
+        };
+        const limited =
+          (await count('account', emailH)) >= LIMITS.requestPerAccount ||
+          (await count('source', sourceH)) >= LIMITS.requestPerSource;
+        await tx
+          .insertInto('iam.login_attempt')
+          .values([
+            { kind: 'request', scope: 'account', key_hash: emailH, at: now },
+            { kind: 'request', scope: 'source', key_hash: sourceH, at: now },
+          ])
+          .execute();
+        // Bounded housekeeping on the way through: rows older than a day are of no use to any rule above.
+        const stale = new Date(now.getTime() - RETENTION_MS);
+        await tx
+          .deleteFrom('iam.login_attempt')
+          .where(
+            'id',
+            'in',
+            tx.selectFrom('iam.login_attempt').select('id').where('at', '<', stale).limit(200),
+          )
+          .execute();
+        await tx
+          .deleteFrom('iam.login_challenge')
+          .where(
+            'id',
+            'in',
+            tx.selectFrom('iam.login_challenge').select('id').where('created_at', '<', stale).limit(200),
+          )
+          .execute();
+        const known = await tx
+          .selectFrom('iam.identity_email')
+          .select('identity_id')
+          .where('email_hash', '=', emailH)
+          .executeTakeFirst();
+        if (limited) return false;
+        await tx
+          .insertInto('iam.login_challenge')
+          .values({
+            email_hash: emailH,
+            identity_id: known?.identity_id ?? null,
+            code_hash: codeHash(keys, emailH, code),
+            created_at: now,
+            expires_at: new Date(now.getTime() + CODE_TTL_MS),
+          })
+          .execute();
+        return known !== undefined;
+      });
+
+      // After the response path is decided: mail latency must not tell known from unknown addresses.
+      if (send) {
+        void mailer.sendLoginCode({ to: email, code }).catch(() => deps.onMailFailure?.());
+      }
+    },
+
+    async completeSignIn({ email: raw, code, source, tenantId }) {
+      let email: string;
+      try {
+        email = normalizeEmail(raw);
+      } catch {
+        return { status: 'refused' };
+      }
+      const emailH = emailHash(keys, email);
+      const sourceH = sourceHash(keys, source);
+      const supplied = codeHash(keys, emailH, code);
+      const now = clock.now();
+      const since = new Date(now.getTime() - LIMIT_WINDOW_MS);
+
+      return db.withPlatform(async ({ db: tx }): Promise<SignInResult> => {
+        const failures = async (scope: 'account' | 'source', key: Buffer) =>
+          tx
+            .selectFrom('iam.login_attempt')
+            .select((eb) => [eb.fn.countAll<string>().as('n'), eb.fn.min('at').as('oldest')])
+            .where('kind', '=', 'verify_failed')
+            .where('scope', '=', scope)
+            .where('key_hash', '=', key)
+            .where('at', '>', since)
+            .executeTakeFirstOrThrow();
+        const [acct, src] = [await failures('account', emailH), await failures('source', sourceH)];
+        const blocked =
+          (Number(acct.n) >= LIMITS.verifyFailedPerAccount ? acct.oldest : null) ??
+          (Number(src.n) >= LIMITS.verifyFailedPerSource ? src.oldest : null);
+        if (blocked) {
+          const free = new Date(blocked).getTime() + LIMIT_WINDOW_MS;
+          return {
+            status: 'rate_limited',
+            retryAfterSeconds: Math.max(1, Math.ceil((free - now.getTime()) / 1000)),
+          };
+        }
+
+        const challenge = await tx
+          .selectFrom('iam.login_challenge')
+          .selectAll()
+          .where('email_hash', '=', emailH)
+          .orderBy('created_at', 'desc')
+          .orderBy('id', 'desc')
+          .limit(1)
+          .forUpdate()
+          .executeTakeFirst();
+        const live =
+          challenge !== undefined &&
+          challenge.consumed_at === null &&
+          challenge.identity_id !== null &&
+          new Date(challenge.expires_at).getTime() > now.getTime() &&
+          challenge.wrong_attempts < MAX_WRONG_ATTEMPTS;
+        const equal = timingSafeEqual(supplied, challenge?.code_hash ?? ZERO);
+
+        const refuse = async (): Promise<SignInResult> => {
+          if (challenge && challenge.consumed_at === null && !equal) {
+            await tx
+              .updateTable('iam.login_challenge')
+              .set((eb) => ({ wrong_attempts: eb('wrong_attempts', '+', 1) }))
+              .where('id', '=', challenge.id)
+              .execute();
+          }
+          await tx
+            .insertInto('iam.login_attempt')
+            .values([
+              { kind: 'verify_failed', scope: 'account', key_hash: emailH, at: now },
+              { kind: 'verify_failed', scope: 'source', key_hash: sourceH, at: now },
+            ])
+            .execute();
+          return { status: 'refused' };
+        };
+        if (!live || !equal) return refuse();
+
+        const identityId = challenge.identity_id as string;
+        const links = await tx
+          .selectFrom('iam.identity_tenant')
+          .select('sign_in_tenant')
+          .where('identity_id', '=', identityId)
+          .execute();
+        const tenantIds = links.map((l) => l.sign_in_tenant);
+        let chosen = tenantId;
+        if (chosen === undefined && tenantIds.length > 1) return { status: 'choose_tenant', tenantIds };
+        chosen ??= tenantIds[0];
+        if (chosen === undefined || !tenantIds.includes(chosen)) return { status: 'refused' };
+
+        const used = await tx
+          .updateTable('iam.login_challenge')
+          .set({ consumed_at: now })
+          .where('id', '=', challenge.id)
+          .where('consumed_at', 'is', null)
+          .executeTakeFirst();
+        if (used.numUpdatedRows !== 1n) return { status: 'refused' };
+
+        const identity = await tx
+          .selectFrom('iam.identity')
+          .select(['issuer', 'subject'])
+          .where('id', '=', identityId)
+          .executeTakeFirstOrThrow();
+        return {
+          status: 'verified',
+          identity: { ...identity, authenticatedAt: now, methods: ['email_otp'] },
+          identityId,
+          tenantId: chosen,
+        };
+      });
+    },
+  };
+}
+
+/**
+ * Adds a person to a tenant by e-mail address (the invite, minus the mail). Creates the global identity
+ * once, whichever tenant adds them; the Membership itself is written under the tenant's row level security.
+ */
+export async function addStaffMember(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; email: string },
+): Promise<{ identityId: string; membershipId: string }> {
+  const email = normalizeEmail(input.email);
+  const emailH = emailHash(keys, email);
+  const identityId = await db.withPlatform(async ({ db: tx }) => {
+    const found = await tx
+      .selectFrom('iam.identity_email')
+      .select('identity_id')
+      .where('email_hash', '=', emailH)
+      .executeTakeFirst();
+    const id = found?.identity_id ?? uuidv7();
+    if (!found) {
+      await tx.insertInto('iam.identity').values({ id, issuer: LOCAL_ISSUER, subject: uuidv7() }).execute();
+      await tx
+        .insertInto('iam.identity_email')
+        .values({ identity_id: id, email_hash: emailH, email_ciphertext: encryptAddress(keys, email) })
+        .execute();
+    }
+    await tx
+      .insertInto('iam.identity_tenant')
+      .values({ identity_id: id, sign_in_tenant: input.tenantId })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+    return id;
+  });
+  const membershipId = await db.withTenant(input.tenantId, async ({ db: tx }) => {
+    const row = await tx
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .onConflict((oc) =>
+        oc.columns(['tenant_id', 'identity_id']).doUpdateSet({ status: 'active', removed_at: null }),
+      )
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  });
+  return { identityId, membershipId };
+}
+
+/** Takes a Membership away and ends its sessions. Takes effect at the very next request (PADR-039). */
+export async function removeMembership(tx: TenantTx, membershipId: string, now: Date): Promise<void> {
+  await tx.db
+    .updateTable('iam.membership')
+    .set({ status: 'removed', removed_at: now })
+    .where('id', '=', membershipId)
+    .execute();
+  await tx.db
+    .updateTable('iam.session')
+    .set({ ended_at: now, end_reason: 'revoked' })
+    .where('membership_id', '=', membershipId)
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
+ * Revocation at use (PADR-039): the one check that background jobs and e-mailed links make, inside the
+ * tenant transaction, before they deliver or commit anything on a person's behalf.
+ */
+export async function isMembershipActive(tx: TenantTx, membershipId: string, now: Date): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('iam.membership')
+    .select(['status', 'removed_at', 'expires_at'])
+    .where('id', '=', membershipId)
+    .executeTakeFirst();
+  return (
+    row !== undefined &&
+    row.status === 'active' &&
+    row.removed_at === null &&
+    (row.expires_at === null || new Date(row.expires_at).getTime() > now.getTime())
+  );
+}
