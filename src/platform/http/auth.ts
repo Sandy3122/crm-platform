@@ -8,8 +8,17 @@ import type { FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import {
+  fingerprint,
+  IDEMPOTENCY_HEADER,
+  readKey,
+  type StoredResponse,
+  withIdempotency,
+} from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { ProblemError } from './problems.ts';
+import type { RateLimiter } from './rate-limit.ts';
 
 export const SESSION_COOKIE = 'crm_session';
 export const TENANT_HEADER = 'x-tenant-id';
@@ -82,10 +91,25 @@ function parseCredential(req: FastifyRequest): Credential {
 
 export interface Pipeline {
   run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T>;
+  /**
+   * Creates and actions: requires an Idempotency-Key and runs the handler once per key, in the same
+   * transaction as the key row. A replay returns the stored status and body and runs nothing.
+   */
+  runWrite<T>(
+    req: FastifyRequest,
+    fn: (ctx: PipelineContext) => Promise<StoredResponse<T>>,
+  ): Promise<StoredResponse<T> & { replayed: boolean }>;
 }
 
-export function createPipeline(deps: { db: Database; clock: Clock; bearer?: BearerVerifier }): Pipeline {
-  const { db, clock, bearer } = deps;
+export function createPipeline(deps: {
+  db: Database;
+  clock: Clock;
+  limiter: RateLimiter;
+  registry?: WorkRegistry;
+  bearer?: BearerVerifier;
+  idempotencyLockTimeoutMs: number;
+}): Pipeline {
+  const { db, clock, bearer, limiter, registry, idempotencyLockTimeoutMs } = deps;
 
   async function authenticate(
     tx: TenantTx,
@@ -138,8 +162,8 @@ export function createPipeline(deps: { db: Database; clock: Clock; bearer?: Bear
     return { kind: 'membership', id: row.membership_id, tenantId: tx.tenantId };
   }
 
-  return {
-    async run(req, fn) {
+  async function run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T> {
+    {
       const cred = parseCredential(req);
       let tenantId: string;
       let identity: { clientId: string } | undefined;
@@ -152,8 +176,10 @@ export function createPipeline(deps: { db: Database; clock: Clock; bearer?: Bear
         } catch {
           throw new ProblemError('unauthenticated');
         }
+        limiter.partner(tenantId, identity.clientId); // the token is signed: limit before the database
       } else {
         tenantId = cred.tenantId;
+        limiter.preAuth(req.ip, tenantId); // only a selector so far: bound per source address before the database
       }
       const header = req.headers[TENANT_HEADER];
       if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');
@@ -163,8 +189,31 @@ export function createPipeline(deps: { db: Database; clock: Clock; bearer?: Bear
         const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
         if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
+        if (principal.kind === 'membership') limiter.ui(tenantId);
         return fn({ tx, principal });
       });
-    },
+    }
+  }
+
+  return {
+    run,
+    runWrite: (req, fn) =>
+      run(req, (ctx) => {
+        const key = readKey(req.headers[IDEMPOTENCY_HEADER]);
+        const hash = fingerprint(req.method, req.url, req.body);
+        return withIdempotency(
+          ctx.tx,
+          clock,
+          registry,
+          {
+            principalId: ctx.principal.id,
+            key,
+            hash,
+            correlationId: String(req.id),
+            lockTimeoutMs: idempotencyLockTimeoutMs,
+          },
+          () => fn(ctx),
+        );
+      }),
   };
 }
