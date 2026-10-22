@@ -99,6 +99,12 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
    Recommendation: B — development tools run in CI next to secrets, so a high advisory there should still stop the
    build by default; this one needs attacker-controlled glob patterns, which our own migration paths are not.
    If C: every CI run stays red and real failures hide behind it.
+10. PADR-071 (PROPOSED 2026-10-22, owner's wish): staff sign in with the platform's own e-mail one-time code at launch,
+    behind an identity-provider seam; Keycloak becomes a later provider. Amends PADR-010, 039, 044, 068 and 069 item 10;
+    single factor, so PADR-039's MFA/AAL2 is not met (recorded launch exception). Third-party apps (PKCE) leave launch
+    scope. Recommendation: accept, and require a passkey or authenticator app for tenant admins and operator support
+    access. Open question: tenant admins and operator access, e-mail code only (like today's system) or a stronger method?
+    S17-09 and the CI Keycloak container wait for this decision.
 
 ## Environment notes
 

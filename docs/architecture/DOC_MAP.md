@@ -944,9 +944,23 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (26 KB, 144 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (43 KB, 269 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
   - 104: 3. PADR-070 — Staff UI: design system, component sources and frontend stack
+  - 147: 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
+    - 153: Exact text that changes
+    - 180: Decision
+    - 203: Problem/Context
+    - 207: Alternatives (strongest case for each)
+    - 215: Reason
+    - 219: Trade-offs
+    - 225: Risks
+    - 234: Operational Impact
+    - 240: Security/Scalability Impact
+    - 246: Future Migration Path
+    - 252: Sources (read 2026-10-22)
+    - 260: Classification
+    - 266: Follow-ups once the owner accepts (not done here)
 

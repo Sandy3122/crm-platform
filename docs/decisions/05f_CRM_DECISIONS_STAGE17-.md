@@ -141,3 +141,128 @@ Future Migration Path: Native mobile app on the same public API (PADR-068); Arab
 Sources (read 2026-10-17): shadcn/ui changelog (https://ui.shadcn.com/docs/changelog: CLI v4 March 2026, Base UI as the default July 2026, React Aria July 2026, RTL support January 2026, MCP server); Base UI as the default (https://ui.shadcn.com/docs/changelog/2026-07-base-ui-default); React Aria in shadcn (https://ui.shadcn.com/docs/changelog/2026-07-react-aria); shadcn RTL (https://ui.shadcn.com/docs/rtl); shadcn Vite installation (https://ui.shadcn.com/docs/installation/vite); components.json and registries (https://ui.shadcn.com/docs/components-json); shadcn MCP (https://ui.shadcn.com/docs/mcp); shadcn CLI (https://ui.shadcn.com/docs/cli: `init -b base|radix|aria --rtl`, `add --dry-run --view --diff`, `search`, `docs`); 21st.dev home page and a component page (https://21st.dev/, https://21st.dev/@originui/components/command.md: install command with API key, MIT licence for that component); 21st MCP (`@21st-dev/magic` 0.2.3 README: Magic MCP replaced by the 21st MCP at https://21st.dev/api/mcp; AI generation needs a paid add-on); Base UI (https://base-ui.com/react/overview/about); React Aria quality and internationalisation (https://react-aria.adobe.com/quality); Playwright MCP (https://github.com/microsoft/playwright-mcp); FullCalendar pricing (https://fullcalendar.io/pricing); npm registry versions 2026-10-17: shadcn 4.22.0, react 19.3.1, vite 8.3.4, tailwindcss 4.3.3, @base-ui/react 1.9.0, react-aria-components 1.22.1, @tanstack/react-query 5.104.3, @tanstack/react-router 1.170.45, @tanstack/react-table 9.3.1, @lingui/core 6.10.0, @axe-core/playwright 4.14.0, @playwright/test 1.64.1, vite-plugin-pwa 2.0.0, @fontsource ibm-plex-sans / -arabic / -devanagari 5.3.0 (OFL-1.1); WCAG 2.2 contrast ratios computed for the proposed tokens (DESIGN_SYSTEM.md).
 
 Classification: Build for launch (all of the above). Design the seam now: native app; additional UI languages; public server-rendered pages. Not needed until measurements justify: a published component kit.
+
+---
+
+## 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
+
+Status: PROPOSED (2026-10-22). Not accepted; the owner accepts. Owner decision in conversation (2026-10-22): at launch staff sign in with the platform's own e-mail + one-time-code login instead of self-hosted Keycloak, because the owner's current system already uses only e-mail + one-time code and that is judged sufficient to start; Keycloak may be integrated later. The mechanism below is mentor design on the owner-decision list. What the owner's current system protects is unverified.
+
+AMENDMENT (PROPOSED) to PADR-010, PADR-039 and the Keycloak parts of PADR-044. It also amends the matching lines of PADR-068 (Identity), PADR-069 item 10, blueprint section 8 and the Stage 17 tasks S17-07 and S17-09. Under the precedence rule 05f > 05e it governs where it differs, once accepted.
+
+### Exact text that changes
+
+PADR-010 (05a line 302 Decision; 05e §4 row 010):
+- "Use a proven authentication library or managed identity provider." becomes: "Sign-in sits behind an identity-provider interface. At launch the provider is the platform's own e-mail one-time-code sign-in, built from maintained primitives. A proven provider (Keycloak or any OpenID Connect issuer) is added later through the same interface."
+- 05e §4 row 010 "Identity is self-hosted Keycloak (OpenID Connect) in the deployment's country" becomes "Identity at launch is the platform's own e-mail one-time-code provider; Keycloak is a later provider."
+- "MFA for admins and clinical-data roles ..." becomes: a platform default per vertical that stays "required for health-vertical staff". At launch the first tenant runs under a recorded exception (see Decision 6).
+- Launch Scope note "SSO for larger tenants is Build for launch" becomes "Design the seam now". SSO arrives with the Keycloak or OIDC provider.
+
+PADR-039 (05c lines 119-120, 126, 132-133; 05e §4 row 039):
+- Bullet "Identity provider: a managed identity service ... Keycloak" is replaced by Decision 1 below.
+- The bullet "MFA: required for every staff user on health-vertical tenants ... passkeys offered and preferred; authenticator app as fallback" is replaced by Decisions 5-6. The vertical default is unchanged; the launch exception is added. Passkeys remain the preferred stronger method.
+- Sessions bullet: "following NIST SP 800-63B-4 AAL2" becomes "with AAL2-style timeouts (24 h overall, 1 h inactivity) as timing rules. The sign-in itself is not AAL2 while e-mail code is the only factor." The timeouts do not change.
+- Login protection bullet: "... as well as the identity provider's log" becomes "in the CRM audit log". The platform has no separate identity-provider log at launch.
+- Unchanged: server-side sessions, front-desk rules, no authorization in tokens, revocation at use, tenant switching, no credentials belonging to a person.
+- Operational Impact "identity provider operations; MFA recovery" becomes "one-time-code operations (mail path, limits) and a recovery process".
+
+PADR-044 (05c lines 270, 275; blueprint line 420):
+- "Keycloak is the authorization server" becomes "the platform's token issuer at launch, behind the same interface; Keycloak later".
+- Classification: "third-party authorization with PKCE" moves from Build for launch to Design the seam now. Service clients, client credentials, scopes as permissions, rate limits, audit and sandbox stay Build for launch.
+
+PADR-068 (05e line 336) and PADR-069 item 10: "Identity: Keycloak through OpenID Connect libraries; no custom authentication code" becomes "Identity: the IdentityProvider interface. Launch provider: own e-mail one-time-code code (named components only, Decision 2). Custom code is limited to the named components. Cryptography comes from `node:crypto` and `jose`, never hand-written. `openid-client` is used when an OIDC provider is added."
+
+Blueprint 09 (snapshot; owner refreshes it after acceptance, never edited by an agent):
+- Lines 403 and 412, the Staff sign-in bullets, the Machine identities bullet "Keycloak is the authorization server", and the Classification "Never: home-built authentication". The "Never" line becomes "Never: home-built cryptography or an unreviewed authentication scheme; a platform-owned e-mail-code sign-in is allowed only as recorded in PADR-071".
+
+Unchanged and still binding: PADR-019 (tenant from session), PADR-023, PADR-040, PADR-041, PADR-049 revocation at use, PADR-024/060 footprint.
+
+### Decision
+
+1. **Seam.** One `IdentityProvider` interface in `src/platform/identity`. Providers are registered by deployment code and config, never by tenants. Everything downstream sees only a `VerifiedIdentity`: `{ issuer, subject, authenticatedAt, methods[] }`. The interface has two entry points: person sign-in (begin and complete a challenge) and a machine-bearer verifier (`verifyBearer`, returning issuer, client, tenant). It never exposes e-mail, code, password or any provider claim beyond these fields.
+   - Modules, sessions, Membership checks and the audit log use `iam.identity (issuer, subject)`, which already exists. Launch issuer: `crm-local`. Subject: a stable random UUID, never derived from the e-mail, so a later provider can reuse it.
+   - Sessions stay server-side, opaque and tenant-bound (`s1.<tenant>.<secret>`). Tokens and sessions carry identity only, never roles or permissions. Membership is read on every request, so A2 is unchanged.
+2. **Own e-mail one-time-code provider (Build for launch).** Maintained primitives only. Mentor defaults, to be confirmed in S17-09:
+   - 6-digit code from a CSPRNG, stored only as an HMAC-SHA-256 with a server key (PADR-041), single use, expires in 10 minutes, at most 5 wrong attempts per code, then the code is dead. A new request invalidates earlier codes. Constant-time compare.
+   - Request limits per account and per source (HMAC of the address, not stored in plain). The verify limit is PADR-039's 10 per account per 15 minutes. Counters live in PostgreSQL, because an in-memory counter per API copy (S17-08) multiplies the limit by the number of copies.
+   - Enumeration-safe: "request code" and "invite" answer identically and with similar timing whether or not the e-mail is known, including across tenants (the identity is global). Users who are not Members of any tenant get no session.
+   - Staff e-mail is personal data and now lives in the CRM database. A platform-scoped table (no `tenant_id`, like `iam.identity`) stores it encrypted (PADR-041 envelope) plus a normalised HMAC lookup hash, never in logs, URLs, audit rows or the change feed. New tables need an approved-policy entry in `tools/checks/db-catalog.ts` and a new migration; the committed migration comment "names and e-mail stay in Keycloak" is superseded by this record.
+   - Mail goes through the one mail helper via SES in ap-south-1. Content is a code and the product name only, with no patient or tenant data. SES event destinations that log recipients stay off.
+   - Audit events (code requested, verified, failed, locked, session created) carry the identity ID and a reason code, never e-mail, code or IP.
+3. **Session and device controls (Build for launch).** Overall 24 h and inactivity 1 h (PADR-039, unchanged). Front desk: lock screen after 1-2 minutes, one-tap lock-and-switch, and unlock by a device-bound PIN plus the valid session. The PIN is stored hashed per device and attempt-limited. A new device gets an e-mail notice to the member. There is no "remember me" beyond 24 h: a trusted-device cookie may skip the code only inside the 24 h window.
+4. **Step-up for high-risk actions (Build for launch).** Export, role or Membership changes, service-client or key creation, break-glass and platform-operator support access require a fresh code within the last 10 minutes. This does not make the sign-in two-factor. It limits the use of a stolen open session.
+5. **Passkey and authenticator-app seam (Design the seam now).** A platform credential table with `kind` (`email_otp`, `passkey`, `totp`) and the `methods` field in `VerifiedIdentity`. A tenant setting `sign_in.required_methods` (tenant configuration, bounded by platform minimums) lets a tenant require more. Building passkeys later uses a maintained WebAuthn library; no assurance claim is made until then.
+6. **Launch exception (recorded setting, not a legal analysis).** The health-vertical default "MFA required for every staff user" stays in the vertical template. The first tenant is provisioned with `sign_in.required_methods = [email_otp]` by owner decision, recorded in that tenant's configuration history with this PADR as the reason. Recommended (owner question): require a passkey or authenticator app for tenant admins and platform-operator support access at launch. The exception expires when a stronger method ships or when the owner chooses.
+7. **Machine identities.**
+   - Service clients (PADR-044): Build for launch behind the same seam. Client credentials, signed assertion preferred or hashed secret, 15-minute tokens signed by a platform key (`jose`; keys per PADR-041), one tenant and one client per token, identity only. `iam.service_client` already exists.
+   - Third-party apps (authorization code + PKCE + consent screen): out of launch scope; Design the seam now. Q-040 (which platforms) was never answered, and the first customer's integrations (Unite adapter, hosted form endpoint per PADR-045) need no third-party grant.
+   - If the owner prefers, service clients can also leave launch; the public API is then session-only at launch, which conflicts with the PADR-013 launch commitment. I do not recommend it.
+8. **Later Keycloak or OIDC provider.** Added as a second provider. Users are linked by an identity-link record, or imported into Keycloak keeping the existing subject IDs (whether Keycloak's import accepts a chosen user ID is unverified; confirm in that spike). Memberships do not move.
+9. **Layer placement.** Core platform: seam, sessions, limits, audit, mail helper. Tenant configuration: `required_methods`, session durations inside platform bounds, front-desk lock timeout. Domain logic: none. Reusable platform capability: the one-time-code issuer/verifier, usable later for invite and step-up. Vertical module: the health vertical's default "MFA required". Not dynamic: code length, expiry, hash scheme. Not code: which methods a tenant requires.
+
+### Problem/Context
+
+The accepted design needs self-hosted Keycloak (two copies, its upgrades, its realm, its event redaction, a CI container) before the first login works. For a 1-2 person team that is a large dependency, and the owner's current system works with e-mail and one-time code only. The owner chose a simpler launch sign-in. It contradicts several accepted texts (above) and needs honest limits.
+
+### Alternatives (strongest case for each)
+
+- **Keycloak at launch (as accepted).** Strongest case: proven, passkeys/TOTP and SSO available, no home-built authentication, one-time code not our code. Rejected by the owner for launch effort. Keycloak 26 has no built-in e-mail OTP; it needs a community extension tied to Keycloak versions (forum and extension READMEs, read 2026-10-22). So Keycloak later does not replicate this sign-in; it brings passkeys/TOTP instead.
+- **Managed provider (Cognito or similar).** Strongest case: no servers, passkeys built in. Rejected: unverified in-country behaviour, a new vendor and a tenant model mismatch; not evaluated further.
+- **Passkeys as the only method from day one.** Strongest case: phishing-resistant, meets AAL2, fewer code mails. Not chosen as the only method because recovery and shared front-desk logistics need a design; kept as the preferred upgrade (Decision 5).
+- **E-mail code only, no step-up or limits.** Strongest case: the least to build. Rejected: unlimited guesses and open sessions are the real exposure.
+- **Magic link instead of code.** Strongest case: one tap. Rejected: mail scanners pre-click links, and a link opens in a different browser/device than the session wanted.
+
+### Reason
+
+It meets the owner's launch decision with the smallest custom surface: primitives from libraries, one interface, and the existing Membership-per-request model unchanged. The seam keeps modules identity-only, so Keycloak or passkeys arrive without touching them.
+
+### Trade-offs
+
+- Single factor: anyone who can read the member's mailbox signs in as that member. Real-time phishing of the code works. NIST SP 800-63B-4 (read 2026-10-22, https://pages.nist.gov/800-63-4/sp800-63b/authenticators/) states "Email SHALL NOT be used for out-of-band authentication". Confirmation and recovery codes are outside that ban, but a sign-in code is an authentication use. So PADR-039's AAL2 claim and the health-vertical MFA default are not met until a stronger method ships.
+- We now own code-hashing, expiry, lockout, rate-limit, session and audit logic that Keycloak would have provided, plus the test burden (A2, A11).
+- Shared front desks often have webmail open on the same device, which weakens the code further.
+
+### Risks
+
+- Mailbox takeover = account takeover. Mitigation: step-up for risky actions, new-device notice, short sessions, passkey required for admins (recommended).
+- Delivery delay, spam foldering, SES limits or domain reputation block sign-in. Needs SPF/DKIM/DMARC on the sender domain; SES production access, quotas and price: unverified, check before go-live. Mitigation: 24 h sessions reduce code frequency; a documented admin recovery path.
+- Code reuse or guess flaws: covered by limits and attempt-count tests, and independent review before A2 is PASS.
+- Enumeration across tenants through invites. Covered by identical responses and a test.
+- Personal data (e-mail) spreading: logs, mail logs, error reports, the privacy scan. Covered by the extended A11 scan.
+- Drift to more home-built features (passwords, reset flows). Rule: no passwords, no custom MFA; new methods only through the seam.
+
+### Operational Impact
+
+- Keycloak leaves the launch deployment (PADR-055 A topology), the CI service container and `compose.yaml` use. S17-09 changes: no `realm-ci.json`; a fake mail outbox in tests; synthetic addresses only; CI and infra edits need the owner's approval.
+- New runbooks: mail-path outage, locked-out member recovery, signing-key rotation. SES is already planned (PADR-039).
+- The A11 privacy scan keeps its Keycloak source ready for later and adds the new tables, mail helper logs and SES configuration.
+
+### Security/Scalability Impact
+
+- Isolation unchanged: tenant from session or token, Membership on every request, 404 for other tenants' records (PADR-003, 019, 020).
+- E-mail travels to the recipient's mail provider outside the platform's control; SES ap-south-1 is in the PADR-024/060 footprint (SES supported in ap-south-1 per the AWS General Reference, https://docs.aws.amazon.com/general/latest/gr/ses.html, read via search 2026-10-22). The code is a credential, so mail logs are treated as sensitive.
+- Login traffic is small; the load is mail sending and a few DB rows. No new scale component.
+
+### Future Migration Path
+
+1. Add passkeys, then authenticator app, as credential kinds; make them required for admins first, then for health staff by default; retire the exception.
+2. Add an OIDC provider (Keycloak or a customer's issuer) for SSO and third-party apps, through the same interface, with identity links.
+3. Remove the own provider only if no tenant needs it. Subjects stay stable, Memberships untouched.
+
+### Sources (read 2026-10-22)
+
+- NIST SP 800-63B-4 authenticators page, https://pages.nist.gov/800-63-4/sp800-63b/authenticators/ (email prohibited for out-of-band authentication; confirmation/recovery codes excluded). AAL2 authenticator list not re-read from the primary source; a summary was taken from a secondary search result, unverified.
+- Keycloak: no built-in e-mail OTP in 26.x, from the Keycloak forum thread on 26.1.3 and extension READMEs (secondary, via search). Latest release 26.8.1 on 13 Oct 2026 from an aggregator (secondary; confirm at keycloak.org). Not checked against the full 26.8 release notes.
+- AWS General Reference, SES endpoints (ap-south-1 listed; via search, page not fully read). SES sandbox, quotas, price: unverified.
+- Repository: blueprint 09 lines 399-426; 05a lines 299-316 (PADR-010); 05c lines 115-141 (PADR-039) and 252-277 (PADR-044); 05e lines 47-52, 97, 117, 328-341; 05b line 183 (identity provider holds staff identities only); TASKS-S17.md S17-07, S17-09; migration 000001 lines 79-134; PROOFS.md A2 row.
+- Owner decision of 2026-10-22 (conversation). What the owner's current e-mail/OTP system protects: unverified.
+
+### Classification
+
+- **Build for launch:** the `IdentityProvider` interface; own e-mail one-time-code provider with hashing, expiry, attempt limits, rate limits, enumeration-safe responses; server sessions and audit; device PIN unlock; step-up for high-risk actions; new-device notice; service clients with client credentials.
+- **Design the seam now:** passkey and authenticator-app credential kinds; OIDC/Keycloak provider and SSO; third-party apps with PKCE and consent; trusted-device handling beyond 24 h (not planned).
+- **Not needed until measurements justify:** SMS codes; risk scoring or geo-velocity checks; hardware-bound device attestation.
+
+### Follow-ups once the owner accepts (not done here)
+
+Update `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (status table row 071, amended rows 010/039/044, next number PADR-072), the AGENTS.md "Next number", the PADR locator (`node tools/knowledge/build-index.ts`), blueprint 09 section 8, S17-07/S17-09/UI0 line 102, `compose.yaml` and the CI Keycloak container (owner approval needed for CI/infra), and `docs/status/PROOFS.md` A2 and A11 notes.
