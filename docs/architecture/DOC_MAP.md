@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (43 KB, 269 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (60 KB, 368 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -963,4 +963,17 @@
     - 252: Sources (read 2026-10-22)
     - 260: Classification
     - 266: Follow-ups once the owner accepts (not done here)
+  - 272: 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
+    - 278: Exact text that changes
+    - 298: Decision
+    - 313: Problem/Context
+    - 317: Alternatives (strongest case for each)
+    - 326: Reason
+    - 330: Trade-offs
+    - 336: Risks (security and privacy, not legal gates; the owner accepts or mitigates each)
+    - 349: Operational Impact
+    - 353: Security/Scalability Impact
+    - 357: Future Migration Path
+    - 361: Sources (read 2026-10-22)
+    - 365: Classification
 

@@ -119,15 +119,14 @@ Finish with UI0-11: reviews, PADR-070 updated with the base choice, and ONE owne
 Start Stage 17b — AWS proofs (list b). The AWS accounts now exist: production, non-production and backup under AWS
 Organizations, with Hyderabad (ap-south-2) enabled.
 
-Read CLAUDE.md, docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md section 2(b), PADR-055, 057, 058, 059, 060 and
-docs/knowledge/claude/12_CRM_AI_REGION_GUARD.md. Work in the NON-PRODUCTION account only unless a step says
+Read CLAUDE.md, docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md section 2(b), PADR-055, 057, 058, 059, 060. Work in the NON-PRODUCTION account only unless a step says
 otherwise, with synthetic data only.
 
 1. Write Terraform for the non-production environment (PADR-055 C, D): RDS PostgreSQL 18 Multi-AZ in ap-south-1 with
    the allowed extensions, customer-managed KMS keys for copied backups, the backup account vault with Vault Lock in
    governance mode, CloudWatch, no RDS Proxy. Show me the plan before applying anything.
 2. Run B1 (RDS role checks and A1 on RDS), B2 (scripts under the RDS locale), B3 (AWS Backup and Vault Lock),
-   B4 (cross-Region restorable-time lag), B5 (AI region guard: guard_check.py live, then --cloudtrail), B6 (zone
+   B4 (cross-Region restorable-time lag), B5 (retired: the AI region guard was removed, PADR-072), B6 (zone
    failover), B7 (Hyderabad drill at realistic size), B8 (load test at 3x peak — ask me for the clinic's peak numbers,
    Q-051), B9 (deploy test), B10 (backup-account restore), B11 (single-tenant restore), B12 (log-group privacy scan),
    B13 (alert path).
@@ -358,8 +357,8 @@ auto-merge. The last task verifies the exit criteria and runs /stage-close M12.
 
 ```text
 Start milestone M13 — AI features, built and off. Read CLAUDE.md, claude/14 section 4 "M13", PADR-054 (amended), 056,
-057 D, 022, 035, 040, 043, 061 and docs/knowledge/claude/12_CRM_AI_REGION_GUARD.md. Verify the models currently offered
-under the Bedrock `in.` profiles before naming any model.
+057, 072, 022, 035, 040, 043, 061. Verify the models and providers currently offered before naming any model; no region
+restriction applies to AI (PADR-072), and one end-to-end call per allowed provider path must work.
 Begin with /own-words-check AI architecture (a fully hijacked patient assistant; what the bound assistant actor limits), and wait for my answer.
 Then run /plan-milestone M13: write docs/build/TASKS-M13.md from the scope below and stop for my approval
 before any code. Build sessions then use /next-task.
@@ -368,7 +367,7 @@ patient assistant bound to one Contact with fixed actions (propose → validate 
 Location's system of record with a reservation, the output validator, hand-off with the clinic's number and the
 Location country's emergency number, never clinical advice or triage; knowledge-set screens; disclosure in the tenant's
 languages; AI permissions, allowance and rate. Everything off by default. Pool (e) at 0 copies.
-Exit: the AI proof suite green in CI against a stub model; B5 (region guard live) before any real provider; switching
+Exit: the AI proof suite green in CI against a stub model; an end-to-end call per allowed provider path on synthetic data before any real provider; switching
 AI on stays behind the PADR-054 gates and my sign-off. The last task verifies the exit criteria and runs /stage-close M13.
 ```
 

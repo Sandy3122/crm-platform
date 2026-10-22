@@ -22,10 +22,6 @@ const steps: [string, string][] = [
     'node tools/db/bootstrap.ts && node tools/db/migrate.ts migrate && node tools/db/migrate.ts watch --once && node tools/checks/db-catalog.ts',
   ],
   ['isolation suite, proofs, tests', 'npx vitest run'],
-  [
-    'region guard (offline)',
-    'cd infra/ai-region-guard && python3 -I policy_logic_test.py >/dev/null && python3 -I guard_check.py --selftest >/dev/null',
-  ],
 ];
 if (existsSync('tools/checks/privacy-scan.ts'))
   steps.push([
