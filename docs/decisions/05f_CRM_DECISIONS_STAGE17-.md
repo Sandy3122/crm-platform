@@ -266,3 +266,102 @@ It meets the owner's launch decision with the smallest custom surface: primitive
 ### Follow-ups once the owner accepts (not done here)
 
 Update `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (status table row 071, amended rows 010/039/044, next number PADR-072), the AGENTS.md "Next number", the PADR locator (`node tools/knowledge/build-index.ts`), blueprint 09 section 8, S17-07/S17-09/UI0 line 102, `compose.yaml` and the CI Keycloak container (owner approval needed for CI/infra), and `docs/status/PROOFS.md` A2 and A11 notes.
+
+---
+
+## 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
+
+Status: PROPOSED (2026-10-22). Not accepted; the owner accepts. Owner decisions in conversation (2026-10-22): there are no region-specific restrictions on AI usage, the AI region guard is removed completely, the generic AWS Region deny stays for the data-bearing services with Bedrock inference exempted, and the platform must have no obstacle to AI use cases. The mechanism below is mentor design, for the owner-decision list.
+
+AMENDMENT (PROPOSED) to PADR-054 B and gate 1 of A, PADR-056, PADR-057 C and D, and the AI line of PADR-060 (05e §5). It also amends PADR-024's footprint sentence (as superseded by PADR-060), the PADR-055 D accounts line, blueprint 09, claude/12 and claude/14 (B5), and Q-048 (08b). Under 05f > 05e > Part 2 it governs where it differs, once accepted.
+
+### Exact text that changes
+
+PADR-054 (Part 2, as read with 05e line 218):
+- A, gate 1 (Part 2:42; 05e:218 "processing location matches the deployment's AI allow-list") becomes: "Vendor terms are confirmed in writing and recorded in the sub-processor register: no training on customer data, retention period and the processing locations the vendor states (Q-048)." Gates 2 (owner sign-off), 3 (AI proof) and 4 (tenant admin switch) stay. In gate 3 the words "residency guard" (Part 2:44) are deleted.
+- B (Part 2:50): "UAE-only inference ... with no exceptions" (read as "in the deployment's country", 05e:218) is deleted.
+- B (Part 2:51): "Global, cross-Region, Geo and Data Zone modes are refused by the gateway and denied by cloud policy" is deleted. Replaced by: "The allow-list lists exact providers and model IDs, as reviewed code, never a runtime or tenant setting. It has no region or inference-mode dimension."
+- B (Part 2:52): the daily contract check "still in-region" becomes "still offered, still on the allow-list and still within the vendor terms recorded". A failed check stops the gateway using that model and alerts platform operations.
+- B (Part 2:53): "never falls back to another region, mode or vendor that is not on the allow-list" becomes "never falls back to a vendor or model that is not on the allow-list". Fail-closed behaviour (holding message, "AI unavailable") is unchanged.
+- B (Part 2:54-59): provider options (a)-(d) are no longer filtered by region; selection criteria lose "written in-region confirmation".
+- B (Part 2:60-61): zero retention where offered, "never a vendor that trains on customer data" and the sub-processor register entry stay. "must be in the UAE" (storage location of a retained copy) is deleted; the register records the location instead.
+- B (Part 2:62): "no in-region embedding model" is no longer a reason; embeddings stay off at launch for the other reason (PADR-053 covers launch needs).
+
+PADR-056 (Part 2:407-435): the Decision is replaced by: "The provider path is chosen in the AI proof from the allow-list, on quality, latency, retention terms and cost. Bedrock `in.` profiles, in-Region models and Global profiles are all permitted. OpenAI's own API is no longer excluded for region reasons." The Refused bullets (415), the SCP bullet (416), the daily GetInferenceProfile destination check (417), the Haiku 4.5 watch item (419) and the Target B bullets (421-425) are deleted. Retention facts (418) and the embeddings note (420) stay as information. Status line: "region rules superseded by PADR-072".
+
+PADR-057 (Part 2:561-595): C (562) loses "and — for any change to AWS policy or the AI gateway — the region guard (D)". Section D (564-572) is deleted in full, with the guard text in its Problem/Context (574), Reason (583), Risks (587), Operational Impact (589), Security (591), Migration Path (593) and the `claude/12` source (595). The title loses "and the AI region guard". Sections A and B are unchanged.
+
+PADR-060 / 05e §5 (05e:133): "AI processing" is deleted from the footprint list. Line 139 is replaced by: "AI: the AI gateway and its allow-list of providers and models are unchanged. No processing-location restriction applies (PADR-072)." Line 137's "one clear answer to where is my data" now excludes AI prompts (Decision 3). Index row 024 loses "AI processing". 05e:45 (§2.6 watch item) is deleted.
+
+Blueprint 09 (snapshot; the owner refreshes it after acceptance, agents never edit it): line 817 item 1; the section "Gateway and region guard" 819-824 becomes "Gateway" (keep 820, 823 first sentence, 824; delete 821, 822 and "No fallback to other regions" in 823); lines 975, 1034, 1045, 1048, 1238, 1214-1215, 850 ("guard"), 853 ("inference outside the allow-list" becomes "inference by a provider or model outside the allow-list"). `claude/12_CRM_AI_REGION_GUARD.md` is retired. claude/14: B5 row (65), B13 (73), M-17 (108, "allow-list as code" stays), 181, 184. 08b:45 (Q-048) becomes "Vendor confirmation is the written terms in gate 1; no region check."
+
+### Decision
+
+1. **No region-specific restriction on AI.** The AI gateway may call any provider and model on its allow-list in any region and in any inference mode (in-Region, `in.`, `apac.`, Global, a vendor's own API). The gateway has no region parameter and no tenant or deployment setting for one.
+2. **The AI region guard is removed completely**: the IAM allow-list on the gateway role, the Global-call SCP deny, the non-`in.` SCP deny, the daily region contract check, the CloudTrail `inferenceRegion` check and the offline policy tests (`infra/ai-region-guard/`, the CI job `region-guard`, the local CI step "region guard (offline)").
+3. **What stays (the non-region AI controls).**
+   - One gateway; vendor SDKs and endpoints only in the gateway module (CI check, claude/14:108). Allow-list of providers and model IDs as reviewed code. Fail closed when no allowed model is available or it is too slow.
+   - No vendor that trains on customer data; zero retention or modified abuse monitoring where offered; a sub-processor register entry for the AI provider with its stated processing and retention locations.
+   - Context minimisation (PADR-054 C), no prompts or outputs in logs, traces, metrics or errors, interaction records without content, held and erased records excluded from retrieval.
+   - Gates 2, 3 and 4 per tenant (owner sign-off, AI proof on synthetic data, tenant admin switch). AI stays off until they pass.
+   - Disclosure at the tenant admin's switch-on step for each AI feature (CR-128): "AI features send the prompt to the provider named in the sub-processor register, which may process it outside the hosting country."
+4. **"One AI gateway" stays** (AGENTS.md, claude/14:24, PADR-054 B). Only the region dimension goes. Metering, token caps, allowance, the interaction record and the kill switch do not depend on the region.
+5. **The generic AWS Region deny stays for the data-bearing services and exempts Bedrock inference (owner decision).** The Region deny (PADR-055 D, Part 2:317) protects the database, files, backups and recovery footprint (PADR-060) in ap-south-1/2. It carries an explicit exemption for Bedrock inference calls (including requests whose Region is `unspecified` for a Global profile and any other Region), so no cloud policy can block an allow-listed AI call. The gateway's IAM role is least-privilege by model (the allow-list), not by Region, with a spend alarm. These are infra changes and need the owner's approval when written.
+6. **AI use cases are not blocked by the platform.** The AI proof (gate 3, B-list) includes one end-to-end call per allowed provider path on synthetic data from the deployed environment, and fails if any cloud or platform policy denies it. The provider is chosen in that proof (PADR-056 as amended).
+7. **Layer placement.** Core platform: the gateway, allow-list code, metering, fail-closed. Tenant configuration: per-feature switches, AI allowance per plan. Domain logic: validators, hand-off, assistant actor. Reusable platform capability: interaction records. Vertical module: none. Not dynamic: the allow-list (code). Not code: which AI features a tenant switches on.
+
+### Problem/Context
+
+The accepted design (PADR-054 B, 056, 057 D, 060) processes AI prompts only inside the deployment's country (India, ap-south-1 and ap-south-2), enforced by a six-layer guard that has been written and tested offline only and never run in AWS (claude/12:3; no AWS accounts exist). It excludes Claude 5.5 (Global only from India, PADR-056:415), narrows model choice, needs a management-account SCP and a daily job, and a Python CI step for an otherwise TypeScript stack. The owner decided (2026-10-22) that no region restriction applies to AI. Removing it simplifies the build and widens model choice. It also removes the only control that stopped prompt content leaving the country, so the risks below are consciously accepted by the owner. No AI gateway code exists yet in `src/`, and nothing in `src/`, `test/` or `tools/checks/` references the guard: removal is repository and paper work.
+
+### Alternatives (strongest case for each)
+
+- **Keep the guard as accepted.** Gives every customer one answer to "where is my data" (05e:133); one configuration string (`global.`) otherwise breaks residency silently. Rejected by the owner.
+- **Keep the guard, relax to a per-tenant opt-in.** Tenants needing in-country keep it, others get the best models. Not chosen: a tenant setting, two policy sets and per-tenant routing are more build than the owner wants. Kept as the Future Migration Path (a seam, not built).
+- **Remove only the SCPs, keep the gateway allow-list and the daily check.** No organisation policy to maintain. Not chosen: a half guard keeps the model-choice limit.
+- **Remove the region rule but keep the offline tests as regression tests.** Costs nothing. Rejected: they test a policy that no longer exists.
+- **Remove the guard and the whole allow-list.** Least code. Rejected: the allow-list is a vendor control (training, retention, sub-processor), not a region control.
+- **Drop the generic Region deny too.** Simplest. Not chosen by the owner: the database, files and recovery footprint stay in India.
+
+### Reason
+
+It meets the owner's decision with the smallest change: the region dimension is deleted, and the controls that bound the damage of a prompt leaving the country (minimisation, no-training, zero retention, off by default, tenant switch, sub-processor register) are kept. Guard code that cannot be run until AWS accounts exist is removed rather than left as unrun assurance. The Bedrock exemption keeps the data footprint rule without obstructing AI.
+
+### Trade-offs
+
+- Wider model choice (including Claude 5.5 Global) and a simpler build and CI, against losing the technical guarantee that prompt content stays in the hosting country.
+- PADR-060's "one clear answer to where is my data" has a stated exception for AI prompts; the sub-processor register and the switch-on disclosure carry that answer.
+- No automatic detection of a provider changing where it processes. Vendor terms are checked by people at gate 1, not by a daily job.
+
+### Risks (security and privacy, not legal gates; the owner accepts or mitigates each)
+
+1. **Patient content leaves the hosting country.** Staff-assist summaries and reply drafts carry free-text conversation content that can include clinical text. Mitigation: per-feature tenant switch with the disclosure; staff assist can stay off per tenant.
+2. **Dubai first tenant.** Its data is already hosted in India by owner decision (05e:140). Prompts going to a third region is a second, separate transfer. Secondary sources say UAE Federal Law 2 of 2019 Art. 13 restricts storing, processing or transferring health data outside the UAE, with exceptions under Ministerial Decision 51 of 2021 (CMS, Latham, Global Compliance News, read 2026-10-22; not the primary text; unverified for this product). Whether it applies is for the owner's team. Product mechanism: AI off for that tenant, or on only after the tenant admin accepts the disclosure.
+3. **India DPDP.** Section 16 is a negative-list model (transfer allowed except to restricted countries; sector rules still apply). Rules notified 13 November 2025; per secondary sources the operative duties start after 18 months (about May 2027); no restricted-country list was published as of those sources (law-firm blogs, not the Gazette; unverified). A later notification could bar a destination. Mitigation: the allow-list is code (one reviewed deployment) and the interaction record names the model.
+4. **Provider terms and sub-processors.** Nothing technical now checks that the provider's stated locations match the register. Mitigation: gate 1 written terms per provider, re-read on any terms change.
+5. **Minimisation is now the main privacy control.** The patient assistant sends only first name, booking time, Location, resource name and links. Staff assist has no such field list; it follows the user's field-visibility scope only. Recommendation: add a staff-assist input filter that strips sensitive-tier fields (PADR-036) in the AI proof before AI is switched on. The AGENTS.md rule of no real patient data in development, tests, logs, prompts or chat is unchanged.
+6. **Silent drift.** The daily contract and CloudTrail checks caught vendor changes. Mitigation: scheduled provider terms review (owner) and vendor notices.
+7. **Vendor retention outside the country** (for example abuse-monitoring copies, 30 days for some OpenAI models, PADR-056:418; not re-verified today). Mitigation: zero retention where offered; the register records the location.
+8. **Hosting-country claims in sales and tenant documents (CR-128)** become inaccurate for AI unless amended. Mitigation: the disclosure line.
+9. **Breach blast radius.** A compromised gateway credential can reach any Region and model. Mitigation: least-privilege gateway role limited to allow-listed models, and a spend alarm (infra change, owner approval).
+10. **Wrong audience.** Anyone relying on `claude/12` or the B5 proof assumes residency is still tested. Mitigation: all listed documents updated in one change.
+
+### Operational Impact
+
+Removes one daily job, one CI job (Python), one SCP and one IAM policy that had not been created, proof B5 from the AWS proof list, and the "region guard" page from the alert path. Adds: provider-terms review in the sub-processor register process (owner), the disclosure text, and the least-privilege gateway role.
+
+### Security/Scalability Impact
+
+Security: lower assurance on data location, as above; tenant isolation, authorization and prompt-injection controls are unchanged. Scalability: none; removes one failure mode (a guard false positive blocking AI).
+
+### Future Migration Path
+
+If a tenant or the owner's team later requires in-country AI: reintroduce a region dimension as a deployment setting plus a per-tenant `ai.processing_scope` (tenant configuration, bounded by a platform minimum), and restore the guard layers from this repository's git history (`infra/ai-region-guard/`, the commit before this change) and `claude/12`. The gateway records the model per interaction, so the seam is one config field and one policy file. Not built now.
+
+### Sources (read 2026-10-22)
+
+Project: 05f numbering (this file §4); Part 2 lines 28-62, 317, 407-435, 533-595; 05e lines 44-45, 128-140, 218; blueprint 09 lines 809-853; claude/12 lines 1-30; claude/14 lines 24, 65, 73, 108, 181, 184; 08b:44-45; `infra/ai-region-guard/`; `.github/workflows/ci.yml`; `tools/ci-local.ts`. External (secondary; legal reading belongs to the owner's team): https://cms.law/en/are/legal-updates/uae-health-data-new-data-transfer-permissions , https://www.lw.com/en/insights/2021/08/UAE-Decision-on-Health-Data-Law-Provides-Clarity , https://www.globalcompliancenews.com/2021/07/21/united-arab-emirates-health-data-law-permitted-transfers-of-health-data-06072021/ , https://ksandk.com/data-protection-and-data-privacy/indias-new-cross-border-data-transfer-framework/ , https://dpdpactindia.in/dpdp-act/section-16/ . Vendor retention and model-region availability were not re-verified today: unverified.
+
+### Classification
+
+Build for launch: remove the guard and its CI step; keep the gateway, allow-list code, no-training and retention rules, the disclosure text and the least-privilege gateway role. Design the seam now: a per-tenant `ai.processing_scope` setting (only if the owner wants it). Not needed until measurements justify: any in-country AI infrastructure.
