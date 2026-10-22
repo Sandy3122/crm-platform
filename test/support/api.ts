@@ -9,6 +9,7 @@ import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import type { WorkRegistry } from '../../src/platform/work/index.ts';
 
 export const AUDIENCE = 'crm-api';
 export const ISSUER = 'https://id.test.invalid/realms/crm';
@@ -18,6 +19,8 @@ export const httpConfig: Config['http'] = {
   port: 0,
   shutdownTimeoutMs: 5000,
   readinessTimeoutMs: 1500,
+  idempotencyLockTimeoutMs: 2000,
+  rateLimit: { copies: 1, partnerPerMinute: 60, clientShare: 0.5, uiPerMinute: 600, preAuthPerMinute: 6000 },
 };
 
 export interface ApiHarness {
@@ -34,7 +37,19 @@ export interface ApiHarness {
   stop(): Promise<void>;
 }
 
-export async function startApi(db: Database, clock = new TestClock()): Promise<ApiHarness> {
+export interface StartOptions {
+  registry?: WorkRegistry;
+  rateLimit?: Partial<Config['http']['rateLimit']>;
+  idempotencyLockTimeoutMs?: number;
+  /** add routes before the listener starts */
+  configure?: (server: ApiServer) => void;
+}
+
+export async function startApi(
+  db: Database,
+  clock = new TestClock(),
+  opts: StartOptions = {},
+): Promise<ApiHarness> {
   const { publicKey, privateKey } = await generateKeyPair('ES256');
   const bearer = createJoseVerifier({
     issuer: ISSUER,
@@ -46,7 +61,20 @@ export async function startApi(db: Database, clock = new TestClock()): Promise<A
     tenantId: 'platform',
     correlationId: 'test',
   });
-  const server = buildServer({ db, config: httpConfig, log, clock, bearer });
+  const config = {
+    ...httpConfig,
+    idempotencyLockTimeoutMs: opts.idempotencyLockTimeoutMs ?? httpConfig.idempotencyLockTimeoutMs,
+    rateLimit: { ...httpConfig.rateLimit, ...opts.rateLimit },
+  };
+  const server = buildServer({
+    db,
+    config,
+    log,
+    clock,
+    bearer,
+    ...(opts.registry ? { registry: opts.registry } : {}),
+  });
+  opts.configure?.(server);
   const port = await server.listen();
   return {
     server,
