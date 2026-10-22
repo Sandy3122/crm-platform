@@ -84,17 +84,35 @@ test is by construction only.
 
 
 ## S17-07 Request pipeline, errors, OpenAPI, A1 API part
-Status: todo · Depends on: S17-06 · Context: PADR-013 (Stage 06 contract), 019, 039, 044; `.claude/rules/api-and-privacy.md`
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20) · Depends on: S17-06 · Context: PADR-013 (Stage 06 contract), 019, 039, 044; `.claude/rules/api-and-privacy.md`
 Acceptance:
-- [ ] `api/openapi.yaml` (OpenAPI 3.1) with the first resources (Locations read/list, enough for the proofs); Redocly
+- [x] `api/openapi.yaml` (OpenAPI 3.1) with the first resources (Locations read/list, enough for the proofs); Redocly
       lint passes; types generated with `npm run api:types`; request and response validation from the schemas.
-- [ ] Pipeline: session cookie `s1.<tenant>.<secret>` (hash looked up under that tenant's RLS) or bearer token (jose,
+- [x] Pipeline: session cookie `s1.<tenant>.<secret>` (hash looked up under that tenant's RLS) or bearer token (jose,
       Keycloak issuer, one tenant and one client per token) → tenant transaction → Membership or service-client check
       inside it → handler. Tenant never from the requested record; a tenant header or host that disagrees → 400;
       credentials in the query string → 400.
-- [ ] RFC 9457 problem details with stable codes; a registry of codes.
-- [ ] A1 API part: another tenant's ID returns a 404 byte-identical to an unknown ID (status, headers, body; timing
+- [x] RFC 9457 problem details with stable codes; a registry of codes.
+- [x] A1 API part: another tenant's ID returns a 404 byte-identical to an unknown ID (status, headers, body; timing
       within noise). PROOFS.md A1 updated.
+
+Result (2026-10-22, Claude Code): contract `api/openapi.yaml` (Locations list/read, Problem schema; Redocly lint passes,
+types in `src/platform/http/api-types.gen.ts`); `problems.ts` registry pinned to the spec's code enum; `auth.ts` pipeline
+(cookie or bearer → tenant transaction → Membership or service-client check → handler); `identity.ts` bearer seam (jose).
+Tests: `test/http-pipeline.test.ts` (13), `test/proofs/a1-api.test.ts` (4). Decisions taken (owner approved the plan):
+correlation id travels in the `X-Correlation-Id` header, not the body, so a cross-tenant 404 stays byte-identical
+(wording amendment to PADR-013 still to record); bearer verifier sits behind a seam (PADR-071 direction), tested with
+locally signed tokens; no `version`/`updated_at` on Location until the first write endpoint; request validation is
+Fastify's built-in ajv, response shapes are checked against the spec in a contract test. Not yet: CSRF (no state-changing
+route), 410 `cursor_expired` route mapping (no feed endpoint yet), host-based tenant check (no host mapping exists).
+Isolation audit (independent subagent): no critical or high findings. Fixed: bearer audience now required; cursor decoded
+after authentication; added tests for cross-tenant cookie replay, identical 401s (unknown tenant, wrong secret, replay)
+and a log-capture check. Accepted limits, to pick up later: no permission check beyond an active Membership or service
+client (Locations are base-visible; the single permission point arrives with S17-11, before any other resource route);
+query-schema 400s still precede the 401 (no tenant data leaks); unauthenticated requests with a well-formed cookie open
+a tenant transaction (needs the pre-DB limiter in S17-08); no `WWW-Authenticate` header yet; the cursor is a plain id
+(make it opaque before a sensitive resource uses it); the timing assertion is noise-bound and is not a gate by itself.
+
 
 ## S17-08 Idempotency and rate limits
 Status: todo · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044

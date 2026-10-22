@@ -1,0 +1,170 @@
+// The request pipeline for /v1 (PADR-019, 039, 044): credential → tenant → tenant transaction → Membership
+// or service-client check inside it → handler. The tenant comes only from the credential (the session
+// cookie's tenant part is a selector: authority is the hash of the secret found under that tenant's row
+// level security; a bearer token carries one tenant). A tenant header that disagrees is a 400; a requested
+// record never chooses the tenant. Whatever is wrong with a credential answers the same 401.
+import { createHash } from 'node:crypto';
+import type { FastifyRequest } from 'fastify';
+import type { Clock } from '../clock/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
+import { isUuid } from '../ids.ts';
+import type { BearerVerifier } from './identity.ts';
+import { ProblemError } from './problems.ts';
+
+export const SESSION_COOKIE = 'crm_session';
+export const TENANT_HEADER = 'x-tenant-id';
+export const SESSION_OVERALL_MS = 24 * 3_600_000;
+export const SESSION_IDLE_MS = 3_600_000;
+const TOUCH_AFTER_MS = 60_000;
+
+const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
+const CREDENTIAL_PARAMS = new Set([
+  'access_token',
+  'token',
+  'id_token',
+  'api_key',
+  'apikey',
+  'authorization',
+  'session',
+  'session_id',
+  'sid',
+  'secret',
+  'client_secret',
+  'password',
+  SESSION_COOKIE,
+]);
+
+export type Principal =
+  | { kind: 'membership'; id: string; tenantId: string }
+  | { kind: 'service_client'; id: string; tenantId: string };
+
+export interface PipelineContext {
+  tx: TenantTx;
+  principal: Principal;
+}
+
+type Credential = { kind: 'session'; tenantId: string; secret: string } | { kind: 'bearer'; token: string };
+
+export function hashSecret(secret: string): Buffer {
+  return createHash('sha256').update(secret).digest();
+}
+
+/** Credentials belong in the Authorization header or the session cookie, never in the URL. */
+export function rejectQueryCredentials(rawUrl: string): void {
+  const q = rawUrl.indexOf('?');
+  if (q < 0) return;
+  for (const key of new URLSearchParams(rawUrl.slice(q + 1)).keys()) {
+    if (CREDENTIAL_PARAMS.has(key.toLowerCase())) throw new ProblemError('credentials_in_query');
+  }
+}
+
+function readCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+}
+
+function parseCredential(req: FastifyRequest): Credential {
+  const auth = req.headers.authorization;
+  if (auth !== undefined) {
+    const m = /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(auth);
+    if (!m?.[1]) throw new ProblemError('unauthenticated');
+    return { kind: 'bearer', token: m[1] };
+  }
+  const cookie = readCookie(req.headers.cookie, SESSION_COOKIE);
+  const m = cookie ? /^s1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(cookie) : null;
+  if (!m?.[1] || !m[2] || !isUuid(m[1]) || !SECRET.test(m[2])) throw new ProblemError('unauthenticated');
+  return { kind: 'session', tenantId: m[1], secret: m[2] };
+}
+
+export interface Pipeline {
+  run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T>;
+}
+
+export function createPipeline(deps: { db: Database; clock: Clock; bearer?: BearerVerifier }): Pipeline {
+  const { db, clock, bearer } = deps;
+
+  async function authenticate(
+    tx: TenantTx,
+    cred: Credential,
+    identity: { clientId: string } | undefined,
+  ): Promise<Principal> {
+    const now = clock.now();
+    if (cred.kind === 'bearer' && identity) {
+      const client = await tx.db
+        .selectFrom('iam.service_client')
+        .select('id')
+        .where('client_id', '=', identity.clientId)
+        .where('status', '=', 'active')
+        .executeTakeFirst();
+      if (!client) throw new ProblemError('unauthenticated');
+      return { kind: 'service_client', id: client.id, tenantId: tx.tenantId };
+    }
+    if (cred.kind !== 'session') throw new ProblemError('unauthenticated');
+    const row = await tx.db
+      .selectFrom('iam.session as s')
+      .innerJoin('iam.membership as m', 'm.id', 's.membership_id')
+      .select([
+        's.id as session_id',
+        's.authenticated_at',
+        's.last_seen_at',
+        'm.id as membership_id',
+        'm.status',
+        'm.removed_at',
+        'm.expires_at',
+      ])
+      .where('s.token_hash', '=', hashSecret(cred.secret))
+      .where('s.ended_at', 'is', null)
+      .executeTakeFirst();
+    const t = now.getTime();
+    const live =
+      row &&
+      row.status === 'active' &&
+      row.removed_at === null &&
+      (row.expires_at === null || new Date(row.expires_at).getTime() > t) &&
+      t - new Date(row.authenticated_at).getTime() <= SESSION_OVERALL_MS &&
+      t - new Date(row.last_seen_at).getTime() <= SESSION_IDLE_MS;
+    if (!row || !live) throw new ProblemError('unauthenticated');
+    if (t - new Date(row.last_seen_at).getTime() > TOUCH_AFTER_MS) {
+      await tx.db
+        .updateTable('iam.session')
+        .set({ last_seen_at: now })
+        .where('id', '=', row.session_id)
+        .execute();
+    }
+    return { kind: 'membership', id: row.membership_id, tenantId: tx.tenantId };
+  }
+
+  return {
+    async run(req, fn) {
+      const cred = parseCredential(req);
+      let tenantId: string;
+      let identity: { clientId: string } | undefined;
+      if (cred.kind === 'bearer') {
+        if (!bearer) throw new ProblemError('unauthenticated');
+        try {
+          const verified = await bearer.verifyBearer(cred.token);
+          tenantId = verified.tenantId;
+          identity = { clientId: verified.clientId };
+        } catch {
+          throw new ProblemError('unauthenticated');
+        }
+      } else {
+        tenantId = cred.tenantId;
+      }
+      const header = req.headers[TENANT_HEADER];
+      if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');
+
+      return db.withTenant(tenantId, async (tx) => {
+        const principal = await authenticate(tx, cred, identity);
+        const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+        if (!tenant) throw new ProblemError('unauthenticated');
+        if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
+        return fn({ tx, principal });
+      });
+    },
+  };
+}

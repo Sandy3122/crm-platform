@@ -1,11 +1,17 @@
 // HTTP server (PADR-055 F, 069 item 3: Fastify). Health routes sit outside /v1 and carry no tenant, token
 // or cookie. Shutdown order: readiness goes down, the listener stops, in-flight requests finish (bounded),
 // then the database pools close. There is no HTTP shutdown endpoint.
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import { type Clock, systemClock } from '../clock/index.ts';
 import type { Config } from '../config/index.ts';
 import type { Database } from '../db/index.ts';
+import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
+import { createPipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
+import type { BearerVerifier } from './identity.ts';
+import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
+import { registerLocationRoutes } from './routes/locations.ts';
 
 export const LIVENESS_PATH = '/livez';
 export const READINESS_PATH = '/readyz';
@@ -17,8 +23,15 @@ export interface ApiServer {
   shutdown(): Promise<void>;
 }
 
-export function buildServer(deps: { db: Database; config: Config['http']; log: BoundLogger }): ApiServer {
+export function buildServer(deps: {
+  db: Database;
+  config: Config['http'];
+  log: BoundLogger;
+  clock?: Clock;
+  bearer?: BearerVerifier;
+}): ApiServer {
   const { db, config, log } = deps;
+  const clock = deps.clock ?? systemClock;
   // Fastify's own logger stays off: every line goes through the platform logger.
   const app = Fastify({ logger: false });
   let shuttingDown = false;
@@ -28,6 +41,49 @@ export function buildServer(deps: { db: Database; config: Config['http']; log: B
   app.addHook('onSend', async (_req, reply) => {
     if (shuttingDown) reply.header('connection', 'close');
   });
+
+  // Every response carries a correlation id in a header (not in the body: a cross-tenant 404 must stay
+  // byte-identical to an unknown-id 404). V1 requests may not carry credentials in the URL.
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('x-correlation-id', uuidv7());
+    if (req.url.startsWith('/v1')) rejectQueryCredentials(req.url);
+  });
+
+  const sendProblem = (
+    reply: import('fastify').FastifyReply,
+    code: ProblemCode,
+    extra?: Parameters<typeof problemBody>[1],
+  ) =>
+    reply
+      .code(problemBody(code).status)
+      .header('cache-control', 'no-store')
+      .type(PROBLEM_CONTENT_TYPE)
+      .send(problemBody(code, extra));
+
+  app.setNotFoundHandler(async (_req, reply) => sendProblem(reply, 'not_found'));
+  app.setErrorHandler(async (err: FastifyError | ProblemError, req, reply) => {
+    if (err instanceof ProblemError) return sendProblem(reply, err.code, err.extra);
+    const validation = (err as FastifyError).validation;
+    if (validation) {
+      const errors = validation.map((v) => ({
+        // field names come from the schema's own paths, never from what the caller sent
+        field: v.instancePath.replace(/^\//, '') || 'request',
+        code: v.keyword,
+      }));
+      return sendProblem(reply, 'bad_request', { errors });
+    }
+    const status = (err as FastifyError).statusCode;
+    if (status && status >= 400 && status < 500) return sendProblem(reply, 'bad_request');
+    log.error('http.unhandled_error', {
+      error_code: 'internal_error',
+      route: req.routeOptions?.url ?? 'unknown',
+      method: req.method,
+    });
+    return sendProblem(reply, 'internal_error');
+  });
+
+  const pipeline = createPipeline({ db, clock, ...(deps.bearer ? { bearer: deps.bearer } : {}) });
+  registerLocationRoutes(app, pipeline);
 
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),
@@ -40,10 +96,7 @@ export function buildServer(deps: { db: Database; config: Config['http']; log: B
       : await checkReadiness(db, config.readinessTimeoutMs);
     if (result.ready) return reply.send({ status: 'ready' });
     if (!shuttingDown) log.warn('http.not_ready', { reason_code: result.code, status_code: 503 });
-    return reply
-      .code(503)
-      .type('application/problem+json')
-      .send({ type: 'about:blank', title: 'Service not ready', status: 503, code: result.code });
+    return sendProblem(reply, result.code);
   });
 
   let stopped: Promise<void> | undefined;

@@ -1,0 +1,141 @@
+openapi: 3.1.0
+info:
+  title: CRM platform API
+  version: 1.0.0
+  summary: Tenant-scoped REST API (PADR-013). Additive changes only within /v1.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: /
+security:
+  - sessionCookie: []
+  - bearerToken: []
+tags:
+  - name: Locations
+    description: The tenant's places of work (read only for now).
+paths:
+  /v1/locations:
+    get:
+      operationId: listLocations
+      tags: [Locations]
+      summary: List the tenant's Locations
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: A page of Locations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocationPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/locations/{id}:
+    get:
+      operationId: getLocation
+      tags: [Locations]
+      summary: Read one Location
+      description: >
+        Another tenant's Location answers exactly like an unknown one (404, same status, headers and body).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Location
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Location' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: crm_session
+      description: Opaque server-side session, `s1.<tenant>.<secret>`.
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: Short-lived client-credentials token, bound to one tenant and one client. Header only.
+  responses:
+    Problem:
+      description: Problem details (RFC 9457)
+      headers:
+        X-Correlation-Id:
+          description: Identifier to quote when reporting a problem.
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: 'about:blank' }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Stable snake_case code. Codes are never renamed or reused; new codes are additive.
+          enum:
+            - bad_request
+            - credentials_in_query
+            - tenant_mismatch
+            - unauthenticated
+            - forbidden
+            - tenant_suspended
+            - not_found
+            - cursor_expired
+            - internal_error
+            - database_unavailable
+            - schema_out_of_range
+            - shutting_down
+        detail: { type: string }
+        errors:
+          type: array
+          description: Field errors, by field name only (never values).
+          items:
+            type: object
+            required: [field, code]
+            additionalProperties: false
+            properties:
+              field: { type: string }
+              code: { type: string }
+    Location:
+      type: object
+      required: [id, name, country_code, time_zone, phone_country, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        country_code: { type: string, minLength: 2, maxLength: 2 }
+        time_zone: { type: string }
+        phone_country: { type: string, minLength: 2, maxLength: 2 }
+        created_at: { type: string, format: date-time }
+    LocationPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Location' }
+        next_cursor: { type: [string, 'null'] }
