@@ -40,6 +40,9 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       PostgreSQL terse server log; Keycloak events and load-balancer/WAF logs wait for Keycloak in CI and the AWS accounts.
 - [x] HTTP server, liveness and readiness (S17-06, 2026-10-22): `src/platform/http` (Fastify, `/livez`, `/readyz`, graceful
       shutdown), `platform.schema_version()` and the supported schema range; migration 000003 awaits the owner's commit approval.
+- [x] Request pipeline, problem details, OpenAPI, A1 API part (S17-07, 2026-10-22): `api/openapi.yaml`, `src/platform/http/{auth,identity,problems}.ts`,
+      Locations routes; cross-tenant 404 byte-identical to unknown (A1 API part covered). Pending: record the PADR-013 wording
+      amendment (correlation id in a header, not the body).
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
