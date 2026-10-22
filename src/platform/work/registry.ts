@@ -16,6 +16,8 @@ export interface ClaimedItem {
   attempt: number;
   orderingKey: string | null;
   dropAfter: Date | null;
+  /** when the item became due; claim latency is claimed-at minus this */
+  notBefore: Date;
 }
 
 export interface WorkItemDetails {
