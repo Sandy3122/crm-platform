@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000007 committed, `current.sql` empty; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000009 committed, `current.sql` empty; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -63,9 +63,22 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Workflow engine and proof A4 PARTIAL (S17-13, 2026-10-23): `src/platform/automation/engine.ts` (event consumer, anchored timers,
       origin rule, chain depth 3, grace hold, execution key, soft circuit breaker, publish checks), booking commands emit
       `booking.created/rescheduled/cancelled` and `linkRebooking`; tables `workflow`, `workflow_run`, `workflow_action_log` and
-      `booking.rebooked_booking_id` are in `migrations/current.sql` (schema 8, NOT yet committed; `SUPPORTED_SCHEMA.min` is 8).
+      `booking.rebooked_booking_id` are in `migrations/current.sql` (schema 8, committed as 000008; `SUPPORTED_SCHEMA.min` is 8).
       Gaps in PROOFS.md A4. Found: the A5 flake still fails about 1 full run in 4; a positive-offset wait was dropped as expired
       (fixed); the one-run-per-record index silently swallows a second event.
+- [x] Reporting engine and proof A6 PARTIAL (S17-14, 2026-10-23): `src/platform/reporting` (event consumer, dirty keys with one pending
+      recompute per key, recompute P2 and rebuild P3 in pool d with 1 per tenant / 2 per copy / 30 s, dashboard, drill-down,
+      portfolio, referral report with month close and adjustment lines), published views `rv_funnel_inquiry` and
+      `rv_invoice_visit`, proof stubs for Inquiry, Invoice, Referrer; tables and views are in migration 000009 (schema 9,
+      committed as 000009). Gaps in PROOFS.md A6. Found: `toMatchObject({})` matches any
+      object (three empty-revenue assertions were too weak); `claim` serves only the kinds a pool registers.
+- [x] Proof A7 — search PARTIAL (S17-15, 2026-10-23): `src/platform/search` (index, variants, scripts),
+      `test/proofs/a7-search.test.ts` (35 tests). Covers: tiers, out-of-scope/tenant exclusion, held records,
+      erasure, name variants (Arabic + Indian), phone normalization, Arabic/Indic scripts, statement timeout,
+      Location scope on all three search paths, mutation-killing tests (M1 tier, M2 timeout, M5 held-only).
+      Found and fixed: `findHeld` and `nameSweep` missing Location scope (HIGH); `nameSweep` missing statement
+      timeout and page limit. Gaps in PROOFS.md A7: namedFieldFilter, audit record on findHeld, restore+rebuild,
+      phone cross-format, Abdul Rahman variant, telemetry structural-only.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
@@ -98,9 +111,15 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 
 ## Findings so far (keep for the stage close)
 
-- A5 is sensitive to any long open transaction elsewhere in the cluster (feed numbering waits for it); it failed 1 in 8 runs
-  on its own. Keep test transactions short, or make the proof tolerant (needs the owner's approval: release gate).
-- A5 failed in 4 of 6 runs on main on 2026-10-23 (same two tests, with or without S17-10): worse than 1 in 8. Look at it before the stage close (release gate: owner approves any change).
+- A5 was sensitive to any open transaction elsewhere in the cluster (the numbering watermark is cluster-wide; it failed 1 in 4 full
+  runs once other test files ran long transactions). Fixed 2026-10-23: the late-commit test now runs the sequencer until nothing
+  is left waiting, as the concurrent-writers test already did. Still proven: the entry of the later transaction is not numbered
+  while the earlier one is open, and both are numbered once in start order. Mutation check: a sequencer without the watermark
+  fails the test. Six full runs green. (Owner approval for the release-gate change: given with "fix all the issues".)
+- Found 2026-10-23: the database pools had no `error` listener, so PostgreSQL ending an idle connection (failover, restart,
+  administrator shutdown) was an uncaught exception that stops the process; it showed up as intermittent `57P01` errors at the
+  end of full test runs. Fixed in `src/platform/db` with a listener; `test/db-pool-error.test.ts` ends the connections on
+  purpose (without the listener it fails with unhandled errors).
 - Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second

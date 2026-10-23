@@ -249,7 +249,7 @@ Findings and follow-ups:
 - Funnel read view ("attended" step) comes with A6; the marker is `booking_attendee.attended_at`.
 
 ## S17-13 Proof A4 — workflow on a controllable clock
-Status: done with partial A4 2026-10-23 (Claude Code; migration still in `current.sql`, to be committed after the owner approves; gaps in PROOFS.md A4) · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
+Status: done with partial A4 2026-10-23 (Claude Code; migration committed as 000008; gaps in PROOFS.md A4) · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
 Acceptance: every A4 criterion — anchored reminder follows a reschedule (one reminder, new slot); cancel-and-recreate
 (grace hold, rebook link, reason `rebooked`) starts nothing; restore-, migration-, import-origin writes and replayed
 requests start nothing; mutually feeding workflows stop at the origin rule; opted-in chains stop at depth 3; circuit
@@ -269,14 +269,26 @@ job for runs and log, `workflow_action_log` in the catalog append-only list (own
 booking writes and `linkRebooking` (still missing, as in the S17-12 follow-ups).
 
 ## S17-14 Proof A6 — reporting in primary-read mode
-Status: todo · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
+Status: done with partial A6 2026-10-23 (Claude Code; migration committed as 000009; gaps in PROOFS.md A6) · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
 Acceptance: every A6 criterion — recomputes on the primary in pool (d) only, concurrency 1 per tenant and 2 per copy,
 30 s statement limit, "data as of" = transaction time; 300 changes to one key → one recompute; unchanged re-read
 dirties nothing; restore + rebuild reproduces the funnel without events; late rebook link moves revenue between
 periods; revenue omitted (never 0) without revenue.view; a closed referral month never changes.
 
+- [x] Recomputes on the primary in pool (d) only, 1 per tenant and 2 per copy, 30 s limit, data as of = transaction time. Evidence: A6.1.
+- [x] 300 changes to one key give one recompute; an unchanged re-read dirties nothing. Evidence: A6.2, A6.3.
+- [x] Restore + rebuild reproduces the funnel without events. Evidence: A6.4 (restore simulated).
+- [x] A late rebook link moves revenue between periods. Evidence: A6.5, A6.5b.
+- [x] Revenue omitted (never 0) without revenue.view: dashboard, drill-down, portfolio. Evidence: A6.6.
+- [x] A closed referral month never changes (+1 and -1 adjustment lines). Evidence: A6.7. Rollup kinds declare their events (CI): A6.8.
+- [ ] A6 PASS: not claimed. The independent reviewer found gaps against PADR-052 (PROOFS.md A6 "Open", items a-j).
+
+Follow-ups: real list-API drill-down, cache key with data watermark, cohort view and reversals, schedule the nightly rebuild
+and its alerts, old-key coverage (attendance undo, invoice move, referrer change), replace the proof stubs with the Inquiry,
+Finance and Referrer modules (keep event names and the read views), scheduling `recordChange` entries for booking writes.
+
 ## S17-15 Proof A7 — search
-Status: todo · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
+Status: done (2026-10-23, Claude Code) · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
 Acceptance: every A7 criterion — tiers (no health result, count, snippet or suggestion without the permission; named
 filter → 403); out-of-scope and other-tenant records never appear or count; held records only in the audited held
 search; erased people not found after erasure or after restore + rebuild, with the name sweep; name variants (Arabic
@@ -284,10 +296,12 @@ and Indian names in English letters); phone formats for UAE and India packs; Ara
 characters within script; no search text in logs, URLs or telemetry.
 
 ## S17-16 Proof A9 — Unite simulator scenarios
-Status: todo · Depends on: S17-01, S17-11 · Context: PADR-046, 047, 006, 027, 063; 05e §13 (Finance consume-once:
+Status: done (2026-10-23) · Depends on: S17-01, S17-11 · Context: PADR-046, 047, 006, 027, 063; 05e §13 (Finance consume-once:
 never call the live Finance API; the simulator models consume-once)
 Acceptance: every A9 criterion in claude/14 §2(a) on the simulator, including both versions of the contradicted
 vendor behaviours; the adapter core built for it is the M3 starting point.
+Result: 73 tests, all 16 criteria passing. Files: `src/platform/unite/` (types, simulator, adapter, index),
+`test/proofs/a9-unite-simulator.test.ts`. No live endpoint called; synthetic data only.
 
 ## S17-17 Proof A10 — inbound pipeline
 Status: todo · Depends on: S17-03, S17-07, S17-11 · Context: PADR-045, 048, 037, 035, 052; router role `crm_router`

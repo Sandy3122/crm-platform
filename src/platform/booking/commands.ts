@@ -34,7 +34,7 @@ export interface BookingEvents {
 async function emitBooking(
   tx: TenantTx,
   events: BookingEvents | undefined,
-  type: 'booking.created' | 'booking.rescheduled' | 'booking.cancelled',
+  type: 'booking.created' | 'booking.rescheduled' | 'booking.cancelled' | 'booking.rebooked',
   bookingId: string,
   version: number,
 ): Promise<void> {
@@ -392,7 +392,7 @@ export async function cancelBooking(
  */
 export async function linkRebooking(
   tx: TenantTx,
-  deps: { clock: Clock },
+  deps: { clock: Clock; events?: BookingEvents },
   input: { cancelledBookingId: string; newBookingId: string },
 ): Promise<void> {
   if (input.cancelledBookingId === input.newBookingId)
@@ -408,7 +408,10 @@ export async function linkRebooking(
     .set({ rebooked_booking_id: input.newBookingId, cancel_reason: REBOOKED, updated_at: deps.clock.now() })
     .set((eb) => ({ version: eb('version', '+', 1) }))
     .where('id', '=', old.id)
-    .execute();
+    .returning('version')
+    .executeTakeFirstOrThrow()
+    // reporting marks the old and the new period dirty (PADR-018 late link)
+    .then((r) => emitBooking(tx, deps.events, 'booking.rebooked', old.id, r.version));
 }
 
 export const REBOOKED = 'rebooked';
@@ -427,7 +430,7 @@ const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show';
  */
 export async function recordAttendance(
   tx: TenantTx,
-  deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource },
+  deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource; events?: BookingEvents },
   input: { bookingId: string; attendeeId: string; action: AttendanceAction },
 ): Promise<void> {
   const b = await lockBooking(tx, input.bookingId);
@@ -459,6 +462,17 @@ export async function recordAttendance(
       errors: [{ field: 'action', code: 'not_allowed_now' }],
     });
   }
+  // the attendee has no version of its own; the event is a signal, reporting re-reads the state
+  if (deps.events)
+    await deps.events.bus.emit(tx, {
+      type: 'attendance.changed',
+      origin: deps.events.origin,
+      entityType: 'booking_attendee',
+      entityId: input.attendeeId,
+      entityVersion: 1,
+      correlationId: deps.events.correlationId,
+      chainDepth: deps.events.chainDepth ?? 0,
+    });
 }
 
 /** A short hold: counted by the same constraint as a booking, freed by release or by the expiry work item. */

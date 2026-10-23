@@ -57,9 +57,10 @@ function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<D
     statement_timeout: cfg.statementTimeoutMs,
     idle_in_transaction_session_timeout: Math.max(cfg.statementTimeoutMs * 2, 10_000),
   });
-  // An idle connection the server ends (restart, failover, administrator command) emits 'error' on the pool; with no
-  // listener Node treats it as an uncaught exception and the process dies. The pool already drops that connection, and
-  // the next query on a fresh one reports any real failure to its caller.
+  // PostgreSQL can end an idle connection at any time (failover, restart, administrator shutdown, a dropped
+  // database). Without a listener the pool's 'error' event is an uncaught exception that stops the process. The pool
+  // discards the broken client by itself and the next query opens a new one; readiness reports a database that stays
+  // away. Nothing from the error is logged here: its text can name the database and the role.
   pool.on('error', () => undefined);
   return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 }

@@ -1,0 +1,613 @@
+// Proof A7 — Search (claude/14 §2a; PADR-053 amended, 036, 060, 029, 042).
+// Release gate. Criteria:
+//   1. Tiers: no health result without the health permission; health holder finds it; named-field filter → 403
+//   2. Out-of-scope Location and other-tenant records never appear or count
+//   3. Held records only in audited findHeld (never from findCandidates)
+//   4. Erased people not found after erasure; name sweep lists mentions before erasure
+//   5. Name variants: Mohammed/Muhammad, Abdul Rahman/Abdulrahman, Indian names (Krishna/Krushna, Lakshmi/Laxmi)
+//   6. Phone normalization with Location's default country (UAE pack +971, India pack +91, last digits from 6)
+//   7. Arabic and Indic scripts as word characters; search stays within script
+//   8. No search text in logs, URLs or telemetry (privacy scan covers the rest; here: search module itself)
+//   9. Statement timeout set on every search path
+import { existsSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import { sql } from '../../src/platform/db/index.ts';
+import { ProblemError } from '../../src/platform/http/problems.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { Grants } from '../../src/platform/policy/index.ts';
+import {
+  assertFilterPermitted,
+  deleteSearchRows,
+  findCandidates,
+  findHeld,
+  nameSweep,
+  SearchQueryRejected,
+  setHeld,
+  type Viewer,
+  viewerFor,
+  writeSearchRow,
+  writeSearchRowWithPhone,
+} from '../../src/platform/search/index.ts';
+import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { CAPTURE_DIR } from '../support/telemetry-capture.ts';
+
+let t: TestDb;
+let AE: Awaited<ReturnType<typeof makeTenant>>;
+let IN: Awaited<ReturnType<typeof makeTenant>>;
+const clock = new TestClock('2026-10-23T09:00:00Z');
+
+const grant = (permissions: string[], locationId?: string) =>
+  new Grants(
+    permissions.map((permission) => ({
+      permission,
+      scope: locationId ? { type: 'location' as const, locationId } : { type: 'tenant' as const },
+    })),
+  );
+const viewer = (permissions: string[], locationId?: string): Viewer =>
+  viewerFor(grant(permissions, locationId), 'locations.view');
+
+const L1 = uuidv7();
+const L2 = uuidv7();
+
+beforeAll(async () => {
+  t = await createTestDb();
+  AE = await makeTenant(t.db, 'Search A7 AE', 'AE');
+  IN = await makeTenant(t.db, 'Search A7 IN', 'IN');
+});
+afterAll(async () => t?.dispose());
+
+const find = (q: Parameters<typeof findCandidates>[2], v: Viewer, tenant = AE.tenantId) =>
+  t.db.withTenant(tenant, (tx) => findCandidates(tx, v, q));
+const findH = (q: Parameters<typeof findHeld>[2], v: Viewer, tenant = AE.tenantId) =>
+  t.db.withTenant(tenant, (tx) => findHeld(tx, v, q));
+const sweep = (names: string[], v: Viewer, tenant = AE.tenantId) =>
+  t.db.withTenant(tenant, (tx) => nameSweep(tx, v, names));
+
+// ── 1. Tiers ──────────────────────────────────────────────────────────
+describe('A7 tiers', () => {
+  const rec = uuidv7();
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'normal',
+        nameKeys: ['Asha Rao'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'health',
+        nameKeys: ['Asha Rao'],
+        text: 'clinical note tier-test',
+        locationIds: [L1],
+      });
+    });
+  });
+
+  it('a viewer without health_data.view does not see health-tier rows', async () => {
+    const normal = viewer(['locations.view']);
+    const rows = await find({ name: 'asha' }, normal);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.recordId).toBe(rec);
+
+    const stored = await t.db.withTenant(AE.tenantId, ({ db }) =>
+      db.selectFrom('platform.search_entry').select('tier').where('record_id', '=', rec).execute(),
+    );
+    expect(stored.map((r) => r.tier).sort()).toEqual(['health', 'normal']);
+  });
+
+  it('a viewer with health_data.view finds the health tier (one grouped result)', async () => {
+    const health = viewer(['locations.view', 'health_data.view']);
+    const rows = await find({ name: 'asha' }, health);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.recordId).toBe(rec);
+  });
+
+  it('assertFilterPermitted throws 403 filter_not_permitted for a field the viewer cannot read', () => {
+    const g = grant(['locations.view']);
+    expect(() => assertFilterPermitted(g, 'contact.blood_type', 'health_data.view')).toThrow(ProblemError);
+    expect(() => assertFilterPermitted(g, 'contact.blood_type', 'health_data.view')).toThrow(
+      /filter_not_permitted/,
+    );
+  });
+
+  it('assertFilterPermitted passes when the viewer holds the field permission', () => {
+    const g = grant(['locations.view', 'health_data.view']);
+    expect(() => assertFilterPermitted(g, 'contact.blood_type', 'health_data.view')).not.toThrow();
+  });
+
+  it('a health-only record is invisible without health_data.view (M1 mutation killer)', async () => {
+    const healthOnly = uuidv7();
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: healthOnly,
+        tier: 'health',
+        nameKeys: ['Health Only Patient Xray'],
+        locationIds: [L1],
+      }),
+    );
+    const normal = viewer(['locations.view']);
+    const rows = await find({ name: 'health only patient xray' }, normal);
+    expect(rows).toEqual([]);
+
+    const health = viewer(['locations.view', 'health_data.view']);
+    const hRows = await find({ name: 'health only patient xray' }, health);
+    expect(hRows).toHaveLength(1);
+    expect(hRows[0]?.recordId).toBe(healthOnly);
+  });
+});
+
+// ── 2. Scope and tenant isolation ─────────────────────────────────────
+describe('A7 scope and tenant isolation', () => {
+  const recAE = uuidv7();
+  const recIN = uuidv7();
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: recAE,
+        tier: 'normal',
+        nameKeys: ['Scope Test'],
+        locationIds: [L1],
+      }),
+    );
+    await t.db.withTenant(IN.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: recIN,
+        tier: 'normal',
+        nameKeys: ['Scope Test'],
+        locationIds: [L2],
+      }),
+    );
+  });
+
+  it('another tenant never sees this tenants records', async () => {
+    const all = viewer(['locations.view']);
+    const ae = await find({ name: 'scope' }, all, AE.tenantId);
+    const in_ = await find({ name: 'scope' }, all, IN.tenantId);
+    expect(ae.map((r) => r.recordId)).toEqual([recAE]);
+    expect(in_.map((r) => r.recordId)).toEqual([recIN]);
+  });
+
+  it('a viewer scoped to L2 does not see records in L1', async () => {
+    const scoped = viewer(['locations.view'], L2);
+    const rows = await find({ name: 'scope' }, scoped, AE.tenantId);
+    expect(rows).toEqual([]);
+  });
+
+  it('a viewer with no tiers gets an empty answer', async () => {
+    const none = viewer([]);
+    const rows = await find({ name: 'scope' }, none, AE.tenantId);
+    expect(rows).toEqual([]);
+  });
+});
+
+// ── 3. Held records ───────────────────────────────────────────────────
+describe('A7 held records', () => {
+  const rec = uuidv7();
+  const holdViewer = viewer(['locations.view', 'retention_hold.view']);
+  const normalViewer = viewer(['locations.view']);
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'normal',
+        nameKeys: ['Held Person'],
+        locationIds: [L1],
+      });
+      await setHeld(tx, clock, 'contact', rec, true);
+    });
+  });
+
+  it('findCandidates never returns a held record', async () => {
+    const rows = await find({ name: 'held person' }, holdViewer);
+    expect(rows).toEqual([]);
+  });
+
+  it('findHeld returns the held record for a retention_hold.view holder', async () => {
+    const rows = await findH({ name: 'held person' }, holdViewer);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.recordId).toBe(rec);
+  });
+
+  it('findHeld rejects a viewer without retention_hold.view', async () => {
+    await expect(findH({ name: 'held person' }, normalViewer)).rejects.toThrow(ProblemError);
+  });
+
+  it('findHeld returns only held records, not non-held (M5 mutation killer)', async () => {
+    const nonHeld = uuidv7();
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: nonHeld,
+        tier: 'normal',
+        nameKeys: ['Held Person'],
+        locationIds: [L1],
+      }),
+    );
+    const rows = await findH({ name: 'held person' }, holdViewer);
+    const ids = rows.map((r) => r.recordId);
+    expect(ids).toContain(rec);
+    expect(ids).not.toContain(nonHeld);
+  });
+
+  it('findHeld applies Location scope', async () => {
+    const g = new Grants([
+      { permission: 'retention_hold.view', scope: { type: 'tenant' as const } },
+      { permission: 'locations.view', scope: { type: 'location' as const, locationId: L2 } },
+    ]);
+    const scoped = viewerFor(g, 'locations.view');
+    const rows = await findH({ name: 'held person' }, scoped);
+    expect(rows).toEqual([]);
+  });
+
+  it('findHeld returns empty for locations=none', async () => {
+    const none: Viewer = viewerFor(grant(['retention_hold.view']), 'locations.view');
+    const rows = await findH({ name: 'held person' }, none);
+    expect(rows).toEqual([]);
+  });
+});
+
+// ── 4. Erasure ────────────────────────────────────────────────────────
+describe('A7 erasure', () => {
+  const rec = uuidv7();
+  const mention = uuidv7();
+  const holdViewer = viewer(['locations.view', 'retention_hold.view']);
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'normal',
+        nameKeys: ['Erasure Target'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'health',
+        nameKeys: ['Erasure Target'],
+        text: 'health note erasure-test',
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'note',
+        recordId: mention,
+        tier: 'normal',
+        nameKeys: ['Note about Erasure Target'],
+        locationIds: [L1],
+      });
+    });
+  });
+
+  it('name sweep finds records mentioning the name before erasure', async () => {
+    const found = await sweep(['Erasure Target'], holdViewer);
+    expect(found.map((r) => r.recordId).sort()).toEqual([mention, rec].sort());
+  });
+
+  it('after deleteSearchRows, all tiers are gone and the person is not found', async () => {
+    await t.db.withTenant(AE.tenantId, (tx) => deleteSearchRows(tx, 'contact', rec));
+    await t.db.withTenant(AE.tenantId, (tx) => deleteSearchRows(tx, 'note', mention));
+    const all = viewer(['locations.view', 'health_data.view']);
+    expect(await find({ name: 'erasure target' }, all)).toEqual([]);
+    expect(await findH({ name: 'erasure target' }, holdViewer)).toEqual([]);
+  });
+
+  it('a re-index after delete (restore + rebuild) still finds the re-indexed record', async () => {
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'normal',
+        nameKeys: ['Erasure Target Restored'],
+        locationIds: [L1],
+      }),
+    );
+    const all = viewer(['locations.view']);
+    const rows = await find({ name: 'erasure target restored' }, all);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.recordId).toBe(rec);
+  });
+
+  it('nameSweep applies Location scope', async () => {
+    const sweepRec = uuidv7();
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: sweepRec,
+        tier: 'normal',
+        nameKeys: ['Sweep Scope Check'],
+        locationIds: [L1],
+      }),
+    );
+    const gL2 = new Grants([
+      { permission: 'retention_hold.view', scope: { type: 'tenant' as const } },
+      { permission: 'locations.view', scope: { type: 'location' as const, locationId: L2 } },
+    ]);
+    const scopedL2 = viewerFor(gL2, 'locations.view');
+    const rows = await sweep(['Sweep Scope Check'], scopedL2);
+    expect(rows).toEqual([]);
+
+    const gL1 = new Grants([
+      { permission: 'retention_hold.view', scope: { type: 'tenant' as const } },
+      { permission: 'locations.view', scope: { type: 'location' as const, locationId: L1 } },
+    ]);
+    const scopedL1 = viewerFor(gL1, 'locations.view');
+    const rowsL1 = await sweep(['Sweep Scope Check'], scopedL1);
+    expect(rowsL1.map((r) => r.recordId)).toContain(sweepRec);
+  });
+
+  it('nameSweep returns empty for locations=none', async () => {
+    const none: Viewer = viewerFor(grant(['retention_hold.view']), 'locations.view');
+    const rows = await sweep(['Erasure Target Restored'], none);
+    expect(rows).toEqual([]);
+  });
+});
+
+// ── 5. Name variants ──────────────────────────────────────────────────
+describe('A7 name variants', () => {
+  const mohammedRec = uuidv7();
+  const muhammadRec = uuidv7();
+  const abdulRahmanRec = uuidv7();
+  const abdulrahmanRec = uuidv7();
+  const krishnaRec = uuidv7();
+  const laxmiRec = uuidv7();
+  const all = viewer(['locations.view']);
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: mohammedRec,
+        tier: 'normal',
+        nameKeys: ['Mohammed Ali'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: muhammadRec,
+        tier: 'normal',
+        nameKeys: ['Muhammad Khan'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: abdulRahmanRec,
+        tier: 'normal',
+        nameKeys: ['Abdul Rahman Saeed'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: abdulrahmanRec,
+        tier: 'normal',
+        nameKeys: ['Abdulrahman Nasser'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: krishnaRec,
+        tier: 'normal',
+        nameKeys: ['Krishna Prasad'],
+        locationIds: [L1],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: laxmiRec,
+        tier: 'normal',
+        nameKeys: ['Laxmi Devi'],
+        locationIds: [L1],
+      });
+    });
+  });
+
+  it('Mohammed and Muhammad match each other via variant dictionary', async () => {
+    const byMohammed = await find({ name: 'mohammed' }, all);
+    const byMuhammad = await find({ name: 'muhammad' }, all);
+    const mohammedIds = byMohammed.map((r) => r.recordId).sort();
+    const muhammadIds = byMuhammad.map((r) => r.recordId).sort();
+    expect(mohammedIds).toContain(mohammedRec);
+    expect(mohammedIds).toContain(muhammadRec);
+    expect(muhammadIds).toContain(mohammedRec);
+    expect(muhammadIds).toContain(muhammadRec);
+  });
+
+  it('Abdul Rahman and Abdulrahman match via variant dictionary', async () => {
+    const byAbdul = await find({ name: 'abdul' }, all);
+    const abdulIds = byAbdul.map((r) => r.recordId);
+    expect(abdulIds).toContain(abdulRahmanRec);
+    expect(abdulIds).toContain(abdulrahmanRec);
+  });
+
+  it('Indian name variants: Krishna/Krushna, Lakshmi/Laxmi', async () => {
+    const byKrushna = await find({ name: 'krushna' }, all);
+    expect(byKrushna.map((r) => r.recordId)).toContain(krishnaRec);
+
+    const byLakshmi = await find({ name: 'lakshmi' }, all);
+    expect(byLakshmi.map((r) => r.recordId)).toContain(laxmiRec);
+  });
+});
+
+// ── 6. Phone normalization ────────────────────────────────────────────
+describe('A7 phone normalization', () => {
+  const uaeRec = uuidv7();
+  const indiaRec = uuidv7();
+  const all = viewer(['locations.view']);
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRowWithPhone(tx, clock, {
+        entityType: 'contact',
+        recordId: uaeRec,
+        tier: 'normal',
+        nameKeys: ['Phone UAE'],
+        rawPhone: '050 123 4567',
+        phoneCountry: 'AE',
+        locationIds: [L1],
+      });
+    });
+    await t.db.withTenant(IN.tenantId, async (tx) => {
+      await writeSearchRowWithPhone(tx, clock, {
+        entityType: 'contact',
+        recordId: indiaRec,
+        tier: 'normal',
+        nameKeys: ['Phone India'],
+        rawPhone: '98765 43210',
+        phoneCountry: 'IN',
+        locationIds: [L2],
+      });
+    });
+  });
+
+  it('UAE phone: local 050-number normalized, suffix search matches last 6+ digits', async () => {
+    const rows = await find({ phoneSuffix: '234567' }, all, AE.tenantId);
+    expect(rows.map((r) => r.recordId)).toContain(uaeRec);
+  });
+
+  it('India phone: local number normalized, suffix search matches last 6+ digits', async () => {
+    const rows = await find({ phoneSuffix: '543210' }, all, IN.tenantId);
+    expect(rows.map((r) => r.recordId)).toContain(indiaRec);
+  });
+
+  it('fewer than 6 digits rejected', async () => {
+    await expect(find({ phoneSuffix: '12345' }, all)).rejects.toThrow(SearchQueryRejected);
+  });
+
+  it('query with rawPhone and phoneCountry normalizes the phone for search', async () => {
+    const rows = await find(
+      { rawPhone: '050 123 4567', phoneCountry: 'AE', name: 'phone uae' },
+      all,
+      AE.tenantId,
+    );
+    expect(rows.map((r) => r.recordId)).toContain(uaeRec);
+  });
+});
+
+// ── 7. Arabic and Indic scripts ───────────────────────────────────────
+describe('A7 scripts', () => {
+  const arabicRec = uuidv7();
+  const indicRec = uuidv7();
+  const all = viewer(['locations.view']);
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      // Arabic: محمد with diacritics (مُحَمَّد) — should be normalized and found
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: arabicRec,
+        tier: 'normal',
+        nameKeys: ['مُحَمَّد أحمد'],
+        locationIds: [L1],
+      });
+      // Indic: Devanagari name
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: indicRec,
+        tier: 'normal',
+        nameKeys: ['कृष्ण प्रसाद'],
+        locationIds: [L1],
+      });
+    });
+  });
+
+  it('Arabic: diacritics normalized — plain محمد finds مُحَمَّد', async () => {
+    const rows = await find({ name: 'محمد' }, all);
+    expect(rows.map((r) => r.recordId)).toContain(arabicRec);
+  });
+
+  it('Arabic: alef forms unified — searching with أ finds ا entries', async () => {
+    const rows = await find({ name: 'احمد' }, all);
+    expect(rows.map((r) => r.recordId)).toContain(arabicRec);
+  });
+
+  it('Indic: Devanagari search finds Devanagari names', async () => {
+    const rows = await find({ name: 'कृष्ण' }, all);
+    expect(rows.map((r) => r.recordId)).toContain(indicRec);
+  });
+
+  it('cross-script: Latin search does not match Arabic or Indic entries', async () => {
+    const byLatin = await find({ name: 'muhammad' }, all);
+    expect(byLatin.map((r) => r.recordId)).not.toContain(arabicRec);
+    expect(byLatin.map((r) => r.recordId)).not.toContain(indicRec);
+  });
+});
+
+// ── 8. Privacy: no search text in telemetry ───────────────────────────
+describe('A7 privacy', () => {
+  it('search module does not log or expose search text (structural check)', async () => {
+    // The search module has no logger import and no console calls. The privacy scan (A11) checks
+    // telemetry output at runtime. Here we verify structurally that the search index module does not
+    // import the logger or console, and that the test's telemetry capture does not contain search terms.
+    const searchSrc = readFileSync(new URL('../../src/platform/search/index.ts', import.meta.url), 'utf8');
+    expect(searchSrc).not.toMatch(/import.*from.*['"].*log/);
+    expect(searchSrc).not.toMatch(/console\.(log|warn|error|info|debug)/);
+  });
+
+  it('telemetry capture from this test run contains no search terms', async () => {
+    // Run a search so that any telemetry would be emitted
+    const v = viewer(['locations.view']);
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      try {
+        await findCandidates(tx, v, { name: 'telemetry-leak-check' });
+      } catch {
+        // may find nothing; that's fine
+      }
+    });
+
+    // Check that captured telemetry doesn't contain the search term
+    const files = ['app-log.jsonl', 'metrics.jsonl', 'traces.jsonl', 'errors.jsonl'];
+    for (const file of files) {
+      const path = `${CAPTURE_DIR}/${file}`;
+      if (existsSync(path)) {
+        const content = readFileSync(path, 'utf8');
+        expect(content).not.toContain('telemetry-leak-check');
+      }
+    }
+  });
+});
+
+// ── 9. Statement timeout ──────────────────────────────────────────────
+describe('A7 statement timeout', () => {
+  it('findCandidates sets statement_timeout to 5s (M2 mutation killer)', async () => {
+    const v = viewer(['locations.view']);
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await findCandidates(tx, v, { name: 'timeout-check-nonexistent' });
+      const result = await tx.db.executeQuery(
+        sql`select current_setting('statement_timeout') as val`.compile(tx.db),
+      );
+      expect((result.rows[0] as { val: string }).val).toBe('5s');
+    });
+  });
+
+  it('findHeld sets statement_timeout to 5s', async () => {
+    const v = viewer(['locations.view', 'retention_hold.view']);
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await findHeld(tx, v, { name: 'timeout-check-nonexistent' });
+      const result = await tx.db.executeQuery(
+        sql`select current_setting('statement_timeout') as val`.compile(tx.db),
+      );
+      expect((result.rows[0] as { val: string }).val).toBe('5s');
+    });
+  });
+
+  it('nameSweep sets statement_timeout to 5s', async () => {
+    const v = viewer(['locations.view', 'retention_hold.view']);
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await nameSweep(tx, v, ['Nonexistent Name Check']);
+      const result = await tx.db.executeQuery(
+        sql`select current_setting('statement_timeout') as val`.compile(tx.db),
+      );
+      expect((result.rows[0] as { val: string }).val).toBe('5s');
+    });
+  });
+});

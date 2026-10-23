@@ -68,5 +68,9 @@ export function platformPermissions(): PermissionCatalogue {
   p('workflows.publish', 'Publish workflows');
   p('workflows.publish_chained', 'Publish workflows that start other workflows');
   p('scheduling.overbook', 'Book past the normal limit');
+  p('reports.view', 'See reports and dashboards');
+  p('reports.portfolio', 'See the portfolio view across tenants');
+  p('referral_report.view', 'See the referral report');
+  p('referral_report.close', 'Close a month of the referral report');
   return c;
 }
