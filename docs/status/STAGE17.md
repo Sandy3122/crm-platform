@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; S17-11 done 2026-10-23; migrations 000001-000006 committed, `current.sql` empty; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000007 committed, `current.sql` empty; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -56,6 +56,10 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       permission and field catalogues with one enforcement point and the escalation rule, plan limits, cache keys, search table,
       trigger/action and rollup registries, booking source selector. Migration (roles, assignments, search table; schema version 6)
       committed as 000006. Gap: nobody yet gets the first admin role (see TASKS-S17 follow-ups).
+- [x] Proof A8, bookings and the double-booking constraint (S17-12, 2026-10-23): `src/platform/booking/{commands,expiry}.ts`,
+      seven tables with one exclusion constraint on `resource_occupancy`, reservation expiry as a pool (b) item. PASS at command and
+      database level; no HTTP routes yet (need the booking-connection lookup). Found: concurrent inserts into the constraint deadlock
+      (fixed by an ordered resource lock), and a bug in `zonedToUtc` for zones east of UTC (fixed). Migration committed as 000007.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
