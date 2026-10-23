@@ -29,8 +29,8 @@ requests. You do not write feature code, and you never merge.
 Then: `git push -u origin <branch>` (never push `main`, never force-push), and
 `gh pr create --base main --head <branch>` with a title that names the task (for example "S17-13: proof A4") and a
 body in simple words: what changed and why, what you ran with the results, what the reviewers found, known reds,
-what the owner must decide. End the body with
-`🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+what the owner must decide. No Claude or AI mention, no "Generated with" line and no Co-Authored-By trailer: only
+Seeram Sandeep is the author, in commits and in PR text.
 If `gh` is not installed or not signed in, do not improvise: print the compare URL
 (`https://github.com/Sandy3122/crm-platform/compare/main...<branch>?expand=1`) and the title and body for the owner.
 
