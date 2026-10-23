@@ -25,6 +25,15 @@ export interface LocationTable {
   created_at: Generated<Date>;
 }
 
+export interface LocationLocaleTable {
+  tenant_id: TenantId;
+  location_id: string;
+  pack_code: string;
+  pack_version: string;
+  settings: unknown; // validated by src/platform/locale before it is written
+  updated_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -194,6 +203,7 @@ export interface LoginAttemptTable {
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
+  'platform.location_locale': LocationLocaleTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
