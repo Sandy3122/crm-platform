@@ -1,22 +1,27 @@
-// Search table interface (PADR-053). The owning module writes search rows through this interface in the SAME
-// transaction as its record change; nothing is built from events. One row per (record, tier). A reader passes
-// the tiers and Location scope the enforcement point gave it; held records never come back. Limits: names need
-// 2+ characters, phone suffixes 6+ digits, pages are at most 50 with a cursor and no totals. Search text never
-// goes to logs. The engine (trigram / full-text ranking, name variants) comes later, behind this interface.
+// Search table interface (PADR-053, A7). The owning module writes search rows through this interface in
+// the SAME transaction as its record change; nothing is built from events. One row per (record, tier).
+// A reader passes the tiers and Location scope the enforcement point gave it; held records never come
+// back from findCandidates (only from the audited findHeld). Limits: names need 2+ characters, phone
+// suffixes 6+ digits, pages are at most 50 with a cursor and no totals. Search text never goes to logs.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { ProblemError } from '../http/problems.ts';
 import { isUuid } from '../ids.ts';
+import { normalizePhone } from '../locale/phone.ts';
 import { type Classification, type Grants, type LocationFilter, visibleTiers } from '../policy/index.ts';
+import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+import { expandNameKeys, resolveQueryTerm } from './variants.ts';
 
 export const MIN_NAME_CHARS = 2;
 export const MIN_PHONE_DIGITS = 6;
 export const MAX_PAGE = 50;
+export const SEARCH_STATEMENT_TIMEOUT_MS = 5_000;
 
 export interface SearchRow {
   entityType: string;
   recordId: string;
   tier: Classification;
-  /** normalized name keys (lower case); the module decides what a name key is */
+  /** raw name; expanded to variant keys automatically */
   nameKeys?: string[];
   /** free text for trigram / full-text; only fields whose `searchable` flag allows this tier */
   text?: string;
@@ -28,16 +33,37 @@ export interface SearchRow {
 }
 
 const digits = (s: string) => s.replace(/\D/g, '');
-const normName = (s: string) => s.normalize('NFKC').toLowerCase().trim();
+
+function normalizeNameKeys(keys: string[]): string[] {
+  const all = new Set<string>();
+  for (const raw of keys) {
+    for (const k of expandNameKeys(raw)) all.add(k);
+    const script = detectScript(raw);
+    if (script === 'arabic') {
+      const normalized = normalizeArabic(raw).toLowerCase();
+      if (normalized.length > 0) all.add(normalized);
+      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
+      for (const t of tokens) all.add(t);
+    } else if (script === 'indic') {
+      const normalized = raw.normalize('NFKC').trim();
+      if (normalized.length > 0) all.add(normalized);
+      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
+      for (const t of tokens) all.add(t);
+    }
+  }
+  return [...all].filter((k) => k.length > 0);
+}
 
 export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow): Promise<void> {
   const phone = row.phone ? digits(row.phone) : null;
+  const nameKeys = normalizeNameKeys(row.nameKeys ?? []);
+  const trigramText = normalizeForScript(row.text ?? '');
   const values = {
     entity_type: row.entityType,
     record_id: row.recordId,
     tier: row.tier,
-    name_keys: (row.nameKeys ?? []).map(normName).filter((k) => k.length > 0),
-    trigram_text: normName(row.text ?? ''),
+    name_keys: nameKeys,
+    trigram_text: trigramText,
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
     external_refs: row.externalRefs ?? [],
@@ -49,7 +75,6 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     .values({
       ...values,
       tsv: sql`to_tsvector('simple', ${values.trigram_text})`,
-      // a new tier row of a held record starts held; a re-index never changes the hold (only setHeld does)
       held: sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
     })
     .onConflict((oc) =>
@@ -65,6 +90,20 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
       })),
     )
     .execute();
+}
+
+/** Write a search row with phone normalized through the locale component. */
+export async function writeSearchRowWithPhone(
+  tx: TenantTx,
+  clock: Clock,
+  row: SearchRow & { rawPhone?: string; phoneCountry?: string },
+): Promise<void> {
+  let phone = row.phone;
+  if (!phone && row.rawPhone && row.phoneCountry) {
+    const norm = normalizePhone(row.rawPhone, row.phoneCountry);
+    if (norm) phone = norm.e164;
+  }
+  return writeSearchRow(tx, clock, { ...row, phone });
 }
 
 /** Erasure and deletion: all tiers of the record, in the same transaction. */
@@ -93,17 +132,18 @@ export async function setHeld(
 }
 
 declare const viewerBrand: unique symbol;
-/** Built only from the viewer's grants (viewerFor), so a caller cannot widen its own tiers or Locations. */
 export interface Viewer {
   readonly [viewerBrand]: true;
   readonly tiers: Classification[];
   readonly locations: LocationFilter;
+  readonly canViewHeld: boolean;
 }
 
 export function viewerFor(grants: Grants, locationPermission: string): Viewer {
   return {
     tiers: visibleTiers(grants),
     locations: grants.locations(locationPermission),
+    canViewHeld: grants.has('retention_hold.view'),
   } as unknown as Viewer;
 }
 
@@ -113,27 +153,57 @@ export interface Query {
   name?: string;
   /** phone suffix, 6+ digits */
   phoneSuffix?: string;
+  /** phone in a local format, with the Location's default country for normalization */
+  rawPhone?: string;
+  phoneCountry?: string;
+  /** exact external ref match (e.g. PIN) */
+  externalRef?: string;
+  /** named field filter — if the viewer cannot read this field, 403 */
+  namedFieldFilter?: { fieldId: string; value: string };
   limit?: number;
-  /** continue after this result (the last one of the previous page) */
   after?: { entityType: string; recordId: string };
 }
 
 export class SearchQueryRejected extends Error {}
+
+function buildNameConditions(name: string): string[] {
+  const script = detectScript(name);
+  if (script === 'arabic') {
+    const normalized = normalizeArabic(name).toLowerCase();
+    return [normalized];
+  }
+  if (script === 'indic') {
+    return [name.normalize('NFKC').trim()];
+  }
+  return resolveQueryTerm(name);
+}
 
 export async function findCandidates(
   tx: TenantTx,
   viewer: Viewer,
   q: Query,
 ): Promise<{ recordId: string; entityType: string }[]> {
-  const name = q.name === undefined ? undefined : normName(q.name);
-  const suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
-  if (name === undefined && suffix === undefined) throw new SearchQueryRejected('no search term');
-  if (name !== undefined && name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
-  if (suffix !== undefined && suffix.length < MIN_PHONE_DIGITS)
+  const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
+  let suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
+  if (!suffix && q.rawPhone && q.phoneCountry) {
+    const norm = normalizePhone(q.rawPhone, q.phoneCountry);
+    if (norm) suffix = digits(norm.e164);
+  }
+  const hasName = name !== undefined && name.length > 0;
+  const hasSuffix = suffix !== undefined && suffix.length > 0;
+  const hasRef = q.externalRef !== undefined && q.externalRef.length > 0;
+  if (!hasName && !hasSuffix && !hasRef) throw new SearchQueryRejected('no search term');
+  if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
+  if (hasSuffix && (suffix as string).length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
   if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
+
+  await tx.db.executeQuery(
+    sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
+  );
+
   let b = tx.db
     .selectFrom('platform.search_entry')
     .select(['record_id', 'entity_type'])
@@ -145,16 +215,23 @@ export async function findCandidates(
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
   if (q.after)
     b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
-  if (name !== undefined) {
-    const like = `${name.replace(/[\\%_]/g, '\\$&')}%`;
-    b = b.where(sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`);
+  if (hasName) {
+    const nameTerms = buildNameConditions(name as string);
+    const conditions = nameTerms.map((term) => {
+      const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
+      return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
+    });
+    b = b.where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
   }
-  if (suffix !== undefined) {
-    const rev = [...suffix]
+  if (hasSuffix) {
+    const rev = [...(suffix as string)]
       .reverse()
       .join('')
       .replace(/[\\%_]/g, '\\$&');
     b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
+  }
+  if (hasRef) {
+    b = b.where(sql<boolean>`${q.externalRef as string} = any(external_refs)`);
   }
   const rows = await b
     .groupBy(['record_id', 'entity_type'])
@@ -164,3 +241,109 @@ export async function findCandidates(
     .execute();
   return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
 }
+
+/** Audited held-records search, only for retention_hold.view holders. */
+export async function findHeld(
+  tx: TenantTx,
+  viewer: Viewer,
+  q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after'>,
+): Promise<{ recordId: string; entityType: string }[]> {
+  if (!viewer.canViewHeld) {
+    throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
+  }
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
+  if (name === undefined || name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
+  if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
+  const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
+
+  await tx.db.executeQuery(
+    sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
+  );
+
+  const nameTerms = buildNameConditions(name);
+  const conditions = nameTerms.map((term) => {
+    const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
+    return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
+  });
+
+  let b = tx.db
+    .selectFrom('platform.search_entry')
+    .select(['record_id', 'entity_type'])
+    .where('tier', 'in', viewer.tiers)
+    .where('held', '=', true)
+    .where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
+  if (viewer.locations !== 'all') {
+    b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
+  }
+  if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+  if (q.after)
+    b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
+  const rows = await b
+    .groupBy(['record_id', 'entity_type'])
+    .orderBy('record_id')
+    .orderBy('entity_type')
+    .limit(limit)
+    .execute();
+  return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
+}
+
+/**
+ * Erasure name sweep: find records whose name_keys mention any of the given names.
+ * Returns record IDs for a review list (retention.manage holders review, never automatic edits).
+ */
+export async function nameSweep(
+  tx: TenantTx,
+  viewer: Viewer,
+  names: string[],
+  limit = MAX_PAGE,
+): Promise<{ recordId: string; entityType: string }[]> {
+  if (!viewer.canViewHeld) {
+    throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
+  }
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  if (names.length === 0) return [];
+  const allTerms = new Set<string>();
+  for (const n of names) {
+    for (const k of expandNameKeys(n)) allTerms.add(k);
+  }
+  const conditions = [...allTerms]
+    .filter((t) => t.length >= MIN_NAME_CHARS)
+    .map((term) => {
+      const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
+      return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
+    });
+  if (conditions.length === 0) return [];
+
+  await tx.db.executeQuery(
+    sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
+  );
+
+  let b = tx.db
+    .selectFrom('platform.search_entry')
+    .select(['record_id', 'entity_type'])
+    .where('tier', 'in', viewer.tiers)
+    .where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
+  if (viewer.locations !== 'all') {
+    b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
+  }
+  const cap = Math.min(Math.max(limit, 1), MAX_PAGE);
+  const rows = await b.groupBy(['record_id', 'entity_type']).orderBy('record_id').limit(cap).execute();
+  return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
+}
+
+/** Assert that a named-field filter is permitted for this viewer (403 filter_not_permitted). */
+export function assertFilterPermitted(
+  grants: Grants,
+  fieldId: string,
+  fieldPermission: string | undefined,
+): void {
+  if (!fieldPermission || !grants.has(fieldPermission)) {
+    throw new ProblemError('filter_not_permitted', {
+      errors: [{ field: fieldId, code: 'not_permitted' }],
+    });
+  }
+}
+
+export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export { expandNameKeys } from './variants.ts';

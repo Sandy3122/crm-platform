@@ -288,7 +288,7 @@ and its alerts, old-key coverage (attendance undo, invoice move, referrer change
 Finance and Referrer modules (keep event names and the read views), scheduling `recordChange` entries for booking writes.
 
 ## S17-15 Proof A7 — search
-Status: todo · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
+Status: done (2026-10-23, Claude Code) · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
 Acceptance: every A7 criterion — tiers (no health result, count, snippet or suggestion without the permission; named
 filter → 403); out-of-scope and other-tenant records never appear or count; held records only in the audited held
 search; erased people not found after erasure or after restore + rebuild, with the name sweep; name variants (Arabic
@@ -296,10 +296,12 @@ and Indian names in English letters); phone formats for UAE and India packs; Ara
 characters within script; no search text in logs, URLs or telemetry.
 
 ## S17-16 Proof A9 — Unite simulator scenarios
-Status: todo · Depends on: S17-01, S17-11 · Context: PADR-046, 047, 006, 027, 063; 05e §13 (Finance consume-once:
+Status: done (2026-10-23) · Depends on: S17-01, S17-11 · Context: PADR-046, 047, 006, 027, 063; 05e §13 (Finance consume-once:
 never call the live Finance API; the simulator models consume-once)
 Acceptance: every A9 criterion in claude/14 §2(a) on the simulator, including both versions of the contradicted
 vendor behaviours; the adapter core built for it is the M3 starting point.
+Result: 73 tests, all 16 criteria passing. Files: `src/platform/unite/` (types, simulator, adapter, index),
+`test/proofs/a9-unite-simulator.test.ts`. No live endpoint called; synthetic data only.
 
 ## S17-17 Proof A10 — inbound pipeline
 Status: todo · Depends on: S17-03, S17-07, S17-11 · Context: PADR-045, 048, 037, 035, 052; router role `crm_router`
