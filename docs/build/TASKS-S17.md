@@ -288,7 +288,7 @@ and its alerts, old-key coverage (attendance undo, invoice move, referrer change
 Finance and Referrer modules (keep event names and the read views), scheduling `recordChange` entries for booking writes.
 
 ## S17-15 Proof A7 — search
-Status: todo · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
+Status: done (2026-10-23, Claude Code) · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042
 Acceptance: every A7 criterion — tiers (no health result, count, snippet or suggestion without the permission; named
 filter → 403); out-of-scope and other-tenant records never appear or count; held records only in the audited held
 search; erased people not found after erasure or after restore + rebuild, with the name sweep; name variants (Arabic
