@@ -63,7 +63,7 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Workflow engine and proof A4 PARTIAL (S17-13, 2026-10-23): `src/platform/automation/engine.ts` (event consumer, anchored timers,
       origin rule, chain depth 3, grace hold, execution key, soft circuit breaker, publish checks), booking commands emit
       `booking.created/rescheduled/cancelled` and `linkRebooking`; tables `workflow`, `workflow_run`, `workflow_action_log` and
-      `booking.rebooked_booking_id` are in `migrations/current.sql` (schema 8, NOT yet committed; `SUPPORTED_SCHEMA.min` is 8).
+      `booking.rebooked_booking_id` are in `migrations/current.sql` (schema 8, committed as 000008; `SUPPORTED_SCHEMA.min` is 8).
       Gaps in PROOFS.md A4. Found: the A5 flake still fails about 1 full run in 4; a positive-offset wait was dropped as expired
       (fixed); the one-run-per-record index silently swallows a second event.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
