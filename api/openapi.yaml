@@ -271,6 +271,7 @@ components:
             - unauthenticated
             - forbidden
             - tenant_suspended
+            - plan_limit_reached
             - field_not_permitted
             - filter_not_permitted
             - not_found
