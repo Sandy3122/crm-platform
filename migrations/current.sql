@@ -1,7 +1,8 @@
 -- Write the migration here. Expand/contract only (PADR-025).
 
 -- S17-13 (PADR-051, 05e §12.1): the workflow engine's tables. Additive only: three new tables and one nullable column.
--- Run history stores IDs, codes and times only (no message text, no personal data). Times come from the platform
+-- Run history stores IDs, codes and times only (no message text, no personal data). Step parameters in `definition`
+-- are fixed codes chosen from the platform catalogue, never message text or personal data. Times come from the platform
 -- clock: there are no database defaults for them. The block makes the file safe to run again.
 do $migration$
 begin
@@ -12,8 +13,10 @@ begin
   -- a rebooking link on the old booking (PADR-046 grace hold): the cancel of a booking that was moved in an
   -- external system is "rebooked", not "attendee cancelled"
   alter table platform.booking add column rebooked_booking_id uuid;
+  -- booking is small before launch, so the foreign key is added in one step; on a large table add it NOT VALID
   alter table platform.booking add constraint booking_rebooked_fk
     foreign key (tenant_id, rebooked_booking_id) references platform.booking (tenant_id, id);
+  alter table platform.booking add constraint booking_rebooked_not_self check (rebooked_booking_id is distinct from id);
 
   create table platform.workflow (
     tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
@@ -41,7 +44,7 @@ begin
     entity_type       text not null,
     entity_id         uuid not null,
     trigger_event_id  uuid not null,
-    origin            text not null,
+    origin            text not null check (origin in ('user', 'integration', 'automation', 'assistant', 'sync', 'system')),
     chain_depth       smallint not null check (chain_depth >= 0),
     state             text not null default 'waiting'
                       check (state in ('waiting', 'completed', 'exited', 'dropped')),

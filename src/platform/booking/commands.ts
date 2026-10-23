@@ -395,10 +395,14 @@ export async function linkRebooking(
   deps: { clock: Clock },
   input: { cancelledBookingId: string; newBookingId: string },
 ): Promise<void> {
+  if (input.cancelledBookingId === input.newBookingId)
+    throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'invalid' }] });
   const old = await lockBooking(tx, input.cancelledBookingId);
   if (old.status !== 'cancelled')
     throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'not_cancelled' }] });
-  await lockBooking(tx, input.newBookingId); // the new booking must exist in this tenant
+  const next = await lockBooking(tx, input.newBookingId); // must exist in this tenant (else 404)
+  if (next.status !== 'booked')
+    throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'not_booked' }] });
   await tx.db
     .updateTable('platform.booking')
     .set({ rebooked_booking_id: input.newBookingId, cancel_reason: REBOOKED, updated_at: deps.clock.now() })

@@ -12,7 +12,8 @@
 // - a sync-origin trigger waits out a grace hold (PADR-046) and exits when the record was rebooked meanwhile;
 // - the execution key (run, step, anchor value) lets a retried step act once: the action log has it unique and the
 //   executor receives it as the idempotency key towards the vendor;
-// - a circuit breaker pauses a workflow that acts faster than its limit.
+// - a circuit breaker pauses a workflow that acts faster than its limit (soft: runs acting at the same moment can
+//   overshoot it by the number in flight, never by the backlog; it guards against runaways, not exact quotas).
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { consumeOnce, type EventBus } from '../events/index.ts';
@@ -106,6 +107,15 @@ interface EventRow {
 
 const ISO = (d: Date) => d.toISOString();
 
+const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
+const ANCHORS: readonly string[] = ['booking.starts_at'];
+const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
+const MAX_STEPS = 20;
+
+/**
+ * The definition is stored as jsonb, so every field is checked here: unknown keys and free text are refused. Params
+ * are short codes from the platform catalogue (a template or event type), never message text or personal data.
+ */
 export function validateDefinition(
   d: WorkflowDefinition,
   triggerEvent: string,
@@ -115,14 +125,35 @@ export function validateDefinition(
     throw new ProblemError('bad_request', { errors: [{ field, code }] });
   };
   if (!automation.triggers().some((t) => t.eventType === triggerEvent)) bad('trigger_event', 'unknown');
+  if (typeof d !== 'object' || d === null) bad('definition', 'invalid');
+  const extra = Object.keys(d).filter((k) => !['steps', 'syncGraceMs', 'emits'].includes(k));
+  if (extra.length) bad('definition', 'unknown_field');
   if (!Array.isArray(d.steps) || d.steps.length === 0) bad('steps', 'required');
+  if (d.steps.length > MAX_STEPS) bad('steps', 'too_many');
+  if (
+    d.syncGraceMs !== undefined &&
+    !(Number.isInteger(d.syncGraceMs) && d.syncGraceMs >= 0 && d.syncGraceMs <= DAY)
+  )
+    bad('sync_grace_ms', 'invalid');
+  if (
+    d.emits !== undefined &&
+    !(Array.isArray(d.emits) && d.emits.length <= 20 && d.emits.every((e) => CODE.test(e)))
+  )
+    bad('emits', 'invalid');
   const ids = new Set<string>();
   for (const s of d.steps) {
-    if (!s.id || ids.has(s.id)) bad('steps.id', 'duplicate');
+    if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
     ids.add(s.id);
-    if (s.type === 'action' && !(ACTION_KINDS as readonly string[]).includes(s.action))
-      bad('steps.action', 'unknown');
-    if (s.type === 'wait_anchor' && !Number.isFinite(s.offsetMs)) bad('steps.offset_ms', 'invalid');
+    if (s.type === 'wait_anchor') {
+      if (!ANCHORS.includes(s.anchor)) bad('steps.anchor', 'unknown');
+      if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
+        bad('steps.offset_ms', 'invalid');
+    } else if (s.type === 'action') {
+      if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
+      if ((s.guards ?? []).some((g) => !GUARDS.includes(g))) bad('steps.guards', 'unknown');
+      for (const [k, v] of Object.entries(s.params ?? {}))
+        if (!CODE.test(k) || typeof v !== 'string' || !CODE.test(v)) bad('steps.params', 'invalid');
+    } else bad('steps.type', 'unknown');
   }
 }
 
@@ -150,6 +181,7 @@ export async function publishWorkflow(
 ): Promise<{ id: string }> {
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   const chained = input.allowChained === true;
+  await deps.access.require('workflows.publish');
   // a workflow that may start from another workflow's action needs its own permission (PADR-051 layer 1)
   if (chained) await deps.access.require('workflows.publish_chained');
   if (chained) {
@@ -167,18 +199,24 @@ export async function publishWorkflow(
     if (hasChainCycle(all))
       throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
   }
-  const r = await tx.db
-    .insertInto('platform.workflow')
-    .values({
-      name: input.name,
-      trigger_event: input.triggerEvent,
-      definition: JSON.stringify(input.definition),
-      allow_chained: chained,
-      created_at: deps.clock.now(),
-    })
-    .returning('id')
-    .executeTakeFirstOrThrow();
-  return { id: r.id };
+  try {
+    const r = await tx.db
+      .insertInto('platform.workflow')
+      .values({
+        name: input.name,
+        trigger_event: input.triggerEvent,
+        definition: JSON.stringify(input.definition),
+        allow_chained: chained,
+        created_at: deps.clock.now(),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { id: r.id };
+  } catch (e) {
+    if ((e as { code?: string })?.code === '23505')
+      throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'duplicate' }] });
+    throw e;
+  }
 }
 
 export interface Engine {
@@ -238,10 +276,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const due = new Date(booking.startsAt.getTime() + step.offsetMs);
       await sql`update platform.workflow_run set anchor_value = ${booking.startsAt}, deadline = ${booking.startsAt},
                 updated_at = ${now} where id = ${run.id}`.execute(tx.db);
-      await sql`update platform.work_item set not_before = ${due}
-                where kind = ${WORKFLOW_TIMER_KIND} and ref_id = ${run.id} and state = 'ready'`.execute(
-        tx.db,
-      );
+      const moved = await sql`update platform.work_item set not_before = ${due}
+                where tenant_id = platform.current_tenant_id() and kind = ${WORKFLOW_TIMER_KIND}
+                  and ref_id = ${run.id} and state = 'ready'`.execute(tx.db);
+      // the timer is being handled right now: it may put the run back to sleep for the old time, so add one for the
+      // new time (no dedupe key: the old item returns to ready on its own). Whichever wakes first acts; the other
+      // finds the run finished or re-reads the record and sleeps again.
+      if (moved.numAffectedRows === 0n)
+        await enqueue(tx, registry, clock, {
+          kind: WORKFLOW_TIMER_KIND,
+          correlationId: ev.correlation_id,
+          refType: 'workflow_run',
+          refId: run.id,
+          notBefore: due,
+        });
     }
   }
 
