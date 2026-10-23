@@ -1,0 +1,103 @@
+// Field catalogue and field visibility (PADR-036). Every field reference has a stable ID, an owning module,
+// an entity type, a type, a label, ONE visibility permission and a data classification. Unreadable fields are
+// omitted from output (never null or masked); a write to one is 403 field_not_permitted; a filter or sort on
+// one is 403 filter_not_permitted (never silently dropped). An unknown or archived field fails closed.
+import { ProblemError } from '../http/problems.ts';
+import type { PermissionCatalogue } from './catalogue.ts';
+import type { Grants } from './grants.ts';
+
+export type Classification = 'normal' | 'sensitive' | 'health';
+
+export interface FieldDef {
+  /** stable id, e.g. `contact.email` or `contact.cf_7f3a` for a custom field */
+  id: string;
+  module: string;
+  entity: string;
+  type: 'text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'reference';
+  label: string;
+  /** the one permission that makes the field visible */
+  permission: string;
+  classification: Classification;
+  archived?: boolean;
+}
+
+/** The small set of visibility permissions a classified field may use (05c: platform sensitivity tiers). */
+const TIER_PERMISSIONS: Record<Exclude<Classification, 'normal'>, string[]> = {
+  sensitive: ['sensitive_data.view'],
+  health: ['health_data.view', 'clinical_record.view'],
+};
+
+export class FieldCatalogue {
+  readonly #fields = new Map<string, FieldDef>();
+  readonly #permissions: PermissionCatalogue;
+
+  constructor(permissions: PermissionCatalogue) {
+    this.#permissions = permissions;
+  }
+
+  register(def: FieldDef): this {
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(def.id))
+      throw new Error(`field id "${def.id}" is not valid`);
+    if (!def.id.startsWith(`${def.entity}.`))
+      throw new Error(`field "${def.id}" must start with its entity "${def.entity}."`);
+    if (this.#fields.has(def.id)) throw new Error(`field "${def.id}" is already registered`);
+    if (!this.#permissions.has(def.permission)) {
+      throw new Error(`field "${def.id}" uses unknown permission "${def.permission}"`);
+    }
+    if (def.classification !== 'normal' && !TIER_PERMISSIONS[def.classification].includes(def.permission)) {
+      throw new Error(
+        `field "${def.id}" is ${def.classification}: its permission must be one of ${TIER_PERMISSIONS[def.classification].join(', ')}`,
+      );
+    }
+    this.#fields.set(def.id, def);
+    return this;
+  }
+
+  get(id: string): FieldDef | undefined {
+    return this.#fields.get(id);
+  }
+
+  forEntity(entity: string): FieldDef[] {
+    return [...this.#fields.values()].filter((f) => f.entity === entity);
+  }
+
+  /** The tiers a viewer may see, for the search layer (one row per record and tier). */
+  visibleTiers(grants: Grants): Classification[] {
+    const tiers: Classification[] = ['normal'];
+    if (grants.has('sensitive_data.view')) tiers.push('sensitive');
+    if (grants.has('health_data.view') || grants.has('clinical_record.view')) tiers.push('health');
+    return tiers;
+  }
+
+  canRead(grants: Grants, fieldId: string, locationId?: string): boolean {
+    const f = this.#fields.get(fieldId);
+    return !!f && !f.archived && grants.has(f.permission, locationId);
+  }
+
+  /** Copies only readable fields. `record` keys are field ids; keys that are not catalogued are dropped. */
+  project<T extends Record<string, unknown>>(grants: Grants, record: T, locationId?: string): Partial<T> {
+    const out: Record<string, unknown> = {};
+    for (const [id, value] of Object.entries(record)) {
+      if (this.canRead(grants, id, locationId)) out[id] = value;
+    }
+    return out as Partial<T>;
+  }
+
+  assertWritable(grants: Grants, fieldIds: string[], locationId?: string): void {
+    const bad = fieldIds.filter((id) => !this.canRead(grants, id, locationId));
+    if (bad.length > 0) {
+      throw new ProblemError('field_not_permitted', {
+        errors: bad.map((field) => ({ field, code: 'not_permitted' })),
+      });
+    }
+  }
+
+  assertFilterable(grants: Grants, fieldIds: string[], locationId?: string): void {
+    const bad = fieldIds.filter((id) => !this.canRead(grants, id, locationId));
+    if (bad.length > 0) {
+      throw new ProblemError('filter_not_permitted', {
+        errors: bad.map((field) => ({ field, code: 'not_permitted' })),
+      });
+    }
+  }
+}
