@@ -269,7 +269,7 @@ job for runs and log, `workflow_action_log` in the catalog append-only list (own
 booking writes and `linkRebooking` (still missing, as in the S17-12 follow-ups).
 
 ## S17-14 Proof A6 — reporting in primary-read mode
-Status: done with partial A6 2026-10-23 (Claude Code; migration for schema 9 waits for the owner's approval to commit; gaps in PROOFS.md A6) · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
+Status: done with partial A6 2026-10-23 (Claude Code; migration committed as 000009; gaps in PROOFS.md A6) · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
 Acceptance: every A6 criterion — recomputes on the primary in pool (d) only, concurrency 1 per tenant and 2 per copy,
 30 s statement limit, "data as of" = transaction time; 300 changes to one key → one recompute; unchanged re-read
 dirties nothing; restore + rebuild reproduces the funnel without events; late rebook link moves revenue between

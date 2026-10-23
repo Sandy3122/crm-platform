@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000007 committed, `current.sql` empty; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000009 committed, `current.sql` empty; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -69,8 +69,8 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Reporting engine and proof A6 PARTIAL (S17-14, 2026-10-23): `src/platform/reporting` (event consumer, dirty keys with one pending
       recompute per key, recompute P2 and rebuild P3 in pool d with 1 per tenant / 2 per copy / 30 s, dashboard, drill-down,
       portfolio, referral report with month close and adjustment lines), published views `rv_funnel_inquiry` and
-      `rv_invoice_visit`, proof stubs for Inquiry, Invoice, Referrer; tables and views are in `migrations/current.sql` (schema 9,
-      NOT yet committed with graphile-migrate: waits for the owner). Gaps in PROOFS.md A6. Found: `toMatchObject({})` matches any
+      `rv_invoice_visit`, proof stubs for Inquiry, Invoice, Referrer; tables and views are in migration 000009 (schema 9,
+      committed as 000009). Gaps in PROOFS.md A6. Found: `toMatchObject({})` matches any
       object (three empty-revenue assertions were too weak); `claim` serves only the kinds a pool registers.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and

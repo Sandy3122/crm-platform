@@ -118,7 +118,13 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
 };
 
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
-const APPEND_ONLY = ['platform.audit_log', 'platform.business_event'];
+const APPEND_ONLY = [
+  'platform.audit_log',
+  'platform.business_event',
+  'platform.workflow_action_log', // S17-13: what a workflow did, never rewritten
+  'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
+  'platform.referral_close', // S17-14: a closed referral month is never rewritten
+];
 
 // Roles: no superuser, BYPASSRLS, role creation, memberships or ownership for application roles.
 async function roleProblems(db: pg.Client, appRoles: string[], ownerRole?: string): Promise<string[]> {
