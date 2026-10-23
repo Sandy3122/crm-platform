@@ -34,6 +34,47 @@ export interface LocationLocaleTable {
   updated_at: Timestamp;
 }
 
+export interface RoleTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  created_at: Generated<Date>;
+}
+
+export interface RolePermissionTable {
+  tenant_id: TenantId;
+  role_id: string;
+  permission: string;
+}
+
+export interface RoleAssignmentTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  membership_id: string | null;
+  service_client_id: string | null;
+  role_id: string;
+  scope_type: 'tenant' | 'location';
+  location_id: string | null;
+  expires_at: Timestamp | null;
+  created_at: Generated<Date>;
+}
+
+export interface SearchEntryTable {
+  tenant_id: TenantId;
+  entity_type: string;
+  record_id: string;
+  tier: 'normal' | 'sensitive' | 'health';
+  name_keys: Generated<string[]>;
+  trigram_text: Generated<string>;
+  tsv: unknown; // written with to_tsvector('simple', ...) in SQL
+  phone_digits: string | null;
+  phone_reversed: string | null;
+  external_refs: Generated<string[]>;
+  location_ids: Generated<string[]>;
+  held: Generated<boolean>;
+  updated_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -204,12 +245,16 @@ export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
   'platform.location_locale': LocationLocaleTable;
+  'platform.search_entry': SearchEntryTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
   'iam.login_challenge': LoginChallengeTable;
   'iam.login_attempt': LoginAttemptTable;
   'iam.membership': MembershipTable;
+  'iam.role': RoleTable;
+  'iam.role_permission': RolePermissionTable;
+  'iam.role_assignment': RoleAssignmentTable;
   'iam.session': SessionTable;
   'iam.service_client': ServiceClientTable;
   'platform.work_item': WorkItemTable;

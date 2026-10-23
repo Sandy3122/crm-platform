@@ -11,7 +11,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { SESSION_IDLE_MS, SESSION_OVERALL_MS } from '../../src/platform/http/auth.ts';
 import {
-  addStaffMember,
   createEmailCodeProvider,
   type IdentityKeys,
   isMembershipActive,
@@ -20,7 +19,7 @@ import {
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
-import { cookieFrom, OutboxMailer, post, testKeys } from '../support/identity.ts';
+import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from '../support/identity.ts';
 
 let t: TestDb;
 let api: ApiHarness;

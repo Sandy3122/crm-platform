@@ -1,0 +1,18 @@
+export { type Access, createAccess } from './access.ts';
+export {
+  PermissionCatalogue,
+  type PermissionDef,
+  platformPermissions,
+  SCOPE_TYPES,
+  type ScopeType,
+} from './catalogue.ts';
+export { type Classification, FieldCatalogue, type FieldDef, visibleTiers } from './fields.ts';
+export {
+  type Actor,
+  type Grant,
+  type GrantScope,
+  Grants,
+  type LocationFilter,
+  loadGrants,
+} from './grants.ts';
+export { addPermissionToRole, assignRole, createRole, type RoleDecision } from './roles.ts';

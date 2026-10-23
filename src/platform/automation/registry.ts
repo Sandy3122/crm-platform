@@ -1,0 +1,102 @@
+// Trigger and action registry (PADR-051, 009). Platform-defined catalogues that core and vertical modules
+// register in code; a tenant picks from them, it cannot add one. CI (test/registries.test.ts) checks that
+// every trigger and action declares a guard, an expiry and an idempotency key, that triggers come only from
+// business events (never restore, migration, import or parameter_change), and that there is NO export action
+// and NO HTTP action.
+export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
+
+/** Actions the engine may run. Anything else is not in the catalogue (no `export`, no `http`). */
+export const ACTION_KINDS = [
+  'create_task',
+  'assign',
+  'change_stage',
+  'change_field',
+  'send_message',
+  'notify_staff',
+  'tag_or_list',
+  'exit',
+] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
+export interface Expiry {
+  /** a queued step is dropped after this long (derives from the purpose, e.g. a reminder after the visit) */
+  dropAfterMs: number;
+}
+
+export interface TriggerDef {
+  name: string;
+  module: string;
+  /** the business event type that starts it */
+  eventType: string;
+  /** conditions checked again when the step runs (consent, status, time window ...) */
+  guards: string[];
+  expiry: Expiry;
+  /** how the step key is built; the engine passes (run, step, anchor) as the idempotency key */
+  idempotencyKey: 'run_step_anchor';
+}
+
+export interface ActionDef {
+  name: string;
+  module: string;
+  kind: ActionKind;
+  guards: string[];
+  expiry: Expiry;
+  idempotencyKey: 'run_step_anchor';
+  /** actions write through the owning module with origin `automation` */
+  writesVia: string;
+}
+
+export class AutomationRegistry {
+  readonly #triggers = new Map<string, TriggerDef>();
+  readonly #actions = new Map<string, ActionDef>();
+
+  registerTrigger(def: TriggerDef): this {
+    validateTrigger(def);
+    if (this.#triggers.has(def.name)) throw new Error(`trigger "${def.name}" is already registered`);
+    this.#triggers.set(def.name, def);
+    return this;
+  }
+
+  registerAction(def: ActionDef): this {
+    validateAction(def);
+    if (this.#actions.has(def.name)) throw new Error(`action "${def.name}" is already registered`);
+    this.#actions.set(def.name, def);
+    return this;
+  }
+
+  triggers(): TriggerDef[] {
+    return [...this.#triggers.values()];
+  }
+  actions(): ActionDef[] {
+    return [...this.#actions.values()];
+  }
+}
+
+function validateCommon(
+  kind: string,
+  d: { name: string; module: string; guards: string[]; expiry: Expiry; idempotencyKey: string },
+) {
+  if (!/^[a-z][a-z0-9_.]*$/.test(d.name)) throw new Error(`${kind} name "${d.name}" must be a code`);
+  if (!d.module) throw new Error(`${kind} "${d.name}" needs an owning module`);
+  if (d.guards.length === 0) throw new Error(`${kind} "${d.name}" must declare at least one guard`);
+  if (!(d.expiry?.dropAfterMs > 0)) throw new Error(`${kind} "${d.name}" must declare an expiry`);
+  if (d.idempotencyKey !== 'run_step_anchor')
+    throw new Error(`${kind} "${d.name}" must declare its idempotency key`);
+}
+
+export function validateTrigger(d: TriggerDef): void {
+  validateCommon('trigger', d);
+  if (NON_EVENT_ORIGINS.some((o) => d.eventType.startsWith(`${o}.`) || d.eventType === o)) {
+    throw new Error(`trigger "${d.name}" cannot start from a ${d.eventType} event`);
+  }
+}
+
+export function validateAction(d: ActionDef): void {
+  validateCommon('action', d);
+  if (!(ACTION_KINDS as readonly string[]).includes(d.kind)) {
+    throw new Error(
+      `action "${d.name}" has kind "${d.kind}", which is not in the action catalogue (no export, no HTTP)`,
+    );
+  }
+  if (!d.writesVia) throw new Error(`action "${d.name}" must name the owning module it writes through`);
+}

@@ -1,0 +1,72 @@
+// Permission catalogue (PADR-007, 040): permissions and scope types are defined in platform and vertical code
+// and registered here. A tenant composes roles from them; it never creates a permission, a scope type or a
+// per-field permission. Registering is idempotent for an identical definition and an error for a clash.
+
+export interface PermissionDef {
+  /** `area.action`, lower case, e.g. `contacts.view`, `export.run` */
+  key: string;
+  /** the module that owns it */
+  module: string;
+  description: string;
+}
+
+/**
+ * Scope types. Only `tenant` and `location` are enforced now; the others are registered so roles and the
+ * enforcement point can be extended without a schema change (05e §3: launch scope, built after S17-11).
+ */
+export const SCOPE_TYPES = {
+  tenant: { implemented: true },
+  location: { implemented: true },
+  break_glass: { implemented: false },
+  treating_doctor: { implemented: false },
+  guardian: { implemented: false },
+  representative: { implemented: false },
+} as const;
+export type ScopeType = keyof typeof SCOPE_TYPES;
+
+const KEY = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
+
+export class PermissionCatalogue {
+  readonly #defs = new Map<string, PermissionDef>();
+
+  register(def: PermissionDef): this {
+    if (!KEY.test(def.key)) throw new Error(`permission key "${def.key}" must look like area.action`);
+    const seen = this.#defs.get(def.key);
+    if (seen && (seen.module !== def.module || seen.description !== def.description)) {
+      throw new Error(`permission "${def.key}" is already registered by ${seen.module}`);
+    }
+    this.#defs.set(def.key, def);
+    return this;
+  }
+
+  has(key: string): boolean {
+    return this.#defs.has(key);
+  }
+
+  list(): PermissionDef[] {
+    return [...this.#defs.values()];
+  }
+}
+
+/** Permissions the platform itself owns. Modules and verticals register their own on top. */
+export function platformPermissions(): PermissionCatalogue {
+  const c = new PermissionCatalogue();
+  const p = (key: string, description: string) => c.register({ key, module: 'platform', description });
+  p('roles.manage', 'Create roles, change what a role holds and assign roles');
+  p('locations.view', 'See Locations');
+  p('locations.manage', 'Change Locations and their settings');
+  p('sensitive_data.view', 'See fields classed as sensitive');
+  p('health_data.view', 'See fields classed as health data');
+  p('clinical_record.view', 'See clinical records');
+  p('export.run', 'Run exports');
+  p('revenue.view', 'See revenue figures');
+  p('retention_hold.view', 'See records under retention hold');
+  p('integrations.manage', 'Manage integrations');
+  p('mappings.manage', 'Manage field mappings');
+  p('workflows.view', 'See workflows');
+  p('workflows.manage', 'Edit workflows');
+  p('workflows.publish', 'Publish workflows');
+  p('workflows.publish_chained', 'Publish workflows that start other workflows');
+  p('scheduling.overbook', 'Book past the normal limit');
+  return c;
+}

@@ -8,6 +8,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
+import { type Access, createAccess, type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
   fingerprint,
@@ -50,6 +51,8 @@ export type Principal =
 export interface PipelineContext {
   tx: TenantTx;
   principal: Principal;
+  /** the one permission check (PADR-007, 040); handlers call access.require() before touching data */
+  access: Access;
 }
 
 type Credential = { kind: 'session'; tenantId: string; secret: string } | { kind: 'bearer'; token: string };
@@ -107,9 +110,11 @@ export function createPipeline(deps: {
   limiter: RateLimiter;
   registry?: WorkRegistry;
   bearer?: BearerVerifier;
+  permissions?: PermissionCatalogue;
   idempotencyLockTimeoutMs: number;
 }): Pipeline {
   const { db, clock, bearer, limiter, registry, idempotencyLockTimeoutMs } = deps;
+  const catalogue = deps.permissions ?? platformPermissions();
 
   async function authenticate(
     tx: TenantTx,
@@ -190,7 +195,13 @@ export function createPipeline(deps: {
         if (!tenant) throw new ProblemError('unauthenticated');
         if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
         if (principal.kind === 'membership') limiter.ui(tenantId);
-        return fn({ tx, principal });
+        const access = createAccess({
+          tx,
+          catalogue,
+          actor: { kind: principal.kind, id: principal.id },
+          clock,
+        });
+        return fn({ tx, principal, access });
       });
     }
   }
