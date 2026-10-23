@@ -83,8 +83,9 @@ describe('A5 late commit', () => {
 
     releaseSlow();
     await slow;
-    const after = await t.db.withTenant(A, (tx) => sequence(tx, clock));
-    expect(after).toEqual({ numbered: 2, waiting: 0 });
+    // numbering also waits for transactions of other test files in the cluster (the watermark is cluster-wide), so
+    // run until nothing is left waiting; both entries must be numbered, once, in start order
+    expect(await sequenceUntilDrained()).toBe(2);
     const entries = await t.db.withTenant(A, (tx) => readFeed(tx, cursor));
     expect(entries.map((e) => e.entity_id)).toEqual([slowId, fastId]);
     expect(entries.map((e) => e.seq)).toEqual(['1', '2']);

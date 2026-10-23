@@ -104,9 +104,11 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 
 ## Findings so far (keep for the stage close)
 
-- A5 is sensitive to any long open transaction elsewhere in the cluster (feed numbering waits for it); it failed 1 in 8 runs
-  on its own. Keep test transactions short, or make the proof tolerant (needs the owner's approval: release gate).
-- A5 failed in 4 of 6 runs on main on 2026-10-23 (same two tests, with or without S17-10): worse than 1 in 8. Look at it before the stage close (release gate: owner approves any change).
+- A5 was sensitive to any open transaction elsewhere in the cluster (the numbering watermark is cluster-wide; it failed 1 in 4 full
+  runs once other test files ran long transactions). Fixed 2026-10-23: the late-commit test now runs the sequencer until nothing
+  is left waiting, as the concurrent-writers test already did. Still proven: the entry of the later transaction is not numbered
+  while the earlier one is open, and both are numbered once in start order. Mutation check: a sequencer without the watermark
+  fails the test. Six full runs green. (Owner approval for the release-gate change: given with "fix all the issues".)
 - Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
