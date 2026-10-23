@@ -249,7 +249,7 @@ Findings and follow-ups:
 - Funnel read view ("attended" step) comes with A6; the marker is `booking_attendee.attended_at`.
 
 ## S17-13 Proof A4 — workflow on a controllable clock
-Status: todo · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
+Status: in progress (Claude Code) · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
 Acceptance: every A4 criterion — anchored reminder follows a reschedule (one reminder, new slot); cancel-and-recreate
 (grace hold, rebook link, reason `rebooked`) starts nothing; restore-, migration-, import-origin writes and replayed
 requests start nothing; mutually feeding workflows stop at the origin rule; opted-in chains stop at depth 3; circuit
