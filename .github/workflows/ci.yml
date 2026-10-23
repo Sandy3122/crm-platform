@@ -112,7 +112,6 @@ jobs:
   contract:
     name: OpenAPI lint and breaking-change check
     runs-on: ubuntu-latest
-    if: hashFiles('api/openapi.yaml') != ''
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
