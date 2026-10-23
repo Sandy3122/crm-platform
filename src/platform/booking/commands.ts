@@ -8,6 +8,8 @@
 //   answer 422 field_owned_by_external_system.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import type { Origin } from '../db/schema.ts';
+import type { EventBus } from '../events/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -16,6 +18,37 @@ import { assertFieldWritable, type BookingSource } from './source.ts';
 
 export const RESERVATION_HOLD_MS = 10 * 60_000; // PADR-061 default; the work item is due when it ends
 const MINUTE = 60_000;
+
+/**
+ * Where a booking command reports what it changed (PADR-051 triggers). Optional so callers that do not feed
+ * automations stay as they are. `origin` says who made the change; sync origin cancellations are held by workflows.
+ */
+export interface BookingEvents {
+  bus: EventBus;
+  origin: Origin;
+  correlationId: string;
+  /** set only by automation actions: the chain depth of the run that made the change */
+  chainDepth?: number;
+}
+
+async function emitBooking(
+  tx: TenantTx,
+  events: BookingEvents | undefined,
+  type: 'booking.created' | 'booking.rescheduled' | 'booking.cancelled',
+  bookingId: string,
+  version: number,
+): Promise<void> {
+  if (!events) return;
+  await events.bus.emit(tx, {
+    type,
+    origin: events.origin,
+    entityType: 'booking',
+    entityId: bookingId,
+    entityVersion: version,
+    correlationId: events.correlationId,
+    chainDepth: events.chainDepth ?? 0,
+  });
+}
 
 const isExclusionViolation = (e: unknown) => (e as { code?: string })?.code === '23P01';
 
@@ -144,7 +177,7 @@ export interface CreateBookingInput {
 
 export async function createBooking(
   tx: TenantTx,
-  deps: { clock: Clock; access: Access },
+  deps: { clock: Clock; access: Access; events?: BookingEvents },
   input: CreateBookingInput,
 ): Promise<{ id: string }> {
   if (input.resourceIds.length === 0 || new Set(input.resourceIds).size !== input.resourceIds.length)
@@ -215,6 +248,7 @@ export async function createBooking(
       })
       .execute();
   }
+  await emitBooking(tx, deps.events, 'booking.created', booking.id, 1);
   return { id: booking.id };
 }
 
@@ -269,11 +303,13 @@ export async function addAttendee(
 
 export async function rescheduleBooking(
   tx: TenantTx,
-  deps: { clock: Clock },
+  deps: { clock: Clock; events?: BookingEvents },
   input: { bookingId: string; startsAt: Date },
 ): Promise<void> {
   const b = await lockBooking(tx, input.bookingId);
   if (b.status === 'cancelled') throw new ProblemError('booking_cancelled');
+  // a move to the same time changes nothing: no new version, no event (PADR-051 no-op rule)
+  if (new Date(b.starts_at).getTime() === input.startsAt.getTime()) return;
   const service = await loadService(tx, b.service_id);
   const endsAt = new Date(input.startsAt.getTime() + service.durationMinutes * MINUTE);
   const links = await tx.db
@@ -309,12 +345,14 @@ export async function rescheduleBooking(
     })
     .set((eb) => ({ version: eb('version', '+', 1) }))
     .where('id', '=', b.id)
-    .execute();
+    .returning('version')
+    .executeTakeFirstOrThrow()
+    .then((r) => emitBooking(tx, deps.events, 'booking.rescheduled', b.id, r.version));
 }
 
 export async function cancelBooking(
   tx: TenantTx,
-  deps: { clock: Clock },
+  deps: { clock: Clock; events?: BookingEvents },
   input: { bookingId: string; reason: string },
 ): Promise<void> {
   if (input.reason.trim().length === 0)
@@ -332,7 +370,9 @@ export async function cancelBooking(
     })
     .set((eb) => ({ version: eb('version', '+', 1) }))
     .where('id', '=', b.id)
-    .execute();
+    .returning('version')
+    .executeTakeFirstOrThrow()
+    .then((r) => emitBooking(tx, deps.events, 'booking.cancelled', b.id, r.version));
   await sql`
     update platform.resource_occupancy set active = false
     where booking_resource_id in (select id from platform.booking_resource where booking_id = ${b.id})`.execute(
@@ -345,6 +385,33 @@ export async function cancelBooking(
     .where('status', '<>', 'cancelled')
     .execute();
 }
+
+/**
+ * A booking that was moved in an external system arrives as a cancel plus a new booking. Linking them marks the
+ * cancel as "rebooked", so an "attendee cancelled" workflow that was held by the grace hold exits (PADR-046, 051).
+ */
+export async function linkRebooking(
+  tx: TenantTx,
+  deps: { clock: Clock },
+  input: { cancelledBookingId: string; newBookingId: string },
+): Promise<void> {
+  if (input.cancelledBookingId === input.newBookingId)
+    throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'invalid' }] });
+  const old = await lockBooking(tx, input.cancelledBookingId);
+  if (old.status !== 'cancelled')
+    throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'not_cancelled' }] });
+  const next = await lockBooking(tx, input.newBookingId); // must exist in this tenant (else 404)
+  if (next.status !== 'booked')
+    throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'not_booked' }] });
+  await tx.db
+    .updateTable('platform.booking')
+    .set({ rebooked_booking_id: input.newBookingId, cancel_reason: REBOOKED, updated_at: deps.clock.now() })
+    .set((eb) => ({ version: eb('version', '+', 1) }))
+    .where('id', '=', old.id)
+    .execute();
+}
+
+export const REBOOKED = 'rebooked';
 
 export type AttendanceAction = 'confirm' | 'attended' | 'no_show';
 const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show'; from: string[] }> = {
