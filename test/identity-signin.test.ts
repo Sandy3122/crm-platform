@@ -1,13 +1,9 @@
 // S17-09: e-mail one-time-code sign-in (PADR-071) — code rules, limits, enumeration safety, sessions.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  addStaffMember,
-  createEmailCodeProvider,
-  type IdentityKeys,
-} from '../src/platform/identity/index.ts';
+import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { type ApiHarness, capture, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
-import { cookieFrom, OutboxMailer, post, testKeys } from './support/identity.ts';
+import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from './support/identity.ts';
 
 let t: TestDb;
 let api: ApiHarness;

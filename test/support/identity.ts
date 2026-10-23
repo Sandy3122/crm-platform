@@ -1,7 +1,12 @@
 // Helpers for sign-in tests: a mail outbox with synthetic addresses and throwaway keys.
 import { randomBytes } from 'node:crypto';
-import type { IdentityKeys } from '../../src/platform/identity/index.ts';
+import type { Database } from '../../src/platform/db/index.ts';
+import {
+  addStaffMember as addStaffMemberReal,
+  type IdentityKeys,
+} from '../../src/platform/identity/index.ts';
 import type { LoginCodeMail, Mailer } from '../../src/platform/mail/index.ts';
+import { grantPermissions } from './api.ts';
 
 export class OutboxMailer implements Mailer {
   readonly sent: LoginCodeMail[] = [];
@@ -30,3 +35,14 @@ export const cookieFrom = (res: Response): string => {
   const raw = res.headers.get('set-cookie') ?? '';
   return raw.split(';')[0] ?? '';
 };
+
+/** addStaffMember plus a role that lets the Membership see Locations (the probe route these tests call). */
+export async function addStaffMember(
+  db: Database,
+  keys: IdentityKeys,
+  input: Parameters<typeof addStaffMemberReal>[2],
+): Promise<Awaited<ReturnType<typeof addStaffMemberReal>>> {
+  const m = await addStaffMemberReal(db, keys, input);
+  await grantPermissions(db, input.tenantId, { kind: 'membership', id: m.membershipId }, ['locations.view']);
+  return m;
+}

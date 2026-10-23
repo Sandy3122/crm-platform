@@ -12,6 +12,8 @@ export const PROBLEMS = {
   unauthenticated: { status: 401, title: 'Authentication required' },
   forbidden: { status: 403, title: 'Forbidden' },
   tenant_suspended: { status: 403, title: 'Tenant suspended' },
+  field_not_permitted: { status: 403, title: 'Field not permitted' },
+  filter_not_permitted: { status: 403, title: 'Filter not permitted' },
   not_found: { status: 404, title: 'Not found' },
   request_in_progress: { status: 409, title: 'A request with this Idempotency-Key is still running' },
   cursor_expired: { status: 410, title: 'Cursor expired' },

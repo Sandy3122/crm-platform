@@ -64,7 +64,9 @@ export function registerLocationRoutes(app: FastifyInstance, pipeline: Pipeline)
     },
     async (req) => {
       const limit = req.query.limit ?? DEFAULT_LIMIT;
-      return pipeline.run(req, async ({ tx }) => {
+      return pipeline.run(req, async ({ tx, access }) => {
+        const visible = (await access.grants()).locations('locations.view');
+        if (visible === 'none') throw new ProblemError('forbidden');
         // decoded after authentication, so only a signed-in caller can tell a bad cursor from a good one
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         let q = tx.db
@@ -73,6 +75,7 @@ export function registerLocationRoutes(app: FastifyInstance, pipeline: Pipeline)
           .orderBy('id')
           .limit(limit + 1);
         if (after) q = q.where('id', '>', after);
+        if (visible !== 'all') q = q.where('id', 'in', visible.locationIds);
         const rows = await q.execute();
         const page = rows.slice(0, limit);
         const last = page.at(-1);
@@ -88,7 +91,9 @@ export function registerLocationRoutes(app: FastifyInstance, pipeline: Pipeline)
     '/v1/locations/:id',
     { schema: { response: { 200: locationSchema } } },
     async (req) =>
-      pipeline.run(req, async ({ tx }) => {
+      pipeline.run(req, async ({ tx, access }) => {
+        const grants = await access.grants();
+        if (!grants.hasAny('locations.view')) throw new ProblemError('forbidden');
         // A malformed id is just another unknown id: same 404, nothing to tell them apart.
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
         const row = await tx.db
@@ -96,7 +101,8 @@ export function registerLocationRoutes(app: FastifyInstance, pipeline: Pipeline)
           .select(['id', 'name', 'country_code', 'time_zone', 'phone_country', 'created_at'])
           .where('id', '=', req.params.id)
           .executeTakeFirst();
-        if (!row) throw new ProblemError('not_found');
+        // a Location outside the caller's scope answers like an unknown one
+        if (!row || !grants.has('locations.view', row.id)) throw new ProblemError('not_found');
         return present(row);
       }),
   );

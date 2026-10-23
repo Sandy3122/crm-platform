@@ -194,6 +194,15 @@ Acceptance (each with its registry CI check where claude/14 says so):
 - [ ] Trigger and action registry (guard, expiry, idempotency key; no export or HTTP actions); rollup-kind registry
       (dirtying events, pool d, definition versions); booking system-of-record selector per Location.
 
+Step 1 done (permissions, field catalogue, enforcement point, role tables; isolation-auditor: no blocking finding). Follow-ups from it:
+- Bootstrap: nothing yet grants the first admin an owner role (provisioner path + isolation test); until then every new
+  Membership gets 403 on `/v1/locations`. Needed before any real tenant is onboarded.
+- Every route must declare its permission (pipeline option + a test over all routes); only `src/platform/policy` may touch
+  `iam.role*` (repo rule; `tools/checks/` change needs the owner's approval).
+- Helpers to remove a permission, delete a role, revoke or extend an assignment, with the same escalation checks; forbid
+  `roles.manage` for service clients; tell the other admins about denied attempts (needs messaging).
+- Move `ProblemError` below `http` so `policy` does not import `http`.
+
 ## S17-12 Proof A8 — double-booking constraint under concurrency
 Status: todo · Depends on: S17-10, S17-11 · Context: PADR-061 (+ 05e §11.1 resource-occupancy amendment), 027, 013
 Acceptance: every A8 criterion in claude/14 §2(a), including two concurrent overlapping bookings (one wins, the other

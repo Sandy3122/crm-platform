@@ -106,7 +106,9 @@ export async function makeSession(
   tenantId: string,
   membershipId: string,
   at: Date,
+  permissions: string[] = ['locations.view'],
 ): Promise<string> {
+  await grantPermissions(db, tenantId, { kind: 'membership', id: membershipId }, permissions);
   const secret = randomBytes(32).toString('base64url');
   await db.withTenant(tenantId, async ({ db: tx }) => {
     await tx
@@ -123,9 +125,48 @@ export async function makeSession(
   return `s1.${tenantId}.${secret}`;
 }
 
-export async function makeServiceClient(db: Database, tenantId: string, clientId: string): Promise<void> {
+export async function makeServiceClient(
+  db: Database,
+  tenantId: string,
+  clientId: string,
+  permissions: string[] = ['locations.view'],
+): Promise<void> {
+  const id = uuidv7();
   await db.withTenant(tenantId, async ({ db: tx }) => {
-    await tx.insertInto('iam.service_client').values({ id: uuidv7(), client_id: clientId }).execute();
+    await tx.insertInto('iam.service_client').values({ id, client_id: clientId }).execute();
+  });
+  await grantPermissions(db, tenantId, { kind: 'service_client', id }, permissions);
+}
+
+/** Test setup: a role holding these permissions, assigned tenant-wide or to one Location (bypasses escalation rules). */
+export async function grantPermissions(
+  db: Database,
+  tenantId: string,
+  actor: { kind: 'membership' | 'service_client'; id: string },
+  permissions: string[],
+  locationId?: string,
+): Promise<void> {
+  if (permissions.length === 0) return;
+  await db.withTenant(tenantId, async ({ db: tx }) => {
+    const role = await tx
+      .insertInto('iam.role')
+      .values({ name: `test-${uuidv7()}` })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await tx
+      .insertInto('iam.role_permission')
+      .values(permissions.map((permission) => ({ role_id: role.id, permission })))
+      .execute();
+    await tx
+      .insertInto('iam.role_assignment')
+      .values({
+        role_id: role.id,
+        membership_id: actor.kind === 'membership' ? actor.id : null,
+        service_client_id: actor.kind === 'service_client' ? actor.id : null,
+        scope_type: locationId ? 'location' : 'tenant',
+        location_id: locationId ?? null,
+      })
+      .execute();
   });
 }
 
