@@ -210,11 +210,43 @@ need an HMAC key; empty `location_ids` rows are hidden from Location-scoped view
 unique assignment index on `role_assignment`; trigger/action and rollup registries have no real entries yet (modules add them).
 
 ## S17-12 Proof A8 — double-booking constraint under concurrency
-Status: todo · Depends on: S17-10, S17-11 · Context: PADR-061 (+ 05e §11.1 resource-occupancy amendment), 027, 013
+Status: done 2026-10-23 (Claude Code; A8 PASS at command and database level; migration committed as 000007; no HTTP routes, see follow-ups) · Depends on: S17-10, S17-11 · Context: PADR-061 (+ 05e §11.1 resource-occupancy amendment), 027, 013
 Acceptance: every A8 criterion in claude/14 §2(a), including two concurrent overlapping bookings (one wins, the other
 gets a clear conflict), group capacity under a row lock, overbooking only with `scheduling.overbook` and a reason,
 reservations counted and expired by a pool (b) item, recurring hours across DST for two packs, attendance actions on
 owned vs external Locations (422 `field_owned_by_external_system`). Five green runs.
+
+- [x] Concurrent overlapping bookings: one wins, others `slot_conflict`; buffers both ways; mutation check without the constraint.
+- [x] Group capacity under a row lock (10 joins, capacity 3: exactly 3).
+- [x] Overbooking needs `scheduling.overbook` and a reason; reason stored; flag only where really over.
+- [x] Reservations counted in the same constraint; pool (b) `booking.reservation_expire` frees the slot; lapsed holds stop counting at once.
+- [x] Recurring hours across four real daylight-saving changes in two packs (and India/UAE constant).
+- [~] Attendance: Scheduling Location moves the `attended_at` marker; external source gives `field_owned_by_external_system`.
+      Command level only (see follow-ups).
+- [x] Five green runs (50 before the last additions, 6 after); `npm run ci` green except the known dependency audit.
+
+Design as built (PADR-061 + 05e §11.1 item 2, no new decision): seven tables in `platform` (`bookable_resource`,
+`booking_service`, `booking`, `booking_resource`, `booking_attendee`, `slot_reservation`, `resource_occupancy`);
+the exclusion constraint `resource_occupancy_no_overlap` on `(tenant_id, resource_id, occupied tstzrange)` where
+`active and not overbooked`; `bookable_resource.location_id` is null for a person who works at several Locations and
+set for a thing fixed to one Location. `src/platform/booking/{commands,expiry}.ts`.
+
+Findings and follow-ups:
+- **Deadlock found by the proof**: concurrent inserters into a gist exclusion constraint deadlock (40P01). Every writer
+  to `resource_occupancy` must take `lockResources` (resources in id order) first. Routes and imports must do the same.
+- **Real bug found in S17-10 code**: `zonedToUtc` mis-resolved a repeated or skipped local hour east of UTC. Fixed with
+  a brute-force check; India and the UAE have no daylight saving, so no live impact.
+- **Routes deferred**: `POST /v1/bookings`, `/bookings/{id}/cancel`, attendee `confirm|attended|no-show`,
+  `/slot-reservations` (+ release) need the Location-to-booking-connection lookup (integrations milestone) to derive
+  the booking source; until then a route would let attendance edits through on Unite Locations. Routes also need the
+  scheduling permissions (only `scheduling.overbook` exists), `access.require` per Location, Idempotency-Key and
+  OpenAPI entries. `recordAttendance` takes the source as `sourceOf(locationId)` on purpose.
+- Contact id has no foreign key until the contact module exists (add `(tenant_id, contact_id)` FK then).
+- Free-text `cancel_reason` and `overbook_reason` may hold personal details: keep them out of logs, the change feed,
+  webhooks and audit data (routes must not echo them into events); consider coded reasons.
+- Reminder items to add with the routes: the service-to-resource eligibility table, working hours / time off tables,
+  a scheduling `recordChange` entry per write, `SUPPORTED_SCHEMA.min` review (new build needs schema 7).
+- Funnel read view ("attended" step) comes with A6; the marker is `booking_attendee.attended_at`.
 
 ## S17-13 Proof A4 — workflow on a controllable clock
 Status: todo · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
