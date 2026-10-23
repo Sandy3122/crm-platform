@@ -1,0 +1,279 @@
+// Reporting engine (PADR-052 as amended by 05e §7, PADR-034). Rollups are recomputed from the published read views on
+// the primary database, in pool (d) only: one recompute at a time per tenant, two per pool copy, a 30 s statement limit,
+// and "data as of" is the transaction time of the recompute.
+//
+// - Events are freshness signals only: the consumer maps an event to rollup keys and marks them dirty (old and new keys
+//   where the source still shows both). At most one pending recompute item exists per key: the work item is
+//   deduplicated on the dirty row's id, so 300 changes to one key give one recompute.
+// - A rebuild (after a restore, backfill, migration, parameter change or definition change, and nightly for recent
+//   months) recomputes every key the views support and removes rollup rows the views no longer support. Rebuilds
+//   read state, never events, and emit nothing.
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
+import { consumeOnce, type EventBus } from '../events/index.ts';
+import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import type { RollupKind, RollupRegistry } from './rollups.ts';
+
+export const REPORTING_EVENT_KIND = 'reporting.event';
+export const ROLLUP_RECOMPUTE_KIND = 'reporting.rollup_recompute';
+export const ROLLUP_REBUILD_KIND = 'reporting.rollup_rebuild';
+/** Pool (d) as the owner approved it (05e §7): one recompute per tenant at a time, two per pool copy. */
+export const REPORTING_POOL = { pool: 'd', concurrency: 2, inflightCapPerTenant: 1 } as const;
+export const RECOMPUTE_STATEMENT_TIMEOUT = '30s';
+const RECENT_MONTHS = 3;
+
+/** A rollup key without the kind: month (first day, `YYYY-MM-DD`), Location, and the kind's own dimension. */
+export interface RollupKey {
+  period: string;
+  locationId: string;
+  dimension: string;
+}
+
+export interface EventRef {
+  type: string;
+  entityType: string;
+  entityId: string;
+}
+
+export interface RollupImpl {
+  kind: RollupKind;
+  /** the keys an event touches */
+  keysFor(tx: TenantTx, ev: EventRef): Promise<RollupKey[]>;
+  /** every key the published views currently support (rebuild) */
+  allKeys(tx: TenantTx): Promise<RollupKey[]>;
+  compute(tx: TenantTx, key: RollupKey): Promise<Record<string, unknown>>;
+  /** runs in the recompute transaction after the numbers are stored (e.g. referral adjustments for a closed month) */
+  onComputed?(tx: TenantTx, key: RollupKey, values: Record<string, unknown>, now: Date): Promise<void>;
+}
+
+export type ProbeEvent =
+  | { type: 'recompute'; kind: string; statementTimeout: string; dataAsOf: Date }
+  | { type: 'rebuild'; scope: string; statementTimeout: string };
+
+export interface ReportingDeps {
+  clock: Clock;
+  registry: WorkRegistry;
+  bus: EventBus;
+  rollups: RollupRegistry;
+  impls: RollupImpl[];
+  /** tests watch recomputes without changing them */
+  probe?: (e: ProbeEvent) => void;
+}
+
+export interface Reporting {
+  /** Mark a key dirty and make sure one recompute item is pending for it. */
+  markDirty(tx: TenantTx, kind: string, key: RollupKey, correlationId: string): Promise<void>;
+  /** Queue a rebuild of every key (`all`) or of the last three months (`recent`, the nightly safety net). */
+  enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void>;
+}
+
+const firstOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+
+export function createReporting(deps: ReportingDeps): Reporting {
+  const { clock, registry, bus, rollups } = deps;
+  const impls = new Map(deps.impls.map((i) => [i.kind.name, i]));
+  // every registered kind has an implementation and the other way round: a kind cannot be forgotten
+  for (const k of rollups.list())
+    if (!impls.has(k.name)) throw new Error(`rollup kind "${k.name}" has no implementation`);
+  for (const i of deps.impls) rollups.get(i.kind.name);
+
+  const limitStatements = async (tx: TenantTx): Promise<string> => {
+    await sql`select set_config('statement_timeout', ${RECOMPUTE_STATEMENT_TIMEOUT}, true)`.execute(tx.db);
+    const r = await sql<{ t: string }>`select current_setting('statement_timeout') as t`.execute(tx.db);
+    return r.rows[0]?.t ?? '';
+  };
+
+  async function store(tx: TenantTx, impl: RollupImpl, key: RollupKey, now: Date): Promise<void> {
+    const values = await impl.compute(tx, key);
+    await sql`
+      insert into platform.rollup (kind, definition_version, period, location_id, dimension, "values", data_as_of)
+      values (${impl.kind.name}, ${impl.kind.definitionVersion}, ${key.period}::date, ${key.locationId}, ${key.dimension},
+              ${JSON.stringify(values)}::jsonb, ${now})
+      on conflict (tenant_id, kind, definition_version, period, location_id, dimension)
+      do update set "values" = excluded."values", data_as_of = excluded.data_as_of`.execute(tx.db);
+    await impl.onComputed?.(tx, key, values, now);
+  }
+
+  async function markDirty(tx: TenantTx, kind: string, key: RollupKey, correlationId: string): Promise<void> {
+    const impl = impls.get(kind);
+    if (!impl) throw new Error(`unknown rollup kind "${kind}"`);
+    const r = await sql<{ id: string }>`
+      insert into platform.rollup_dirty (kind, definition_version, period, location_id, dimension, marked_at)
+      values (${kind}, ${impl.kind.definitionVersion}, ${key.period}::date, ${key.locationId}, ${key.dimension},
+              ${clock.now()})
+      on conflict (tenant_id, kind, definition_version, period, location_id, dimension)
+      do update set marked_at = excluded.marked_at
+      returning id`.execute(tx.db);
+    const id = r.rows[0]?.id as string;
+    // the unique index on (kind, dedupe key) among ready items keeps one pending recompute per key
+    await enqueue(tx, registry, clock, {
+      kind: ROLLUP_RECOMPUTE_KIND,
+      correlationId,
+      refType: 'rollup_dirty',
+      refId: id,
+      dedupeKey: `dirty:${id}`,
+    });
+  }
+
+  async function enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void> {
+    await enqueue(tx, registry, clock, {
+      kind: ROLLUP_REBUILD_KIND,
+      correlationId,
+      refType: `rebuild_${scope}`,
+      dedupeKey: `rebuild:${scope}`,
+    });
+  }
+
+  const eventKind: WorkKind = {
+    name: REPORTING_EVENT_KIND,
+    pool: 'b',
+    priority: 1,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a business event must reach reporting, however late, or a number stays stale',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 },
+    leaseMs: 60_000,
+    timeoutMs: 20_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const d = await ctx.details();
+      if (d.refType !== 'business_event' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
+      const eventId = d.refId;
+      return ctx.inTenant(async (tx) => {
+        const r = await sql<{ type: string; entity_type: string; entity_id: string; correlation_id: string }>`
+          select type, entity_type, entity_id, correlation_id from platform.business_event
+          where id = ${eventId}`.execute(tx.db);
+        const ev = r.rows[0];
+        if (!ev) return { status: 'dead' as const, errorCode: 'event_not_found' };
+        await consumeOnce(tx, 'reporting', eventId, async () => {
+          for (const k of rollups.affectedBy(ev.type)) {
+            const impl = impls.get(k.name) as RollupImpl;
+            const keys = await impl.keysFor(tx, {
+              type: ev.type,
+              entityType: ev.entity_type,
+              entityId: ev.entity_id,
+            });
+            for (const key of keys) await markDirty(tx, k.name, key, ev.correlation_id);
+          }
+        });
+        await ctx.completeIn(tx);
+        return { status: 'done' as const };
+      });
+    },
+  };
+
+  // Recompute: pool d, incremental (P2).
+  const recomputeKind: WorkKind = {
+    name: ROLLUP_RECOMPUTE_KIND,
+    pool: 'd',
+    priority: 2,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a stale rollup is wrong until recomputed; the dirty row stays until it is',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 10, baseDelayMs: 2000, maxDelayMs: 120_000 },
+    leaseMs: 120_000,
+    timeoutMs: 60_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const d = await ctx.details();
+      if (d.refType !== 'rollup_dirty' || !d.refId) return { status: 'dead', errorCode: 'bad_work_item' };
+      const dirtyId = d.refId;
+      return ctx.inTenant(async (tx) => {
+        const statementTimeout = await limitStatements(tx);
+        const now = clock.now(); // "data as of" is the transaction time
+        const r = await sql<{
+          kind: string;
+          period: string;
+          location_id: string;
+          dimension: string;
+          marked_at: Date;
+        }>`select kind, period::text as period, location_id, dimension, marked_at
+           from platform.rollup_dirty where id = ${dirtyId} for update`.execute(tx.db);
+        const row = r.rows[0];
+        // a rebuild may have cleared the row already: nothing is left to do for this key
+        if (!row) {
+          await ctx.completeIn(tx);
+          return { status: 'done' as const };
+        }
+        const impl = impls.get(row.kind);
+        if (!impl) return { status: 'dead' as const, errorCode: 'unknown_rollup_kind' };
+        const key = { period: row.period, locationId: row.location_id, dimension: row.dimension };
+        await store(tx, impl, key, now);
+        deps.probe?.({ type: 'recompute', kind: row.kind, statementTimeout, dataAsOf: now });
+        // a change that arrived while this ran has a newer marked_at and its own pending item
+        await sql`delete from platform.rollup_dirty where id = ${dirtyId} and marked_at = ${row.marked_at}`.execute(
+          tx.db,
+        );
+        await ctx.completeIn(tx);
+        return { status: 'done' as const };
+      });
+    },
+  };
+
+  // Rebuild: pool d, P3. Reads state only; emits nothing.
+  const rebuildKind: WorkKind = {
+    name: ROLLUP_REBUILD_KIND,
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'never', reason: 'a rebuild after a restore or migration must happen, however late' },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 10, baseDelayMs: 5000, maxDelayMs: 300_000 },
+    leaseMs: 300_000,
+    timeoutMs: 120_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const d = await ctx.details();
+      const scope = d.refType === 'rebuild_all' ? 'all' : d.refType === 'rebuild_recent' ? 'recent' : null;
+      if (!scope) return { status: 'dead', errorCode: 'bad_work_item' };
+      return ctx.inTenant(async (tx) => {
+        const statementTimeout = await limitStatements(tx);
+        const now = clock.now();
+        const from =
+          scope === 'recent'
+            ? isoDate(
+                firstOfMonth(
+                  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (RECENT_MONTHS - 1), 1)),
+                ),
+              )
+            : null;
+        for (const impl of impls.values()) {
+          const keys = (await impl.allKeys(tx)).filter((k) => from === null || k.period >= from);
+          const seen = new Set<string>();
+          for (const key of keys) {
+            seen.add(`${key.period}|${key.locationId}|${key.dimension}`);
+            await store(tx, impl, key, now);
+          }
+          // rows the views no longer support (a restore that removed their source)
+          const existing = await sql<{ period: string; location_id: string; dimension: string }>`
+            select period::text as period, location_id, dimension from platform.rollup
+            where kind = ${impl.kind.name} and definition_version = ${impl.kind.definitionVersion}
+              and (${from}::date is null or period >= ${from}::date)`.execute(tx.db);
+          for (const e of existing.rows)
+            if (!seen.has(`${e.period}|${e.location_id}|${e.dimension}`))
+              await sql`delete from platform.rollup
+                        where kind = ${impl.kind.name} and definition_version = ${impl.kind.definitionVersion}
+                          and period = ${e.period}::date and location_id = ${e.location_id}
+                          and dimension = ${e.dimension}`.execute(tx.db);
+        }
+        deps.probe?.({ type: 'rebuild', scope, statementTimeout });
+        await ctx.completeIn(tx);
+        return { status: 'done' as const };
+      });
+    },
+  };
+
+  registry.register(eventKind);
+  registry.register(recomputeKind);
+  registry.register(rebuildKind);
+  const types = new Set(rollups.list().flatMap((k) => k.dirtyingEvents));
+  bus.subscribe({ consumer: 'reporting', eventTypes: [...types], kind: REPORTING_EVENT_KIND });
+  return { markDirty, enqueueRebuild };
+}
