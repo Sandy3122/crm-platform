@@ -1,12 +1,16 @@
 // Tenant provisioning (PADR-021, PADR-060): one command, one transaction, run by the provisioning role,
 // which creates the tenant's first rows inside the new tenant's context but cannot read tenant data.
+
+import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { findPack, insertSeededLocale } from '../locale/index.ts';
 
 export interface ProvisionInput {
   name: string;
   countryCode: string;
-  locations: { name: string; countryCode: string; timeZone: string; phoneCountry: string }[];
+  // timeZone and phoneCountry start from the Location country's pack when left out (the tenant edits them later)
+  locations: { name: string; countryCode: string; timeZone?: string; phoneCountry?: string }[];
   firstAdmin?: { issuer: string; subject: string };
 }
 
@@ -16,8 +20,20 @@ export interface Provisioned {
   adminMembershipId: string | undefined;
 }
 
-export async function provisionTenant(db: Database, input: ProvisionInput): Promise<Provisioned> {
+export async function provisionTenant(
+  db: Database,
+  input: ProvisionInput,
+  clock: Clock = systemClock,
+): Promise<Provisioned> {
   if (input.locations.length === 0) throw new Error('a tenant needs at least one Location');
+  const resolved = input.locations.map((l) => {
+    const pack = findPack(l.countryCode);
+    const timeZone = l.timeZone ?? pack?.defaults.timeZone;
+    const phoneCountry = l.phoneCountry ?? pack?.defaults.phoneCountry;
+    if (!timeZone || !phoneCountry)
+      throw new Error(`no country pack for ${l.countryCode}: give timeZone and phoneCountry`);
+    return { ...l, pack, timeZone, phoneCountry };
+  });
   const tenantId = uuidv7();
   const locationIds = input.locations.map(() => uuidv7());
   let adminMembershipId: string | undefined;
@@ -30,7 +46,7 @@ export async function provisionTenant(db: Database, input: ProvisionInput): Prom
     await tx
       .insertInto('platform.location')
       .values(
-        input.locations.map((l, i) => ({
+        resolved.map((l, i) => ({
           id: locationIds[i],
           name: l.name,
           country_code: l.countryCode,
@@ -39,6 +55,11 @@ export async function provisionTenant(db: Database, input: ProvisionInput): Prom
         })),
       )
       .execute();
+    // Starting locale settings come from the country's pack; no pack (another country): the operator sets them up.
+    for (const [i, l] of resolved.entries()) {
+      const id = locationIds[i];
+      if (id && l.pack) await insertSeededLocale(tx, id, l.pack, clock);
+    }
     await tx.insertInto('platform.feed_state').defaultValues().execute();
 
     if (input.firstAdmin) {

@@ -166,17 +166,21 @@ Follow-ups (not done, recorded for later tasks):
 - A5 is flaky on this machine in the full parallel run (5 of 8 runs fail at the unchanged baseline, 4 of 8 with this change; green alone). Cause: the change-feed watermark is cluster-wide (known). Worth a look at the stage close.
 
 ## S17-10 Locale component and country packs (India, UAE)
-Status: todo · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 §1.4
+Status: done 2026-10-23 (Claude Code; migration in `current.sql` awaits the owner's commit approval; A5 flakes as on main, see findings) · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 principle 4
+Design (owner's change, 2026-10-23): packs are STARTING VALUES in code, not rules. Onboarding copies the Location country's
+pack into the tenant's own settings (`platform.location_locale`, one row per Location, jsonb); the tenant's admins edit them.
+Time zone and phone country stay on `platform.location`. Review status: `reviewed | draft | owner-confirm`.
 Acceptance:
-- [ ] `src/platform/locale`: country packs as versioned data (code, version, review status): IANA time zone, currency,
-      calling code and phone formats, date and number formats, emergency number, business-hour defaults, holidays,
-      WhatsApp local-storage region, age of majority. Tenant and Location values seeded from a pack and editable
-      within bounds.
-- [ ] India and UAE packs with every value sourced (current official sources, cited in the pack); values that are
-      legal in nature (age of majority) marked `owner team to confirm`.
-- [ ] Phone normalization to E.164 with the Location's default country (UAE and India formats; last-digits key).
-- [ ] Recurring wall-clock hours expanded with the IANA zone, tested across daylight-saving changes with two
-      test-only packs in DST zones (India and the UAE have no DST).
+- [x] `src/platform/locale`: packs (`packs.ts`) with version, per-value source and review status; settings validated on
+      every save (`settings.ts`); seeded at provisioning (`tenancy`). Evidence: `test/locale.test.ts`, `test/locale-settings.test.ts`.
+- [x] India and UAE packs, every value with a source. Age of majority `owner-confirm`; business hours and WhatsApp region
+      `draft`; moving holidays (festivals, Islamic dates) left out on purpose: each tenant adds its own.
+- [x] Phone to E.164 with the Location's default country (`libphonenumber-js` 1.13.15, exact), reversed digits and last-digits key (>= 6).
+- [x] Wall-clock hours expanded with the IANA zone; two test-only packs (New York, Sydney) cover both changes of clocks,
+      a skipped hour and a repeated hour (`test/support/locale-packs.ts`).
+- [x] Tenant isolation of `platform.location_locale`: other tenant answers like unknown, no context sees nothing, composite FK.
+Not in this task (follow-up): the admin dashboard screen and the `/v1/locations/{id}/locale` routes (need the permission
+rules and UI0); pack version upgrades for existing tenants; operator-activated packs for other countries.
 
 ## S17-11 Minimal shared components the remaining proofs need
 Status: todo · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
