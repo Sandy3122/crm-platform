@@ -11,7 +11,9 @@ export interface TestDb {
   db: Database;
   config: Config['db'];
   /** a raw client for a role, outside the application's helper (for proofs only) */
-  raw(role: 'postgres' | 'crm_app' | 'crm_dispatcher' | 'crm_owner' | 'crm_provisioner'): Promise<pg.Client>;
+  raw(
+    role: 'postgres' | 'crm_app' | 'crm_dispatcher' | 'crm_router' | 'crm_owner' | 'crm_provisioner',
+  ): Promise<pg.Client>;
   dispose(): Promise<void>;
 }
 
@@ -30,6 +32,7 @@ export async function createTestDb(opts: { appPoolSize?: number } = {}): Promise
     statementTimeoutMs: 10_000,
     app: role('crm_app', opts.appPoolSize ?? 5),
     dispatcher: role('crm_dispatcher', 2),
+    router: role('crm_router', 1),
     provisioner: role('crm_provisioner', 1),
   };
   const db = new Database(config);

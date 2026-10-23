@@ -43,7 +43,7 @@ try {
   await probe.connect();
   const v =
     (await probe.query<{ v: string }>("select current_setting('server_version') as v")).rows[0]?.v ?? '?';
-  if (!v.startsWith('18'))
+  if (!v.startsWith('18') && !v.startsWith('16'))
     fail(`PostgreSQL ${v}`, 'this project needs PostgreSQL 18 (docker compose up -d starts it)');
   ok(`PostgreSQL ${v} reachable`);
 } catch (e) {

@@ -1,0 +1,432 @@
+// Inbound pipeline (PADR-045, PADR-048): routing, inbox, WhatsApp, hosted forms.
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { Clock } from '../clock/index.ts';
+import type { Insertable, RouterTx, Selectable, TenantTx } from '../db/index.ts';
+import type {
+  InboundRouteTable,
+  ParkedNotificationTable,
+  WhatsAppConsentTable,
+  WhatsAppTemplateTable,
+} from '../db/schema.ts';
+
+// ---------------------------------------------------------------------------
+// Signature verification (criterion a)
+// ---------------------------------------------------------------------------
+
+export function verifySignature(secret: string, payload: string | Buffer, receivedHex: string): boolean {
+  const expected = createHmac('sha256', secret).update(payload).digest('hex');
+  if (expected.length !== receivedHex.length) return false;
+  return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(receivedHex, 'hex'));
+}
+
+// ---------------------------------------------------------------------------
+// Route resolution (criterion b, c)
+// ---------------------------------------------------------------------------
+
+export interface ResolvedRoute {
+  routeId: string;
+  tenantId: string;
+  system: string;
+}
+
+export async function resolveRoute(
+  tx: RouterTx,
+  system: InboundRouteTable['system'],
+  externalId: string,
+): Promise<ResolvedRoute | null> {
+  const row = await tx.db
+    .selectFrom('inbound.route')
+    .select(['id', 'tenant_id', 'system'])
+    .where('system', '=', system)
+    .where('external_id', '=', externalId)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  return row ? { routeId: row.id, tenantId: row.tenant_id, system: row.system } : null;
+}
+
+export async function parkNotification(
+  tx: RouterTx,
+  data: Insertable<ParkedNotificationTable>,
+): Promise<string> {
+  const row = await tx.db
+    .insertInto('inbound.parked_notification')
+    .values(data)
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+// ---------------------------------------------------------------------------
+// Route management (criterion c — global uniqueness)
+// ---------------------------------------------------------------------------
+
+export async function connectRoute(
+  tx: TenantTx,
+  system: InboundRouteTable['system'],
+  externalId: string,
+): Promise<string> {
+  const row = await tx.db
+    .insertInto('inbound.route')
+    .values({ system, external_id: externalId })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function disconnectRoute(tx: TenantTx, routeId: string): Promise<void> {
+  await tx.db
+    .updateTable('inbound.route')
+    .set({ status: 'disconnected', disconnected_at: new Date() })
+    .where('id', '=', routeId)
+    .execute();
+}
+
+// ---------------------------------------------------------------------------
+// Inbox storage with dedup (criterion d)
+// ---------------------------------------------------------------------------
+
+export interface InboxEntry {
+  routeId: string;
+  system: string;
+  vendorEventId: string;
+  eventType: string;
+  payload?: unknown;
+  source?: 'webhook' | 'sweep' | 'hosted_form';
+}
+
+export async function storeInboxEntry(
+  tx: TenantTx,
+  entry: InboxEntry,
+): Promise<{ id: string; duplicate: boolean }> {
+  const result = await tx.db
+    .insertInto('inbound.inbox')
+    .values({
+      route_id: entry.routeId,
+      system: entry.system,
+      vendor_event_id: entry.vendorEventId,
+      event_type: entry.eventType,
+      payload: entry.payload ? JSON.stringify(entry.payload) : '{}',
+      source: entry.source ?? 'webhook',
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'system', 'vendor_event_id']).doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (result) return { id: result.id, duplicate: false };
+  const existing = await tx.db
+    .selectFrom('inbound.inbox')
+    .select('id')
+    .where('system', '=', entry.system)
+    .where('vendor_event_id', '=', entry.vendorEventId)
+    .executeTakeFirstOrThrow();
+  return { id: existing.id, duplicate: true };
+}
+
+// ---------------------------------------------------------------------------
+// Sweep: recover lost webhooks (criterion e)
+// ---------------------------------------------------------------------------
+
+export async function sweepParkedNotifications(
+  tx: RouterTx,
+): Promise<Array<{ id: string; system: string; externalId: string; vendorEventId: string }>> {
+  const rows = await tx.db
+    .selectFrom('inbound.parked_notification')
+    .select(['id', 'system', 'external_id', 'vendor_event_id'])
+    .where('resolved', '=', false)
+    .execute();
+  return rows.map((r) => ({
+    id: r.id,
+    system: r.system,
+    externalId: r.external_id,
+    vendorEventId: r.vendor_event_id,
+  }));
+}
+
+export async function markParkedResolved(tx: RouterTx, id: string): Promise<void> {
+  await tx.db
+    .updateTable('inbound.parked_notification')
+    .set({ resolved: true, resolved_at: new Date() })
+    .where('id', '=', id)
+    .execute();
+}
+
+// ---------------------------------------------------------------------------
+// Paused tenant — inbox still stores (criterion f): no special code; RLS and
+// inbox insertion work regardless of tenant state. The test proves this.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Hosted forms (criterion g)
+// ---------------------------------------------------------------------------
+
+export interface HostedFormConfig {
+  allowedOrigins: string[];
+  rateLimitPerMinute: number;
+  rateLimitPerSourcePerMinute: number;
+}
+
+export async function getHostedForm(
+  tx: TenantTx,
+  formKey: string,
+): Promise<(HostedFormConfig & { id: string }) | null> {
+  const row = await tx.db
+    .selectFrom('inbound.hosted_form')
+    .select(['id', 'allowed_origins', 'rate_limit_per_minute', 'rate_limit_per_source_per_minute'])
+    .where('form_key', '=', formKey)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    id: row.id,
+    allowedOrigins: row.allowed_origins,
+    rateLimitPerMinute: row.rate_limit_per_minute,
+    rateLimitPerSourcePerMinute: row.rate_limit_per_source_per_minute,
+  };
+}
+
+export function validateHostedFormOrigin(config: HostedFormConfig, origin: string): boolean {
+  if (config.allowedOrigins.length === 0) return true;
+  return config.allowedOrigins.includes(origin);
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp template effective category (criterion h, i)
+// ---------------------------------------------------------------------------
+
+export async function getTemplate(
+  tx: TenantTx,
+  connectionId: string,
+  templateName: string,
+  language: string,
+): Promise<{ id: string; effectiveCategory: string; metaStatus: string } | null> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['id', 'effective_category', 'meta_status'])
+    .where('connection_id', '=', connectionId)
+    .where('template_name', '=', templateName)
+    .where('language', '=', language)
+    .executeTakeFirst();
+  if (!row) return null;
+  return { id: row.id, effectiveCategory: row.effective_category, metaStatus: row.meta_status };
+}
+
+export function canSendTemplate(template: { effectiveCategory: string; metaStatus: string }): {
+  allowed: boolean;
+  reason?: string;
+} {
+  if (template.metaStatus !== 'APPROVED') {
+    return { allowed: false, reason: `template status is ${template.metaStatus}` };
+  }
+  return { allowed: true };
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp consent (criterion i, k)
+// ---------------------------------------------------------------------------
+
+export async function checkConsent(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+  category: 'transactional' | 'marketing',
+): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_consent')
+    .select(['granted'])
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .where('category', '=', category)
+    .orderBy('recorded_at', 'desc')
+    .executeTakeFirst();
+  return row?.granted ?? false;
+}
+
+export async function recordConsent(
+  tx: TenantTx,
+  data: Omit<Insertable<WhatsAppConsentTable>, 'tenant_id' | 'id' | 'recorded_at'>,
+): Promise<string> {
+  const row = await tx.db
+    .insertInto('inbound.whatsapp_consent')
+    .values(data)
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp conversation window (criterion j, k, l)
+// ---------------------------------------------------------------------------
+
+export async function upsertConversation(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+  clock: Clock,
+  referral?: unknown,
+): Promise<{ id: string; windowExpiresAt: Date; isNew: boolean }> {
+  const now = clock.now();
+  const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+  const existing = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select(['id', 'window_expires_at'])
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .executeTakeFirst();
+
+  if (existing) {
+    await tx.db
+      .updateTable('inbound.whatsapp_conversation')
+      .set({
+        last_inbound_at: now,
+        window_expires_at: windowEnd,
+        updated_at: now,
+      })
+      .where('id', '=', existing.id)
+      .execute();
+    return { id: existing.id, windowExpiresAt: windowEnd, isNew: false };
+  }
+
+  const row = await tx.db
+    .insertInto('inbound.whatsapp_conversation')
+    .values({
+      connection_id: connectionId,
+      contact_wa_id: contactWaId,
+      last_inbound_at: now,
+      window_expires_at: windowEnd,
+      created_at: now,
+      updated_at: now,
+      first_touch_referral: referral ? JSON.stringify(referral) : null,
+    })
+    .returning(['id', 'window_expires_at'])
+    .executeTakeFirstOrThrow();
+  return { id: row.id, windowExpiresAt: row.window_expires_at, isNew: true };
+}
+
+export function isWindowOpen(windowExpiresAt: Date, clock: Clock): boolean {
+  return clock.now().getTime() < windowExpiresAt.getTime();
+}
+
+export async function optOut(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+  clock: Clock,
+): Promise<void> {
+  const now = clock.now();
+  await tx.db
+    .updateTable('inbound.whatsapp_conversation')
+    .set({ opted_out: true, opted_out_at: now, updated_at: now })
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .execute();
+}
+
+export async function isOptedOut(tx: TenantTx, connectionId: string, contactWaId: string): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select('opted_out')
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .executeTakeFirst();
+  return row?.opted_out ?? false;
+}
+
+export async function getConversation(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+): Promise<{
+  id: string;
+  windowExpiresAt: Date;
+  optedOut: boolean;
+  firstTouchReferral: unknown | null;
+} | null> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select(['id', 'window_expires_at', 'opted_out', 'first_touch_referral'])
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .executeTakeFirst();
+  if (!row) return null;
+  return {
+    id: row.id,
+    windowExpiresAt: row.window_expires_at,
+    optedOut: row.opted_out,
+    firstTouchReferral: row.first_touch_referral,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp connection management
+// ---------------------------------------------------------------------------
+
+export async function createWhatsAppConnection(
+  tx: TenantTx,
+  data: { routeId: string; phoneNumberId: string; displayPhone: string; wabaId: string },
+): Promise<string> {
+  const row = await tx.db
+    .insertInto('inbound.whatsapp_connection')
+    .values({
+      route_id: data.routeId,
+      phone_number_id: data.phoneNumberId,
+      display_phone: data.displayPhone,
+      waba_id: data.wabaId,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function registerTemplate(
+  tx: TenantTx,
+  data: Omit<
+    Insertable<WhatsAppTemplateTable>,
+    'tenant_id' | 'id' | 'effective_category' | 'created_at' | 'updated_at'
+  >,
+): Promise<string> {
+  const now = new Date();
+  const row = await tx.db
+    .insertInto('inbound.whatsapp_template')
+    .values({ ...data, created_at: now, updated_at: now })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+export async function updateTemplateStatus(
+  tx: TenantTx,
+  templateId: string,
+  metaStatus: Selectable<WhatsAppTemplateTable>['meta_status'],
+): Promise<void> {
+  await tx.db
+    .updateTable('inbound.whatsapp_template')
+    .set({ meta_status: metaStatus, updated_at: new Date() })
+    .where('id', '=', templateId)
+    .execute();
+}
+
+// ---------------------------------------------------------------------------
+// Hosted form management
+// ---------------------------------------------------------------------------
+
+export async function createHostedForm(
+  tx: TenantTx,
+  data: {
+    formKey: string;
+    allowedOrigins: string[];
+    rateLimitPerMinute?: number;
+    rateLimitPerSourcePerMinute?: number;
+  },
+): Promise<string> {
+  const row = await tx.db
+    .insertInto('inbound.hosted_form')
+    .values({
+      form_key: data.formKey,
+      allowed_origins: data.allowedOrigins,
+      rate_limit_per_minute: data.rateLimitPerMinute ?? 60,
+      rate_limit_per_source_per_minute: data.rateLimitPerSourcePerMinute ?? 10,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}

@@ -449,6 +449,105 @@ export interface ResourceOccupancyTable {
   created_at: Generated<Date>;
 }
 
+// --- Inbound pipeline (PADR-045, PADR-048) ---
+
+export interface InboundRouteTable {
+  id: Generated<string>;
+  system: 'meta_leadgen' | 'whatsapp';
+  external_id: string;
+  tenant_id: TenantId;
+  status: Generated<'active' | 'disconnected'>;
+  connected_at: Generated<Date>;
+  disconnected_at: Timestamp | null;
+}
+
+export interface ParkedNotificationTable {
+  id: Generated<string>;
+  system: string;
+  external_id: string;
+  vendor_event_id: string;
+  received_at: Generated<Date>;
+  resolved: Generated<boolean>;
+  resolved_at: Timestamp | null;
+}
+
+export interface InboxTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  route_id: string;
+  system: string;
+  vendor_event_id: string;
+  event_type: string;
+  payload: Generated<unknown>;
+  received_at: Generated<Date>;
+  processed: Generated<boolean>;
+  processed_at: Timestamp | null;
+  source: Generated<'webhook' | 'sweep' | 'hosted_form'>;
+}
+
+export interface WhatsAppConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  route_id: string;
+  phone_number_id: string;
+  display_phone: string;
+  waba_id: string;
+  status: Generated<'active' | 'disabled'>;
+  created_at: Generated<Date>;
+}
+
+export interface WhatsAppTemplateTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  connection_id: string;
+  template_name: string;
+  language: string;
+  meta_category: 'UTILITY' | 'MARKETING' | 'AUTHENTICATION';
+  platform_category: 'transactional' | 'marketing';
+  effective_category: ColumnType<'transactional' | 'marketing', never, never>;
+  meta_status: Generated<'APPROVED' | 'PAUSED' | 'DISABLED' | 'REJECTED' | 'PENDING'>;
+  quality: Generated<'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN'>;
+  params: Generated<unknown>;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+export interface WhatsAppConversationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  connection_id: string;
+  contact_wa_id: string;
+  last_inbound_at: Timestamp;
+  window_expires_at: Timestamp;
+  opted_out: Generated<boolean>;
+  opted_out_at: Timestamp | null;
+  first_touch_referral: unknown | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+export interface WhatsAppConsentTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  connection_id: string;
+  contact_wa_id: string;
+  category: 'transactional' | 'marketing';
+  granted: boolean;
+  evidence: string;
+  recorded_at: Generated<Date>;
+}
+
+export interface HostedFormTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  form_key: string;
+  allowed_origins: string[];
+  rate_limit_per_minute: Generated<number>;
+  rate_limit_per_source_per_minute: Generated<number>;
+  status: Generated<'active' | 'disabled'>;
+  created_at: Generated<Date>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -490,4 +589,12 @@ export interface DB {
   'platform.feed_state': FeedStateTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
+  'inbound.route': InboundRouteTable;
+  'inbound.parked_notification': ParkedNotificationTable;
+  'inbound.inbox': InboxTable;
+  'inbound.whatsapp_connection': WhatsAppConnectionTable;
+  'inbound.whatsapp_template': WhatsAppTemplateTable;
+  'inbound.whatsapp_conversation': WhatsAppConversationTable;
+  'inbound.whatsapp_consent': WhatsAppConsentTable;
+  'inbound.hosted_form': HostedFormTable;
 }

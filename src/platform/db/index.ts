@@ -30,6 +30,10 @@ export interface PlatformTx {
 export interface DispatcherTx {
   readonly db: Tx;
 }
+/** The router's view (PADR-045): reads only the routing table and parks unroutable notifications. */
+export interface RouterTx {
+  readonly db: Tx;
+}
 
 export type Isolation = 'read committed' | 'repeatable read' | 'serializable';
 export interface TxOptions {
@@ -89,11 +93,13 @@ export class Database {
   readonly #app: Kysely<DB>;
   readonly #dispatcher: Kysely<DB>;
   readonly #provisioner: Kysely<DB>;
+  readonly #router: Kysely<DB>;
 
   constructor(cfg: Config['db']) {
     this.#app = makePool(cfg, cfg.app, 'app');
     this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
+    this.#router = makePool(cfg, cfg.router, 'router');
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -124,7 +130,17 @@ export class Database {
     });
   }
 
+  /** Router role (crm_router): reads the routing table, parks unroutable notifications (PADR-045). */
+  withRouter<T>(fn: (tx: RouterTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    return run(this.#router, opts, (trx) => fn({ db: trx }));
+  }
+
   async close(): Promise<void> {
-    await Promise.all([this.#app.destroy(), this.#dispatcher.destroy(), this.#provisioner.destroy()]);
+    await Promise.all([
+      this.#app.destroy(),
+      this.#dispatcher.destroy(),
+      this.#provisioner.destroy(),
+      this.#router.destroy(),
+    ]);
   }
 }

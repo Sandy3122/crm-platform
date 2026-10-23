@@ -34,6 +34,7 @@ export interface Config {
     app: DbRoleConfig;
     dispatcher: DbRoleConfig;
     provisioner: DbRoleConfig;
+    router: DbRoleConfig;
   };
 }
 
@@ -70,6 +71,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       app: { user: 'crm_app', password, poolSize: int(env.CRM_DB_APP_POOL, 10) },
       dispatcher: { user: 'crm_dispatcher', password, poolSize: int(env.CRM_DB_DISPATCHER_POOL, 2) },
       provisioner: { user: 'crm_provisioner', password, poolSize: int(env.CRM_DB_PROVISIONER_POOL, 1) },
+      router: { user: 'crm_router', password, poolSize: int(env.CRM_DB_ROUTER_POOL, 2) },
     },
   };
 }
