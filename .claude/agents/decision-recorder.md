@@ -2,7 +2,7 @@
 name: decision-recorder
 description: Drafts an architecture decision record (PADR) or an amendment in the project's required structure, checking it against existing decisions for conflicts. Use when a significant design choice is made or an accepted decision needs to change.
 tools: Read, Grep, Glob, WebSearch, WebFetch
-model: inherit
+model: claude-opus-5-5
 color: blue
 ---
 

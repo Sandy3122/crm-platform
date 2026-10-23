@@ -2,7 +2,7 @@
 name: isolation-auditor
 description: Audits a change for tenant-isolation and privacy risks (RLS, roles, grants, data access outside the tenant helper, caches, logs, jobs, webhooks, search). Use proactively after any change to migrations, src/platform/db, work kinds, routes or anything that reads tenant data.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: claude-opus-5-5
 color: red
 ---
 

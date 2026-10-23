@@ -2,7 +2,7 @@
 name: ui-reviewer
 description: Reviews staff-UI changes for clarity, consistency with the design system, accessibility, right-to-left, client-side privacy and component-policy compliance, using screenshots. Use proactively after any change under apps/web and before a UI task is marked done.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: claude-opus-5-5
 color: pink
 ---
 
