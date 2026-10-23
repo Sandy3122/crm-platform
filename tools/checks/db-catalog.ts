@@ -20,6 +20,8 @@ const NON_TENANT_TABLES: Record<string, string> = {
   'iam.login_challenge': 'e-mail one-time codes before any tenant is chosen (PADR-071): code HMAC only',
   'iam.login_attempt':
     'sign-in request and failure counters before any tenant is chosen (PADR-071): hashes only',
+  'inbound.parked_notification':
+    'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -76,6 +78,38 @@ const APPROVED_POLICIES: Approved[] = [
     permissive: false, // must stay restrictive: tenant_self would otherwise allow any state change
   },
   {
+    table: 'inbound.route',
+    policy: 'router_read',
+    cmd: 'r',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
+    table: 'inbound.parked_notification',
+    policy: 'router_write',
+    cmd: 'a',
+    roles: ['crm_router'],
+    qual: null,
+    check: 'true',
+  },
+  {
+    table: 'inbound.parked_notification',
+    policy: 'router_read',
+    cmd: 'r',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
+    table: 'inbound.parked_notification',
+    policy: 'router_update',
+    cmd: 'w',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
     table: 'platform.work_item',
     policy: 'dispatcher_discovery',
     cmd: 'r',
@@ -124,6 +158,12 @@ const APPEND_ONLY = [
   'platform.workflow_action_log', // S17-13: what a workflow did, never rewritten
   'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
+  'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
+];
+
+// Unique indexes that are intentionally global (no tenant_id) on tenant tables (PADR-045: global uniqueness).
+const APPROVED_GLOBAL_UNIQUES: string[] = [
+  'inbound.route_active_unique', // only one tenant can connect a given external_id (criterion c)
 ];
 
 // Roles: no superuser, BYPASSRLS, role creation, memberships or ownership for application roles.
@@ -258,7 +298,7 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
         ).rows;
         for (const u of uniques) {
           const pkOnId = u.primary && u.cols.length === 1 && u.cols[0] === 'id';
-          if (!pkOnId && !u.cols.includes('tenant_id'))
+          if (!pkOnId && !u.cols.includes('tenant_id') && !APPROVED_GLOBAL_UNIQUES.includes(u.name))
             fail(`${t.name}: unique index ${u.name} does not include tenant_id`);
         }
       }

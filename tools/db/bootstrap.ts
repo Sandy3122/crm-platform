@@ -60,6 +60,29 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
     for (const ext of ['pg_trgm', 'unaccent', 'btree_gin', 'btree_gist']) {
       await c.query(`create extension if not exists ${ext}`);
     }
+    // pgcrypto: wrapped for PG 16 where gen_random_uuid is already built-in
+    await c.query(
+      `do $$ begin create extension if not exists pgcrypto; exception when duplicate_function then null; end $$`,
+    );
+    // uuidv7 polyfill for PG < 18 (built into PG 18's pg_catalog); uses only pg_catalog
+    // functions (random, md5, decode) so it works even with USAGE revoked on public schema
+    const ver = await c.query("select current_setting('server_version_num')::int as v");
+    if (ver.rows[0].v < 180000) {
+      await c.query(`
+        create or replace function pg_catalog.uuidv7() returns uuid
+          language plpgsql volatile as $body$
+        declare ts_ms bigint; uuid_bytes bytea; rand bytea;
+        begin
+          ts_ms := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+          rand := decode(md5(random()::text || clock_timestamp()::text), 'hex')
+               || decode(md5(random()::text || random()::text), 'hex');
+          uuid_bytes := decode(lpad(to_hex(ts_ms), 12, '0'), 'hex') || substring(rand from 1 for 10);
+          uuid_bytes := set_byte(uuid_bytes, 6, (get_byte(uuid_bytes, 6) & x'0f'::int) | x'70'::int);
+          uuid_bytes := set_byte(uuid_bytes, 8, (get_byte(uuid_bytes, 8) & x'3f'::int) | x'80'::int);
+          return encode(uuid_bytes, 'hex')::uuid;
+        end $body$;
+      `);
+    }
     const db = pg.escapeIdentifier(name);
     await c.query(`revoke all on database ${db} from public`);
     await c.query(`grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner`);

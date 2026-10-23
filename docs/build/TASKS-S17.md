@@ -304,7 +304,7 @@ Result: 73 tests, all 16 criteria passing. Files: `src/platform/unite/` (types, 
 `test/proofs/a9-unite-simulator.test.ts`. No live endpoint called; synthetic data only.
 
 ## S17-17 Proof A10 — inbound pipeline
-Status: todo · Depends on: S17-03, S17-07, S17-11 · Context: PADR-045, 048, 037, 035, 052; router role `crm_router`
+Status: done (2026-10-23) · Depends on: S17-03, S17-07, S17-11 · Context: PADR-045, 048, 037, 035, 052; router role `crm_router`
 Acceptance: every A10 criterion — invalid signature rejected before storage; unknown Page or number parked with
 identifiers only; a second tenant cannot connect a routed Page; duplicate lead or message ID creates nothing; lost
 webhook recovered by the sweep; paused tenant's notifications stored; hosted form origin and limits; WhatsApp
