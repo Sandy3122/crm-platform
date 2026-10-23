@@ -109,6 +109,10 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
   is left waiting, as the concurrent-writers test already did. Still proven: the entry of the later transaction is not numbered
   while the earlier one is open, and both are numbered once in start order. Mutation check: a sequencer without the watermark
   fails the test. Six full runs green. (Owner approval for the release-gate change: given with "fix all the issues".)
+- Found 2026-10-23: the database pools had no `error` listener, so PostgreSQL ending an idle connection (failover, restart,
+  administrator shutdown) was an uncaught exception that stops the process; it showed up as intermittent `57P01` errors at the
+  end of full test runs. Fixed in `src/platform/db` with a listener; `test/db-pool-error.test.ts` ends the connections on
+  purpose (without the listener it fails with unhandled errors).
 - Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
