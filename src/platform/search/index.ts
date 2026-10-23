@@ -5,7 +5,8 @@
 // goes to logs. The engine (trigram / full-text ranking, name variants) comes later, behind this interface.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
-import type { Classification, LocationFilter } from '../policy/index.ts';
+import { isUuid } from '../ids.ts';
+import { type Classification, type Grants, type LocationFilter, visibleTiers } from '../policy/index.ts';
 
 export const MIN_NAME_CHARS = 2;
 export const MIN_PHONE_DIGITS = 6;
@@ -24,7 +25,6 @@ export interface SearchRow {
   /** External Reference values staff type (e.g. the Unite PIN with its clinic) */
   externalRefs?: string[];
   locationIds?: string[];
-  held?: boolean;
 }
 
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -42,12 +42,16 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     phone_reversed: phone ? [...phone].reverse().join('') : null,
     external_refs: row.externalRefs ?? [],
     location_ids: row.locationIds ?? [],
-    held: row.held ?? false,
     updated_at: clock.now(),
   };
   await tx.db
     .insertInto('platform.search_entry')
-    .values({ ...values, tsv: sql`to_tsvector('simple', ${values.trigram_text})` })
+    .values({
+      ...values,
+      tsv: sql`to_tsvector('simple', ${values.trigram_text})`,
+      // a new tier row of a held record starts held; a re-index never changes the hold (only setHeld does)
+      held: sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
+    })
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
         name_keys: eb.ref('excluded.name_keys'),
@@ -57,7 +61,6 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
         phone_reversed: eb.ref('excluded.phone_reversed'),
         external_refs: eb.ref('excluded.external_refs'),
         location_ids: eb.ref('excluded.location_ids'),
-        held: eb.ref('excluded.held'),
         updated_at: eb.ref('excluded.updated_at'),
       })),
     )
@@ -89,9 +92,19 @@ export async function setHeld(
     .execute();
 }
 
+declare const viewerBrand: unique symbol;
+/** Built only from the viewer's grants (viewerFor), so a caller cannot widen its own tiers or Locations. */
 export interface Viewer {
-  tiers: Classification[];
-  locations: LocationFilter;
+  readonly [viewerBrand]: true;
+  readonly tiers: Classification[];
+  readonly locations: LocationFilter;
+}
+
+export function viewerFor(grants: Grants, locationPermission: string): Viewer {
+  return {
+    tiers: visibleTiers(grants),
+    locations: grants.locations(locationPermission),
+  } as unknown as Viewer;
 }
 
 export interface Query {
@@ -101,8 +114,8 @@ export interface Query {
   /** phone suffix, 6+ digits */
   phoneSuffix?: string;
   limit?: number;
-  /** record id to continue after */
-  after?: string;
+  /** continue after this result (the last one of the previous page) */
+  after?: { entityType: string; recordId: string };
 }
 
 export class SearchQueryRejected extends Error {}
@@ -118,7 +131,8 @@ export async function findCandidates(
   if (name !== undefined && name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (suffix !== undefined && suffix.length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
-  if (viewer.locations === 'none') return [];
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
   let b = tx.db
     .selectFrom('platform.search_entry')
@@ -129,7 +143,8 @@ export async function findCandidates(
     b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
   }
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
-  if (q.after) b = b.where('record_id', '>', q.after);
+  if (q.after)
+    b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
   if (name !== undefined) {
     const like = `${name.replace(/[\\%_]/g, '\\$&')}%`;
     b = b.where(sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`);
@@ -141,6 +156,11 @@ export async function findCandidates(
       .replace(/[\\%_]/g, '\\$&');
     b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
   }
-  const rows = await b.orderBy('record_id').orderBy('entity_type').limit(limit).execute();
+  const rows = await b
+    .groupBy(['record_id', 'entity_type'])
+    .orderBy('record_id')
+    .orderBy('entity_type')
+    .limit(limit)
+    .execute();
   return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
 }

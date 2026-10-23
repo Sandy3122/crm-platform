@@ -27,6 +27,14 @@ const TIER_PERMISSIONS: Record<Exclude<Classification, 'normal'>, string[]> = {
   health: ['health_data.view', 'clinical_record.view'],
 };
 
+/** The tiers a viewer may see (one search row per record and tier). */
+export function visibleTiers(grants: Grants): Classification[] {
+  const tiers: Classification[] = ['normal'];
+  if (grants.has('sensitive_data.view')) tiers.push('sensitive');
+  if (grants.has('health_data.view') || grants.has('clinical_record.view')) tiers.push('health');
+  return tiers;
+}
+
 export class FieldCatalogue {
   readonly #fields = new Map<string, FieldDef>();
   readonly #permissions: PermissionCatalogue;
@@ -61,12 +69,8 @@ export class FieldCatalogue {
     return [...this.#fields.values()].filter((f) => f.entity === entity);
   }
 
-  /** The tiers a viewer may see, for the search layer (one row per record and tier). */
   visibleTiers(grants: Grants): Classification[] {
-    const tiers: Classification[] = ['normal'];
-    if (grants.has('sensitive_data.view')) tiers.push('sensitive');
-    if (grants.has('health_data.view') || grants.has('clinical_record.view')) tiers.push('health');
-    return tiers;
+    return visibleTiers(grants);
   }
 
   canRead(grants: Grants, fieldId: string, locationId?: string): boolean {

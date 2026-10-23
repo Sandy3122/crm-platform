@@ -65,7 +65,8 @@ function kindOf(name: LimitName, expected: LimitKind): void {
  */
 export function checkCap(plan: PlanLimits, name: LimitName, current: number, adding = 1): Decision {
   kindOf(name, 'cap');
-  if (adding < 0 || current < 0) throw new Error('counts cannot be negative');
+  if (![current, adding].every((n) => Number.isFinite(n) && n >= 0))
+    throw new Error('counts must be finite and not negative');
   const max = plan[name];
   if (adding === 0) return { ok: true, warn: null };
   return current + adding > max ? { ok: false, limit: name, max, used: current } : { ok: true, warn: null };
@@ -81,14 +82,16 @@ export function checkAllowance(
   name: LimitName,
   used: number,
   requested: number,
-  opts: { transactional?: boolean; graceOver?: boolean } = {},
+  opts: { transactional?: boolean; graceOver: boolean },
 ): Decision {
   kindOf(name, 'allowance');
+  if (![used, requested].every((n) => Number.isFinite(n) && n >= 0))
+    throw new Error('counts must be finite and not negative');
   const max = plan[name];
   if (opts.transactional) return { ok: true, warn: null };
   const after = used + requested;
   if (after > max && opts.graceOver) return { ok: false, limit: name, max, used };
-  const share = after / max;
+  const share = max > 0 ? after / max : Number.POSITIVE_INFINITY;
   const warn = share >= 1 ? 1 : share >= WARN_AT[1] ? 0.95 : share >= WARN_AT[0] ? 0.8 : null;
   return { ok: true, warn };
 }

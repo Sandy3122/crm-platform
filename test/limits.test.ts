@@ -37,26 +37,40 @@ describe('caps', () => {
   });
   it('asking the wrong kind is a programming error', () => {
     expect(() => checkCap(p1, 'ai_requests_month', 0)).toThrow(/not a cap/);
-    expect(() => checkAllowance(p1, 'locations', 0, 1)).toThrow(/not a allowance/);
+    expect(() => checkAllowance(p1, 'locations', 0, 1, { graceOver: false })).toThrow(/not a allowance/);
   });
 });
 
 describe('allowances', () => {
   it('warn at 80%, 95% and 100%', () => {
-    expect(checkAllowance(p1, 'automation_actions_month', 7_000, 100)).toEqual({ ok: true, warn: null });
-    expect(checkAllowance(p1, 'automation_actions_month', 7_950, 100)).toEqual({ ok: true, warn: 0.8 });
-    expect(checkAllowance(p1, 'automation_actions_month', 9_450, 100)).toEqual({ ok: true, warn: 0.95 });
-    expect(checkAllowance(p1, 'automation_actions_month', 9_950, 100)).toEqual({ ok: true, warn: 1 });
+    expect(checkAllowance(p1, 'automation_actions_month', 7_000, 100, { graceOver: false })).toEqual({
+      ok: true,
+      warn: null,
+    });
+    expect(checkAllowance(p1, 'automation_actions_month', 7_950, 100, { graceOver: false })).toEqual({
+      ok: true,
+      warn: 0.8,
+    });
+    expect(checkAllowance(p1, 'automation_actions_month', 9_450, 100, { graceOver: false })).toEqual({
+      ok: true,
+      warn: 0.95,
+    });
+    expect(checkAllowance(p1, 'automation_actions_month', 9_950, 100, { graceOver: false })).toEqual({
+      ok: true,
+      warn: 1,
+    });
   });
   it('after grace, non-transactional work stops but transactional messages always go', () => {
     const over = { graceOver: true };
+    expect(() => checkAllowance(p1, 'ai_requests_month', Number.NaN, 1, over)).toThrow();
+    expect(() => checkCap(p1, 'locations', Number.NaN)).toThrow();
     expect(checkAllowance(p1, 'automation_actions_month', 10_000, 1, over).ok).toBe(false);
     expect(
       checkAllowance(p1, 'automation_actions_month', 10_000, 1, { ...over, transactional: true }).ok,
     ).toBe(true);
   });
   it('inside the grace period work still runs', () => {
-    expect(checkAllowance(p1, 'ai_requests_month', 2_500, 1).ok).toBe(true);
+    expect(checkAllowance(p1, 'ai_requests_month', 2_500, 1, { graceOver: false }).ok).toBe(true);
   });
 });
 

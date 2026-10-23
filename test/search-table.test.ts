@@ -2,12 +2,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { Grants } from '../src/platform/policy/index.ts';
 import {
   deleteSearchRows,
   findCandidates,
   SearchQueryRejected,
   setHeld,
   type Viewer,
+  viewerFor,
   writeSearchRow,
 } from '../src/platform/search/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -16,7 +18,16 @@ let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
 const clock = new TestClock('2026-10-23T08:00:00Z');
-const all: Viewer = { tiers: ['normal'], locations: 'all' };
+const grant = (permissions: string[], locationId?: string) =>
+  new Grants(
+    permissions.map((permission) => ({
+      permission,
+      scope: locationId ? { type: 'location' as const, locationId } : { type: 'tenant' as const },
+    })),
+  );
+const as = (permissions: string[], locationId?: string): Viewer =>
+  viewerFor(grant(permissions, locationId), 'locations.view');
+const all = as(['locations.view']);
 const rec = { a: uuidv7(), b: uuidv7(), c: uuidv7() };
 const L1 = uuidv7();
 const L2 = uuidv7();
@@ -81,16 +92,12 @@ describe('search table', () => {
       db.selectFrom('platform.search_entry').select('tier').where('record_id', '=', rec.a).execute(),
     );
     expect(health.map((r) => r.tier).sort()).toEqual(['health', 'normal']);
-    const onlyHealth = await find({ name: 'asha' }, { tiers: ['health'], locations: 'all' });
-    expect(onlyHealth).toHaveLength(1);
+    // a viewer with the health permission gets one result for the record, not one per tier
+    expect(await find({ name: 'asha' }, as(['locations.view', 'health_data.view']))).toHaveLength(1);
   });
   it('applies the Location scope in the query', async () => {
-    expect(
-      (await find({ name: 'as' }, { tiers: ['normal'], locations: { locationIds: [L2] } })).map(
-        (r) => r.recordId,
-      ),
-    ).toEqual([rec.b]);
-    expect(await find({ name: 'as' }, { tiers: ['normal'], locations: 'none' })).toEqual([]);
+    expect((await find({ name: 'as' }, as(['locations.view'], L2))).map((r) => r.recordId)).toEqual([rec.b]);
+    expect(await find({ name: 'as' }, as([]))).toEqual([]);
   });
   it('another tenant sees nothing of this tenant, and the reverse', async () => {
     expect((await find({ name: 'asha' }, all, B.tenantId)).map((r) => r.recordId)).toEqual([rec.c]);
@@ -116,6 +123,83 @@ describe('search table', () => {
     ).rejects.toThrow();
     expect(await find({ name: 'rollback' })).toEqual([]);
     await t.db.withTenant(A.tenantId, (tx) => deleteSearchRows(tx, 'contact', rec.a));
-    expect(await find({ name: 'asha' }, { tiers: ['normal', 'health'], locations: 'all' })).toEqual([]);
+    expect(await find({ name: 'asha' }, as(['locations.view', 'health_data.view']))).toEqual([]);
+  });
+
+  it('a re-index keeps a retention hold, and a new tier row of a held record starts held', async () => {
+    const id = uuidv7();
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: id,
+        tier: 'normal',
+        nameKeys: ['holdcase one'],
+      });
+      await setHeld(tx, clock, 'contact', id, true);
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: id,
+        tier: 'normal',
+        nameKeys: ['holdcase two'],
+      });
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: id,
+        tier: 'health',
+        nameKeys: ['holdcase two'],
+      });
+    });
+    expect(await find({ name: 'holdcase' }, as(['locations.view', 'health_data.view']))).toEqual([]);
+  });
+
+  it('a viewer with no tiers or no scope gets an empty answer, and LIKE characters match nothing', async () => {
+    expect(await find({ name: 'as' }, as([]))).toEqual([]);
+    for (const name of ['%%', '_s', 'a\\']) expect(await find({ name })).toEqual([]);
+  });
+
+  it('pages without repeats, and a bad cursor is a clean rejection', async () => {
+    const ids = [uuidv7(), uuidv7(), uuidv7()].sort();
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      for (const id of ids) {
+        await writeSearchRow(tx, clock, {
+          entityType: 'company',
+          recordId: id,
+          tier: 'normal',
+          nameKeys: ['pagecase'],
+        });
+        await writeSearchRow(tx, clock, {
+          entityType: 'company',
+          recordId: id,
+          tier: 'health',
+          nameKeys: ['pagecase'],
+        });
+      }
+    });
+    const viewer = as(['locations.view', 'health_data.view']);
+    const p1 = await find({ name: 'pagecase', limit: 2 }, viewer);
+    const last = p1.at(-1) as { entityType: string; recordId: string };
+    const p2 = await find({ name: 'pagecase', limit: 2, after: last }, viewer);
+    expect([...p1, ...p2].map((r) => r.recordId)).toEqual(ids);
+    await expect(find({ name: 'pagecase', after: { entityType: 'company', recordId: 'x' } })).rejects.toThrow(
+      SearchQueryRejected,
+    );
+  });
+
+  it('delete and hold in one tenant cannot touch the same record id in another', async () => {
+    const id = uuidv7();
+    for (const tenant of [A.tenantId, B.tenantId]) {
+      await t.db.withTenant(tenant, (tx) =>
+        writeSearchRow(tx, clock, {
+          entityType: 'contact',
+          recordId: id,
+          tier: 'normal',
+          nameKeys: ['sharedid case'],
+        }),
+      );
+    }
+    await t.db.withTenant(B.tenantId, (tx) => setHeld(tx, clock, 'contact', id, true));
+    await t.db.withTenant(B.tenantId, (tx) => deleteSearchRows(tx, 'contact', id));
+    expect((await find({ name: 'sharedid' }, all, A.tenantId)).length).toBe(1);
+    expect((await find({ name: 'sharedid' }, all, B.tenantId)).length).toBe(0);
   });
 });

@@ -183,15 +183,15 @@ Not in this task (follow-up): the admin dashboard screen and the `/v1/locations/
 rules and UI0); pack version upgrades for existing tenants; operator-activated packs for other countries.
 
 ## S17-11 Minimal shared components the remaining proofs need
-Status: in progress (Claude Code) · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
+Status: done 2026-10-23 (Claude Code; npm run ci green except the known dependency audit, S17-20, and the A5 flake; migration awaits the owner's commit approval) · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
 020, 053, 051, 052, 061
 Acceptance (each with its registry CI check where claude/14 says so):
-- [ ] Permission catalogue and the single enforcement point (scope types incl. Location), field catalogue with
+- [x] Permission catalogue (`src/platform/policy`, `test/policy.test.ts`) and the single enforcement point (scope types incl. Location), field catalogue with
       classification (normal / sensitive / health) and field visibility.
-- [ ] Plan-limit check component (caps, allowances, rate) with transactional categories protected.
-- [ ] Cache-key helper that cannot build a key without a tenant.
-- [ ] Search-table interface (rows per visibility tier, held flag, written in the owner's transaction).
-- [ ] Trigger and action registry (guard, expiry, idempotency key; no export or HTTP actions); rollup-kind registry
+- [x] Plan-limit (`src/platform/limits`, `test/limits.test.ts`; plan table and folding `http/rate-limit.ts` under it are follow-ups) check component (caps, allowances, rate) with transactional categories protected.
+- [x] Cache-key (`src/platform/cache`, `test/cache-key.test.ts`) helper that cannot build a key without a tenant.
+- [x] Search-table (`src/platform/search`, `platform.search_entry`, `test/search-table.test.ts`) interface (rows per visibility tier, held flag, written in the owner's transaction).
+- [x] Trigger and action (`src/platform/automation`, `reporting/rollups.ts`, `booking/source.ts`, `test/registries.test.ts`) registry (guard, expiry, idempotency key; no export or HTTP actions); rollup-kind registry
       (dirtying events, pool d, definition versions); booking system-of-record selector per Location.
 
 Step 1 done (permissions, field catalogue, enforcement point, role tables; isolation-auditor: no blocking finding). Follow-ups from it:
@@ -202,6 +202,12 @@ Step 1 done (permissions, field catalogue, enforcement point, role tables; isola
 - Helpers to remove a permission, delete a role, revoke or extend an assignment, with the same escalation checks; forbid
   `roles.manage` for service clients; tell the other admins about denied attempts (needs messaging).
 - Move `ProblemError` below `http` so `policy` does not import `http`.
+
+Review findings fixed: search hold now survives a re-index (held is set only by `setHeld`, new tier rows of a held record start
+held); the search `Viewer` is built only from grants; cursor is composite and validated; limits reject bad numbers and need an
+explicit grace flag. More follow-ups: cache `tenant_shared` scope should be limited to listed namespaces and phone-like parts
+need an HMAC key; empty `location_ids` rows are hidden from Location-scoped viewers (decide if tenant-wide records should show);
+unique assignment index on `role_assignment`; trigger/action and rollup registries have no real entries yet (modules add them).
 
 ## S17-12 Proof A8 — double-booking constraint under concurrency
 Status: todo · Depends on: S17-10, S17-11 · Context: PADR-061 (+ 05e §11.1 resource-occupancy amendment), 027, 013
