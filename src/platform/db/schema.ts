@@ -249,6 +249,51 @@ export interface BookableResourceTable {
   created_at: Generated<Date>;
 }
 
+export interface WorkflowTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  trigger_event: string;
+  definition: unknown;
+  allow_chained: Generated<boolean>;
+  status: Generated<'active' | 'paused'>;
+  pause_reason: string | null;
+  version: Generated<number>;
+  created_at: Timestamp;
+}
+
+export interface WorkflowRunTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  workflow_id: string;
+  workflow_version: number;
+  entity_type: string;
+  entity_id: string;
+  trigger_event_id: string;
+  origin: string;
+  chain_depth: number;
+  state: Generated<'waiting' | 'completed' | 'exited' | 'dropped'>;
+  reason: string | null;
+  step_index: Generated<number>;
+  grace_pending: Generated<boolean>;
+  anchor_value: Timestamp | null;
+  deadline: Timestamp | null;
+  correlation_id: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface WorkflowActionLogTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  workflow_id: string;
+  run_id: string;
+  step_id: string;
+  action: string;
+  execution_key: string;
+  created_at: Timestamp;
+}
+
 export interface BookingServiceTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -270,6 +315,7 @@ export interface BookingTable {
   capacity: number;
   status: Generated<'booked' | 'cancelled'>;
   cancel_reason: string | null;
+  rebooked_booking_id: string | null;
   version: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
@@ -331,6 +377,9 @@ export interface DB {
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;
+  'platform.workflow': WorkflowTable;
+  'platform.workflow_run': WorkflowRunTable;
+  'platform.workflow_action_log': WorkflowActionLogTable;
   'platform.slot_reservation': SlotReservationTable;
   'platform.resource_occupancy': ResourceOccupancyTable;
   'platform.search_entry': SearchEntryTable;

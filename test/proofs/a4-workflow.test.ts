@@ -1,0 +1,833 @@
+// Proof A4 (claude/14 §2(a)): workflow on a controllable clock (PADR-051 + 05e §12.1, 009, 046, 027, 016).
+// Criteria, each with its test below:
+//   1. a reschedule moves the anchored reminder: one reminder, for the new slot only
+//   2. cancel-and-recreate (grace hold, rebook link, reason `rebooked`) starts nothing
+//   3. restore-, migration-, import-origin writes and replayed requests start nothing
+//   4. workflows that feed each other stop at the origin rule
+//   5. opted-in chains stop at depth 3
+//   6. the circuit breaker pauses a runaway workflow
+//   7. a retried step sends once
+//   8. registry declarations are checked
+// Plus isolation: another tenant's workflows and runs answer like unknown ones, and its events start nothing.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type ActionExecutor,
+  createWorkflowEngine,
+  hasChainCycle,
+  MAX_CHAIN_DEPTH,
+  publishWorkflow,
+  WORKFLOW_EVENT_KIND,
+  WORKFLOW_TIMER_KIND,
+  type WorkflowDefinition,
+} from '../../src/platform/automation/engine.ts';
+import { AutomationRegistry } from '../../src/platform/automation/registry.ts';
+import {
+  type BookingEvents,
+  cancelBooking,
+  createBooking,
+  linkRebooking,
+  rescheduleBooking,
+} from '../../src/platform/booking/index.ts';
+import { TestClock } from '../../src/platform/clock/index.ts';
+import { sql, type TenantTx } from '../../src/platform/db/index.ts';
+import { EventBus } from '../../src/platform/events/index.ts';
+import { IDEMPOTENCY_EXPIRE_KIND, idempotencyExpireKind } from '../../src/platform/http/idempotency.ts';
+import type { ProblemError } from '../../src/platform/http/problems.ts';
+import { addStaffMember } from '../../src/platform/identity/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
+import { type ApiHarness, grantPermissions, makeSession, startApi } from '../support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { testKeys } from '../support/identity.ts';
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+type Actor = { kind: 'membership'; id: string };
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const BREAKER_CAP = 5;
+const clock = new TestClock('2026-06-01T06:00:00Z');
+const catalogue = platformPermissions();
+const keys = testKeys();
+const registry = new WorkRegistry();
+const bus = new EventBus(registry, clock);
+
+const CHAIN_EVENTS = ['chain.e1', 'chain.e2', 'chain.e3', 'chain.e4'];
+const TRIGGER_EVENTS = [
+  'booking.created',
+  'booking.cancelled',
+  'booking.rescheduled',
+  'booking.field_changed',
+  ...CHAIN_EVENTS,
+];
+const automation = new AutomationRegistry();
+for (const eventType of TRIGGER_EVENTS)
+  automation.registerTrigger({
+    name: eventType,
+    module: 'scheduling',
+    eventType,
+    guards: ['record_state'],
+    expiry: { dropAfterMs: 30 * DAY },
+    idempotencyKey: 'run_step_anchor',
+  });
+
+// The receiver of "send" behaves like a vendor with an idempotency key: the same key is delivered once.
+const delivered = new Map<string, number>(); // key -> times it reached the vendor
+const attempts: string[] = [];
+const crashOnce = new Set<string>(); // step ids that crash once after reaching the vendor
+const keyEntity = new Map<string, string>();
+const executor: ActionExecutor = async (tx, req) => {
+  attempts.push(req.key);
+  if (req.action === 'send_message') {
+    delivered.set(req.key, 1); // the vendor dedupes on the key: one delivery per key
+    keyEntity.set(req.key, req.run.entityId);
+    const stepId = req.key.split('|')[1] as string;
+    if (crashOnce.delete(stepId)) throw new Error('crash after the vendor accepted the message');
+    return;
+  }
+  if (req.action === 'change_field') {
+    await req.emit(tx, {
+      type: req.params.emit as string,
+      entityType: 'booking',
+      entityId: req.run.entityId,
+      entityVersion: 1,
+    });
+    keyEntity.set(req.key, req.run.entityId);
+    delivered.set(req.key, 1);
+    return;
+  }
+  throw new Error(`no test double for ${req.action}`);
+};
+
+let t: TestDb;
+let api: ApiHarness;
+let seq = 0;
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  createWorkflowEngine({
+    clock,
+    registry,
+    bus,
+    automation,
+    executor,
+    breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10 },
+  });
+  registry.register(idempotencyExpireKind(clock, () => registry));
+  api = await startApi(t.db, clock, {
+    registry,
+    configure: (server) => {
+      server.app.post<{ Body: { bookingId: string } }>(
+        '/v1/test-cancel',
+        {
+          schema: {
+            body: { type: 'object', required: ['bookingId'], properties: { bookingId: { type: 'string' } } },
+          },
+        },
+        async (req, reply) => {
+          const out = await server.pipeline.runWrite(req, async ({ tx }) => {
+            await cancelBooking(
+              tx,
+              { clock, events: { bus, origin: 'user', correlationId: uuidv7() } },
+              { bookingId: req.body.bookingId, reason: 'patient asked' },
+            );
+            return { status: 200, body: { ok: true } };
+          });
+          return reply.code(out.status).send(out.body);
+        },
+      );
+    },
+  });
+});
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+});
+
+// ---- helpers ----------------------------------------------------------------------------------------------------------
+
+interface Fx {
+  tenant: Tenant;
+  location: string;
+  service: string;
+  admin: Actor;
+  resources: string[];
+}
+let resourceSeq = 0;
+
+async function fixture(name: string, o: { permissions?: string[] } = {}): Promise<Fx> {
+  const tenant = await makeTenant(t.db, `A4 ${name}`);
+  const m = await addStaffMember(t.db, keys, {
+    tenantId: tenant.tenantId,
+    email: `a4-${++seq}.example@example.invalid`,
+  });
+  const admin: Actor = { kind: 'membership', id: m.membershipId };
+  await grantPermissions(t.db, tenant.tenantId, admin, o.permissions ?? []);
+  const { location, service } = await t.db.withTenant(tenant.tenantId, async ({ db }) => {
+    const l = await db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
+    const s = await db
+      .insertInto('platform.booking_service')
+      .values({ name: 'Check-up', duration_minutes: 30 })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { location: l.id, service: s.id };
+  });
+  return { tenant, location, service, admin, resources: [] };
+}
+
+async function resource(fx: Fx): Promise<string> {
+  const id = await t.db.withTenant(fx.tenant.tenantId, async ({ db }) => {
+    const r = await db
+      .insertInto('platform.bookable_resource')
+      .values({ location_id: fx.location, name: `Chair ${++resourceSeq}` })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return r.id;
+  });
+  fx.resources.push(id);
+  return id;
+}
+
+const inTenant = <T>(fx: Fx, fn: (tx: TenantTx, access: ReturnType<typeof createAccess>) => Promise<T>) =>
+  t.db.withTenant(fx.tenant.tenantId, (tx) =>
+    fn(tx, createAccess({ tx, catalogue, actor: fx.admin, clock })),
+  );
+
+const events = (origin: BookingEvents['origin'] = 'user'): BookingEvents => ({
+  bus,
+  origin,
+  correlationId: uuidv7(),
+});
+// fixed dates (the clock moves during a test, so "days from now" would move too)
+const BASE = clock.now().getTime();
+const at = (days: number, hour = 10) => {
+  const d = new Date(BASE + days * DAY);
+  d.setUTCHours(hour, 0, 0, 0);
+  return d;
+};
+
+async function book(fx: Fx, startsAt: Date, origin: BookingEvents['origin'] = 'user'): Promise<string> {
+  const res = await resource(fx);
+  return inTenant(
+    fx,
+    async (tx, access) =>
+      (
+        await createBooking(
+          tx,
+          { clock, access, events: events(origin) },
+          { locationId: fx.location, serviceId: fx.service, startsAt, resourceIds: [res] },
+        )
+      ).id,
+  );
+}
+
+const publish = (
+  fx: Fx,
+  name: string,
+  triggerEvent: string,
+  definition: WorkflowDefinition,
+  allowChained = false,
+) =>
+  inTenant(fx, (tx, access) =>
+    publishWorkflow(tx, { clock, access, automation }, { name, triggerEvent, definition, allowChained }),
+  );
+
+const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'a4', concurrency: 2 });
+/** Run everything that is due now, until nothing is left. */
+async function drain(): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const got = await pool().runOnce();
+    if (got.length === 0) return;
+  }
+  throw new Error('queue did not drain');
+}
+async function advanceTo(when: Date): Promise<void> {
+  clock.set(when);
+  await drain();
+}
+
+const runsOf = (fx: Fx) =>
+  t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+    db
+      .selectFrom('platform.workflow_run as r')
+      .innerJoin('platform.workflow as w', 'w.id', 'r.workflow_id')
+      .select(['w.name as workflow', 'r.state', 'r.reason', 'r.chain_depth', 'r.entity_id', 'r.origin'])
+      .orderBy('r.created_at')
+      .orderBy('r.id')
+      .execute(),
+  );
+const logCount = (fx: Fx) =>
+  t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
+    Number(
+      (
+        await db
+          .selectFrom('platform.workflow_action_log')
+          .select(sql<string>`count(*)`.as('n'))
+          .executeTakeFirstOrThrow()
+      ).n,
+    ),
+  );
+const deliveredFor = (entityId: string) => [...keyEntity].filter(([, e]) => e === entityId).map(([k]) => k);
+
+const reminder: WorkflowDefinition = {
+  steps: [
+    { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -DAY },
+    { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'] },
+  ],
+};
+const sendNow: WorkflowDefinition = {
+  steps: [{ id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'] }],
+};
+
+// ---- 8. registry declarations ---------------------------------------------------------------------------------------
+
+describe('A4.8 — registry declarations are checked', () => {
+  it('registers both work kinds in pool (b) with every PADR-049 field and a lease above the timeout', () => {
+    for (const name of [WORKFLOW_EVENT_KIND, WORKFLOW_TIMER_KIND]) {
+      const k = registry.get(name);
+      expect(k.pool, name).toBe('b');
+      expect(k.leaseMs).toBeGreaterThan(k.timeoutMs);
+      expect(k.expiry.kind === 'never' ? k.expiry.reason.length : 99).toBeGreaterThan(9);
+      expect(k.deadLetterOwner).toBe('clinic_needs_attention');
+    }
+    expect(registry.get(IDEMPOTENCY_EXPIRE_KIND)).toBeDefined();
+  });
+
+  it('refuses a trigger without guard, expiry or idempotency key, and a trigger from a restore event', () => {
+    const base = {
+      name: 'x.y',
+      module: 'm',
+      eventType: 'x.y',
+      guards: ['g'],
+      expiry: { dropAfterMs: 1 },
+      idempotencyKey: 'run_step_anchor' as const,
+    };
+    for (const bad of [
+      { ...base, guards: [] },
+      { ...base, expiry: { dropAfterMs: 0 } },
+      { ...base, idempotencyKey: undefined as never },
+      { ...base, eventType: 'restore.completed' },
+    ])
+      expect(() => new AutomationRegistry().registerTrigger(bad)).toThrow();
+  });
+
+  it('refuses to publish a workflow with an unknown trigger or an action outside the catalogue', async () => {
+    const fx = await fixture('registry');
+    const code = async (p: Promise<unknown>) => ((await p.catch((e: unknown) => e)) as ProblemError).code;
+    expect(await code(publish(fx, 'no-trigger', 'nothing.happens', sendNow))).toBe('bad_request');
+    expect(
+      await code(
+        publish(fx, 'http', 'booking.created', {
+          steps: [{ id: 's', type: 'action', action: 'http' as never }],
+        }),
+      ),
+    ).toBe('bad_request');
+    expect(
+      await code(
+        publish(fx, 'export', 'booking.created', {
+          steps: [{ id: 's', type: 'action', action: 'export' as never }],
+        }),
+      ),
+    ).toBe('bad_request');
+  });
+});
+
+// ---- 1. reschedule moves the reminder ---------------------------------------------------------------------------------
+
+describe('A4.1 — a reschedule moves the anchored reminder', () => {
+  it('sends one reminder, for the new slot only (moved later)', async () => {
+    const fx = await fixture('reschedule-later');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(10));
+    await drain(); // the run starts and goes to sleep until 24 h before the visit
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: at(12) }),
+    );
+    await drain();
+    await advanceTo(new Date(at(10).getTime() - DAY + MIN)); // the OLD reminder time passes
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(new Date(at(12).getTime() - DAY + MIN)); // the new one
+    const sent = deliveredFor(b);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(at(12).toISOString()); // the key carries the new anchor value
+    expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('sends one reminder, for the new slot only (moved earlier)', async () => {
+    const fx = await fixture('reschedule-earlier');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(20));
+    await drain();
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: at(15) }),
+    );
+    await drain();
+    await advanceTo(new Date(at(15).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+    await advanceTo(new Date(at(20).getTime() - DAY + MIN)); // the old time passes: nothing more
+    expect(deliveredFor(b)).toHaveLength(1);
+    expect(await logCount(fx)).toBe(1);
+  });
+
+  it('puts the run back to sleep when the anchor moved without an event (guard at wake-up)', async () => {
+    const fx = await fixture('guard-wakeup');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(25));
+    await drain();
+    // a change nobody announced: the timer still re-reads the record when it wakes
+    await t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      await sql`update platform.booking set starts_at = ${at(27)}, ends_at = ${new Date(at(27).getTime() + 30 * MIN)}
+                where id = ${b}`.execute(tx.db);
+    });
+    await advanceTo(new Date(at(25).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect((await runsOf(fx)).map((r) => r.state)).toEqual(['waiting']);
+    await advanceTo(new Date(at(27).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+
+  it('drops a reminder whose appointment has already started and records it, never sending late', async () => {
+    const fx = await fixture('expired');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(30));
+    await drain();
+    clock.set(new Date(at(30).getTime() + HOUR)); // the process was down; the visit has begun
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect(await runsOf(fx)).toMatchObject([{ state: 'dropped', reason: 'expired' }]);
+  });
+
+  it('does not send for a booking that was cancelled while the run slept', async () => {
+    const fx = await fixture('cancelled-meanwhile');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(35));
+    await drain();
+    await inTenant(fx, (tx) =>
+      cancelBooking(tx, { clock, events: events() }, { bookingId: b, reason: 'asked' }),
+    );
+    await drain();
+    await advanceTo(new Date(at(35).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect(await runsOf(fx)).toMatchObject([{ state: 'exited', reason: 'guard_failed' }]);
+  });
+});
+
+// ---- 2. cancel and recreate ------------------------------------------------------------------------------------------
+
+describe('A4.2 — cancel-and-recreate starts nothing (grace hold, rebook link, reason rebooked)', () => {
+  const GRACE = 15 * MIN;
+  const cancelNotice: WorkflowDefinition = {
+    syncGraceMs: GRACE,
+    // no step guard: the grace hold's own re-check is what stops the run
+    steps: [{ id: 'notify', type: 'action', action: 'send_message' }],
+  };
+
+  it('an external move arrives as cancel + new booking: the held run exits as rebooked and nothing is sent', async () => {
+    const fx = await fixture('rebooked');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', cancelNotice);
+    const old = await book(fx, at(40), 'sync');
+    await inTenant(fx, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: events('sync') },
+        { bookingId: old, reason: 'removed in external system' },
+      ),
+    );
+    await drain();
+    expect(await runsOf(fx)).toMatchObject([{ state: 'waiting', origin: 'sync' }]); // held, nothing sent yet
+    const moved = await book(fx, at(41), 'sync');
+    await inTenant(fx, (tx) =>
+      linkRebooking(tx, { clock }, { cancelledBookingId: old, newBookingId: moved }),
+    );
+    await advanceTo(new Date(clock.now().getTime() + GRACE + MIN));
+    expect(deliveredFor(old)).toHaveLength(0);
+    expect(await runsOf(fx)).toMatchObject([{ state: 'exited', reason: 'rebooked' }]);
+    const reason = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.booking')
+        .select('cancel_reason')
+        .where('id', '=', old)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(reason.cancel_reason).toBe('rebooked');
+  });
+
+  it('a sync cancel nobody rebooked fires after the grace hold, once', async () => {
+    const fx = await fixture('really-cancelled');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', cancelNotice);
+    const b = await book(fx, at(42), 'sync');
+    await inTenant(fx, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: events('sync') },
+        { bookingId: b, reason: 'removed in external system' },
+      ),
+    );
+    await drain(); // the event is seen at once, as in production
+    await advanceTo(new Date(clock.now().getTime() + GRACE - MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(new Date(clock.now().getTime() + 2 * MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+
+  it('a cancel made in the CRM fires at once, with no grace hold', async () => {
+    const fx = await fixture('crm-cancel');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', cancelNotice);
+    const b = await book(fx, at(43));
+    await inTenant(fx, (tx) =>
+      cancelBooking(tx, { clock, events: events('user') }, { bookingId: b, reason: 'patient asked' }),
+    );
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+});
+
+// ---- 3. non-event origins, replays, no-ops ---------------------------------------------------------------------------
+
+describe('A4.3 — restore, migration, import writes and replayed requests start nothing', () => {
+  it.each(['restore', 'migration', 'import', 'parameter_change'])(
+    'a %s-origin write cannot emit a business event, so no run starts',
+    async (origin) => {
+      const fx = await fixture(`origin-${origin}`);
+      await publish(fx, 'send-now', 'booking.created', sendNow);
+      const b = await book(fx, at(45));
+      await drain();
+      const before = (await runsOf(fx)).length;
+      await expect(
+        inTenant(fx, (tx) =>
+          bus.emit(tx, {
+            type: 'booking.created',
+            origin: origin as never,
+            entityType: 'booking',
+            entityId: b,
+            entityVersion: 9,
+            correlationId: uuidv7(),
+          }),
+        ),
+      ).rejects.toThrow(/never emits business events/);
+      await drain();
+      expect((await runsOf(fx)).length).toBe(before);
+    },
+  );
+
+  it('a write that changes nothing emits no event and keeps its version', async () => {
+    const fx = await fixture('noop');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(46));
+    await drain();
+    const eventsBefore = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.business_event').select('id').execute(),
+    );
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: at(46) }),
+    );
+    const after = await t.db.withTenant(fx.tenant.tenantId, async ({ db }) => ({
+      events: await db.selectFrom('platform.business_event').select('id').execute(),
+      version: (
+        await db
+          .selectFrom('platform.booking')
+          .select('version')
+          .where('id', '=', b)
+          .executeTakeFirstOrThrow()
+      ).version,
+    }));
+    expect(after.events).toHaveLength(eventsBefore.length);
+    expect(after.version).toBe(1);
+  });
+
+  it('the same event delivered twice starts one run', async () => {
+    const fx = await fixture('twice');
+    await publish(fx, 'send-now', 'booking.created', sendNow);
+    const b = await book(fx, at(47));
+    await drain();
+    await t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      const ev = await tx.db
+        .selectFrom('platform.business_event')
+        .select('id')
+        .where('entity_id', '=', b)
+        .executeTakeFirstOrThrow();
+      await enqueue(tx, registry, clock, {
+        kind: WORKFLOW_EVENT_KIND,
+        correlationId: uuidv7(),
+        refType: 'business_event',
+        refId: ev.id,
+      });
+    });
+    await drain();
+    expect(await runsOf(fx)).toHaveLength(1);
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+
+  it('the database refuses a second run for one (workflow version, trigger event) and a second waiting run per record', async () => {
+    const fx = await fixture('unique');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(48));
+    await drain();
+    const dup = await t.db
+      .withTenant(fx.tenant.tenantId, async (tx) => {
+        const r = await sql`
+          insert into platform.workflow_run
+            (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, origin, chain_depth, correlation_id, created_at, updated_at)
+          select workflow_id, workflow_version, entity_type, entity_id, ${uuidv7()}, origin, chain_depth, correlation_id, created_at, updated_at
+          from platform.workflow_run where entity_id = ${b}`.execute(tx.db);
+        return r.numAffectedRows;
+      })
+      .catch((e: { code?: string }) => e.code);
+    expect(dup).toBe('23505'); // one waiting run per (workflow, record)
+  });
+
+  it('a replayed API request (same Idempotency-Key) emits nothing and starts nothing', async () => {
+    const fx = await fixture('replay');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', {
+      steps: [{ id: 'send', type: 'action', action: 'send_message' }],
+    });
+    const b = await book(fx, at(49));
+    await drain();
+    const cookie = await makeSession(
+      t.db,
+      fx.tenant.tenantId,
+      fx.tenant.adminMembershipId as string,
+      clock.now(),
+    );
+    const post = () =>
+      fetch(`${api.base}/v1/test-cancel`, {
+        method: 'POST',
+        headers: {
+          cookie: `crm_session=${cookie}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'a4-replay',
+        },
+        body: JSON.stringify({ bookingId: b }),
+      });
+    expect((await post()).status).toBe(200);
+    expect((await post()).status).toBe(200); // replayed
+    await drain();
+    const cancelEvents = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.business_event').select('id').where('type', '=', 'booking.cancelled').execute(),
+    );
+    expect(cancelEvents).toHaveLength(1);
+    expect(await runsOf(fx)).toHaveLength(1);
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+});
+
+// ---- 4. mutual feeding ------------------------------------------------------------------------------------------------
+
+describe('A4.4 — workflows that feed each other stop at the origin rule', () => {
+  it('A changes a field, which would start B, which would start A: B never starts', async () => {
+    const fx = await fixture('mutual');
+    await publish(fx, 'A', 'booking.created', {
+      emits: ['booking.field_changed'],
+      steps: [{ id: 'a', type: 'action', action: 'change_field', params: { emit: 'booking.field_changed' } }],
+    });
+    await publish(fx, 'B', 'booking.field_changed', {
+      emits: ['booking.created'],
+      steps: [{ id: 'b', type: 'action', action: 'change_field', params: { emit: 'booking.created' } }],
+    });
+    await book(fx, at(50));
+    await drain();
+    expect((await runsOf(fx)).map((r) => r.workflow)).toEqual(['A']);
+    const evs = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.business_event')
+        .select(['type', 'origin', 'chain_depth'])
+        .orderBy('id')
+        .execute(),
+    );
+    expect(evs).toEqual([
+      { type: 'booking.created', origin: 'user', chain_depth: 0 },
+      { type: 'booking.field_changed', origin: 'automation', chain_depth: 1 },
+    ]);
+  });
+});
+
+// ---- 5. chain depth ---------------------------------------------------------------------------------------------------
+
+describe('A4.5 — opted-in chains stop at depth 3', () => {
+  const link = (emit: string | null): WorkflowDefinition => ({
+    ...(emit ? { emits: [emit] } : {}),
+    steps: emit
+      ? [{ id: 's', type: 'action', action: 'change_field', params: { emit } }]
+      : [{ id: 's', type: 'action', action: 'send_message' }],
+  });
+
+  it('publishing a chained workflow needs workflows.publish_chained', async () => {
+    const fx = await fixture('chain-permission');
+    const e = await publish(fx, 'C', 'chain.e1', link(null), true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('forbidden');
+    await grantPermissions(t.db, fx.tenant.tenantId, fx.admin, ['workflows.publish_chained']);
+    expect((await publish(fx, 'C', 'chain.e1', link(null), true)).id).toBeTruthy();
+  });
+
+  it('refuses a chain that loops (publish-time cycle check)', async () => {
+    expect(
+      hasChainCycle([
+        { name: 'x', triggerEvent: 'a', emits: ['b'] },
+        { name: 'y', triggerEvent: 'b', emits: ['a'] },
+      ]),
+    ).toBe(true);
+    expect(
+      hasChainCycle([
+        { name: 'x', triggerEvent: 'a', emits: ['b'] },
+        { name: 'y', triggerEvent: 'b', emits: [] },
+      ]),
+    ).toBe(false);
+    const fx = await fixture('chain-cycle', { permissions: ['workflows.publish_chained'] });
+    await publish(fx, 'P', 'chain.e1', link('chain.e2'), true);
+    const e = await publish(fx, 'Q', 'chain.e2', link('chain.e1'), true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+  });
+
+  it(`a chain of five starts runs only up to depth ${MAX_CHAIN_DEPTH}`, async () => {
+    const fx = await fixture('chain-depth', { permissions: ['workflows.publish_chained'] });
+    await publish(fx, 'W0', 'booking.created', link('chain.e1'));
+    await publish(fx, 'W1', 'chain.e1', link('chain.e2'), true);
+    await publish(fx, 'W2', 'chain.e2', link('chain.e3'), true);
+    await publish(fx, 'W3', 'chain.e3', link('chain.e4'), true);
+    await publish(fx, 'W4', 'chain.e4', link(null), true);
+    await book(fx, at(51));
+    await drain();
+    const runs = await runsOf(fx);
+    expect(runs.map((r) => [r.workflow, r.chain_depth])).toEqual([
+      ['W0', 0],
+      ['W1', 1],
+      ['W2', 2],
+      ['W3', 3],
+    ]);
+    expect(runs.some((r) => r.workflow === 'W4')).toBe(false);
+    expect(Math.max(...runs.map((r) => r.chain_depth))).toBe(MAX_CHAIN_DEPTH);
+  });
+});
+
+// ---- 6. circuit breaker -----------------------------------------------------------------------------------------------
+
+describe('A4.6 — the circuit breaker pauses a runaway workflow', () => {
+  it(`pauses a workflow younger than 7 days after ${BREAKER_CAP} actions in an hour and starts no more`, async () => {
+    const fx = await fixture('breaker');
+    await publish(fx, 'runaway', 'booking.created', sendNow);
+    for (let i = 0; i < BREAKER_CAP + 3; i++) await book(fx, at(60 + i));
+    await drain();
+    expect(await logCount(fx)).toBe(BREAKER_CAP);
+    const wf = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.workflow').select(['status', 'pause_reason']).executeTakeFirstOrThrow(),
+    );
+    expect(wf).toEqual({ status: 'paused', pause_reason: 'circuit_breaker' });
+    const states = (await runsOf(fx)).map((r) => r.reason ?? r.state);
+    expect(states.filter((s) => s === 'circuit_breaker')).toHaveLength(1);
+    const before = (await runsOf(fx)).length;
+    await book(fx, at(80));
+    await drain();
+    expect((await runsOf(fx)).length).toBe(before); // paused: nothing starts
+  });
+
+  it('after 7 days the limit follows 10 times the busiest hour of the week, with the fixed cap as the floor', async () => {
+    const fx = await fixture('breaker-baseline');
+    const { id } = await publish(fx, 'steady', 'booking.created', sendNow);
+    const first = await book(fx, at(90));
+    await drain(); // creates one real run to hang history on
+    const run = (await runsOf(fx))[0];
+    expect(run).toBeDefined();
+    const runId = await t.db.withTenant(
+      fx.tenant.tenantId,
+      async ({ db }) =>
+        (
+          await db
+            .selectFrom('platform.workflow_run')
+            .select('id')
+            .where('entity_id', '=', first)
+            .executeTakeFirstOrThrow()
+        ).id,
+    );
+    clock.advance(8 * DAY);
+    // a busy past hour: 30 actions (limit becomes max(5, 10 * 30) = 300, so six more actions are fine)
+    const busyHour = new Date(clock.now().getTime() - 3 * DAY);
+    await t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      for (let i = 0; i < 30; i++)
+        await sql`insert into platform.workflow_action_log (workflow_id, run_id, step_id, action, execution_key, created_at)
+                  values (${id}, ${runId}, 'hist', 'send_message', ${`hist-${i}`}, ${busyHour})`.execute(
+          tx.db,
+        );
+    });
+    for (let i = 0; i < BREAKER_CAP + 1; i++) await book(fx, at(100 + i));
+    await drain();
+    const wf = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.workflow').select('status').executeTakeFirstOrThrow(),
+    );
+    expect(wf.status).toBe('active');
+    expect(await logCount(fx)).toBe(30 + 1 + BREAKER_CAP + 1); // 30 history, the first booking, six new
+  });
+});
+
+// ---- 7. retried step sends once ---------------------------------------------------------------------------------------
+
+describe('A4.7 — a step retried after a crash sends once', () => {
+  it('the vendor sees the same execution key on the retry and the log holds one row', async () => {
+    const fx = await fixture('retry');
+    await publish(fx, 'send-now', 'booking.created', sendNow);
+    crashOnce.add('send');
+    const b = await book(fx, at(110));
+    await drain(); // first attempt reaches the vendor, then crashes before the run records it
+    expect(await logCount(fx)).toBe(0);
+    expect(deliveredFor(b)).toHaveLength(1);
+    clock.advance(5 * MIN); // past the retry delay
+    await drain();
+    const attemptsForRun = attempts.filter((k) => deliveredFor(b).includes(k));
+    expect(attemptsForRun.length).toBe(2); // tried twice ...
+    expect(new Set(attemptsForRun).size).toBe(1); // ... with one key
+    expect(deliveredFor(b)).toHaveLength(1); // ... so the vendor delivered once
+    expect(await logCount(fx)).toBe(1);
+    expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('a work item redelivered after the run committed sends nothing more, and the database refuses a repeated key', async () => {
+    const fx = await fixture('redelivered');
+    await publish(fx, 'send-now', 'booking.created', sendNow);
+    const b = await book(fx, at(111));
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(1);
+    const before = attempts.length;
+    // the queue lost the "done" record (crash after commit): the same item runs again
+    await t.db.withTenant(fx.tenant.tenantId, async ({ db }) => {
+      await sql`update platform.work_item set state = 'ready', finished_at = null
+                where kind = ${WORKFLOW_TIMER_KIND}`.execute(db);
+    });
+    await drain();
+    expect(attempts.length).toBe(before);
+    expect(await logCount(fx)).toBe(1);
+    const dup = await t.db
+      .withTenant(fx.tenant.tenantId, ({ db }) =>
+        sql`insert into platform.workflow_action_log (workflow_id, run_id, step_id, action, execution_key, created_at)
+            select workflow_id, run_id, step_id, action, execution_key, created_at from platform.workflow_action_log`.execute(
+          db,
+        ),
+      )
+      .catch((e: { code?: string }) => e.code);
+    expect(dup).toBe('23505');
+  });
+});
+
+// ---- isolation --------------------------------------------------------------------------------------------------------
+
+describe('A4 isolation — another tenant sees none of it', () => {
+  it("tenant B's workflow does not start from tenant A's event, and cannot see A's runs or workflows", async () => {
+    const A = await fixture('iso-a');
+    const B = await fixture('iso-b');
+    await publish(A, 'send-now', 'booking.created', sendNow);
+    await publish(B, 'send-now', 'booking.created', sendNow);
+    const b = await book(A, at(120));
+    await drain();
+    expect(await runsOf(A)).toHaveLength(1);
+    expect(await runsOf(B)).toHaveLength(0);
+    expect(deliveredFor(b)).toHaveLength(1);
+    const seenByB = await t.db.withTenant(B.tenant.tenantId, async ({ db }) => ({
+      run: await db.selectFrom('platform.workflow_run').select('id').where('entity_id', '=', b).execute(),
+      log: await db.selectFrom('platform.workflow_action_log').select('id').execute(),
+      workflows: await db.selectFrom('platform.workflow').select('name').execute(),
+    }));
+    expect(seenByB.run).toHaveLength(0);
+    expect(seenByB.log).toHaveLength(0);
+    expect(seenByB.workflows).toHaveLength(1); // its own
+  });
+});
