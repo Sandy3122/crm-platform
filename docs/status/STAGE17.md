@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; S17-11 done 2026-10-23; migrations 000001-000006 committed, `current.sql` empty; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -39,19 +39,19 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Telemetry privacy scan, proof A11 PARTIAL (S17-04, 2026-10-22): `tools/checks/privacy-scan.ts`, synthetic personal-data set,
       PostgreSQL terse server log; Keycloak events and load-balancer/WAF logs wait for Keycloak in CI and the AWS accounts.
 - [x] HTTP server, liveness and readiness (S17-06, 2026-10-22): `src/platform/http` (Fastify, `/livez`, `/readyz`, graceful
-      shutdown), `platform.schema_version()` and the supported schema range; migration 000003 awaits the owner's commit approval.
+      shutdown), `platform.schema_version()` and the supported schema range; migration 000003 committed.
 - [x] Request pipeline, problem details, OpenAPI, A1 API part (S17-07, 2026-10-22): `api/openapi.yaml`, `src/platform/http/{auth,identity,problems}.ts`,
       Locations routes; cross-tenant 404 byte-identical to unknown (A1 API part covered). Pending: record the PADR-013 wording
       amendment (correlation id in a header, not the body).
 - [x] Idempotency and rate limits (S17-08, 2026-10-22): `src/platform/http/{idempotency,rate-limit}.ts`, `Pipeline.runWrite`,
-      housekeeping work kind `platform.idempotency_expire`, four new problem codes, pre-database limiter. Migration in
-      `current.sql` (index + schema version 4) awaits the owner's commit approval.
-- [x] Identity, sessions, proof A2 PARTIAL (S17-09, 2026-10-23): `src/platform/identity` (e-mail one-time-code provider behind the seam, PADR-071 accepted by the owner), `src/platform/mail`, `/v1/auth/*` routes, platform Membership re-check for user-started work. Migration (four sign-in tables, in `current.sql` with S17-08) awaits the owner's commit approval. C3 (e-mailed link) waits for a real link feature.
+      housekeeping work kind `platform.idempotency_expire`, four new problem codes, pre-database limiter. Migration
+      (index + schema version 4) committed with S17-09 as 000004.
+- [x] Identity, sessions, proof A2 PARTIAL (S17-09, 2026-10-23): `src/platform/identity` (e-mail one-time-code provider behind the seam, PADR-071 accepted by the owner), `src/platform/mail`, `/v1/auth/*` routes, platform Membership re-check for user-started work. Migration (four sign-in tables, with S17-08) committed as 000004. C3 (e-mailed link) waits for a real link feature.
 - [x] Locale component and country packs (S17-10, 2026-10-23): `src/platform/locale`. Packs (India, UAE) are code with a source and a review
       status per value and give STARTING values only; onboarding copies them into the tenant's own per-Location settings
       (`platform.location_locale`), which admins edit (checked on every save). Phones to E.164 (`libphonenumber-js`), hours
-      expanded by IANA zone (tested on two test-only DST packs). Migration (table + schema version 5) in `current.sql` awaits the
-      owner's commit approval. Follow-up: admin screen and `/v1/locations/{id}/locale` routes; pack upgrades; other countries.
+      expanded by IANA zone (tested on two test-only DST packs). Migration (table + schema version 5)
+      committed as 000005. Follow-up: admin screen and `/v1/locations/{id}/locale` routes; pack upgrades; other countries.
 - [x] Minimal shared components (S17-11, 2026-10-23): `src/platform/{policy,limits,cache,search,automation,booking}` and `reporting/rollups.ts`:
       permission and field catalogues with one enforcement point and the escalation rule, plan limits, cache keys, search table,
       trigger/action and rollup registries, booking source selector. Migration (roles, assignments, search table; schema version 6)

@@ -59,7 +59,7 @@ Status: done 2026-10-22, score 3/4 (Claude Code) · Depends on: — · gate for 
 Run `/own-words-check liveness` (topic: liveness vs readiness when Unite or the database is slow). Record it.
 
 ## S17-06 HTTP server, liveness and readiness
-Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration pending the owner's commit approval) · Depends on: S17-05, S17-03 · gate: own-words liveness · Context: PADR-055 F, 059, 025; 06b Stage 16
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration 000003 committed) · Depends on: S17-05, S17-03 · gate: own-words liveness · Context: PADR-055 F, 059, 025; 06b Stage 16
 check 5
 Acceptance:
 - [x] Fastify server in `src/platform/http` with graceful shutdown (stop accepting, finish in-flight, close pools).
@@ -115,7 +115,7 @@ a tenant transaction (needs the pre-DB limiter in S17-08); no `WWW-Authenticate`
 
 
 ## S17-08 Idempotency and rate limits
-Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration in current.sql migration 000006 committed) · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044
+Status: done 2026-10-22 (Claude Code; npm run ci green except the known dependency audit, S17-20; migration committed as 000004) · Depends on: S17-07 · Context: PADR-013 Stage 06 testing additions, 022, 044
 Acceptance:
 - [x] Idempotency-Key stored in the write's own transaction (insert first, complete with the response); same key and
       body replays the stored response and creates nothing (no event, no work item); different body → 422; concurrent
@@ -148,7 +148,7 @@ this task's tests) because feed numbering waits on any open transaction in the c
 parallel test file can fail it; the idempotency concurrency test keeps its held transaction to ~0.2 s.
 
 ## S17-09 Identity, sessions and proof A2
-Status: done with partial A2 2026-10-23 (Claude Code; C3 waits for the first real e-mailed link; PADR-071 accepted by the owner 2026-10-23; migration in `current.sql` migration 000006 committed) · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023, 071; replaces the Keycloak version of this task
+Status: done with partial A2 2026-10-23 (Claude Code; C3 waits for the first real e-mailed link; PADR-071 accepted by the owner 2026-10-23; migration committed as 000004) · Depends on: S17-07 · Context: PADR-010, 039, 044, 019, 023, 071; replaces the Keycloak version of this task
 Acceptance (rewritten for PADR-071; no `realm-ci.json`, no Keycloak container):
 - [x] `src/platform/identity`: `IdentityProvider` seam, `VerifiedIdentity`, own e-mail one-time-code provider (6 digits, HMAC at rest, single use,
       10 min, 5 wrong tries, new request voids the old, limits 5 requests and 10 failures per account / 20 and 30 per source in 15 min, counters in PostgreSQL,
@@ -166,7 +166,7 @@ Follow-ups (not done, recorded for later tasks):
 - A5 is flaky on this machine in the full parallel run (5 of 8 runs fail at the unchanged baseline, 4 of 8 with this change; green alone). Cause: the change-feed watermark is cluster-wide (known). Worth a look at the stage close.
 
 ## S17-10 Locale component and country packs (India, UAE)
-Status: done 2026-10-23 (Claude Code; migration in `current.sql` awaits the owner's commit approval; A5 flakes as on main, see findings) · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 principle 4
+Status: done 2026-10-23 (Claude Code; migration committed as 000005; A5 flakes as on main, see findings) · Depends on: — · Context: PADR-060, 053 (amended), 028, 061, 054; Q-053 (accepted); claude/14 principle 4
 Design (owner's change, 2026-10-23): packs are STARTING VALUES in code, not rules. Onboarding copies the Location country's
 pack into the tenant's own settings (`platform.location_locale`, one row per Location, jsonb); the tenant's admins edit them.
 Time zone and phone country stay on `platform.location`. Review status: `reviewed | draft | owner-confirm`.
@@ -183,7 +183,7 @@ Not in this task (follow-up): the admin dashboard screen and the `/v1/locations/
 rules and UI0); pack version upgrades for existing tenants; operator-activated packs for other countries.
 
 ## S17-11 Minimal shared components the remaining proofs need
-Status: done 2026-10-23 (Claude Code; npm run ci green except the known dependency audit, S17-20, and the A5 flake; migration migration 000006 committed) · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
+Status: done 2026-10-23 (Claude Code; npm run ci green except the known dependency audit, S17-20, and the A5 flake; migration 000006 committed) · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
 020, 053, 051, 052, 061
 Acceptance (each with its registry CI check where claude/14 says so):
 - [x] Permission catalogue (`src/platform/policy`, `test/policy.test.ts`) and the single enforcement point (scope types incl. Location), field catalogue with
