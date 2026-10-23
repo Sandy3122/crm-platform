@@ -2,7 +2,7 @@
 name: migration-reviewer
 description: Reviews migrations/current.sql before it is committed — expand/contract safety, locking, backfills per tenant, RLS and grants, rolling-deploy compatibility. Use before every `graphile-migrate commit`.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: claude-opus-5-5
 color: orange
 ---
 

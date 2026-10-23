@@ -114,5 +114,17 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "sandeep-mods": {
+      "source": {
+        "source": "github",
+        "repo": "Sandy3122/sandeep-mods"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "rabe@sandeep-mods": true,
+    "flightdeck@sandeep-mods": true
   }
 }

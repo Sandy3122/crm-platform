@@ -2,7 +2,7 @@
 name: independent-reviewer
 description: Fresh-eyes reviewer that has not seen the work being produced. Use before marking a proof PASS, a milestone done or a stage complete, and for any high-stakes decision record, to check claims against evidence.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: claude-opus-5-5
 color: purple
 ---
 
