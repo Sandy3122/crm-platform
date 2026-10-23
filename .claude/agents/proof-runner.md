@@ -2,7 +2,7 @@
 name: proof-runner
 description: Runs one named proof (A1–A11, B1–B13) and reports pass or fail per criterion with the test output as evidence; updates docs/status/PROOFS.md. Use when a proof needs to be run or re-run; it does not fix code.
 tools: Read, Grep, Glob, Bash, Edit
-model: inherit
+model: claude-sonnet-5-5
 color: green
 ---
 

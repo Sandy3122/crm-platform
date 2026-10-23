@@ -2,7 +2,7 @@
 name: context-scout
 description: Finds the decisions, blueprint sections, proof criteria and requirements a task needs and returns a short brief with exact file:line references, without loading whole documents into the main session. Use proactively at the start of every task and whenever a design question comes up.
 tools: Read, Grep, Glob
-model: inherit
+model: claude-sonnet-5-5
 color: cyan
 ---
 
