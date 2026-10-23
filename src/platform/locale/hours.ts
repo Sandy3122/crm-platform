@@ -55,13 +55,17 @@ export function zonedToUtc(
   timeZone: string,
 ): Date {
   const guess = Date.UTC(y, month - 1, d, hour, minute);
-  const o1 = offsetAt(guess, timeZone);
-  const t = guess - o1;
-  const o2 = offsetAt(t, timeZone);
-  if (o1 === o2) return new Date(t);
-  const t2 = guess - o2;
-  // t2 is right when the offset there really is o2; otherwise the local time falls in the skipped hour
-  return new Date(offsetAt(t2, timeZone) === o2 ? t2 : t);
+  // The offsets in force a day before and a day after the wall-clock time bracket any single transition.
+  const DAY = 86_400_000;
+  const before = offsetAt(guess - DAY, timeZone);
+  const after = offsetAt(guess + DAY, timeZone);
+  const valid = [before, after]
+    .map((offset) => guess - offset)
+    .filter((t, i, all) => all.indexOf(t) === i)
+    .filter((t) => offsetAt(t, timeZone) === guess - t);
+  // Happens twice (clock goes back): both are valid, the first one wins. Does not exist (clock jumps forward):
+  // none is valid, and the time before the jump is read with the old offset, which lands after the jump.
+  return new Date(valid.length > 0 ? Math.min(...valid) : guess - before);
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;

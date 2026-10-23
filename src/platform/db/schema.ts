@@ -241,10 +241,98 @@ export interface LoginAttemptTable {
   at: Timestamp;
 }
 
+export interface BookableResourceTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string | null; // null: a person who can work at several Locations
+  name: string;
+  created_at: Generated<Date>;
+}
+
+export interface BookingServiceTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  duration_minutes: number;
+  buffer_before_min: Generated<number>;
+  buffer_after_min: Generated<number>;
+  group_capacity: Generated<number>;
+  created_at: Generated<Date>;
+}
+
+export interface BookingTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  service_id: string;
+  starts_at: Timestamp;
+  ends_at: Timestamp;
+  capacity: number;
+  status: Generated<'booked' | 'cancelled'>;
+  cancel_reason: string | null;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+export interface BookingResourceTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  booking_id: string;
+  resource_id: string;
+  created_at: Generated<Date>;
+}
+
+export interface BookingAttendeeTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  booking_id: string;
+  contact_id: string;
+  status: Generated<'booked' | 'confirmed' | 'attended' | 'no_show' | 'cancelled'>;
+  overbooked: Generated<boolean>;
+  overbook_reason: string | null;
+  attended_at: Timestamp | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+export interface SlotReservationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  starts_at: Timestamp;
+  ends_at: Timestamp;
+  expires_at: Timestamp;
+  state: Generated<'active' | 'expired' | 'released'>;
+  created_at: Generated<Date>;
+}
+
+// `occupied` is a tstzrange: written and compared in SQL fragments (src/platform/booking), never read as a value.
+export interface ResourceOccupancyTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  kind: 'booking' | 'reservation';
+  booking_resource_id: string | null;
+  reservation_id: string | null;
+  occupied: unknown;
+  active: Generated<boolean>;
+  overbooked: Generated<boolean>;
+  overbook_reason: string | null;
+  created_at: Generated<Date>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
   'platform.location_locale': LocationLocaleTable;
+  'platform.bookable_resource': BookableResourceTable;
+  'platform.booking_service': BookingServiceTable;
+  'platform.booking': BookingTable;
+  'platform.booking_resource': BookingResourceTable;
+  'platform.booking_attendee': BookingAttendeeTable;
+  'platform.slot_reservation': SlotReservationTable;
+  'platform.resource_occupancy': ResourceOccupancyTable;
   'platform.search_entry': SearchEntryTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;

@@ -276,6 +276,9 @@ components:
             - field_not_permitted
             - filter_not_permitted
             - not_found
+            - slot_conflict
+            - capacity_full
+            - booking_cancelled
             - request_in_progress
             - cursor_expired
             - idempotency_key_reused

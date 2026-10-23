@@ -203,4 +203,14 @@ describe('hours on a local calendar date', () => {
     expect(iso(zonedToUtc(2026, 3, 8, 2, 30, z))).toBe('2026-03-08T07:30:00.000Z'); // 03:30 summer time
     expect(iso(zonedToUtc(2026, 11, 1, 1, 30, z))).toBe('2026-11-01T05:30:00.000Z'); // the first 01:30
   });
+
+  it('the same two rules hold east of UTC (southern hemisphere), where the offset is positive', () => {
+    const z = PACK_TEST_SOUTH.defaults.timeZone;
+    // 2026-10-04 02:00 -> 03:00: 02:30 does not exist and means 03:30 summer time (16:30 UTC the day before)
+    expect(iso(zonedToUtc(2026, 10, 4, 2, 30, z))).toBe('2026-10-03T16:30:00.000Z');
+    // 2026-04-05 03:00 -> 02:00: 02:30 happens twice; the first is still summer time (15:30 UTC the day before)
+    expect(iso(zonedToUtc(2026, 4, 5, 2, 30, z))).toBe('2026-04-04T15:30:00.000Z');
+    // outside the change hours nothing moves
+    expect(iso(zonedToUtc(2026, 4, 5, 4, 0, z))).toBe('2026-04-04T18:00:00.000Z');
+  });
 });
