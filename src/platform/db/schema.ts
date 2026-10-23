@@ -270,6 +270,7 @@ export interface WorkflowRunTable {
   entity_type: string;
   entity_id: string;
   trigger_event_id: string;
+  trigger_entity_version: ColumnType<string, number | string | bigint, never>;
   origin: string;
   chain_depth: number;
   state: Generated<'waiting' | 'completed' | 'exited' | 'dropped'>;

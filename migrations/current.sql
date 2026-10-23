@@ -44,6 +44,8 @@ begin
     entity_type       text not null,
     entity_id         uuid not null,
     trigger_event_id  uuid not null,
+    -- the record version the trigger event reported (PADR-051 run history)
+    trigger_entity_version bigint not null,
     origin            text not null check (origin in ('user', 'integration', 'automation', 'assistant', 'sync', 'system')),
     chain_depth       smallint not null check (chain_depth >= 0),
     state             text not null default 'waiting'

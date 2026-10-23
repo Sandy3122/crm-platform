@@ -89,6 +89,7 @@ interface RunRow {
 }
 interface WorkflowRow {
   id: string;
+  trigger_event: string;
   definition: WorkflowDefinition;
   allow_chained: boolean;
   status: 'active' | 'paused';
@@ -103,6 +104,7 @@ interface EventRow {
   entity_id: string;
   correlation_id: string;
   chain_depth: number;
+  entity_version: string;
 }
 
 const ISO = (d: Date) => d.toISOString();
@@ -150,6 +152,8 @@ export function validateDefinition(
         bad('steps.offset_ms', 'invalid');
     } else if (s.type === 'action') {
       if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
+      // the catalogue is the registry: an action no module has registered cannot be used
+      if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
       if ((s.guards ?? []).some((g) => !GUARDS.includes(g))) bad('steps.guards', 'unknown');
       for (const [k, v] of Object.entries(s.params ?? {}))
         if (!CODE.test(k) || typeof v !== 'string' || !CODE.test(v)) bad('steps.params', 'invalid');
@@ -260,11 +264,24 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     return Math.max(breaker.fixedCapPerHour, breaker.baselineMultiplier * (r.rows[0]?.top ?? 0));
   };
 
+  /**
+   * When a waiting step stops being worth running. A wait that ends before the anchor (a reminder before a visit) is
+   * useless once the anchor has passed; a wait that ends after it (a follow-up) gets the trigger's own expiry.
+   */
+  const deadlineFor = (anchor: Date, offsetMs: number, triggerEvent: string): Date =>
+    offsetMs <= 0
+      ? anchor
+      : new Date(
+          anchor.getTime() +
+            offsetMs +
+            (automation.triggers().find((t) => t.eventType === triggerEvent)?.expiry.dropAfterMs ?? DAY),
+        );
+
   // ---- event consumer: re-anchor sleeping runs, then start runs -----------------------------------------------------
   async function reanchor(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
     if (ev.type !== 'booking.rescheduled') return;
-    const runs = await sql<RunRow & { definition: WorkflowDefinition }>`
-      select r.*, w.definition from platform.workflow_run r
+    const runs = await sql<RunRow & { definition: WorkflowDefinition; trigger_event: string }>`
+      select r.*, w.definition, w.trigger_event from platform.workflow_run r
       join platform.workflow w on w.id = r.workflow_id
       where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.anchor_value is not null
       for update of r`.execute(tx.db);
@@ -274,7 +291,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const step = run.definition.steps[run.step_index];
       if (step?.type !== 'wait_anchor') continue;
       const due = new Date(booking.startsAt.getTime() + step.offsetMs);
-      await sql`update platform.workflow_run set anchor_value = ${booking.startsAt}, deadline = ${booking.startsAt},
+      await sql`update platform.workflow_run set anchor_value = ${booking.startsAt},
+                deadline = ${deadlineFor(booking.startsAt, step.offsetMs, run.trigger_event)},
                 updated_at = ${now} where id = ${run.id}`.execute(tx.db);
       const moved = await sql`update platform.work_item set not_before = ${due}
                 where tenant_id = platform.current_tenant_id() and kind = ${WORKFLOW_TIMER_KIND}
@@ -295,7 +313,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
 
   async function startRuns(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
     const wfs = await sql<WorkflowRow>`
-      select id, definition, allow_chained, status, version, created_at from platform.workflow
+      select id, trigger_event, definition, allow_chained, status, version, created_at from platform.workflow
       where trigger_event = ${ev.type} and status = 'active'`.execute(tx.db);
     const trigger = automation.triggers().find((t) => t.eventType === ev.type);
     for (const wf of wfs.rows) {
@@ -303,9 +321,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const grace = ev.origin === 'sync' && wf.definition.syncGraceMs ? wf.definition.syncGraceMs : 0;
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
-          (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, origin, chain_depth,
-           grace_pending, deadline, correlation_id, created_at, updated_at)
-        values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.origin}, ${ev.chain_depth},
+          (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
+           chain_depth, grace_pending, deadline, correlation_id, created_at, updated_at)
+        values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin}, ${ev.chain_depth},
                 ${grace > 0}, ${new Date(now.getTime() + (trigger?.expiry.dropAfterMs ?? DAY) + grace)},
                 ${ev.correlation_id}, ${now}, ${now})
         on conflict do nothing
@@ -340,7 +358,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const eventId = d.refId;
       return ctx.inTenant(async (tx) => {
         const r = await sql<EventRow>`
-          select id, type, origin, entity_type, entity_id, correlation_id, chain_depth
+          select id, type, origin, entity_type, entity_id, correlation_id, chain_depth, entity_version
           from platform.business_event where id = ${eventId}`.execute(tx.db);
         const ev = r.rows[0];
         if (!ev) return { status: 'dead' as const, errorCode: 'event_not_found' };
@@ -386,7 +404,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         };
         if (run.state !== 'waiting') return done();
         const wr = await sql<WorkflowRow>`
-          select id, definition, allow_chained, status, version, created_at
+          select id, trigger_event, definition, allow_chained, status, version, created_at
           from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
         const wf = wr.rows[0];
         if (!wf) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
@@ -415,7 +433,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             anchor = b.startsAt;
             const due = new Date(anchor.getTime() + step.offsetMs);
             await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
-                      deadline = ${anchor}, updated_at = ${now} where id = ${run.id}`.execute(tx.db);
+                      deadline = ${deadlineFor(anchor, step.offsetMs, wf.trigger_event)}, updated_at = ${now}
+                      where id = ${run.id}`.execute(tx.db);
             if (now < due) return { status: 'reschedule' as const, notBefore: due };
             continue;
           }
