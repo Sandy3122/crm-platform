@@ -113,11 +113,14 @@ export const funnelActivityImpl: RollupImpl = {
       for (const x of newKeys.rows)
         keys.push({ period: x.visit_month, locationId: x.location_id, dimension: '' });
     } else if (ev.type === 'booking.rescheduled') {
-      // the previous month is no longer visible in the source; the nightly recent-months rebuild covers it
+      // the old month is no longer visible in the source: mark the neighbouring months too, which covers a move
+      // across a month boundary; a longer move is caught by the nightly rebuild of the last three months
       const r = await sql<{ location_id: string; visit_month: string }>`
         select location_id, visit_month::text as visit_month from platform.rv_invoice_visit
         where booking_id = ${ev.entityId}`.execute(tx.db);
-      for (const x of r.rows) keys.push({ period: x.visit_month, locationId: x.location_id, dimension: '' });
+      for (const x of r.rows)
+        for (const n of [-1, 0, 1])
+          keys.push({ period: addMonth(x.visit_month, n), locationId: x.location_id, dimension: '' });
     }
     return uniqKeys(keys);
   },

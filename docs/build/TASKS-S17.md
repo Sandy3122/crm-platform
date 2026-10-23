@@ -269,11 +269,23 @@ job for runs and log, `workflow_action_log` in the catalog append-only list (own
 booking writes and `linkRebooking` (still missing, as in the S17-12 follow-ups).
 
 ## S17-14 Proof A6 — reporting in primary-read mode
-Status: in progress (Claude Code) · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
+Status: done with partial A6 2026-10-23 (Claude Code; migration for schema 9 waits for the owner's approval to commit; gaps in PROOFS.md A6) · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038
 Acceptance: every A6 criterion — recomputes on the primary in pool (d) only, concurrency 1 per tenant and 2 per copy,
 30 s statement limit, "data as of" = transaction time; 300 changes to one key → one recompute; unchanged re-read
 dirties nothing; restore + rebuild reproduces the funnel without events; late rebook link moves revenue between
 periods; revenue omitted (never 0) without revenue.view; a closed referral month never changes.
+
+- [x] Recomputes on the primary in pool (d) only, 1 per tenant and 2 per copy, 30 s limit, data as of = transaction time. Evidence: A6.1.
+- [x] 300 changes to one key give one recompute; an unchanged re-read dirties nothing. Evidence: A6.2, A6.3.
+- [x] Restore + rebuild reproduces the funnel without events. Evidence: A6.4 (restore simulated).
+- [x] A late rebook link moves revenue between periods. Evidence: A6.5, A6.5b.
+- [x] Revenue omitted (never 0) without revenue.view: dashboard, drill-down, portfolio. Evidence: A6.6.
+- [x] A closed referral month never changes (+1 and -1 adjustment lines). Evidence: A6.7. Rollup kinds declare their events (CI): A6.8.
+- [ ] A6 PASS: not claimed. The independent reviewer found gaps against PADR-052 (PROOFS.md A6 "Open", items a-j).
+
+Follow-ups: real list-API drill-down, cache key with data watermark, cohort view and reversals, schedule the nightly rebuild
+and its alerts, old-key coverage (attendance undo, invoice move, referrer change), replace the proof stubs with the Inquiry,
+Finance and Referrer modules (keep event names and the read views), scheduling `recordChange` entries for booking writes.
 
 ## S17-15 Proof A7 — search
 Status: todo · Depends on: S17-10, S17-11 · Context: PADR-053 (amended), 036, 060, 029, 042

@@ -18,6 +18,7 @@ import {
   createBooking,
   linkRebooking,
   recordAttendance,
+  rescheduleBooking,
 } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../../src/platform/db/index.ts';
@@ -33,6 +34,8 @@ import {
   createReporting,
   createReportingRegistry,
   drillDownFunnel,
+  funnelActivityImpl,
+  IGNORED_EVENTS,
   linkInquiry,
   type ProbeEvent,
   PUBLISHED_VIEWS,
@@ -46,11 +49,12 @@ import {
   readFunnel,
   readPortfolio,
   readReferralReport,
+  referralCountsImpl,
   reportingImpls,
   SOURCE_EVENTS,
   upsertInvoice,
 } from '../../src/platform/reporting/index.ts';
-import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
+import { claim, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { grantPermissions } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
@@ -185,7 +189,7 @@ async function journey(
     kind?: 'new' | 'existing';
     locationId?: string;
   },
-) {
+): Promise<{ inquiryId: string; bookingId?: string; attendeeId?: string }> {
   const locationId = o.locationId ?? w.location;
   const inquiryId = await inTenant(w, (tx) =>
     createInquiry(tx, src(), {
@@ -244,8 +248,11 @@ async function drain(): Promise<void> {
 
 const funnel = (w: World, actor: Actor, from = '2026-01-01', to = '2026-12-01') =>
   inTenant(w, (tx) => readFunnel(tx, accessFor(tx, actor), { from, to }));
-const row = (r: { rows: { period: string; locationId: string }[] }, period: string, locationId: string) =>
-  r.rows.find((x) => x.period === period && x.locationId === locationId);
+const row = (
+  r: { rows: { period: string; locationId: string; revenue?: Record<string, number> }[] },
+  period: string,
+  locationId: string,
+) => r.rows.find((x) => x.period === period && x.locationId === locationId);
 
 const snapshot = (w: World) =>
   inTenant(
@@ -303,6 +310,56 @@ describe('A6.8 — every rollup kind declares its dirtying events; published vie
     ).toThrow(/no implementation/);
   });
 
+  it('every event the sources emit is either declared by a kind or on the explicit ignore list', () => {
+    const declared = new Set(rollups.list().flatMap((k) => k.dirtyingEvents));
+    const ignored = new Set<string>(IGNORED_EVENTS);
+    for (const e of SOURCE_EVENTS)
+      expect(declared.has(e) || ignored.has(e), `${e} is neither mapped nor ignored`).toBe(true);
+    for (const e of ignored) expect(declared.has(e), `${e} is both ignored and declared`).toBe(false);
+  });
+
+  it('every declared event really yields rollup keys for a real entity', async () => {
+    const w = await world('keys');
+    const j = await journey(w, { createdIso: '2026-06-02', visitIso: '2026-06-03', attend: true });
+    const invoice = (ref: string, bookingId: string) =>
+      inTenant(w, (tx) =>
+        upsertInvoice(tx, src(), {
+          externalRef: ref,
+          amountMinor: 100,
+          currency: 'AED',
+          issuedAt: noon('2026-06-03'),
+          bookingId,
+        }),
+      );
+    const i1 = await invoice('INV-K1', j.bookingId as string);
+    const x = await newBooking(w, noon('2026-06-20'));
+    await invoice('INV-K2', x.bookingId);
+    await inTenant(w, (tx) =>
+      cancelBooking(tx, { clock }, { bookingId: x.bookingId, reason: 'moved elsewhere' }),
+    );
+    const y = await newBooking(w, noon('2026-07-02'));
+    await inTenant(w, (tx) =>
+      linkRebooking(tx, { clock }, { cancelledBookingId: x.bookingId, newBookingId: y.bookingId }),
+    );
+    const entity: Record<string, { entityType: string; entityId: string }> = {
+      'inquiry.created': { entityType: 'inquiry', entityId: j.inquiryId },
+      'inquiry.linked': { entityType: 'inquiry', entityId: j.inquiryId },
+      'attendance.changed': { entityType: 'booking_attendee', entityId: j.attendeeId as string },
+      'invoice.changed': { entityType: 'invoice', entityId: i1.id },
+      'booking.rescheduled': { entityType: 'booking', entityId: j.bookingId as string },
+      'booking.rebooked': { entityType: 'booking', entityId: x.bookingId },
+    };
+    for (const impl of [funnelActivityImpl, referralCountsImpl])
+      for (const type of impl.kind.dirtyingEvents) {
+        const target = entity[type];
+        expect(target, `a test entity for ${type}`).toBeDefined();
+        const found = await inTenant(w, (tx) =>
+          impl.keysFor(tx, { type, ...(target as { entityType: string; entityId: string }) }),
+        );
+        expect(found.length, `${impl.kind.name} / ${type}`).toBeGreaterThan(0);
+      }
+  });
+
   it('registers the three work kinds: consumer in pool b, recompute (P2) and rebuild (P3) in pool d, every field declared', () => {
     expect(registry.get(REPORTING_EVENT_KIND).pool).toBe('b');
     const rc = registry.get(ROLLUP_RECOMPUTE_KIND);
@@ -349,6 +406,43 @@ describe('A6.1 — recomputes: pool d, 1 per tenant and 2 per copy, 30 s limit, 
     }
     expect(perRound.some((r) => r.length === 2)).toBe(true); // the two tenants really ran side by side
     expect(await count(a, 'platform.rollup')).toBeGreaterThan(0);
+  });
+
+  it('items claimed and still running count against the cap, and a pool b worker never takes a recompute', async () => {
+    const w = await world('inflight');
+    for (let m = 1; m <= 3; m++) await journey(w, { createdIso: `2026-0${m}-10` });
+    probes.length = 0;
+    await drainPool(poolB);
+    expect(probes.filter((p) => p.type === 'recompute')).toHaveLength(0); // pool b ran the consumers only
+    const ready = await inTenant(w, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(sql<string>`count(*)`.as('n'))
+        .where('kind', '=', ROLLUP_RECOMPUTE_KIND)
+        .where('state', '=', 'ready')
+        .executeTakeFirstOrThrow(),
+    );
+    expect(Number(ready.n)).toBeGreaterThanOrEqual(3);
+    const opts = (workerId: string) => ({
+      pool: 'd' as const,
+      workerId,
+      batch: 100, // other tenants of this file may have work too; the cap is per tenant
+      perTenantPerRound: 2,
+      inflightCapPerTenant: REPORTING_POOL.inflightCapPerTenant,
+      leaseMsByKind: new Map<string, number>([
+        [ROLLUP_RECOMPUTE_KIND, 120_000],
+        [ROLLUP_REBUILD_KIND, 300_000],
+      ]), // a pool claims only the kinds it has registered
+      defaultLeaseMs: 60_000,
+      now: clock.now(),
+    });
+    // two workers claim without finishing: the second finds the tenant's one slot taken
+    const first = await claim(t.db, opts('held-1'));
+    const second = await claim(t.db, opts('held-2'));
+    const mine = (items: { tenantId: string }[]) =>
+      items.filter((i) => i.tenantId === w.tenant.tenantId).length;
+    expect(mine(first)).toBe(1);
+    expect(mine(second)).toBe(0);
   });
 
   it('runs with a 30 s statement limit and stores the transaction time as "data as of"', async () => {
@@ -520,19 +614,34 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
     await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
     await drain();
     const after = await snapshot(w);
-    // the same funnel, plus the row that came with the restore (June now has one more inquiry)
-    const june = after.find((r) => r.kind === 'funnel_activity' && r.period === '2026-06-01');
-    const juneBefore = before.find((r) => r.kind === 'funnel_activity' && r.period === '2026-06-01');
-    const inquiriesOf = (r: { values: unknown } | undefined) =>
-      ((r?.values ?? { inquiries: 0 }) as { inquiries: number }).inquiries;
-    expect(inquiriesOf(june)).toBe(inquiriesOf(juneBefore) + 1);
-    const strip = (rows: typeof before) =>
-      rows.filter(
-        (r) =>
-          !(r.kind === 'funnel_activity' && r.period === '2026-06-01') &&
-          !(r.kind === 'referral_counts' && r.dimension === ''),
-      );
-    expect(strip(after)).toEqual(strip(before));
+    // the same funnel in full, except the one inquiry that arrived with the restore (created 2026-06-11, no referrer)
+    type Vals = {
+      inquiries?: number;
+      booked?: number;
+      attended?: number;
+      revenue?: Record<string, number>;
+      enquiries?: { new: number; existing: number };
+      ids?: Record<string, string[]>;
+    };
+    const withoutExtra = (rows: typeof after) =>
+      rows.map((r) => {
+        const v = JSON.parse(JSON.stringify(r.values)) as Vals;
+        if (r.kind === 'funnel_activity' && r.period === '2026-06-01') (v.inquiries as number) -= 1;
+        if (r.kind === 'referral_counts' && r.period === '2026-06-01' && r.dimension === '') {
+          (v.enquiries as { new: number }).new -= 1;
+          v.ids = undefined;
+        }
+        return { ...r, values: v };
+      });
+    const stripIds = (rows: typeof before) =>
+      rows.map((r) => ({ ...r, values: { ...(r.values as Vals), ids: undefined } }));
+    // June has the revenue and the attended visit: they must still be there after the rebuild
+    expect(
+      withoutExtra(after).map((r) =>
+        JSON.stringify({ ...r, values: { ...(r.values as Vals), ids: undefined } }),
+      ),
+    ).toEqual(stripIds(before).map((r) => JSON.stringify(r)));
+    expect(JSON.stringify(after)).toContain('12000');
     expect(await count(w, 'platform.business_event')).toBe(eventsBefore); // a rebuild emits nothing
     expect(await count(w, 'platform.rollup_dirty')).toBe(0); // and marks nothing
     const rebuilt = probes.filter((p) => p.type === 'rebuild');
@@ -609,7 +718,7 @@ describe('A6.5 — a late rebook link moves revenue between periods', () => {
     );
     await drain();
     r = await funnel(w, w.admin);
-    expect(row(r, '2026-05-01', w.location)).toMatchObject({ revenue: {} }); // the old key was recomputed too
+    expect(row(r, '2026-05-01', w.location)?.revenue).toEqual({}); // the old key was recomputed too
     expect(row(r, '2026-06-01', w.location)).toMatchObject({ revenue: { AED: 40000 } });
     // the stored numbers equal what a full rebuild gives
     // a rebuild drops rows that count nothing at all (an emptied month), so compare the rows that carry numbers
@@ -656,7 +765,7 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
 
     const asFinance = await funnel(w, finance);
     expect(row(asFinance, '2026-06-01', w.location)).toMatchObject({ revenue: { AED: 18000 } });
-    expect(row(asFinance, '2026-06-01', loc2)).toMatchObject({ revenue: {} }); // permitted and really none: {} is not 0
+    expect(row(asFinance, '2026-06-01', loc2)?.revenue).toEqual({}); // permitted and really none: {} is not 0
 
     // dashboard and shared dashboard: the same view, each viewer's own permissions
     for (const viewer of [manager, oneLocation]) {
@@ -714,6 +823,20 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
         ws.map((w) => ({ tenantId: w.tenant.tenantId, actor: w.admin })),
         range,
       );
+    // a tenant where the viewer sees no rows must not let another tenant's revenue through
+    const empty = await world('portfolio-empty', ['reports.view', 'reports.portfolio']);
+    const withEmpty = await view([a, empty]);
+    expect(withEmpty.totals.inquiries).toBe(1);
+    expect('revenue' in withEmpty.totals).toBe(false);
+    // an actor with no membership in a tenant gets nothing from it
+    const stranger = await readPortfolio(
+      t.db,
+      { clock, catalogue },
+      [{ tenantId: a.tenant.tenantId, actor: { kind: 'membership', id: uuidv7() } }],
+      range,
+    );
+    expect(stranger.tenants).toEqual([]);
+    expect(stranger.totals).toEqual({ inquiries: 0, booked: 0, attended: 0 });
     const onlyA = await view([a]);
     expect(onlyA.totals).toMatchObject({ inquiries: 1, attended: 1, revenue: { AED: 1000 } });
     const mixed = await view([a, b, c]);
@@ -722,6 +845,35 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
     expect('revenue' in mixed.totals).toBe(false); // omitted, not a partial sum and not 0
     expect(JSON.stringify(mixed.tenants[1])).not.toContain('"revenue"');
     expect(JSON.stringify(mixed.tenants[0])).toContain('"revenue"'); // each tenant keeps its own permissions
+  });
+});
+
+describe('A6.5b — a reschedule across a month boundary moves revenue', () => {
+  it('June loses the revenue and July gets it', async () => {
+    const w = await world('reschedule-revenue');
+    const b = await newBooking(w, noon('2026-06-29'));
+    await inTenant(w, (tx) =>
+      upsertInvoice(tx, src(), {
+        externalRef: 'INV-RS',
+        amountMinor: 9000,
+        currency: 'AED',
+        issuedAt: noon('2026-06-29'),
+        bookingId: b.bookingId,
+      }),
+    );
+    await drain();
+    expect(row(await funnel(w, w.admin), '2026-06-01', w.location)).toMatchObject({ revenue: { AED: 9000 } });
+    await inTenant(w, (tx) =>
+      rescheduleBooking(
+        tx,
+        { clock, events: ev() },
+        { bookingId: b.bookingId, startsAt: noon('2026-07-02') },
+      ),
+    );
+    await drain();
+    const r = await funnel(w, w.admin);
+    expect(row(r, '2026-06-01', w.location)?.revenue).toEqual({});
+    expect(row(r, '2026-07-01', w.location)).toMatchObject({ revenue: { AED: 9000 } });
   });
 });
 
@@ -816,6 +968,50 @@ describe('A6.7 — a closed referral month never changes', () => {
     expect(july.adjustments.map((x) => [x.sourceMonth, x.step, x.patientKind, x.delta])).toEqual([
       ['2026-05-01', 'enquiries', 'existing', 1],
     ]);
+  });
+
+  it('a restore that removes a counted row becomes -1 lines, and the closed month still does not move', async () => {
+    const w = await world('referral-minus');
+    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    await journey(w, { createdIso: '2026-04-04', visitIso: '2026-04-06', attend: true, referrerId: ref });
+    await drain();
+    await inTenant(w, (tx) =>
+      closeReferralMonth(tx, { clock }, accessFor(tx, w.admin), { month: '2026-04-01' }),
+    );
+    const asAdmin = (month: string) =>
+      inTenant(w, (tx) => readReferralReport(tx, accessFor(tx, w.admin), { month }));
+    const frozen = await asAdmin('2026-04-01');
+    expect(frozen.byReferrer[ref]).toMatchObject({ booked: { new: 1 }, attended: { new: 1 } });
+    // a restore from an older backup: the link is gone (no events), then the nightly or post-restore rebuild runs
+    const pg = await t.raw('postgres');
+    await pg.query('delete from platform.inquiry_link where tenant_id = $1', [w.tenant.tenantId]);
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect(await asAdmin('2026-04-01')).toEqual(frozen); // April did not move
+    const may = await asAdmin('2026-05-01');
+    expect(may.adjustments.map((x) => [x.sourceMonth, x.step, x.delta]).sort()).toEqual([
+      ['2026-04-01', 'attended', -1],
+      ['2026-04-01', 'booked', -1],
+    ]);
+    // repeating the rebuild gives the same lines
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect((await asAdmin('2026-05-01')).adjustments).toEqual(may.adjustments);
+  });
+
+  it('refuses to close a running or malformed month, and a repeated close changes nothing', async () => {
+    const w = await world('referral-guards');
+    const bad = (month: string) =>
+      inTenant(w, (tx) => closeReferralMonth(tx, { clock }, accessFor(tx, w.admin), { month })).catch(
+        (e: unknown) => (e as ProblemError).code,
+      );
+    const running = `${clock.now().toISOString().slice(0, 7)}-01`;
+    expect(await bad(running)).toBe('bad_request'); // the running month
+    expect(await bad('2027-01-01')).toBe('bad_request'); // the future
+    expect(await bad('2026-05-15')).toBe('bad_request'); // not a month start
+    expect(await bad('2026-05-01')).toEqual({ closed: true });
+    const both = await Promise.all([bad('2026-04-01'), bad('2026-04-01')]);
+    expect(both.filter((x) => typeof x === 'object' && (x as { closed: boolean }).closed)).toHaveLength(1); // one wins
   });
 
   it('shows nothing, not zeros, to a viewer without referral_report.view', async () => {

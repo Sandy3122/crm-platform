@@ -4,6 +4,7 @@
 // permissions), drill-down and the portfolio view. "Data as of" is the oldest transaction time among the rows shown.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
+import { ProblemError } from '../http/problems.ts';
 import { type Access, createAccess, type PermissionCatalogue } from '../policy/index.ts';
 import type { ReferralCell, Step } from './funnel.ts';
 import { FUNNEL_ACTIVITY, REFERRAL_COUNTS, referralCells, referralCountsImpl } from './funnel.ts';
@@ -103,9 +104,11 @@ export interface PortfolioReport {
 }
 
 /**
- * One tenant transaction per tenant, combined in memory; nothing is stored or cached (PADR-052). A tenant the viewer
- * has no `reports.portfolio` in is left out. Revenue is in the combined totals only when the viewer may see revenue in
- * EVERY tenant shown: a partial sum would read as the whole.
+ * One tenant transaction per tenant, combined in memory; nothing is stored or cached (PADR-052). The caller must build
+ * `viewer` from the authenticated principal's own memberships (it is the route's job); an actor with no membership in a
+ * tenant has no grants there and the tenant is left out. A tenant the viewer has no `reports.portfolio` in is left out
+ * too. Revenue is in the combined totals only when the viewer may see revenue in EVERY tenant shown, including a tenant
+ * with no rows in the range: a partial sum would read as the whole.
  */
 export async function readPortfolio(
   db: Database,
@@ -114,17 +117,23 @@ export async function readPortfolio(
   range: { from: string; to: string },
 ): Promise<PortfolioReport> {
   const tenants: PortfolioReport['tenants'] = [];
+  let everyRevenue = true;
   for (const v of viewer) {
-    const report = await db.withTenant(v.tenantId, async (tx) => {
+    const shown = await db.withTenant(v.tenantId, async (tx) => {
       const access = createAccess({ tx, catalogue: deps.catalogue, actor: v.actor, clock: deps.clock });
       if (!(await access.can('reports.portfolio'))) return null;
-      return readFunnel(tx, access, range);
+      const report = await readFunnel(tx, access, range);
+      const revenueOk =
+        report.rows.length > 0
+          ? report.rows.every((r) => r.revenue !== undefined)
+          : await access.can('revenue.view');
+      return { report, revenueOk };
     });
-    if (report) tenants.push({ tenantId: v.tenantId, report });
+    if (!shown) continue;
+    tenants.push({ tenantId: v.tenantId, report: shown.report });
+    if (!shown.revenueOk) everyRevenue = false;
   }
   const totals: PortfolioReport['totals'] = { inquiries: 0, booked: 0, attended: 0 };
-  const everyRevenue =
-    tenants.length > 0 && tenants.every((t) => t.report.rows.every((r) => r.revenue !== undefined));
   const revenue: Record<string, number> = {};
   for (const t of tenants)
     for (const r of t.report.rows) {
@@ -133,7 +142,7 @@ export async function readPortfolio(
       totals.attended += r.attended;
       for (const [cur, n] of Object.entries(r.revenue ?? {})) revenue[cur] = (revenue[cur] ?? 0) + n; // one currency at a time
     }
-  if (everyRevenue) totals.revenue = revenue;
+  if (tenants.length > 0 && everyRevenue) totals.revenue = revenue;
   return { tenants, totals };
 }
 
@@ -184,6 +193,11 @@ export async function closeReferralMonth(
   input: { month: string },
 ): Promise<{ closed: boolean }> {
   await access.require('referral_report.close');
+  // only a finished month can be frozen: a frozen month is never rewritten, so closing a running one would lock in a part
+  const now = deps.clock.now();
+  const thisMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-01$/.test(input.month) || input.month >= thisMonth)
+    throw new ProblemError('bad_request', { errors: [{ field: 'month', code: 'invalid' }] });
   const done = await sql`select 1 from platform.referral_close where month = ${input.month}::date`.execute(
     tx.db,
   );
@@ -192,11 +206,11 @@ export async function closeReferralMonth(
   const keys = (await referralCountsImpl.allKeys(tx)).filter((k) => k.period === input.month);
   const frozen: ReferralCell[] = [];
   for (const key of keys) frozen.push(...(await referralCells(tx, key)));
-  await sql`insert into platform.referral_close (month, closed_at, frozen)
-            values (${input.month}::date, ${deps.clock.now()}, ${JSON.stringify(frozen)}::jsonb)`.execute(
-    tx.db,
-  );
-  return { closed: true };
+  // a concurrent close of the same month loses quietly: the first one stands
+  const ins = await sql`insert into platform.referral_close (month, closed_at, frozen)
+            values (${input.month}::date, ${now}, ${JSON.stringify(frozen)}::jsonb)
+            on conflict do nothing`.execute(tx.db);
+  return { closed: ins.numAffectedRows === 1n };
 }
 
 export async function readReferralReport(

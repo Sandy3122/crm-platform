@@ -20,6 +20,9 @@ export const SOURCE_EVENTS = [
   'booking.cancelled',
 ] as const;
 
+/** Events that change nothing a rollup shows (a Booking's own status does not move a funnel step or an invoice month). */
+export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled'] as const;
+
 export interface SourceDeps {
   clock: Clock;
   bus?: EventBus;
