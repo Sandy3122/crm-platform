@@ -157,7 +157,7 @@ export interface components {
              * @description Stable snake_case code. Codes are never renamed or reused; new codes are additive.
              * @enum {string}
              */
-            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
+            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
             detail?: string;
             /** @description Field errors, by field name only (never values). */
             errors?: {

@@ -12,6 +12,7 @@ export const PROBLEMS = {
   unauthenticated: { status: 401, title: 'Authentication required' },
   forbidden: { status: 403, title: 'Forbidden' },
   tenant_suspended: { status: 403, title: 'Tenant suspended' },
+  field_owned_by_external_system: { status: 422, title: 'Field owned by an external system' },
   plan_limit_reached: { status: 403, title: 'Plan limit reached' },
   field_not_permitted: { status: 403, title: 'Field not permitted' },
   filter_not_permitted: { status: 403, title: 'Filter not permitted' },
