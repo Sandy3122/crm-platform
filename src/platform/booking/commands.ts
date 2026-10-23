@@ -1,0 +1,465 @@
+// Scheduling's booking commands (PADR-061, 027, 05e §11.1). Each runs inside the caller's tenant transaction.
+// - Every Booking Resource link and every reservation writes ONE row to platform.resource_occupancy with its
+//   occupied range (buffers included); the exclusion constraint there is the only thing that decides "free".
+//   A loser of a race gets 409 slot_conflict (SQLSTATE 23P01), never a half-written booking.
+// - Group capacity is checked under a row lock on the Booking.
+// - Overbooking is explicit: it needs `scheduling.overbook` (the one enforcement point) and a reason.
+// - Attendance actions change only fields Scheduling owns; on a Location whose booking system is external they
+//   answer 422 field_owned_by_external_system.
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
+import { ProblemError } from '../http/problems.ts';
+import type { Access } from '../policy/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import { enqueueReservationExpiry } from './expiry.ts';
+import { assertFieldWritable, type BookingSource } from './source.ts';
+
+export const RESERVATION_HOLD_MS = 10 * 60_000; // PADR-061 default; the work item is due when it ends
+const MINUTE = 60_000;
+
+const isExclusionViolation = (e: unknown) => (e as { code?: string })?.code === '23P01';
+
+function rangeSql(from: Date, to: Date) {
+  return sql`tstzrange(${from}, ${to}, '[)')`;
+}
+
+/** Reservations whose hold has passed stop counting at once, even if the expiry work item has not run yet. */
+async function dropLapsedHolds(tx: TenantTx, clock: Clock, resourceIds: string[]): Promise<void> {
+  if (resourceIds.length === 0) return;
+  const now = clock.now();
+  await sql`
+    with lapsed as (
+      update platform.slot_reservation set state = 'expired'
+      where state = 'active' and expires_at <= ${now} and resource_id = any(${resourceIds}::uuid[])
+      returning id)
+    update platform.resource_occupancy set active = false
+    where reservation_id in (select id from lapsed)`.execute(tx.db);
+}
+
+/**
+ * Take the row locks of the resources in one fixed order. Two requests for the same resource now queue here
+ * instead of racing into the exclusion constraint, where concurrent inserters deadlock each other (40P01) and
+ * the database resolves one victim per deadlock_timeout. The constraint stays as the guard that cannot be skipped.
+ * This is a convention, not a database rule: EVERY writer that inserts into resource_occupancy (routes, imports,
+ * bulk moves) must call this first, or the deadlock comes back. Lock order: resources by id, never a booking row
+ * after a resource row.
+ */
+async function lockResources(
+  tx: TenantTx,
+  resourceIds: string[],
+  fixedLocationId?: string,
+): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    select id from platform.bookable_resource
+    where id = any(${resourceIds}::uuid[])
+      and (${fixedLocationId ?? null}::uuid is null or location_id is null or location_id = ${fixedLocationId ?? null}::uuid)
+    order by id
+    for update`.execute(tx.db);
+  return r.rows.map((x) => x.id);
+}
+
+async function hasConflict(tx: TenantTx, resourceId: string, from: Date, to: Date): Promise<boolean> {
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from platform.resource_occupancy
+    where resource_id = ${resourceId} and active and not overbooked and occupied && ${rangeSql(from, to)}`.execute(
+    tx.db,
+  );
+  return (r.rows[0]?.n ?? 0) > 0;
+}
+
+async function occupy(
+  tx: TenantTx,
+  row: {
+    resourceId: string;
+    bookingResourceId?: string;
+    reservationId?: string;
+    from: Date;
+    to: Date;
+    overbookReason?: string;
+  },
+): Promise<void> {
+  try {
+    await sql`
+      insert into platform.resource_occupancy
+        (resource_id, kind, booking_resource_id, reservation_id, occupied, overbooked, overbook_reason)
+      values (${row.resourceId}, ${row.bookingResourceId ? 'booking' : 'reservation'},
+              ${row.bookingResourceId ?? null}, ${row.reservationId ?? null},
+              ${rangeSql(row.from, row.to)}, ${row.overbookReason !== undefined}, ${row.overbookReason ?? null})`.execute(
+      tx.db,
+    );
+  } catch (e) {
+    if (isExclusionViolation(e)) throw new ProblemError('slot_conflict');
+    throw e;
+  }
+}
+
+export interface ServiceTimes {
+  durationMinutes: number;
+  bufferBeforeMin: number;
+  bufferAfterMin: number;
+  groupCapacity: number;
+}
+
+async function loadService(tx: TenantTx, serviceId: string): Promise<ServiceTimes> {
+  const s = await tx.db
+    .selectFrom('platform.booking_service')
+    .select(['duration_minutes', 'buffer_before_min', 'buffer_after_min', 'group_capacity'])
+    .where('id', '=', serviceId)
+    .executeTakeFirst();
+  if (!s) throw new ProblemError('not_found');
+  return {
+    durationMinutes: s.duration_minutes,
+    bufferBeforeMin: s.buffer_before_min,
+    bufferAfterMin: s.buffer_after_min,
+    groupCapacity: s.group_capacity,
+  };
+}
+
+const occupiedFor = (s: ServiceTimes, startsAt: Date, endsAt: Date) => ({
+  from: new Date(startsAt.getTime() - s.bufferBeforeMin * MINUTE),
+  to: new Date(endsAt.getTime() + s.bufferAfterMin * MINUTE),
+});
+
+export interface OverbookRequest {
+  reason: string;
+}
+
+async function requireOverbook(access: Access, locationId: string, o: OverbookRequest): Promise<void> {
+  if (o.reason.trim().length === 0)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'overbook.reason', code: 'required' }],
+    });
+  await access.require('scheduling.overbook', locationId);
+}
+
+export interface CreateBookingInput {
+  locationId: string;
+  serviceId: string;
+  startsAt: Date;
+  resourceIds: string[];
+  contactIds?: string[];
+  /** book past the normal limit: needs `scheduling.overbook` and a reason */
+  overbook?: OverbookRequest;
+}
+
+export async function createBooking(
+  tx: TenantTx,
+  deps: { clock: Clock; access: Access },
+  input: CreateBookingInput,
+): Promise<{ id: string }> {
+  if (input.resourceIds.length === 0 || new Set(input.resourceIds).size !== input.resourceIds.length)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'resource_ids', code: 'invalid' }],
+    });
+  const contactIds = input.contactIds ?? [];
+  if (new Set(contactIds).size !== contactIds.length)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'contact_ids', code: 'duplicate' }],
+    });
+  const overbooked = input.overbook !== undefined;
+  if (input.overbook) await requireOverbook(deps.access, input.locationId, input.overbook);
+
+  const service = await loadService(tx, input.serviceId);
+  const endsAt = new Date(input.startsAt.getTime() + service.durationMinutes * MINUTE);
+  if (!overbooked && contactIds.length > service.groupCapacity) throw new ProblemError('capacity_full');
+
+  const location = await tx.db
+    .selectFrom('platform.location')
+    .select('id')
+    .where('id', '=', input.locationId)
+    .executeTakeFirst();
+  // a person (no fixed Location) can be booked anywhere; a thing fixed to a Location only there
+  const owned = await lockResources(tx, input.resourceIds, input.locationId);
+  if (!location || owned.length !== input.resourceIds.length) throw new ProblemError('not_found');
+
+  await dropLapsedHolds(tx, deps.clock, input.resourceIds);
+  const booking = await tx.db
+    .insertInto('platform.booking')
+    .values({
+      location_id: input.locationId,
+      service_id: input.serviceId,
+      starts_at: input.startsAt,
+      ends_at: endsAt,
+      capacity: service.groupCapacity,
+      updated_at: deps.clock.now(),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  const { from, to } = occupiedFor(service, input.startsAt, endsAt);
+  for (const resourceId of input.resourceIds) {
+    const link = await tx.db
+      .insertInto('platform.booking_resource')
+      .values({ booking_id: booking.id, resource_id: resourceId })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    // the flag is set only where the slot is really taken: overbooking a free slot is an ordinary booking
+    const conflict = overbooked && (await hasConflict(tx, resourceId, from, to));
+    await occupy(tx, {
+      resourceId,
+      bookingResourceId: link.id,
+      from,
+      to,
+      ...(conflict && input.overbook ? { overbookReason: input.overbook.reason } : {}),
+    });
+  }
+  for (const [i, contactId] of contactIds.entries()) {
+    const beyond = input.overbook !== undefined && i >= service.groupCapacity;
+    await tx.db
+      .insertInto('platform.booking_attendee')
+      .values({
+        booking_id: booking.id,
+        contact_id: contactId,
+        overbooked: beyond,
+        overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
+        updated_at: deps.clock.now(),
+      })
+      .execute();
+  }
+  return { id: booking.id };
+}
+
+async function lockBooking(tx: TenantTx, bookingId: string) {
+  // The row lock serialises capacity checks and state changes on one Booking.
+  const r = await sql<{
+    id: string;
+    location_id: string;
+    service_id: string;
+    starts_at: Date;
+    status: 'booked' | 'cancelled';
+    capacity: number;
+  }>`select id, location_id, service_id, starts_at, status, capacity
+     from platform.booking where id = ${bookingId} for update`.execute(tx.db);
+  const b = r.rows[0];
+  if (!b) throw new ProblemError('not_found');
+  return b;
+}
+
+export async function addAttendee(
+  tx: TenantTx,
+  deps: { clock: Clock; access: Access },
+  input: { bookingId: string; contactId: string; overbook?: OverbookRequest },
+): Promise<{ id: string }> {
+  const b = await lockBooking(tx, input.bookingId);
+  if (b.status === 'cancelled') throw new ProblemError('booking_cancelled');
+  if (input.overbook) await requireOverbook(deps.access, b.location_id, input.overbook);
+  const taken = await sql<{ n: number }>`
+    select count(*)::int as n from platform.booking_attendee
+    where booking_id = ${b.id} and status <> 'cancelled' and not overbooked`.execute(tx.db);
+  if (!input.overbook && (taken.rows[0]?.n ?? 0) >= b.capacity) throw new ProblemError('capacity_full');
+  const full = (taken.rows[0]?.n ?? 0) >= b.capacity;
+  const beyond = input.overbook !== undefined && full; // overbooking a session with room is an ordinary join
+  try {
+    return await tx.db
+      .insertInto('platform.booking_attendee')
+      .values({
+        booking_id: b.id,
+        contact_id: input.contactId,
+        overbooked: beyond,
+        overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
+        updated_at: deps.clock.now(),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+  } catch (e) {
+    if ((e as { code?: string })?.code === '23505')
+      throw new ProblemError('bad_request', { errors: [{ field: 'contact_id', code: 'duplicate' }] });
+    throw e;
+  }
+}
+
+export async function rescheduleBooking(
+  tx: TenantTx,
+  deps: { clock: Clock },
+  input: { bookingId: string; startsAt: Date },
+): Promise<void> {
+  const b = await lockBooking(tx, input.bookingId);
+  if (b.status === 'cancelled') throw new ProblemError('booking_cancelled');
+  const service = await loadService(tx, b.service_id);
+  const endsAt = new Date(input.startsAt.getTime() + service.durationMinutes * MINUTE);
+  const links = await tx.db
+    .selectFrom('platform.booking_resource')
+    .select(['id', 'resource_id'])
+    .where('booking_id', '=', b.id)
+    .execute();
+  // a move keeps the overbooked flag the booking was made with
+  await lockResources(
+    tx,
+    links.map((l) => l.resource_id),
+  );
+  await dropLapsedHolds(
+    tx,
+    deps.clock,
+    links.map((l) => l.resource_id),
+  );
+  const { from, to } = occupiedFor(service, input.startsAt, endsAt);
+  try {
+    await sql`
+      update platform.resource_occupancy set occupied = ${rangeSql(from, to)}
+      where booking_resource_id = any(${links.map((l) => l.id)}::uuid[])`.execute(tx.db);
+  } catch (e) {
+    if (isExclusionViolation(e)) throw new ProblemError('slot_conflict');
+    throw e;
+  }
+  await tx.db
+    .updateTable('platform.booking')
+    .set({
+      starts_at: input.startsAt,
+      ends_at: endsAt,
+      updated_at: deps.clock.now(),
+    })
+    .set((eb) => ({ version: eb('version', '+', 1) }))
+    .where('id', '=', b.id)
+    .execute();
+}
+
+export async function cancelBooking(
+  tx: TenantTx,
+  deps: { clock: Clock },
+  input: { bookingId: string; reason: string },
+): Promise<void> {
+  if (input.reason.trim().length === 0)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'reason', code: 'required' }],
+    });
+  const b = await lockBooking(tx, input.bookingId);
+  if (b.status === 'cancelled') return; // cancelling twice is not an error: the slot is already free
+  await tx.db
+    .updateTable('platform.booking')
+    .set({
+      status: 'cancelled',
+      cancel_reason: input.reason,
+      updated_at: deps.clock.now(),
+    })
+    .set((eb) => ({ version: eb('version', '+', 1) }))
+    .where('id', '=', b.id)
+    .execute();
+  await sql`
+    update platform.resource_occupancy set active = false
+    where booking_resource_id in (select id from platform.booking_resource where booking_id = ${b.id})`.execute(
+    tx.db,
+  );
+  await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({ status: 'cancelled', updated_at: deps.clock.now() })
+    .where('booking_id', '=', b.id)
+    .where('status', '<>', 'cancelled')
+    .execute();
+}
+
+export type AttendanceAction = 'confirm' | 'attended' | 'no_show';
+const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show'; from: string[] }> = {
+  confirm: { to: 'confirmed', from: ['booked'] },
+  attended: { to: 'attended', from: ['booked', 'confirmed'] },
+  no_show: { to: 'no_show', from: ['booked', 'confirmed'] },
+};
+
+/**
+ * Moves one attendee. On a Scheduling-owned Location the "attended" step also moves the funnel (the
+ * `attended_at` marker; the funnel read view is built by the reporting milestone). On an external Location the
+ * fields belong to that system: 422 field_owned_by_external_system.
+ */
+export async function recordAttendance(
+  tx: TenantTx,
+  deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource },
+  input: { bookingId: string; attendeeId: string; action: AttendanceAction },
+): Promise<void> {
+  const b = await lockBooking(tx, input.bookingId);
+  // the system of record is the booking's own Location, never an answer the caller supplies
+  assertFieldWritable(deps.sourceOf(b.location_id), true);
+  if (b.status === 'cancelled') throw new ProblemError('booking_cancelled');
+  const rule = NEXT[input.action];
+  const now = deps.clock.now();
+  const r = await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({
+      status: rule.to,
+      attended_at: rule.to === 'attended' ? now : null,
+      updated_at: now,
+    })
+    .where('id', '=', input.attendeeId)
+    .where('booking_id', '=', b.id)
+    .where('status', 'in', rule.from as ('booked' | 'confirmed')[])
+    .executeTakeFirst();
+  if (Number(r.numUpdatedRows) === 0) {
+    const exists = await tx.db
+      .selectFrom('platform.booking_attendee')
+      .select('id')
+      .where('id', '=', input.attendeeId)
+      .where('booking_id', '=', b.id)
+      .executeTakeFirst();
+    if (!exists) throw new ProblemError('not_found');
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'action', code: 'not_allowed_now' }],
+    });
+  }
+}
+
+/** A short hold: counted by the same constraint as a booking, freed by release or by the expiry work item. */
+export async function createReservation(
+  tx: TenantTx,
+  deps: { clock: Clock; registry: WorkRegistry; correlationId: string },
+  input: {
+    resourceId: string;
+    startsAt: Date;
+    endsAt: Date;
+    serviceId?: string;
+    holdMs?: number;
+  },
+): Promise<{ id: string; expiresAt: Date }> {
+  if (input.endsAt <= input.startsAt)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'ends_at', code: 'before_start' }],
+    });
+  const [resource] = await lockResources(tx, [input.resourceId]);
+  if (!resource) throw new ProblemError('not_found');
+  const service = input.serviceId ? await loadService(tx, input.serviceId) : undefined;
+  const { from, to } = service
+    ? occupiedFor(service, input.startsAt, input.endsAt)
+    : { from: input.startsAt, to: input.endsAt };
+  const expiresAt = new Date(deps.clock.now().getTime() + (input.holdMs ?? RESERVATION_HOLD_MS));
+  await dropLapsedHolds(tx, deps.clock, [input.resourceId]);
+  const r = await tx.db
+    .insertInto('platform.slot_reservation')
+    .values({
+      resource_id: input.resourceId,
+      starts_at: input.startsAt,
+      ends_at: input.endsAt,
+      expires_at: expiresAt,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await occupy(tx, {
+    resourceId: input.resourceId,
+    reservationId: r.id,
+    from,
+    to,
+  });
+  // the expiry item is part of the same transaction: a hold cannot exist without its clean-up
+  await enqueueReservationExpiry(tx, deps.registry, deps.clock, {
+    reservationId: r.id,
+    expiresAt,
+    correlationId: deps.correlationId,
+  });
+  return { id: r.id, expiresAt };
+}
+
+export async function releaseReservation(tx: TenantTx, reservationId: string): Promise<void> {
+  const r = await tx.db
+    .updateTable('platform.slot_reservation')
+    .set({ state: 'released' })
+    .where('id', '=', reservationId)
+    .where('state', '=', 'active')
+    .executeTakeFirst();
+  if (Number(r.numUpdatedRows) === 0) {
+    const exists = await tx.db
+      .selectFrom('platform.slot_reservation')
+      .select('id')
+      .where('id', '=', reservationId)
+      .executeTakeFirst();
+    if (!exists) throw new ProblemError('not_found');
+    return; // already expired or released: the slot is free
+  }
+  await sql`update platform.resource_occupancy set active = false where reservation_id = ${reservationId}`.execute(
+    tx.db,
+  );
+}
