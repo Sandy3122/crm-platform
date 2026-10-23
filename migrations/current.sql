@@ -10,6 +10,7 @@ begin
     return;
   end if;
 
+  set local lock_timeout = '5s';
   alter table iam.membership add constraint membership_tenant_id_id_key unique (tenant_id, id);
   alter table iam.service_client add constraint service_client_tenant_id_id_key unique (tenant_id, id);
 
