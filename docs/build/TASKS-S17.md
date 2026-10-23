@@ -183,7 +183,7 @@ Not in this task (follow-up): the admin dashboard screen and the `/v1/locations/
 rules and UI0); pack version upgrades for existing tenants; operator-activated packs for other countries.
 
 ## S17-11 Minimal shared components the remaining proofs need
-Status: todo · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
+Status: in progress (Claude Code) · Depends on: S17-07 · Context: claude/14 §3 rows 7, 8, 12, 13, 14, 15, 16; PADR-007, 036, 040, 022,
 020, 053, 051, 052, 061
 Acceptance (each with its registry CI check where claude/14 says so):
 - [ ] Permission catalogue and the single enforcement point (scope types incl. Location), field catalogue with
