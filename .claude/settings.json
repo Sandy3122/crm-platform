@@ -38,7 +38,14 @@
       "Bash(npx shadcn@latest search *)",
       "Bash(npx shadcn@latest view *)",
       "Bash(npx shadcn@latest docs *)",
-      "Bash(npx shadcn@latest info *)"
+      "Bash(npx shadcn@latest info *)",
+      "mcp__claude-code-remote__send_message",
+      "mcp__claude-code-remote__get_session",
+      "mcp__claude-code-remote__list_events",
+      "mcp__claude-code-remote__create_session",
+      "mcp__claude-code-remote__send_later",
+      "mcp__claude-code-remote__list_sessions",
+      "mcp__claude-code-remote__interrupt_session"
     ],
     "ask": [
       "Bash(git push *)",
