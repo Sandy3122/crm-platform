@@ -55,7 +55,7 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 - [x] Minimal shared components (S17-11, 2026-10-23): `src/platform/{policy,limits,cache,search,automation,booking}` and `reporting/rollups.ts`:
       permission and field catalogues with one enforcement point and the escalation rule, plan limits, cache keys, search table,
       trigger/action and rollup registries, booking source selector. Migration (roles, assignments, search table; schema version 6)
-      in `current.sql` awaits the owner's commit approval. Gap: nobody yet gets the first admin role (see TASKS-S17 follow-ups).
+      committed as 000006. Gap: nobody yet gets the first admin role (see TASKS-S17 follow-ups).
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`
