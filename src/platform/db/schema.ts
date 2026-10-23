@@ -59,6 +59,22 @@ export interface RoleAssignmentTable {
   created_at: Generated<Date>;
 }
 
+export interface SearchEntryTable {
+  tenant_id: TenantId;
+  entity_type: string;
+  record_id: string;
+  tier: 'normal' | 'sensitive' | 'health';
+  name_keys: Generated<string[]>;
+  trigram_text: Generated<string>;
+  tsv: unknown; // written with to_tsvector('simple', ...) in SQL
+  phone_digits: string | null;
+  phone_reversed: string | null;
+  external_refs: Generated<string[]>;
+  location_ids: Generated<string[]>;
+  held: Generated<boolean>;
+  updated_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -229,6 +245,7 @@ export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
   'platform.location_locale': LocationLocaleTable;
+  'platform.search_entry': SearchEntryTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;

@@ -61,6 +61,37 @@ begin
 end
 $migration$;
 
+-- S17-11 (PADR-053): the search table. One Platform-owned, tenant-scoped table; one row per (record, tier);
+-- written by the owning module in the SAME transaction as the record change (no event-built index). Derived
+-- data: never exported or restored, rebuilt after restore or migration. Index choice (trigram, GIN) is a later
+-- measured task. Held records are excluded at read time via the held flag.
+do $migration$
+begin
+  if to_regclass('platform.search_entry') is not null then
+    return;
+  end if;
+
+  create table platform.search_entry (
+    tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    entity_type    text not null check (entity_type ~ '^[a-z][a-z0-9_]{0,63}$'),
+    record_id      uuid not null,
+    tier           text not null check (tier in ('normal', 'sensitive', 'health')),
+    name_keys      text[] not null default '{}',
+    trigram_text   text not null default '',
+    tsv            tsvector not null default ''::tsvector,
+    phone_digits   text,
+    phone_reversed text,
+    external_refs  text[] not null default '{}',
+    location_ids   uuid[] not null default '{}',
+    held           boolean not null default false,
+    updated_at     timestamptz not null,
+    primary key (tenant_id, entity_type, record_id, tier)
+  );
+  call platform.protect_tenant_table('platform.search_entry');
+  grant select, insert, update, delete on platform.search_entry to crm_app;
+end
+$migration$;
+
 -- Every migration replaces this function with its own number (a test keeps it equal to the latest file).
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 6';
