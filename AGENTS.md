@@ -82,6 +82,18 @@ base). Reuse first, then shadcn, then a 21st.dev component only after the vettin
 designed states, WCAG 2.2 AA. No personal data in URLs, page titles, browser storage or client logs; no third-party
 requests; the service worker never caches API responses; caches cleared on lock-and-switch, tenant switch and logout.
 
+## Working rules that must hold in every session (local or cloud)
+
+- Commit author: Seeram Sandeep <seeram87@gmail.com> (`git -c user.name=... -c user.email=...`). Small commits, 2-3 files each.
+- One branch per task, from the latest `main`. When the task is done and the gates are green, merge into `main` with
+  `--no-ff` (locally, or by pull request when working in the cloud) and delete the branch.
+- Status files must match git. Before saying what is pending, done or next, check `git log` and `git status`; update the
+  task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` in the same change as the work. Never report state from a
+  status file alone.
+- Explain everything to the owner in simple, clear words.
+- End every task with two lines: "Current session: <title>" and "Next session: <title>", from the task file.
+- Cloud sessions: read `docs/build/CLOUD.md` first. Never start a task another session has in progress.
+
 ## Commands
 
 ```
