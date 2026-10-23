@@ -295,6 +295,86 @@ export interface WorkflowActionLogTable {
   created_at: Timestamp;
 }
 
+export interface ReferrerTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  created_at: Timestamp;
+}
+
+export interface InquiryTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  referrer_id: string | null;
+  patient_kind: 'new' | 'existing';
+  created_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface InquiryLinkTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  inquiry_id: string;
+  booking_attendee_id: string;
+  method: 'exact' | 'auto_matched' | 'staff_confirmed';
+  linked_at: Timestamp;
+}
+
+export interface InvoiceTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  external_ref: string;
+  amount_minor: ColumnType<string, number | string | bigint, number | string | bigint>;
+  currency: string;
+  issued_at: Timestamp;
+  booking_id: string | null;
+  version: Generated<number>;
+}
+
+export interface RollupTable {
+  tenant_id: TenantId;
+  kind: string;
+  definition_version: number;
+  period: ColumnType<string, string, string>;
+  location_id: string;
+  dimension: Generated<string>;
+  values: unknown;
+  data_as_of: Timestamp;
+}
+
+export interface RollupDirtyTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  kind: string;
+  definition_version: number;
+  period: ColumnType<string, string, string>;
+  location_id: string;
+  dimension: Generated<string>;
+  marked_at: Timestamp;
+}
+
+export interface ReferralCloseTable {
+  tenant_id: TenantId;
+  month: ColumnType<string, string, string>;
+  closed_at: Timestamp;
+  frozen: unknown;
+}
+
+export interface ReferralAdjustmentTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  source_month: ColumnType<string, string, string>;
+  target_month: ColumnType<string, string, string>;
+  location_id: string;
+  referrer_id: string | null;
+  step: 'enquiries' | 'booked' | 'attended';
+  patient_kind: 'new' | 'existing';
+  inquiry_id: string;
+  delta: number;
+  created_at: Timestamp;
+}
+
 export interface BookingServiceTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -381,6 +461,14 @@ export interface DB {
   'platform.workflow': WorkflowTable;
   'platform.workflow_run': WorkflowRunTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
+  'platform.referrer': ReferrerTable;
+  'platform.inquiry': InquiryTable;
+  'platform.inquiry_link': InquiryLinkTable;
+  'platform.invoice': InvoiceTable;
+  'platform.rollup': RollupTable;
+  'platform.rollup_dirty': RollupDirtyTable;
+  'platform.referral_close': ReferralCloseTable;
+  'platform.referral_adjustment': ReferralAdjustmentTable;
   'platform.slot_reservation': SlotReservationTable;
   'platform.resource_occupancy': ResourceOccupancyTable;
   'platform.search_entry': SearchEntryTable;
