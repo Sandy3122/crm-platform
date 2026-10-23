@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000007 committed, `current.sql` empty; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000007 committed, `current.sql` empty; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -60,6 +60,12 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       seven tables with one exclusion constraint on `resource_occupancy`, reservation expiry as a pool (b) item. PASS at command and
       database level; no HTTP routes yet (need the booking-connection lookup). Found: concurrent inserts into the constraint deadlock
       (fixed by an ordered resource lock), and a bug in `zonedToUtc` for zones east of UTC (fixed). Migration committed as 000007.
+- [x] Workflow engine and proof A4 PARTIAL (S17-13, 2026-10-23): `src/platform/automation/engine.ts` (event consumer, anchored timers,
+      origin rule, chain depth 3, grace hold, execution key, soft circuit breaker, publish checks), booking commands emit
+      `booking.created/rescheduled/cancelled` and `linkRebooking`; tables `workflow`, `workflow_run`, `workflow_action_log` and
+      `booking.rebooked_booking_id` are in `migrations/current.sql` (schema 8, NOT yet committed; `SUPPORTED_SCHEMA.min` is 8).
+      Gaps in PROOFS.md A4. Found: the A5 flake still fails about 1 full run in 4; a positive-offset wait was dropped as expired
+      (fixed); the one-run-per-record index silently swallows a second event.
 - [x] Claude Code setup (CLAUDE.md, rules, settings and hooks, subagents, skills, master prompts).
 - [x] Agent-first context: byte-exact Project Knowledge snapshot in `docs/knowledge/`, generated decision locator and
       document map in `docs/architecture/`, tool-neutral `AGENTS.md` (imported by `CLAUDE.md`), `context-scout`

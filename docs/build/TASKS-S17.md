@@ -249,11 +249,24 @@ Findings and follow-ups:
 - Funnel read view ("attended" step) comes with A6; the marker is `booking_attendee.attended_at`.
 
 ## S17-13 Proof A4 — workflow on a controllable clock
-Status: in progress (Claude Code) · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
+Status: done with partial A4 2026-10-23 (Claude Code; migration still in `current.sql`, to be committed after the owner approves; gaps in PROOFS.md A4) · Depends on: S17-11, S17-01 · Context: PADR-051 (+ 05e §12.1), 009, 046, 027, 016, 062, 065
 Acceptance: every A4 criterion — anchored reminder follows a reschedule (one reminder, new slot); cancel-and-recreate
 (grace hold, rebook link, reason `rebooked`) starts nothing; restore-, migration-, import-origin writes and replayed
 requests start nothing; mutually feeding workflows stop at the origin rule; opted-in chains stop at depth 3; circuit
 breaker pauses a runaway workflow; a retried step sends once; registry declarations checked.
+
+- [x] Reschedule moves the anchored reminder (one reminder, new slot), by CRM or sync origin. Evidence: A4.1, A4.1b, A4.1c tests.
+- [x] Cancel-and-recreate (grace hold, rebook link, reason `rebooked`) sends nothing. Evidence: A4.2 tests.
+- [x] Restore, migration, import writes and replayed requests start nothing. Evidence: A4.3 tests (HTTP replay included).
+- [x] Mutually feeding workflows stop at the origin rule; opted-in chains stop at depth 3. Evidence: A4.4, A4.5.
+- [x] Circuit breaker pauses a runaway workflow (soft limit, see PROOFS.md). Evidence: A4.6.
+- [x] A retried step sends once. Evidence: A4.7. Registry declarations checked: A4.8.
+- [ ] A4 PASS: not claimed. The independent reviewer found gaps against PADR-051 (PROOFS.md A4 "Missing", items a-k).
+
+Follow-ups for the next workflow task: guard catalogue, pause hold/resume and versions, `blocked` state for chain depth,
+breaker audit and alert, per-conversation caps, own-pool actions, publisher Membership re-check (owner decision), retention
+job for runs and log, `workflow_action_log` in the catalog append-only list (owner approval), `recordChange` entries for
+booking writes and `linkRebooking` (still missing, as in the S17-12 follow-ups).
 
 ## S17-14 Proof A6 — reporting in primary-read mode
 Status: todo · Depends on: S17-11, S17-01 · Context: PADR-052 (amended; 05e §7 and §11.1), 034, 018, 038

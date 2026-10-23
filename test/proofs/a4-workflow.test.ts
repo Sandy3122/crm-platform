@@ -73,6 +73,20 @@ for (const eventType of TRIGGER_EVENTS)
     idempotencyKey: 'run_step_anchor',
   });
 
+for (const [name, kind] of [
+  ['send_reminder', 'send_message'],
+  ['change_booking_field', 'change_field'],
+] as const)
+  automation.registerAction({
+    name,
+    module: 'scheduling',
+    kind,
+    guards: ['record_state'],
+    expiry: { dropAfterMs: DAY },
+    idempotencyKey: 'run_step_anchor',
+    writesVia: 'scheduling',
+  });
+
 // The receiver of "send" behaves like a vendor with an idempotency key: the same key is delivered once.
 const delivered = new Map<string, number>(); // key -> times it reached the vendor
 const attempts: string[] = [];
@@ -360,6 +374,22 @@ describe('A4.1 — a reschedule moves the anchored reminder', () => {
     expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
   });
 
+  it('records the record version the trigger event reported on the run', async () => {
+    const fx = await fixture('trigger-version');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', {
+      steps: [{ id: 'send', type: 'action', action: 'send_message' }],
+    });
+    const b = await book(fx, at(146));
+    await inTenant(fx, (tx) =>
+      cancelBooking(tx, { clock, events: events() }, { bookingId: b, reason: 'asked' }),
+    );
+    await drain();
+    const run = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.workflow_run').select('trigger_entity_version').executeTakeFirstOrThrow(),
+    );
+    expect(Number(run.trigger_entity_version)).toBe(2); // created = 1, cancelled = 2
+  });
+
   it('sends one reminder, for the new slot only (moved earlier)', async () => {
     const fx = await fixture('reschedule-earlier');
     await publish(fx, 'reminder', 'booking.created', reminder);
@@ -574,8 +604,8 @@ describe('A4.3 — restore, migration, import writes and replayed requests start
       .withTenant(fx.tenant.tenantId, async (tx) => {
         const r = await sql`
           insert into platform.workflow_run
-            (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, origin, chain_depth, correlation_id, created_at, updated_at)
-          select workflow_id, workflow_version, entity_type, entity_id, ${uuidv7()}, origin, chain_depth, correlation_id, created_at, updated_at
+            (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin, chain_depth, correlation_id, created_at, updated_at)
+          select workflow_id, workflow_version, entity_type, entity_id, ${uuidv7()}, trigger_entity_version, origin, chain_depth, correlation_id, created_at, updated_at
           from platform.workflow_run where entity_id = ${b}`.execute(tx.db);
         return r.numAffectedRows;
       })
@@ -923,5 +953,40 @@ describe('A4 isolation — another tenant sees none of it', () => {
     expect(seenByB.run).toHaveLength(0);
     expect(seenByB.log).toHaveLength(0);
     expect(seenByB.workflows).toHaveLength(1); // its own
+  });
+});
+
+// ---- last: these move the shared clock far ahead
+describe('A4.1c — polling reschedules and follow-ups', () => {
+  it('a reschedule found by polling (sync origin) moves the reminder the same way', async () => {
+    const fx = await fixture('reschedule-sync');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, at(400), 'sync');
+    await drain();
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events('sync') }, { bookingId: b, startsAt: at(402) }),
+    );
+    await drain();
+    await advanceTo(new Date(at(400).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(new Date(at(402).getTime() - DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+
+  it('a follow-up that waits until after the visit is sent, not dropped as expired', async () => {
+    const fx = await fixture('follow-up');
+    await publish(fx, 'follow-up', 'booking.created', {
+      steps: [
+        { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: DAY },
+        { id: 'send', type: 'action', action: 'send_message' },
+      ],
+    });
+    const b = await book(fx, at(405));
+    await drain();
+    await advanceTo(new Date(at(405).getTime() + HOUR)); // the visit has happened; not yet time
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(new Date(at(405).getTime() + DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+    expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
   });
 });
