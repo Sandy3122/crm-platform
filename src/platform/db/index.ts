@@ -57,6 +57,10 @@ function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<D
     statement_timeout: cfg.statementTimeoutMs,
     idle_in_transaction_session_timeout: Math.max(cfg.statementTimeoutMs * 2, 10_000),
   });
+  // An idle connection the server ends (restart, failover, administrator command) emits 'error' on the pool; with no
+  // listener Node treats it as an uncaught exception and the process dies. The pool already drops that connection, and
+  // the next query on a fresh one reports any real failure to its caller.
+  pool.on('error', () => undefined);
   return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 }
 
