@@ -1,0 +1,75 @@
+// Unite EMR adapter types (PADR-046, 047, 006).
+
+/** A single appointment as returned by Unite's getallappointments endpoint. */
+export interface UniteAppointment {
+  AppointmentId: string;
+  ClinicId: string;
+  DoctorId: string;
+  PatientPIN: string;
+  PatientName: string;
+  PatientMobile: string;
+  StartTime: string; // zone-less, e.g. "2026-06-02 09:00"
+  EndTime: string;
+  StatusCode: string; // APH = attended, CVI = cancelled by clinic/patient, CNF = confirmed, ...
+  VisitType: string;
+}
+
+/** Fingerprint of an appointment for snapshot diffing (PADR-046): hash of the fields that matter. */
+export interface AppointmentFingerprint {
+  appointmentId: string;
+  hash: string;
+}
+
+/** The contradicted vendor behaviours (Stage 11 notes, PADR-046:344, 047:372). */
+export interface SimulatorMode {
+  /** CVI: cancelled appointments appear with StatusCode CVI; vanish: they disappear from results */
+  cancelledBehaviour: 'cvi' | 'vanish';
+  /** partial: only changed fields are applied; full: the full record must be sent on update */
+  updateBehaviour: 'partial' | 'full';
+}
+
+/** A fault the simulator can inject into a single call. */
+export type FaultKind =
+  | 'timeout'
+  | 'partial_response'
+  | 'malformed_date'
+  | 'unknown_status'
+  | 'oversized'
+  | 'mass_delete'
+  | 'auth_failure'
+  | 'shape_error';
+
+/** Connection health state (PADR-046:327). */
+export interface ConnectionHealth {
+  status: 'healthy' | 'unhealthy' | 'paused';
+  lastRefreshAt: Date | null;
+  consecutiveFailures: number;
+}
+
+/** An external write operation record (PADR-047:350). */
+export type OperationState = 'pending' | 'submitting' | 'applied' | 'outcome_unknown' | 'needs_attention';
+
+/** Auth token returned by the Unite simulator. */
+export interface AuthToken {
+  accessToken: string;
+  expiresIn: number; // seconds
+  refreshToken: string;
+}
+
+/** The result of diffing two snapshots. */
+export interface SnapshotDiff {
+  added: UniteAppointment[];
+  changed: Array<{ previous: UniteAppointment; current: UniteAppointment }>;
+  missing: UniteAppointment[];
+  unchanged: UniteAppointment[];
+}
+
+/** Rebook match result (PADR-046:322). */
+export interface RebookMatch {
+  strength: 'strong' | 'weak';
+  cancelledId: string;
+  createdId: string;
+  samePIN: boolean;
+  sameLocation: boolean;
+  withinWindow: boolean;
+}
