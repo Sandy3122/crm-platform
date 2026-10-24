@@ -337,7 +337,7 @@ Acceptance:
       CodeQL and (once `api/openapi.yaml` exists) oasdiff running; `release gates` required on `main`.
 
 ## S17-19 Stage close
-Status: todo · Depends on: all above · Command: `/stage-close 17`
+Status: review and status files done 2026-10-24 (Claude Code); Stage 17 closed as BUILT, NOT READY; awaiting owner decisions and /sync-knowledge · Depends on: all above · Command: `/stage-close 17`
 Acceptance: `independent-reviewer` confirms every list (a) proof; readiness evaluation; gaps; decisions (PADR-069
 confirmation and corrections, anything new); documents to update prepared with `/sync-knowledge`; one owner-decision
 list; the next prompt (Stage 17b AWS proofs and/or M1 planning with `/plan-milestone M1`).
