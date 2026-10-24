@@ -90,9 +90,10 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 
 ## Known red gates (updated 2026-10-24)
 
-Local `npm run ci` is green. The dependency audit now reports 0 vulnerabilities (S17-20 no longer reproduces; confirm
-with the owner and close it). GitHub CI on `main` was red for two reasons: `migrations/current.sql` was not empty
-(fixed by migration 000010, S17-17b) and CodeQL lacks `actions: read` (needs the owner's approval to edit `ci.yml`).
+Local `npm run ci` is green. The dependency audit reports 0 vulnerabilities (S17-20 closed 2026-10-24). GitHub CI on `main`:
+every job passes except `secret scan and static analysis`, where the CodeQL upload fails with "Code scanning is not enabled for
+this repository" (private repository on a personal account; needs a paid GitHub code-security plan, or an owner decision to
+run CodeQL only when scanning is available). The `actions: read` permission and migration 000010 are already in.
 
 ## Next steps
 
@@ -151,7 +152,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
    Arabic added when a customer needs it. If Arabic is required at launch: translation and RTL review join UI0 and M1.
 8. Product name and logo for the staff UI (placeholder until supplied). 21st.dev membership: not yet (free tier is
    enough for UI0).
-9. Dependency audit gate (S17-20): new high advisory GHSA-vfj7-8cjw-p6xm in braces 3.0.3, reached only through
+9. WITHDRAWN 2026-10-24 (audit is clean, S17-20 closed). Was: dependency audit gate (S17-20): new high advisory GHSA-vfj7-8cjw-p6xm in braces 3.0.3, reached only through
    graphile-migrate (development tool); no fixed version exists. Options: (A) gate production dependencies at high and
    development dependencies at critical; (B) keep the high bar for everything and add a written, dated exception for
    this one advisory (reviewed weekly, removed when a fix ships); (C) leave the gate red until upstream fixes it.
