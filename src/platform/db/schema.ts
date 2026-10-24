@@ -463,7 +463,7 @@ export interface InboundRouteTable {
 
 export interface ParkedNotificationTable {
   id: Generated<string>;
-  system: string;
+  system: 'meta_leadgen' | 'whatsapp';
   external_id: string;
   vendor_event_id: string;
   received_at: Generated<Date>;
@@ -474,8 +474,10 @@ export interface ParkedNotificationTable {
 export interface InboxTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  route_id: string;
-  system: string;
+  /** Exactly one of route_id and hosted_form_id is set. */
+  route_id: string | null;
+  hosted_form_id: string | null;
+  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
   vendor_event_id: string;
   event_type: string;
   payload: Generated<unknown>;

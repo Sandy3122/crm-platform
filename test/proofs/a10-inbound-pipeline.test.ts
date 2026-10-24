@@ -141,7 +141,7 @@ describe('c. global uniqueness on active routes', () => {
 
   it('after disconnection, tenant B can connect it', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      await disconnectRoute(tx, routeId);
+      await disconnectRoute(tx, routeId, clock);
     });
     const newId = await t.db.withTenant(B.tenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-100');
@@ -247,7 +247,7 @@ describe('e. sweep recovers lost webhooks', () => {
 
     // mark the parked notification as resolved
     await t.db.withRouter(async (tx) => {
-      await markParkedResolved(tx, parkedId);
+      await markParkedResolved(tx, parkedId, clock);
     });
 
     // verify resolved
@@ -328,18 +328,58 @@ describe('g. hosted form validation', () => {
     expect(validateHostedFormOrigin(form, 'https://evil.example.com')).toBe(false);
   });
 
-  it('form with empty allowedOrigins accepts any origin', async () => {
-    await t.db.withTenant(A.tenantId, async (tx) => {
-      return createHostedForm(tx, {
-        formKey: 'open-form',
-        allowedOrigins: [],
+  it('a form with no allowed origin is refused, and an empty list never validates', async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, async (tx) => {
+        return createHostedForm(tx, { formKey: 'open-form', allowedOrigins: [] });
+      }),
+    ).rejects.toThrow();
+    expect(
+      validateHostedFormOrigin(
+        { allowedOrigins: [], rateLimitPerMinute: 60, rateLimitPerSourcePerMinute: 10 },
+        'https://any-origin.example.com',
+      ),
+    ).toBe(false);
+  });
+
+  it('zero or negative rate limits are refused', async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, async (tx) => {
+        return createHostedForm(tx, {
+          formKey: 'zero-limit',
+          allowedOrigins: ['https://clinic-alpha.example.com'],
+          rateLimitPerMinute: 0,
+        });
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('a hosted-form submission is stored in the inbox, deduplicated', async () => {
+    const formId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const f = await getHostedForm(tx, 'contact-us');
+      if (!f) throw new Error('expected form');
+      return f.id;
+    });
+    const first = await t.db.withTenant(A.tenantId, async (tx) => {
+      return storeInboxEntry(tx, {
+        hostedFormId: formId,
+        system: 'hosted_form',
+        vendorEventId: 'submission-1',
+        eventType: 'form.submitted',
+        source: 'hosted_form',
       });
     });
-    const form = await t.db.withTenant(A.tenantId, async (tx) => {
-      return getHostedForm(tx, 'open-form');
+    const second = await t.db.withTenant(A.tenantId, async (tx) => {
+      return storeInboxEntry(tx, {
+        hostedFormId: formId,
+        system: 'hosted_form',
+        vendorEventId: 'submission-1',
+        eventType: 'form.submitted',
+        source: 'hosted_form',
+      });
     });
-    if (!form) throw new Error('expected form');
-    expect(validateHostedFormOrigin(form, 'https://any-origin.example.com')).toBe(true);
+    expect(first.duplicate).toBe(false);
+    expect(second).toEqual({ id: first.id, duplicate: true });
   });
 
   it('rate limits are stored and retrievable', async () => {
@@ -372,13 +412,18 @@ describe('h. template re-categorization blocks sends', () => {
       });
     });
     templateId = await t.db.withTenant(A.tenantId, async (tx) => {
-      return registerTemplate(tx, {
-        connection_id: connId,
-        template_name: 'appointment_reminder',
-        language: 'en',
-        meta_category: 'UTILITY',
-        platform_category: 'transactional',
-      });
+      return registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          template_name: 'appointment_reminder',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
     });
   });
 
@@ -392,7 +437,7 @@ describe('h. template re-categorization blocks sends', () => {
 
   it('PAUSED template cannot send', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      await updateTemplateStatus(tx, templateId, 'PAUSED');
+      await updateTemplateStatus(tx, templateId, 'PAUSED', clock);
     });
     const tmpl = await t.db.withTenant(A.tenantId, async (tx) => {
       return getTemplate(tx, connId, 'appointment_reminder', 'en');
@@ -404,13 +449,18 @@ describe('h. template re-categorization blocks sends', () => {
 
   it('other templates on the same connection are unaffected', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      return registerTemplate(tx, {
-        connection_id: connId,
-        template_name: 'welcome_message',
-        language: 'en',
-        meta_category: 'UTILITY',
-        platform_category: 'transactional',
-      });
+      return registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          template_name: 'welcome_message',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
     });
     const other = await t.db.withTenant(A.tenantId, async (tx) => {
       return getTemplate(tx, connId, 'welcome_message', 'en');
@@ -442,13 +492,18 @@ describe('i. consent on effective category', () => {
 
   it('effective_category is marketing when platform_category=marketing', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      return registerTemplate(tx, {
-        connection_id: connId,
-        template_name: 'promo_offer',
-        language: 'en',
-        meta_category: 'UTILITY',
-        platform_category: 'marketing',
-      });
+      return registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          template_name: 'promo_offer',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'marketing',
+        },
+        clock,
+      );
     });
     const tmpl = await t.db.withTenant(A.tenantId, async (tx) => {
       return getTemplate(tx, connId, 'promo_offer', 'en');
@@ -459,13 +514,18 @@ describe('i. consent on effective category', () => {
 
   it('effective_category is marketing when meta_category=MARKETING', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      return registerTemplate(tx, {
-        connection_id: connId,
-        template_name: 'seasonal_promo',
-        language: 'en',
-        meta_category: 'MARKETING',
-        platform_category: 'transactional',
-      });
+      return registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          template_name: 'seasonal_promo',
+          language: 'en',
+          meta_category: 'MARKETING',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
     });
     const tmpl = await t.db.withTenant(A.tenantId, async (tx) => {
       return getTemplate(tx, connId, 'seasonal_promo', 'en');
@@ -476,13 +536,18 @@ describe('i. consent on effective category', () => {
 
   it('effective_category is transactional only when both agree', async () => {
     await t.db.withTenant(A.tenantId, async (tx) => {
-      return registerTemplate(tx, {
-        connection_id: connId,
-        template_name: 'receipt',
-        language: 'en',
-        meta_category: 'UTILITY',
-        platform_category: 'transactional',
-      });
+      return registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          template_name: 'receipt',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
     });
     const tmpl = await t.db.withTenant(A.tenantId, async (tx) => {
       return getTemplate(tx, connId, 'receipt', 'en');
@@ -746,5 +811,270 @@ describe('isolation: tenant B cannot see tenant A routes', () => {
     for (const r of routes) {
       expect(r.tenant_id).toBe(B.tenantId);
     }
+  });
+});
+
+// =========================================================================
+// Isolation (S17-17b, isolation-auditor findings)
+// =========================================================================
+describe('isolation: roles, links and routes', () => {
+  let routeA: string;
+  let routeB: string;
+  let connA: string;
+
+  beforeAll(async () => {
+    routeA = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-A'));
+    routeB = await t.db.withTenant(B.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-B'));
+    connA = await t.db.withTenant(A.tenantId, (tx) =>
+      createWhatsAppConnection(tx, {
+        routeId: routeA,
+        phoneNumberId: 'pn_iso_A',
+        displayPhone: '+971500000001',
+        wabaId: 'waba_iso_A',
+      }),
+    );
+  });
+
+  it("an inbox entry cannot point at another tenant's route", async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: routeB,
+          system: 'whatsapp',
+          vendorEventId: 'cross-1',
+          eventType: 'message',
+        }),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+  });
+
+  it("a connection cannot point at another tenant's route", async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        createWhatsAppConnection(tx, {
+          routeId: routeB,
+          phoneNumberId: 'pn_x',
+          displayPhone: '+971500000002',
+          wabaId: 'waba_x',
+        }),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+  });
+
+  it("a template, conversation and consent cannot point at another tenant's connection", async () => {
+    await expect(
+      t.db.withTenant(B.tenantId, (tx) =>
+        registerTemplate(
+          tx,
+          {
+            connection_id: connA,
+            template_name: 'x',
+            language: 'en',
+            meta_category: 'UTILITY',
+            platform_category: 'transactional',
+          },
+          clock,
+        ),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+    await expect(
+      t.db.withTenant(B.tenantId, (tx) => upsertConversation(tx, connA, 'contact-1', clock)),
+    ).rejects.toThrow(/foreign key/i);
+    await expect(
+      t.db.withTenant(B.tenantId, (tx) =>
+        recordConsent(tx, {
+          connection_id: connA,
+          contact_wa_id: 'contact-1',
+          category: 'marketing',
+          granted: true,
+          evidence: 'form',
+        }),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+  });
+
+  it('another tenant sees none of the tenant tables', async () => {
+    await t.db.withTenant(A.tenantId, (tx) => upsertConversation(tx, connA, 'contact-iso', clock));
+    await t.db.withTenant(A.tenantId, (tx) =>
+      storeInboxEntry(tx, { routeId: routeA, system: 'whatsapp', vendorEventId: 'iso-1', eventType: 'm' }),
+    );
+    for (const table of [
+      'inbound.inbox',
+      'inbound.whatsapp_connection',
+      'inbound.whatsapp_template',
+      'inbound.whatsapp_conversation',
+      'inbound.whatsapp_consent',
+      'inbound.hosted_form',
+    ] as const) {
+      const rows = await t.db.withTenant(B.tenantId, (tx) => tx.db.selectFrom(table).selectAll().execute());
+      for (const r of rows) expect(r.tenant_id).toBe(B.tenantId);
+    }
+    const mine = await t.db.withTenant(B.tenantId, (tx) =>
+      tx.db.selectFrom('inbound.whatsapp_connection').select('id').where('id', '=', connA).execute(),
+    );
+    expect(mine).toEqual([]);
+  });
+
+  it('the app cannot change what a route points at', async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.route')
+          .set({ external_id: 'stolen-page' })
+          .where('id', '=', routeA)
+          .execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db.updateTable('inbound.route').set({ system: 'meta_leadgen' }).where('id', '=', routeA).execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('a disconnected route cannot be switched back on', async () => {
+    const id = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-revive'));
+    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.route')
+          .set({ status: 'active', disconnected_at: null })
+          .where('id', '=', id)
+          .execute(),
+      ),
+    ).rejects.toThrow(/disconnected route cannot be changed/);
+  });
+
+  it('disconnecting twice is harmless', async () => {
+    const id = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-twice'));
+    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+  });
+
+  it("stored inbox payloads and a connection's route cannot be rewritten by the app", async () => {
+    await t.db.withTenant(A.tenantId, (tx) =>
+      storeInboxEntry(tx, {
+        routeId: routeA,
+        system: 'whatsapp',
+        vendorEventId: 'rewrite-1',
+        eventType: 'm',
+      }),
+    );
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.inbox')
+          .set({ payload: '{"x":1}' })
+          .where('vendor_event_id', '=', 'rewrite-1')
+          .execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.whatsapp_connection')
+          .set({ route_id: routeA })
+          .where('id', '=', connA)
+          .execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it("an inbox entry's system must match its route's system", async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        storeInboxEntry(tx, {
+          routeId: routeA,
+          system: 'meta_leadgen',
+          vendorEventId: 'mismatch-1',
+          eventType: 'm',
+        }),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+  });
+
+  it('a hosted form cannot allow every website', async () => {
+    for (const origins of [['*'], ['null'], ['']]) {
+      await expect(
+        t.db.withTenant(A.tenantId, (tx) =>
+          createHostedForm(tx, { formKey: `bad-${origins[0]}`, allowedOrigins: origins }),
+        ),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('the app has no access to parked notifications', async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db.selectFrom('inbound.parked_notification').selectAll().execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('the router is denied on tenant tables and can update only resolved columns of parked items', async () => {
+    for (const table of [
+      'inbound.inbox',
+      'inbound.whatsapp_connection',
+      'inbound.whatsapp_consent',
+    ] as const) {
+      await expect(t.db.withRouter((tx) => tx.db.selectFrom(table).select('id').execute())).rejects.toThrow(
+        /permission denied/i,
+      );
+    }
+    await expect(
+      t.db.withRouter((tx) => tx.db.selectFrom('inbound.route').select('connected_at').execute()),
+    ).rejects.toThrow(/permission denied/i);
+    await expect(
+      t.db.withRouter((tx) =>
+        tx.db.updateTable('inbound.parked_notification').set({ external_id: 'x' }).execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('a parked retry of the same event creates no second row', async () => {
+    const one = await t.db.withRouter((tx) =>
+      parkNotification(tx, { system: 'whatsapp', external_id: 'nobody', vendor_event_id: 'retry-1' }),
+    );
+    const two = await t.db.withRouter((tx) =>
+      parkNotification(tx, { system: 'whatsapp', external_id: 'nobody', vendor_event_id: 'retry-1' }),
+    );
+    expect(two).toBe(one);
+  });
+
+  it('a new template starts as PENDING and cannot be sent', async () => {
+    const id = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('inbound.whatsapp_template')
+        .values({
+          connection_id: connA,
+          template_name: 'fresh',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+          updated_at: clock.now(),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const tmpl = await t.db.withTenant(A.tenantId, (tx) => getTemplate(tx, connA, 'fresh', 'en'));
+    expect(tmpl?.id).toBe(id.id);
+    expect(tmpl?.metaStatus).toBe('PENDING');
+    if (!tmpl) throw new Error('expected template');
+    expect(canSendTemplate(tmpl).allowed).toBe(false);
+  });
+
+  it('a signature that is not hex is rejected without throwing', () => {
+    expect(verifySignature('s', 'p', 'z'.repeat(64))).toBe(false);
+  });
+
+  it('two inbound messages at once make one conversation', async () => {
+    const results = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        t.db.withTenant(A.tenantId, (tx) => upsertConversation(tx, connA, 'contact-race', clock)),
+      ),
+    );
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+    expect(results.filter((r) => r.isNew)).toHaveLength(1);
   });
 });

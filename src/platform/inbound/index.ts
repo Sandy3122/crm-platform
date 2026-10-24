@@ -2,6 +2,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import type { Insertable, RouterTx, Selectable, TenantTx } from '../db/index.ts';
+import { sql } from '../db/index.ts';
 import type {
   InboundRouteTable,
   ParkedNotificationTable,
@@ -15,7 +16,7 @@ import type {
 
 export function verifySignature(secret: string, payload: string | Buffer, receivedHex: string): boolean {
   const expected = createHmac('sha256', secret).update(payload).digest('hex');
-  if (expected.length !== receivedHex.length) return false;
+  if (!/^[0-9a-fA-F]{64}$/.test(receivedHex)) return false;
   return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(receivedHex, 'hex'));
 }
 
@@ -48,18 +49,32 @@ export async function parkNotification(
   tx: RouterTx,
   data: Insertable<ParkedNotificationTable>,
 ): Promise<string> {
-  const row = await tx.db
+  // A vendor retry of the same event parks nothing new.
+  const inserted = await tx.db
     .insertInto('inbound.parked_notification')
     .values(data)
+    .onConflict((oc) => oc.columns(['system', 'vendor_event_id']).doNothing())
     .returning('id')
+    .executeTakeFirst();
+  if (inserted) return inserted.id;
+  const existing = await tx.db
+    .selectFrom('inbound.parked_notification')
+    .select('id')
+    .where('system', '=', data.system)
+    .where('vendor_event_id', '=', data.vendor_event_id)
     .executeTakeFirstOrThrow();
-  return row.id;
+  return existing.id;
 }
 
 // ---------------------------------------------------------------------------
 // Route management (criterion c — global uniqueness)
 // ---------------------------------------------------------------------------
 
+/**
+ * Writes a route. Call it only from the vendor sign-in callback, after the vendor has proved the admin controls
+ * the Page or number (PADR-045): the database lets the app create a route but never change what it points at.
+ * A duplicate-key error means another tenant holds it; answer with the neutral message, never the error text.
+ */
 export async function connectRoute(
   tx: TenantTx,
   system: InboundRouteTable['system'],
@@ -73,11 +88,12 @@ export async function connectRoute(
   return row.id;
 }
 
-export async function disconnectRoute(tx: TenantTx, routeId: string): Promise<void> {
+export async function disconnectRoute(tx: TenantTx, routeId: string, clock: Clock): Promise<void> {
   await tx.db
     .updateTable('inbound.route')
-    .set({ status: 'disconnected', disconnected_at: new Date() })
+    .set({ status: 'disconnected', disconnected_at: clock.now() })
     .where('id', '=', routeId)
+    .where('status', '=', 'active') // a second call (retried callback) changes nothing
     .execute();
 }
 
@@ -86,8 +102,10 @@ export async function disconnectRoute(tx: TenantTx, routeId: string): Promise<vo
 // ---------------------------------------------------------------------------
 
 export interface InboxEntry {
-  routeId: string;
-  system: string;
+  /** Exactly one of routeId and hostedFormId. */
+  routeId?: string;
+  hostedFormId?: string;
+  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
   vendorEventId: string;
   eventType: string;
   payload?: unknown;
@@ -101,7 +119,8 @@ export async function storeInboxEntry(
   const result = await tx.db
     .insertInto('inbound.inbox')
     .values({
-      route_id: entry.routeId,
+      route_id: entry.routeId ?? null,
+      hosted_form_id: entry.hostedFormId ?? null,
       system: entry.system,
       vendor_event_id: entry.vendorEventId,
       event_type: entry.eventType,
@@ -141,10 +160,10 @@ export async function sweepParkedNotifications(
   }));
 }
 
-export async function markParkedResolved(tx: RouterTx, id: string): Promise<void> {
+export async function markParkedResolved(tx: RouterTx, id: string, clock: Clock): Promise<void> {
   await tx.db
     .updateTable('inbound.parked_notification')
-    .set({ resolved: true, resolved_at: new Date() })
+    .set({ resolved: true, resolved_at: clock.now() })
     .where('id', '=', id)
     .execute();
 }
@@ -184,7 +203,7 @@ export async function getHostedForm(
 }
 
 export function validateHostedFormOrigin(config: HostedFormConfig, origin: string): boolean {
-  if (config.allowedOrigins.length === 0) return true;
+  // No allowed origin means no website may post (the database also refuses a form without one).
   return config.allowedOrigins.includes(origin);
 }
 
@@ -236,6 +255,7 @@ export async function checkConsent(
     .where('contact_wa_id', '=', contactWaId)
     .where('category', '=', category)
     .orderBy('recorded_at', 'desc')
+    .orderBy('id', 'desc')
     .executeTakeFirst();
   return row?.granted ?? false;
 }
@@ -266,26 +286,7 @@ export async function upsertConversation(
   const now = clock.now();
   const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
-  const existing = await tx.db
-    .selectFrom('inbound.whatsapp_conversation')
-    .select(['id', 'window_expires_at'])
-    .where('connection_id', '=', connectionId)
-    .where('contact_wa_id', '=', contactWaId)
-    .executeTakeFirst();
-
-  if (existing) {
-    await tx.db
-      .updateTable('inbound.whatsapp_conversation')
-      .set({
-        last_inbound_at: now,
-        window_expires_at: windowEnd,
-        updated_at: now,
-      })
-      .where('id', '=', existing.id)
-      .execute();
-    return { id: existing.id, windowExpiresAt: windowEnd, isNew: false };
-  }
-
+  // One statement: two webhooks at once cannot collide (a unique-key error would carry the phone number).
   const row = await tx.db
     .insertInto('inbound.whatsapp_conversation')
     .values({
@@ -297,9 +298,14 @@ export async function upsertConversation(
       updated_at: now,
       first_touch_referral: referral ? JSON.stringify(referral) : null,
     })
-    .returning(['id', 'window_expires_at'])
+    .onConflict((oc) =>
+      oc
+        .columns(['tenant_id', 'connection_id', 'contact_wa_id'])
+        .doUpdateSet({ last_inbound_at: now, window_expires_at: windowEnd, updated_at: now }),
+    )
+    .returning(['id', 'window_expires_at', sql<boolean>`(xmax = 0)`.as('inserted')])
     .executeTakeFirstOrThrow();
-  return { id: row.id, windowExpiresAt: row.window_expires_at, isNew: true };
+  return { id: row.id, windowExpiresAt: row.window_expires_at, isNew: row.inserted };
 }
 
 export function isWindowOpen(windowExpiresAt: Date, clock: Clock): boolean {
@@ -383,8 +389,9 @@ export async function registerTemplate(
     Insertable<WhatsAppTemplateTable>,
     'tenant_id' | 'id' | 'effective_category' | 'created_at' | 'updated_at'
   >,
+  clock: Clock,
 ): Promise<string> {
-  const now = new Date();
+  const now = clock.now();
   const row = await tx.db
     .insertInto('inbound.whatsapp_template')
     .values({ ...data, created_at: now, updated_at: now })
@@ -397,10 +404,11 @@ export async function updateTemplateStatus(
   tx: TenantTx,
   templateId: string,
   metaStatus: Selectable<WhatsAppTemplateTable>['meta_status'],
+  clock: Clock,
 ): Promise<void> {
   await tx.db
     .updateTable('inbound.whatsapp_template')
-    .set({ meta_status: metaStatus, updated_at: new Date() })
+    .set({ meta_status: metaStatus, updated_at: clock.now() })
     .where('id', '=', templateId)
     .execute();
 }
