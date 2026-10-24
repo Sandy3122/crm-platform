@@ -17,7 +17,7 @@ Status: done (2026-10-24, 2/4) · Depends on: — · gate for UI0-02 onward
 remote fonts and entrance animations, for the patient list). Record it in `docs/status/STAGE17.md`.
 
 ## UI0-02 Spike: primitive base (Base UI vs React Aria)
-Status: done (2026-10-24) · Depends on: UI0-01 · Context: PADR-070 §2, §6; `spikes/work-queue/README.md` as the spike format
+Status: done (2026-10-24, React Aria recommended, owner approval pending) · Depends on: UI0-01 · Context: PADR-070 §2, §6; `spikes/work-queue/README.md` as the spike format
 Steps: two throwaway Vite apps under `spikes/ui-base/{base,aria}` (`npx shadcn@latest init -t vite -b base --rtl` and
 `-b aria --rtl`); in each build the same five hard widgets: (1) date-and-time picker that books in a Location's time
 zone (Asia/Dubai) while the user's browser is in Asia/Kolkata; (2) async combobox searching patients by name or phone

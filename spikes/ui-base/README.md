@@ -28,7 +28,7 @@ connected to the main project.
 
 | Property | Base UI | React Aria |
 |---|---|---|
-| **gzip bundle size** | 135.60 KB | 196.02 KB |
+| **gzip bundle size** | 131.0 KB | 188.8 KB |
 | **Widget LOC** | 658 | 667 |
 | **node_modules size** | 108 MB | 154 MB |
 | **Dependency count** | 31 | 36 |
@@ -57,7 +57,7 @@ connected to the main project.
    RTL arrow-key flipping in interactive components. With Base UI, every Arabic string, every RTL interaction
    adjustment, and every calendar system is manual work.
 
-3. **Bundle cost is the trade-off.** React Aria is 60 KB gzip larger (196 vs 136 KB). This is the cost of built-in
+3. **Bundle cost is the trade-off.** React Aria is ~58 KB gzip larger (189 vs 131 KB). This is the cost of built-in
    i18n, date/time/calendar, and ARIA patterns. For a daily-use staff app (not a public page), this is acceptable —
    especially since the Base UI app would need to add a date library and i18n runtime anyway, closing the gap.
 
@@ -79,7 +79,7 @@ connected to the main project.
 
 **React Aria** (`-b aria`). The CRM's core workflows — booking appointments across timezones, serving clinics in
 Dubai (ar-AE) and India, dense daily screens with date pickers and comboboxes — align directly with React Aria's
-strengths. The 60 KB bundle premium buys:
+strengths. The ~58 KB bundle premium buys:
 
 - Timezone-aware date/time/calendar primitives (would need a separate library with Base UI)
 - Production-ready Arabic i18n with Hijri calendar
