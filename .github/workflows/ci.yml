@@ -134,6 +134,7 @@ jobs:
     name: secret scan and static analysis
     runs-on: ubuntu-latest
     permissions:
+      actions: read # codeql reads the workflow run
       contents: read
       pull-requests: read # gitleaks lists the commits of a pull request
       security-events: write
