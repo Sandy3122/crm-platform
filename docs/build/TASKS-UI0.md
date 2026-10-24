@@ -12,7 +12,7 @@ after UI0-06]. PADR-070 acceptance (owner-decision list).
 ---
 
 ## UI0-01 Own-words check: component sources
-Status: todo · Depends on: — · gate for UI0-02 onward
+Status: done (2026-10-24, 2/4) · Depends on: — · gate for UI0-02 onward
 `/own-words-check UI component sourcing` (a beautiful 21st.dev component that brings its own primitive library,
 remote fonts and entrance animations, for the patient list). Record it in `docs/status/STAGE17.md`.
 

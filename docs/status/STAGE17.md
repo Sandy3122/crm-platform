@@ -109,7 +109,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 | 2026-10-16 | Testing (missing FORCE on a new table) | B (correct) | 3/4 | yes | Why behavioural tests running as crm_app cannot see it (always under RLS); FORCE does not stop superusers or BYPASSRLS roles |
 | — | Observability | — | — | — | — |
 | 2026-10-22 | Liveness (readiness vs liveness when Unite is slow) | B (correct) | 3/4 | yes | Why the schema check is a range (old and new copies share one schema in a rolling deploy); that vendor slowness is handled by timeouts, retries and the work queue, not by health checks |
-| — | UI component sourcing (UI0-01) | — | — | — | — |
+| 2026-10-24 | UI component sourcing (UI0-01) | Other (deferred to recommendation) | 2/4 | yes | Did not articulate in own words: (1) why a second primitive library (Radix in a Base UI project) must be rewritten (checklist #3); (2) why framer-motion is removed on a daily screen (checklist #3 — no animation library on daily screens); correctly identified self-hosting fonts |
 
 ## Findings so far (keep for the stage close)
 
