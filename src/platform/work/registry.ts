@@ -1,6 +1,6 @@
 // Work-kind registry (PADR-049): every kind declares pool, priority, ordering key, expiry, pause
 // behaviour, retry policy, lease, timeout and dead-letter owner. TypeScript makes each field required;
-// validateKind() checks values, and test/proofs/a3 checks every registered kind (CI).
+// validateKind() checks values, and test/runtime.test.ts checks every kind the production registry registers (CI).
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 

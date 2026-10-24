@@ -174,15 +174,15 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 ## Stage close (S17-19, 2026-10-24)
 
 Independent review (fresh agent, ran the proof tests 4 times, 326/326 green each) found four proofs overclaimed.
-Corrected in PROOFS.md. Result: **PASS: none. PARTIAL: A1-A11 all.** List (b) B1-B13 not run. Development readiness: **NOT READY**.
+Corrected in PROOFS.md. Result at the review: **PASS: none. PARTIAL: A1-A11 all.** After S17-21: A5 PASS (platform level); the rest PARTIAL. List (b) B1-B13 not run. Development readiness: **NOT READY**.
 
 Gaps, critical first (each closes with tests, no AWS):
 1. A9 (critical): rebuild the proof as pipeline tests (sync, diff, held reminder, `missing_in_external`, grace hold, conflict refused,
    cancel not sent, no blind retry, request splitting); simulator "full mode" must differ from partial. Remove tautologies.
-2. Work queue is not wired in production (`http/main.ts` registers one kind, no `WorkerPool` runs). Wire pools and register every
+2. DONE 2026-10-24 (S17-21). Was: work queue is not wired in production (`http/main.ts` registers one kind, no `WorkerPool` runs). Wire pools and register every
    kind; add a test listing the real registry (fixes A3 CI criterion).
 3. A3: platform `outcome_unknown` state or reword the criterion; real 15 s/25 s bulkhead timing measured from enqueue.
-4. A5: make `CursorExpired` a `ProblemError` (410) and test through HTTP; test suspension.
+4. DONE 2026-10-24 (S17-21): A5 `CursorExpired` is a 410 `ProblemError`, tested through HTTP; suspension tested. A5 back to PASS (platform level).
 5. A10: a real sweep for lost webhooks; paused-tenant check that can fail; template re-categorization test; route-write role.
 6. A8: funnel read for attendance; HTTP-level 409/422. A7: phone cross-format; fix the weak phone test. A2: job running at removal.
 7. A1: router role "routing identifiers only" in the catalog. A4, A6, A11: gaps already listed in PROOFS.md.
