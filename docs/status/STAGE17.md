@@ -183,7 +183,7 @@ Gaps, critical first (each closes with tests, no AWS):
    kind; add a test listing the real registry (fixes A3 CI criterion).
 3. A3: platform `outcome_unknown` state or reword the criterion; real 15 s/25 s bulkhead timing measured from enqueue.
 4. DONE 2026-10-24 (S17-21): A5 `CursorExpired` is a 410 `ProblemError`, tested through HTTP; suspension tested. A5 back to PASS (platform level).
-5. A10: a real sweep for lost webhooks; paused-tenant check that can fail; template re-categorization test; route-write role.
+5. A10 (needs new features, not only tests; checked 2026-10-24): the webhook route does not exist (so 'rejected before storage' cannot be tested through HTTP); the sweep of lost webhooks needs a vendor-listing call (Meta leads) that is not built; template re-categorization needs a migration (the app cannot update `meta_category` today) and the deadline-task model; a paused-tenant test needs a consumer that holds work for it. Plan: build these with the M-milestone that owns each feature and keep A10 PARTIAL until then. Original list: a real sweep for lost webhooks; paused-tenant check that can fail; template re-categorization test; route-write role.
 6. A8: funnel read for attendance; HTTP-level 409/422. A7: phone cross-format; fix the weak phone test. A2: job running at removal.
 7. A1: router role "routing identifiers only" in the catalog. A4, A6, A11: gaps already listed in PROOFS.md.
 
