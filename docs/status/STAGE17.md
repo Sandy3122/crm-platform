@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000009 committed, `current.sql` empty; most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000010 committed, `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); GitHub CI on main red until the CodeQL permission and this migration land; most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -88,10 +88,11 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
       migrations and runs the catalog check; every tool and the test run read `.env.local`. Tested twice here,
       including from no `.env.local` and no dev databases.
 
-## Known red gates on a fresh checkout (updated 2026-10-21)
+## Known red gates (updated 2026-10-24)
 
-`npm run ci` / `/gates` now shows one FAIL (the A5 gate went green with S17-01). It is real, not a setup problem:
-- `dependency audit` — a new high advisory in a development-only tool → task S17-20, owner decision 9.
+Local `npm run ci` is green. The dependency audit now reports 0 vulnerabilities (S17-20 no longer reproduces; confirm
+with the owner and close it). GitHub CI on `main` was red for two reasons: `migrations/current.sql` was not empty
+(fixed by migration 000010, S17-17b) and CodeQL lacks `actions: read` (needs the owner's approval to edit `ci.yml`).
 
 ## Next steps
 
@@ -120,6 +121,10 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
   administrator shutdown) was an uncaught exception that stops the process; it showed up as intermittent `57P01` errors at the
   end of full test runs. Fixed in `src/platform/db` with a listener; `test/db-pool-error.test.ts` ends the connections on
   purpose (without the listener it fails with unhandled errors).
+- S17-17b (2026-10-24): the first A10 migration had id-only links between tenant tables (Postgres skips row security
+  when it checks a foreign key), a route table the app could rewrite, and no way to store hosted-form entries. Fixed
+  before commit; found by `migration-reviewer` and `isolation-auditor`. Also: running a migration check as the database
+  superuser gives the tables the wrong owner, and the re-run guard then hides it — run dev checks as `crm_owner` only.
 - Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
@@ -167,3 +172,9 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
   Keycloak) and Node.js 24 LTS.
 - Table types in `src/platform/db/schema.ts` are hand-written; switch to generated types (kysely-codegen) once
   the M0 schema settles.
+
+11. A10 follow-ups (S17-17b), owner decisions: (a) crm_app can still insert routes, so the database cannot enforce
+    "only the vendor sign-in callback creates routes" — move route writes to a narrow role, or accept the risk;
+    (b) the `crm_router` allowlist in `tools/checks/db-catalog.ts` (release-gate change); (c) PostgreSQL 16 accepted
+    in `tools/dev-setup.ts` and a `uuidv7` stand-in in `tools/db/` — recommendation: revert to PostgreSQL 18 only;
+    (d) public hosted-form key lookup without a tenant in the request; (e) opt-out can be undone by the app role.

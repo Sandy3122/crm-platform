@@ -310,8 +310,17 @@ identifiers only; a second tenant cannot connect a routed Page; duplicate lead o
 webhook recovered by the sweep; paused tenant's notifications stored; hosted form origin and limits; WhatsApp
 re-categorized template, consent on the effective category, 24 h window, opt-out, click-to-WhatsApp referral.
 
+## S17-17b Inbound migration hardening and commit
+Status: done 2026-10-24 (Claude Code; migration committed as 000010; A10 PARTIAL, see PROOFS.md) · Depends on: S17-17
+Found by `isolation-auditor` and `migration-reviewer`: migration 10 was merged to main uncommitted (CI red); id-only links
+between tenant tables; the app could rewrite what a route points at and revive a disconnected route; hosted-form entries
+could not be stored; templates defaulted to APPROVED; forms accepted every origin; wide update grants.
+Result: `(tenant_id, id)` keys and two-column links, column-level grants, a trigger that keeps a disconnected route
+disconnected, inbox/route system match, checks and limits, re-runnable block; 51 → 55 tests in the A10 file, 534 in all.
+Open (owner list item 11): route-write role, router allowlist in the catalog, PostgreSQL 16 allowance, public form key lookup.
+
 ## S17-20 Dependency audit: new advisory in a development-only tool
-Status: blocked (owner decision 9 in `docs/status/STAGE17.md`) · Depends on: — · Found: 2026-10-17
+Status: blocked, probably obsolete: `npm audit` reports 0 vulnerabilities on 2026-10-24 (owner decision 9 in `docs/status/STAGE17.md`) · Depends on: — · Found: 2026-10-17
 `npm run security:audit` (part of `npm run ci`) fails: GHSA-vfj7-8cjw-p6xm (high), braces ≤ 3.0.3, stack exhaustion
 from deeply nested patterns. Path: graphile-migrate 1.4.1 (development dependency) → chokidar 3.6.0 → braces 3.0.3.
 No fixed braces version is published. Production code does not depend on it; graphile-migrate reads only our own
@@ -322,7 +331,7 @@ Acceptance:
 - [ ] `npm run ci` green with the owner's chosen option; the exception (if any) is written down with its review date.
 
 ## S17-18 GitHub repository and first green CI
-Status: blocked (owner: create the repository, Q-054) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"
+Status: in progress: repository exists and CI runs on GitHub; main is red (CodeQL `actions: read`, owner approval for `ci.yml`) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"
 Acceptance:
 - [ ] History pushed; GitHub Actions green on Node 24 and 26 with the postgres:18 and Keycloak services; gitleaks,
       CodeQL and (once `api/openapi.yaml` exists) oasdiff running; `release gates` required on `main`.
