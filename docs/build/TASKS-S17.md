@@ -320,7 +320,7 @@ disconnected, inbox/route system match, checks and limits, re-runnable block; 51
 Open (owner list item 11): route-write role, router allowlist in the catalog, PostgreSQL 16 allowance, public form key lookup.
 
 ## S17-20 Dependency audit: new advisory in a development-only tool
-Status: blocked, probably obsolete: `npm audit` reports 0 vulnerabilities on 2026-10-24 (owner decision 9 in `docs/status/STAGE17.md`) · Depends on: — · Found: 2026-10-17
+Status: done 2026-10-24 (Claude Code; closed as obsolete: `npm audit` reports 0 vulnerabilities and `npm run ci` passes the audit gate; no exception needed; owner decision 9 withdrawn) · Depends on: — · Found: 2026-10-17
 `npm run security:audit` (part of `npm run ci`) fails: GHSA-vfj7-8cjw-p6xm (high), braces ≤ 3.0.3, stack exhaustion
 from deeply nested patterns. Path: graphile-migrate 1.4.1 (development dependency) → chokidar 3.6.0 → braces 3.0.3.
 No fixed braces version is published. Production code does not depend on it; graphile-migrate reads only our own
@@ -328,10 +328,10 @@ migration file paths.
 Steps once the owner decides: apply the chosen gate change in `package.json` and CI (both need the owner's approval);
 recheck each week for a fixed braces or chokidar 4+ in graphile-migrate and remove the exception then.
 Acceptance:
-- [ ] `npm run ci` green with the owner's chosen option; the exception (if any) is written down with its review date.
+- [x] `npm run ci` green (audit gate passes, no exception needed); the exception (if any) is written down with its review date.
 
 ## S17-18 GitHub repository and first green CI
-Status: in progress: repository exists and CI runs on GitHub; main is red (CodeQL `actions: read`, owner approval for `ci.yml`) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"
+Status: in progress: repository exists and CI runs on GitHub; main is red only on CodeQL upload: `actions: read` is already in `ci.yml`, but code scanning is not enabled for this private repository (needs a GitHub code-security plan or a gate change; owner decision) · Depends on: — · Prompt: MASTER_PROMPTS §5 "Connect GitHub"
 Acceptance:
 - [ ] History pushed; GitHub Actions green on Node 24 and 26 with the postgres:18 and Keycloak services; gitleaks,
       CodeQL and (once `api/openapi.yaml` exists) oasdiff running; `release gates` required on `main`.
