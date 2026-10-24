@@ -337,7 +337,40 @@ Acceptance:
       CodeQL and (once `api/openapi.yaml` exists) oasdiff running; `release gates` required on `main`.
 
 ## S17-19 Stage close
-Status: todo · Depends on: all above · Command: `/stage-close 17`
+Status: done 2026-10-24 (Claude Code; Stage 17 closed as BUILT, NOT READY; independent review downgraded A3, A5, A8, A9; gaps are S17-21 to S17-26; owner decisions and /sync-knowledge still to do) · Depends on: all above · Command: `/stage-close 17`
 Acceptance: `independent-reviewer` confirms every list (a) proof; readiness evaluation; gaps; decisions (PADR-069
 confirmation and corrections, anything new); documents to update prepared with `/sync-knowledge`; one owner-decision
 list; the next prompt (Stage 17b AWS proofs and/or M1 planning with `/plan-milestone M1`).
+
+## S17-21 Wire the work queue; fix A5 expired cursor
+Status: done 2026-10-24 (Claude Code) · Depends on: S17-19 review
+Result: `CursorExpired` is a `ProblemError` (HTTP 410, tested through a real route, fails without the fix); sequencer runs
+while suspended (tested). `src/platform/runtime` registers all 8 work kinds for the API and the worker (`npm run start:worker`,
+one pool per pool letter, queue metrics); `test/runtime.test.ts` checks every declaration and runs enqueued items through the pools.
+
+## S17-22 Rebuild proof A9 as pipeline tests
+Status: todo · Depends on: S17-21 · Context: claude/14 §2(a) A9; PADR-046, 047, 006, 027, 063
+Acceptance: sync, diff, held reminder and staff task, `missing_in_external`, mass-disappearance alert, rebooked link and grace
+hold, `needs_attention`, conflict refused, cancel not sent, no blind retry, request splitting; simulator "full mode" differs
+from partial; tautological tests removed (a9:378-379, 564-565). Each key assertion has a mutation check.
+
+## S17-23 A3 gaps
+Status: todo · Depends on: S17-21
+Acceptance: platform `outcome_unknown` state (or reword the criterion with the owner); webhook bulkhead measured from enqueue to
+start with the real 15 s timeout and 25 s window; a second endpoint proves "no other endpoint" is unaffected.
+
+## S17-24 A8, A7, A2, A1 gaps
+Status: todo · Depends on: —
+Acceptance: A8 funnel read for attendance and HTTP-level 409/422; A7 phone cross-format and a phone test that cannot pass on the
+name; A2 a job already running when the Membership is removed; A1 router role reads routing identifiers only (catalog check;
+a change under `tools/checks/` needs the owner's approval).
+
+## S17-25 A4, A6, A11 gaps
+Status: todo · Depends on: —
+Acceptance: the "Missing" lists for A4, A6 and A11 in `docs/status/PROOFS.md`, each with a test.
+
+## S17-26 A10 features and tests
+Status: todo (waits for the features) · Depends on: S17-22 not required
+Acceptance: webhook route (rejected before storage), sweep of lost webhooks with a vendor-listing seam, template
+re-categorization (migration for `meta_category`), deadline tasks, paused-tenant consumer; see the gap list in STAGE17.md.
+

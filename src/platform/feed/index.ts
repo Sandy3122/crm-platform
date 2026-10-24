@@ -8,6 +8,7 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { FeedOrigin } from '../db/schema.ts';
+import { ProblemError } from '../http/problems.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
@@ -83,10 +84,12 @@ export async function sequence(
   return { numbered, waiting: Number(waiting.rows[0]?.n ?? 0) };
 }
 
-export class CursorExpired extends Error {
-  readonly code = 'cursor_expired';
+/** A ProblemError, so the one HTTP error handler answers 410 cursor_expired (never a 500). */
+export class CursorExpired extends ProblemError {
   constructor() {
-    super('the cursor is older than the feed retention; restart from a full read');
+    super('cursor_expired', {
+      detail: 'The cursor is older than the feed retention; restart from a full read.',
+    });
   }
 }
 

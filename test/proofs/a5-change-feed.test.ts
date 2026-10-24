@@ -1,7 +1,7 @@
 // Proof A5 — change feed late commit (claude/14 section 2a; PADR-043, PADR-049, PADR-016).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../../src/platform/clock/index.ts';
-import { sql } from '../../src/platform/db/index.ts';
+import { Database, sql } from '../../src/platform/db/index.ts';
 import { consumeOnce, EventBus } from '../../src/platform/events/index.ts';
 import {
   CursorExpired,
@@ -13,6 +13,7 @@ import {
 } from '../../src/platform/feed/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
+import { startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
 let t: TestDb;
@@ -177,6 +178,21 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
     expect(fromPurgePoint[0]?.seq).toBe('4');
   });
 
+  it('an expired cursor reaches the client as HTTP 410 cursor_expired, not a 500', async () => {
+    const api = await startApi(new Database(t.config), clock, {
+      configure: (server) => {
+        server.app.get('/v1/test-feed', async () => t.db.withTenant(A, (tx) => readFeed(tx, 1n)));
+      },
+    });
+    try {
+      const res = await fetch(`${api.base}/v1/test-feed`);
+      expect(res.status).toBe(410);
+      expect(((await res.json()) as { code: string }).code).toBe('cursor_expired');
+    } finally {
+      await api.stop();
+    }
+  });
+
   it('the sequencer runs while the tenant is paused (maintenance), through the work queue', async () => {
     const su = await t.raw('postgres');
     await su.query(`update platform.tenant set mode = 'maintenance' where id = $1`, [A]);
@@ -193,6 +209,24 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
     }
     expect(entries.find((e) => e.entity_id === id)?.seq).toBeTruthy();
     await su.query(`update platform.tenant set mode = 'normal' where id = $1`, [A]);
+  });
+
+  it('the sequencer runs while the tenant is paused (suspended), through the work queue', async () => {
+    const su = await t.raw('postgres');
+    await su.query(`update platform.tenant set state = 'suspended' where id = $1`, [A]);
+    const id = uuidv7();
+    await t.db.withTenant(A, (tx) => recordChange(tx, registry, clock, change(id, 'restore')));
+    const pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'seq2', concurrency: 2 });
+    // a run that finds entries behind a still-open transaction (cluster-wide) reschedules itself 1 s later
+    let entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+    for (let i = 0; i < 400 && !entries.some((e) => e.entity_id === id); i++) {
+      await pool.runOnce();
+      clock.advance(1_000);
+      entries = await t.db.withTenant(A, (tx) => readFeed(tx, 3n, 10_000));
+      if (!entries.some((e) => e.entity_id === id)) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(entries.find((e) => e.entity_id === id)?.seq).toBeTruthy();
+    await su.query(`update platform.tenant set state = 'active' where id = $1`, [A]);
   });
 });
 

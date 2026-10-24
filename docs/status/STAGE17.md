@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000010 committed, `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000010 committed, `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -142,7 +142,9 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 1. Confirm PADR-069 (stack choices and the own dispatcher). Recommendation: yes.
 2. Correction to PADR-069 item 2: TypeScript 5.9.3 instead of 6.0, because openapi-typescript 7.13 only supports
    TypeScript 5.x; move up when the tools support it. Recommendation: yes.
-3. Create the GitHub repository and connect it (Q-054). Needed for CI.
+3. GitHub (Q-054): DONE, repository connected, CI green on main (Node 24 and 26). Still open: CodeQL (needs a code-security plan or a
+   public repository; then set `CODEQL_ENABLED=true`) and a required `release gates` check on `main` (needs GitHub Pro or public).
+   Recommendation: public repository only after a secret and personal-data review; otherwise buy Pro.
 4. Create the AWS accounts (production, non-production, backup; Hyderabad enabled) when ready, for list (b).
 5. Accept PADR-070 (staff UI: shadcn/ui as the owned foundation; 21st.dev as a vetted source; Vite SPA; design
    system, states, client privacy rules; UI0 alongside Stage 17). Recommendation: yes. If no: say which part to change.
@@ -165,6 +167,32 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
     scope. Recommendation: accept, and require a passkey or authenticator app for tenant admins and operator support
     access. Open question: tenant admins and operator access, e-mail code only (like today's system) or a stronger method?
     Built as S17-09 (no CI Keycloak container). Still open: tenant admins and operator access, e-mail code only or a stronger method?
+
+11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
+    tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
+
+## Stage close (S17-19, 2026-10-24)
+
+Independent review (fresh agent, ran the proof tests 4 times, 326/326 green each) found four proofs overclaimed.
+Corrected in PROOFS.md. Result at the review: **PASS: none. PARTIAL: A1-A11 all.** After S17-21: A5 PASS (platform level); the rest PARTIAL. List (b) B1-B13 not run. Development readiness: **NOT READY**.
+
+Gaps, critical first (each closes with tests, no AWS):
+1. A9 (critical): rebuild the proof as pipeline tests (sync, diff, held reminder, `missing_in_external`, grace hold, conflict refused,
+   cancel not sent, no blind retry, request splitting); simulator "full mode" must differ from partial. Remove tautologies.
+2. DONE 2026-10-24 (S17-21). Was: work queue is not wired in production (`http/main.ts` registers one kind, no `WorkerPool` runs). Wire pools and register every
+   kind; add a test listing the real registry (fixes A3 CI criterion).
+3. A3: platform `outcome_unknown` state or reword the criterion; real 15 s/25 s bulkhead timing measured from enqueue.
+4. DONE 2026-10-24 (S17-21): A5 `CursorExpired` is a 410 `ProblemError`, tested through HTTP; suspension tested. A5 back to PASS (platform level).
+5. A10 (needs new features, not only tests; checked 2026-10-24): the webhook route does not exist (so 'rejected before storage' cannot be tested through HTTP); the sweep of lost webhooks needs a vendor-listing call (Meta leads) that is not built; template re-categorization needs a migration (the app cannot update `meta_category` today) and the deadline-task model; a paused-tenant test needs a consumer that holds work for it. Plan: build these with the M-milestone that owns each feature and keep A10 PARTIAL until then. Original list: a real sweep for lost webhooks; paused-tenant check that can fail; template re-categorization test; route-write role.
+6. A8: funnel read for attendance; HTTP-level 409/422. A7: phone cross-format; fix the weak phone test. A2: job running at removal.
+7. A1: router role "routing identifiers only" in the catalog. A4, A6, A11: gaps already listed in PROOFS.md.
+
+Lessons: a proof counted PASS needs a mutation check on its key assertion; tests that assert a value they just built prove nothing;
+a code comment claiming a CI check exists must be verified (registry.ts).
+
+Own-words checks: Testing 3/4, Observability 3/4, Liveness 3/4; UI0-01 not yet asked.
+
+Decisions this stage: PADR-069 (recorded, awaiting confirmation), PADR-070 (proposed), PADR-071 (accepted), PADR-072 (proposed). Next number PADR-073.
 
 ## Environment notes
 
