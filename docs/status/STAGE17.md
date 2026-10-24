@@ -92,8 +92,8 @@ an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
 
 Local `npm run ci` is green. The dependency audit reports 0 vulnerabilities (S17-20 closed 2026-10-24). GitHub CI on `main`:
 every job passes except `secret scan and static analysis`, where the CodeQL upload fails with "Code scanning is not enabled for
-this repository" (private repository on a personal account; needs a paid GitHub code-security plan, or an owner decision to
-run CodeQL only when scanning is available). The `actions: read` permission and migration 000010 are already in.
+this repository" (private repository on a personal account). Owner chose 2026-10-24: CodeQL runs only when the repository variable
+`CODEQL_ENABLED=true` is set (do so once a GitHub code-security plan is bought or the repository is public). The `actions: read` permission and migration 000010 are already in.
 
 ## Next steps
 
