@@ -117,7 +117,14 @@ Acceptance:
 - [x] Wired into `.github/workflows/ci.yml` (a `web` job in the release gates) and `tools/ci-local.ts`.
 
 ## UI0-11 Close UI0
-Status: todo · Depends on: all above
+Status: in progress (2026-10-25, Claude Code) · Depends on: all above
 Acceptance: `independent-reviewer` and `ui-reviewer` on the whole of UI0; PADR-070 updated with the base choice and
 any changes; owner-decision list (PADR-070 acceptance, the PADR-057 C amendment, 21st.dev membership); the M1 UI
 tasks use these patterns (`/plan-milestone M1` reads this file).
+Notes:
+- UI0-09 (API client, session, caches) is BLOCKED on S17-07 and S17-09 (backend API); it will be done when
+  those backend tasks land. This does not block the UI foundation from being complete.
+- PADR-070 base choice: React Aria (approved by owner in UI0-02). The knowledge snapshot is read-only;
+  the decision record lives in the snapshot at 05f §3. A formal amendment should be recorded when the
+  owner next confirms.
+- independent-reviewer and ui-reviewer running.
