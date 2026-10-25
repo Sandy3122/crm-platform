@@ -19,6 +19,18 @@ const devRoutes = import.meta.env.DEV
         path: '_gallery',
         lazy: () => import('./gallery/gallery-page.tsx'),
       },
+      {
+        path: '_mock/today',
+        lazy: () => import('./gallery/mock-today.tsx'),
+      },
+      {
+        path: '_mock/inbox',
+        lazy: () => import('./gallery/mock-inbox.tsx'),
+      },
+      {
+        path: '_mock/patient',
+        lazy: () => import('./gallery/mock-patient.tsx'),
+      },
     ]
   : [];
 

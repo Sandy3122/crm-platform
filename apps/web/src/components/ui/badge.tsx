@@ -4,11 +4,15 @@ import { cn } from '@/lib/utils';
 
 const variants = {
   default: 'bg-[var(--color-accent)] text-[var(--color-on-accent)]',
-  secondary: 'bg-[color-mix(in_srgb,var(--color-muted)_15%,transparent)] text-[var(--color-muted)]',
-  outline: 'border border-[var(--color-line)] text-[var(--color-ink)]',
-  success: 'bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]',
-  warning: 'bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] text-[var(--color-warning)]',
-  danger: 'bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)]',
+  secondary:
+    'bg-[color-mix(in_srgb,var(--color-muted)_12%,transparent)] text-[var(--color-muted)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-muted)_20%,transparent)]',
+  outline: 'ring-1 ring-inset ring-[var(--color-line)] text-[var(--color-ink)]',
+  success:
+    'bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-success)_25%,transparent)]',
+  warning:
+    'bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-warning)_25%,transparent)]',
+  danger:
+    'bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--color-danger)_25%,transparent)]',
 } as const;
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
