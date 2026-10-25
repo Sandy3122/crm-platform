@@ -1,0 +1,20 @@
+/*
+ * Self-hosted fonts via Fontsource — no CDN, no external requests.
+ * IBM Plex Sans (variable, latin/cyrillic/greek), weights 400–600.
+ * IBM Plex Sans Arabic (static, weights 400/500/600) — unicode-range scoped.
+ * IBM Plex Sans Devanagari (static, weights 400/500/600) — unicode-range scoped.
+ */
+
+/* Latin/Cyrillic/Greek — variable font with unicode-range subsets built in */
+@import "@fontsource-variable/ibm-plex-sans/standard.css";
+@import "@fontsource-variable/ibm-plex-sans/standard-italic.css";
+
+/* Arabic — static weights 400, 500, 600 (unicode-range: Arabic block) */
+@import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
+
+/* Devanagari — static weights 400, 500, 600 (unicode-range: Devanagari block) */
+@import "@fontsource/ibm-plex-sans-devanagari/devanagari-400.css";
+@import "@fontsource/ibm-plex-sans-devanagari/devanagari-500.css";
+@import "@fontsource/ibm-plex-sans-devanagari/devanagari-600.css";

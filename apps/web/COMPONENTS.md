@@ -1,5 +1,342 @@
 # UI Components Register
 
-Tracks every component in `apps/web/src/components/` per COMPONENT_POLICY.md.
+Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 
-<!-- Components will be added here as they are installed in UI0-05 and later tasks. -->
+---
+
+### Button
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: react-aria-components 1.22.1 (shared) · Bundle cost: ~0.3 KB gzip (component only)
+- Adaptations: design tokens, logical properties, data-attribute states, variant map without cva
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Input
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, logical properties, data-invalid for error state
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Textarea
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, logical properties, min-h-20 resize-vertical
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Select
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
+- Adaptations: design tokens, logical properties, popover with shadow-float
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### ComboBox
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.4 KB gzip
+- Adaptations: design tokens, logical properties, shares styling with Select
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Checkbox
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, inline SVG check/indeterminate, min radius 4px
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### RadioGroup
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, vertical layout, accent dot
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Switch
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, RTL thumb flip, duration-fast animation
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Label
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.1 KB gzip
+- Adaptations: design tokens; also exports FieldDescription
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Field
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, label-above layout, FieldError with icon
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Dialog
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
+- Adaptations: design tokens, backdrop-blur overlay, radius-dialog, shadow-float, data-attribute animations
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Sheet
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.6 KB gzip
+- Adaptations: design tokens, logical sides (start/end), slide animation
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Popover
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, overlay arrow, auto-flip placement
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### DropdownMenu
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
+- Adaptations: design tokens, destructive variant, accent highlight, separator
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Tooltip
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, inverted colors, 700ms delay
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Tabs
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, underline selected tab, muted unselected
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Breadcrumb
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
+- Adaptations: design tokens, RTL chevron flip via Icon component
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Separator
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.1 KB gzip
+- Adaptations: design tokens, horizontal/vertical orientation
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### ScrollArea
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.1 KB gzip
+- Adaptations: thin scrollbar with token colors
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Table
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.4 KB gzip
+- Adaptations: design tokens, hover rows, border-bottom line
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Badge
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, 6 variants including status colors
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Avatar
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, 3 sizes, fallback initials
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Skeleton
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.1 KB gzip
+- Adaptations: design tokens, aria-hidden, motion-reduce safe
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Spinner
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, SVG, 3 sizes, motion-reduce safe
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### EmptyState
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.2 KB gzip
+- Adaptations: design tokens, centered layout with icon/title/description/action slots
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Kbd
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT
+- Dependencies added: none · Bundle cost: ~0.1 KB gzip
+- Adaptations: design tokens, monospace font
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Toast (Toaster)
+- Source: project (sonner wrapper)
+- URL: https://sonner.emilkowal.ski · Version / date pulled: 2.0.3 / 2026-10-25
+- Licence: MIT (sonner, checked 2026-10-25)
+- Dependencies added: sonner 2.0.3 · Bundle cost: ~3 KB gzip
+- Adaptations: design tokens override, position bottom-right
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Command
+- Source: project (React Aria Autocomplete)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.6 KB gzip
+- Adaptations: design tokens, search icon, accent highlight, no search history stored
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Calendar
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components + @internationalized/date, checked 2026-10-25)
+- Dependencies added: @internationalized/date 3.12.4 (shared) · Bundle cost: ~1 KB gzip
+- Adaptations: design tokens, accent selected day, today indicator
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### DatePicker
+- Source: project (React Aria base)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (react-aria-components + @internationalized/date, checked 2026-10-25)
+- Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
+- Adaptations: design tokens, popover calendar, date segment styling
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+### Icon
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (lucide-react, checked 2026-10-25)
+- Dependencies added: lucide-react 1.61.0 · Bundle cost: tree-shaken per icon
+- Adaptations: RTL flip for directional icons
+- Gallery: `/_gallery` · Tests: pending
+- Used in: —
+
+## States
+
+Source for all: project (built on ui/ primitives, DESIGN_SYSTEM.md §5) · Licence: n/a (own code; lucide-react ISC/MIT) · Dependencies added: none · Gallery: pending · Tests: pending · Used in: —
+File: `src/components/patterns/states.tsx`
+
+- **LoadingState** (`table|card|record|list|form`, `rows`): skeleton in the final layout, `role=status` with a screen-reader label.
+- **ErrorState** (`inline|full-page`): maps to words, retry button, copyable correlation ID.
+- **NotPermittedState**: for a whole section the person cannot open. Individual fields use OmittedFieldGuard instead.
+- **DataAsOf**: freshness label, locale-formatted; spinner icon while refreshing.
+- **ExternallyOwnedField**: read-only value with lock icon, reason and optional source badge.
+- **OmittedFieldGuard**: renders nothing only for `undefined`; `null` and `''` reach the child.
+- **OfflineBanner**: sticky, `navigator.onLine` plus online/offline events, says what still works.
+- **SuspendedTenantBanner**: read-only notice with optional reason.
+- **VersionConflict**: inline alert banner for 412 with reload and optional dismiss (a banner, not a modal, so edits stay visible).
+- **PendingSyncState**: "Saved, waiting for {target}" badge.
+
+---
+
+## Patterns
+
+Composed layouts in `apps/web/src/components/patterns/`. Built only from `components/ui` primitives; no new dependencies.
+
+### RecordPage (RecordPage, RecordHeader, RecordBody, RecordSection, RecordTimeline, RecordTimelineEntry)
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: project code (uses MIT: react-router, lucide-react, @lingui/core)
+- Dependencies added: none · Bundle cost: ~2 KB gzip
+- Adaptations: tokens only, logical properties, RTL-aware timeline rail, two-column body collapsing below `lg`; avatar colour is a token reference; timestamps via Intl with the active locale
+- Gallery: pending · Tests: pending
+- Used in: —
+
+### FormPattern (FormSection, FormField, FormActions, FormErrorSummary, FormErrorsProvider, useFormErrors)
+- Source: project
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: project code (wraps ui/Field, react-aria-components MIT)
+- Dependencies added: none · Bundle cost: ~1.5 KB gzip
+- Adaptations: maps RFC 9457 `errors` to fields, 412 shows the version-conflict message; server error clears when the field is edited; sticky actions bar
+- Gallery: pending · Tests: pending
+- Used in: —
+
+### DashboardSection (DashboardSection, StatCard, DashboardGrid, DataAsOf)
+- Source: project (extracted from `pages/today.tsx` DashboardCard and StatCard)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: project code (uses MIT: react-router, lucide-react)
+- Dependencies added: none · Bundle cost: ~1.2 KB gzip
+- Adaptations: "data as of" relative time (refreshes every 30 s, absolute time in tooltip), refreshing spinner with `aria-busy`, action as link or button
+- Gallery: pending · Tests: pending
+- Used in: — (today.tsx not yet migrated)
+
+### DataTable (DataTable, DataTableToolbar, DataTablePagination, createSelectionColumn, createColumnHelper)
+- Source: project (TanStack Table v8 headless + TanStack Virtual, rendered with `ui/Table`)
+- URL: n/a · Version / date pulled: 2026-10-25
+- Licence: MIT (@tanstack/react-table 8.21.3, @tanstack/react-virtual 3.14.22; checked 2026-10-25)
+- Dependencies added: @tanstack/react-table ^8.21.3 (v9 deliberately not used: new API, no stable docs yet), @tanstack/react-virtual ^3.14.22 · Bundle cost: not yet measured (run `test:size`)
+- Adaptations: sort headers are buttons with `aria-sort` and a screen-reader hint; checkbox column for single and bulk select (`getRowId` keeps selection stable); bulk-action bar only while rows are selected, in a polite live region; column-visibility menu (keeps at least one column); `filters` slot; client or server paging with page-size select; skeleton rows in the final layout (`aria-busy`); `EmptyState` when no rows; spacer-row virtualisation inside a real `<table>`; roving-tabindex keyboard (Arrow/Home/End/PageUp/PageDown move, Enter opens, Space selects); `meta.align: 'end'` for numbers; tokens and logical properties only; strings through Lingui
+- Gallery: pending · Tests: pending
+- Used in: —

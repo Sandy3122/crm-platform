@@ -23,6 +23,15 @@ const steps: [string, string][] = [
   ],
   ['isolation suite, proofs, tests', 'npx vitest run'],
 ];
+if (existsSync('apps/web/playwright.config.ts'))
+  steps.push(
+    ['web build', 'npm run --workspace apps/web build'],
+    ['web bundle budget', 'npx --workspace apps/web size-limit'],
+    [
+      'web a11y, contrast, keyboard, network, rtl',
+      'PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-} npx --workspace apps/web playwright test --exclude-pattern screenshots.spec.ts',
+    ],
+  );
 if (existsSync('tools/checks/privacy-scan.ts'))
   steps.push([
     'telemetry privacy test',
