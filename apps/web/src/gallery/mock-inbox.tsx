@@ -227,7 +227,7 @@ function ConversationList() {
           <span>Search conversations...</span>
         </div>
       </div>
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto" tabIndex={0} aria-label="Conversations">
         {CONVERSATIONS.map((conv) => (
           <a
             key={conv.id}
@@ -283,16 +283,16 @@ function ThreadView() {
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon">
+          <Button variant="ghost" size="icon" aria-label="Call">
             <Icon icon={Phone} name="Call" className="size-4" />
           </Button>
-          <Button variant="ghost" size="icon">
+          <Button variant="ghost" size="icon" aria-label="Patient profile">
             <Icon icon={User} name="Patient profile" className="size-4" />
           </Button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--color-canvas)]">
+      <div className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--color-canvas)]" tabIndex={0} aria-label="Messages">
         {THREAD_MESSAGES.map((msg) => (
           <div key={msg.id} className={`flex ${msg.direction === 'out' ? 'justify-end' : 'justify-start'}`}>
             <div
@@ -306,7 +306,7 @@ function ThreadView() {
               <div
                 className={`flex items-center justify-end gap-1 mt-1 ${
                   msg.direction === 'out'
-                    ? 'text-[color:var(--color-canvas)] opacity-70'
+                    ? 'text-[color:var(--color-on-accent)]'
                     : 'text-[color:var(--color-muted)]'
                 }`}
               >
@@ -339,11 +339,11 @@ function ThreadView() {
           </Badge>
         </div>
         <div className="flex items-end gap-2">
-          <Button variant="ghost" size="icon" className="shrink-0">
+          <Button variant="ghost" size="icon" className="shrink-0" aria-label="Attach file">
             <Icon icon={Paperclip} name="Attach" className="size-4" />
           </Button>
           <Textarea aria-label="Message" className="min-h-10 max-h-32 resize-none" defaultValue="" />
-          <Button size="icon" className="shrink-0">
+          <Button size="icon" className="shrink-0" aria-label="Send message">
             <Icon icon={Send} name="Send" className="size-4" />
           </Button>
         </div>
@@ -354,7 +354,7 @@ function ThreadView() {
 
 function PatientContextPanel() {
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-s border-[var(--color-line)] bg-[var(--color-surface)] overflow-auto">
+    <aside className="flex w-72 shrink-0 flex-col border-s border-[var(--color-line)] bg-[var(--color-surface)] overflow-auto" tabIndex={0} aria-label="Patient context">
       <div className="p-4 text-center border-b border-[var(--color-line)]">
         <Avatar size="lg" className="mx-auto mb-2">
           <AvatarFallback className="text-lg">RP</AvatarFallback>

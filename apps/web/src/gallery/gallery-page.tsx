@@ -234,7 +234,7 @@ function ButtonGallery() {
           <Button size="sm">Small</Button>
           <Button size="default">Default</Button>
           <Button size="lg">Large</Button>
-          <Button size="icon">
+          <Button size="icon" aria-label="Add">
             <Icon icon={Plus} name="Plus" className="size-4" />
           </Button>
         </div>
@@ -495,13 +495,13 @@ function TooltipGallery() {
       <GalleryItem label="Default">
         <div className="flex gap-4">
           <TooltipTrigger>
-            <Button variant="outline" size="icon">
+            <Button variant="outline" size="icon" aria-label="Bold">
               <Icon icon={Bold} name="Bold" className="size-4" />
             </Button>
             <Tooltip>Bold</Tooltip>
           </TooltipTrigger>
           <TooltipTrigger>
-            <Button variant="outline" size="icon">
+            <Button variant="outline" size="icon" aria-label="Italic">
               <Icon icon={Italic} name="Italic" className="size-4" />
             </Button>
             <Tooltip>Italic</Tooltip>
