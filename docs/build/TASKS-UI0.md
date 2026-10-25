@@ -44,15 +44,15 @@ Acceptance:
       and `public/_headers` with X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy.
 
 ## UI0-04 Design tokens, themes, type, density
-Status: todo · Depends on: UI0-03 · Context: DESIGN_SYSTEM.md §2
+Status: done (2026-10-25) · Depends on: UI0-03 · Context: DESIGN_SYSTEM.md §2
 Acceptance:
-- [ ] Tokens from DESIGN_SYSTEM.md §2 as CSS variables (light, dark), mapped to Tailwind and shadcn variables;
+- [x] Tokens from DESIGN_SYSTEM.md §2 as CSS variables (light, dark), mapped to Tailwind and shadcn variables;
       radius tiers; elevation tokens for floating layers only; density classes (`comfortable`, `compact`).
-- [ ] IBM Plex Sans, Plex Sans Arabic and Plex Sans Devanagari self-hosted via Fontsource with `unicode-range`
+- [x] IBM Plex Sans, Plex Sans Arabic and Plex Sans Devanagari self-hosted via Fontsource with `unicode-range`
       subsets; tabular figures verified; font stacks per script.
-- [ ] A contrast test (Vitest) computes every text and control pair for both themes and fails below AA / 3:1; the same
+- [x] A contrast test (Vitest) computes every text and control pair for both themes and fails below AA / 3:1; the same
       function validates a tenant accent colour (fallback to default when it fails).
-- [ ] lucide icons; direction-aware icons flip in RTL.
+- [x] lucide icons; direction-aware icons flip in RTL.
 
 ## UI0-05 Component gallery and the first core components
 Status: todo · Depends on: UI0-04

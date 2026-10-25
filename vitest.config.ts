@@ -7,7 +7,7 @@ loadLocalEnv(); // .env.local on developer machines; forked test workers inherit
 // database cloned from a migrated template, so files can run in parallel without sharing rows.
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'test/**/*.test.ts', 'apps/web/src/**/*.test.ts'],
     globalSetup: ['test/support/global-setup.ts'],
     pool: 'forks',
     testTimeout: 30_000,

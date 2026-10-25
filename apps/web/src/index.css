@@ -1,3 +1,4 @@
+@import "./fonts.css";
 @import "tailwindcss";
 
 /*
@@ -35,7 +36,8 @@
   --duration-normal: 200ms;
 
   /* Typography scale */
-  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", "IBM Plex Sans Devanagari", system-ui, sans-serif;
+  --font-sans:
+    "IBM Plex Sans Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Devanagari", system-ui, sans-serif;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
