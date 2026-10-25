@@ -34,6 +34,8 @@
     "@lingui/macro": "^5.9.5",
     "@lingui/react": "^5.9.5",
     "@lingui/vite-plugin": "^5.9.5",
+    "@tanstack/react-table": "^8.21.3",
+    "@tanstack/react-virtual": "^3.14.22",
     "clsx": "2.1.1",
     "lucide-react": "1.61.0",
     "react": "19.3.1",
