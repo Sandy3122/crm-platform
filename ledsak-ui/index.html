@@ -1,0 +1,740 @@
+<!doctype html><meta charset="utf-8"><title>Ledsak UI screens</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:24px;background:#f4f6f9;color:#111}
+h1{font-size:20px;margin:0 0 6px} nav{margin:0 0 18px} nav a{margin-right:12px}
+.toc{columns:4;font-size:12px;margin-bottom:20px} .toc a{display:block;color:#2b4fa3;text-decoration:none}
+article{background:#fff;border:1px solid #e1e4e8;border-radius:10px;padding:14px;margin:0 0 18px}
+header{display:flex;gap:10px;align-items:baseline;margin-bottom:10px} header span{color:#666}
+img.main{width:100%;border:1px solid #ddd;border-radius:6px}
+.states{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-top:10px}
+figure{margin:0} figure img{width:100%;border:1px solid #ddd;border-radius:6px} figcaption{font-size:12px;color:#555;margin-top:4px}
+</style>
+<h1>Ledsak UI: 121 pages, 181 screenshots</h1>
+<nav><a href="design-tokens.json">design-tokens.json</a><a href="manifest.json">manifest.json</a><a href="skipped.txt">skipped.txt</a><a href="errors.txt">errors.txt</a></nav>
+<div class="toc"><a href="#p001">001 /dashboard (+1)</a><a href="#p002">002 /allleads (+1)</a><a href="#p003">003 /opportunities (+1)</a><a href="#p004">004 /opportunities</a><a href="#p005">005 /opportunities</a><a href="#p006">006 /opportunities</a><a href="#p007">007 /opportunities</a><a href="#p008">008 /opportunities</a><a href="#p009">009 /calls</a><a href="#p010">010 /all-deals</a><a href="#p011">011 /settings/entity-types (+1)</a><a href="#p012">012 /settings/profile/profile-details</a><a href="#p013">013 /settings/profile/company-details</a><a href="#p014">014 /settings/profile/notification</a><a href="#p015">015 /settings/profile/subscription</a><a href="#p016">016 /settings/profile/login-history</a><a href="#p017">017 /settings/profile/user-inactivity</a><a href="#p018">018 /settings/profile/ip-restrictions</a><a href="#p019">019 /settings/profile/api-keys</a><a href="#p020">020 /settings/data-management/export-history</a><a href="#p021">021 /settings/data-management/export-history</a><a href="#p022">022 /settings/data-management/export-history</a><a href="#p023">023 /settings/data-management/export-history</a><a href="#p024">024 /settings/data-management/export-history</a><a href="#p025">025 /settings/data-management/export-history</a><a href="#p026">026 /settings/data-management/export-history</a><a href="#p027">027 /settings/data-management/export-history</a><a href="#p028">028 /settings/customisation/dashboard (+1)</a><a href="#p029">029 /settings/customisation/lead/lead-fields (+1)</a><a href="#p030">030 /settings/customisation/lead/lead-distribution</a><a href="#p031">031 /settings/customisation/lead/module</a><a href="#p032">032 /settings/customisation/deal/deal-fields (+1)</a><a href="#p033">033 /settings/customisation/meeting/fields (+1)</a><a href="#p034">034 /settings/customisation/meeting/statuses (+1)</a><a href="#p035">035 /settings/customisation/branch/fields (+1)</a><a href="#p036">036 /settings/customisation/source/fields (+1)</a><a href="#p037">037 /settings/customisation/group/fields (+1)</a><a href="#p038">038 /settings/customisation/stage/fields (+1)</a><a href="#p039">039 /settings/pipeline (+1)</a><a href="#p040">040 /settings/pipeline</a><a href="#p041">041 /settings/pipeline</a><a href="#p042">042 /settings/pipeline</a><a href="#p043">043 /settings/entity (+1)</a><a href="#p044">044 /settings/productAndServices (+1)</a><a href="#p045">045 /settings/staff/staff-details (+1)</a><a href="#p046">046 /settings/staff/staff-attendance</a><a href="#p047">047 /settings/staff/roles-and-permission (+1)</a><a href="#p048">048 /settings/staff/teams (+1)</a><a href="#p049">049 /settings/staff/login-history</a><a href="#p050">050 /settings/staff/user-fields (+1)</a><a href="#p051">051 /settings/lead-general</a><a href="#p052">052 /settings/lead-table</a><a href="#p053">053 /settings/activity-forms (+1)</a><a href="#p054">054 /settings/customize</a><a href="#p055">055 /settings/template (+1)</a><a href="#p056">056 /settings/birthday-greetings</a><a href="#p057">057 /settings/logs</a><a href="#p058">058 /payments</a><a href="#p059">059 /automations (+1)</a><a href="#p060">060 /flow-automations (+1)</a><a href="#p061">061 /connectors</a><a href="#p062">062 /marketing</a><a href="#p063">063 /analytics/leads/leadPerformance</a><a href="#p064">064 /zingly-chat</a><a href="#p065">065 /zingly-bot-flow</a><a href="#p066">066 /zingly-automation-flow</a><a href="#p067">067 /zingly-channel</a><a href="#p068">068 /reports/table-data</a><a href="#p069">069 /dashboard</a><a href="#p070">070 /analytics/leads/leadPerformance</a><a href="#p071">071 /reports/table-data</a><a href="#p072">072 /tasks</a><a href="#p073">073 /meetings</a><a href="#p074">074 /board-view (+12)</a><a href="#p075">075 /lead/:id (+10)</a><a href="#p076">076 /choose-plan (+3)</a><a href="#p077">077 /settings/staff/roles-and-permission/:id</a><a href="#p078">078 /settings/staff/staff-attendance/:id</a><a href="#p079">079 /template/create/new</a><a href="#p080">080 /automations/new</a><a href="#p081">081 /automations/:id</a><a href="#p082">082 /flow-automations/new (+1)</a><a href="#p083">083 /connectors/facebook-pages</a><a href="#p084">084 /connectors/unite-emr</a><a href="#p085">085 /connectors/google-ads (+1)</a><a href="#p086">086 /connectors/google-lead-forms</a><a href="#p087">087 /connectors/zingly-whatsapp (+1)</a><a href="#p088">088 /connectors/enhanced-webhook</a><a href="#p089">089 /connectors/webhook-testing</a><a href="#p090">090 /connectors/api-workflow (+2)</a><a href="#p091">091 /connectors/website-tracker</a><a href="#p092">092 /connectors/brevo</a><a href="#p093">093 /connectors/pinnacle (+1)</a><a href="#p094">094 /connectors/indiamart/doc</a><a href="#p095">095 /connectors/ai-sensy/doc</a><a href="#p096">096 /connectors/enquiry-distribution</a><a href="#p097">097 /connectors/servetel</a><a href="#p098">098 /connectors/manychat/doc</a><a href="#p099">099 /connectors/claude-ai</a><a href="#p100">100 /connectors/gemini-ai</a><a href="#p101">101 /connectors/openai</a><a href="#p102">102 /connectors/ledsak-mcp (+1)</a><a href="#p103">103 /analytics/leads/branch</a><a href="#p104">104 /analytics/leads/user</a><a href="#p105">105 /analytics/leads/stage</a><a href="#p106">106 /analytics/leads/source</a><a href="#p107">107 /analytics/leads/group</a><a href="#p108">108 /analytics/leads/pipeline</a><a href="#p109">109 /analytics/ai</a><a href="#p110">110 /analytics/visitors</a><a href="#p111">111 /connectors/facebook-pages/:id</a><a href="#p112">112 /connectors/unite-emr/:id (+3)</a><a href="#p113">113 /connectors/google-ads/:id</a><a href="#p114">114 /connectors/zingly-whatsapp/send-history</a><a href="#p115">115 /connectors/zingly-whatsapp/:id</a><a href="#p116">116 /connectors/website-tracker/visitors</a><a href="#p117">117 /connectors/pinnacle/send-history</a><a href="#p118">118 /connectors/facebook-pages/:id/form/:id</a><a href="#p119">119 /connectors/google-ads/:id/campaigns/:id</a><a href="#p120">120 /connectors/zingly-whatsapp/send-history/:id (+1)</a><a href="#p121">121 /connectors/zingly-whatsapp/:id/templates</a></div>
+
+<article id="p001">
+  <header><b>001</b> <code>/dashboard</code> <span></span></header>
+  <a href="desktop/001_dashboard.png" target="_blank"><img class="main" loading="lazy" src="desktop/001_dashboard.png"></a>
+  <div class="states"><figure><a href="desktop/001_dashboard__sidebar_Activities.png" target="_blank"><img loading="lazy" src="desktop/001_dashboard__sidebar_Activities.png"></a><figcaption>sidebar menu: Activities</figcaption></figure></div>
+</article>
+
+<article id="p002">
+  <header><b>002</b> <code>/allleads</code> <span></span></header>
+  <a href="desktop/002_allleads.png" target="_blank"><img class="main" loading="lazy" src="desktop/002_allleads.png"></a>
+  <div class="states"><figure><a href="desktop/002_allleads__create_Create_New.png" target="_blank"><img loading="lazy" src="desktop/002_allleads__create_Create_New.png"></a><figcaption>create: Create New</figcaption></figure></div>
+</article>
+
+<article id="p003">
+  <header><b>003</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/003_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/003_opportunities.png"></a>
+  <div class="states"><figure><a href="desktop/003_opportunities__tab_Scheduled_At.png" target="_blank"><img loading="lazy" src="desktop/003_opportunities__tab_Scheduled_At.png"></a><figcaption>tab: Scheduled At</figcaption></figure></div>
+</article>
+
+<article id="p004">
+  <header><b>004</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/004_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/004_opportunities.png"></a>
+  
+</article>
+
+<article id="p005">
+  <header><b>005</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/005_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/005_opportunities.png"></a>
+  
+</article>
+
+<article id="p006">
+  <header><b>006</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/006_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/006_opportunities.png"></a>
+  
+</article>
+
+<article id="p007">
+  <header><b>007</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/007_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/007_opportunities.png"></a>
+  
+</article>
+
+<article id="p008">
+  <header><b>008</b> <code>/opportunities</code> <span></span></header>
+  <a href="desktop/008_opportunities.png" target="_blank"><img class="main" loading="lazy" src="desktop/008_opportunities.png"></a>
+  
+</article>
+
+<article id="p009">
+  <header><b>009</b> <code>/calls</code> <span></span></header>
+  <a href="desktop/009_calls.png" target="_blank"><img class="main" loading="lazy" src="desktop/009_calls.png"></a>
+  
+</article>
+
+<article id="p010">
+  <header><b>010</b> <code>/all-deals</code> <span></span></header>
+  <a href="desktop/010_all_deals.png" target="_blank"><img class="main" loading="lazy" src="desktop/010_all_deals.png"></a>
+  
+</article>
+
+<article id="p011">
+  <header><b>011</b> <code>/settings/entity-types</code> <span></span></header>
+  <a href="desktop/011_settings_entity_types.png" target="_blank"><img class="main" loading="lazy" src="desktop/011_settings_entity_types.png"></a>
+  <div class="states"><figure><a href="desktop/011_settings_entity_types__create_Create.png" target="_blank"><img loading="lazy" src="desktop/011_settings_entity_types__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p012">
+  <header><b>012</b> <code>/settings/profile/profile-details</code> <span></span></header>
+  <a href="desktop/012_settings_profile_profile_details.png" target="_blank"><img class="main" loading="lazy" src="desktop/012_settings_profile_profile_details.png"></a>
+  
+</article>
+
+<article id="p013">
+  <header><b>013</b> <code>/settings/profile/company-details</code> <span></span></header>
+  <a href="desktop/013_settings_profile_company_details.png" target="_blank"><img class="main" loading="lazy" src="desktop/013_settings_profile_company_details.png"></a>
+  
+</article>
+
+<article id="p014">
+  <header><b>014</b> <code>/settings/profile/notification</code> <span></span></header>
+  <a href="desktop/014_settings_profile_notification.png" target="_blank"><img class="main" loading="lazy" src="desktop/014_settings_profile_notification.png"></a>
+  
+</article>
+
+<article id="p015">
+  <header><b>015</b> <code>/settings/profile/subscription</code> <span></span></header>
+  <a href="desktop/015_settings_profile_subscription.png" target="_blank"><img class="main" loading="lazy" src="desktop/015_settings_profile_subscription.png"></a>
+  
+</article>
+
+<article id="p016">
+  <header><b>016</b> <code>/settings/profile/login-history</code> <span></span></header>
+  <a href="desktop/016_settings_profile_login_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/016_settings_profile_login_history.png"></a>
+  
+</article>
+
+<article id="p017">
+  <header><b>017</b> <code>/settings/profile/user-inactivity</code> <span></span></header>
+  <a href="desktop/017_settings_profile_user_inactivity.png" target="_blank"><img class="main" loading="lazy" src="desktop/017_settings_profile_user_inactivity.png"></a>
+  
+</article>
+
+<article id="p018">
+  <header><b>018</b> <code>/settings/profile/ip-restrictions</code> <span></span></header>
+  <a href="desktop/018_settings_profile_ip_restrictions.png" target="_blank"><img class="main" loading="lazy" src="desktop/018_settings_profile_ip_restrictions.png"></a>
+  
+</article>
+
+<article id="p019">
+  <header><b>019</b> <code>/settings/profile/api-keys</code> <span></span></header>
+  <a href="desktop/019_settings_profile_api_keys.png" target="_blank"><img class="main" loading="lazy" src="desktop/019_settings_profile_api_keys.png"></a>
+  
+</article>
+
+<article id="p020">
+  <header><b>020</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/020_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/020_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p021">
+  <header><b>021</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/021_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/021_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p022">
+  <header><b>022</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/022_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/022_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p023">
+  <header><b>023</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/023_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/023_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p024">
+  <header><b>024</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/024_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/024_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p025">
+  <header><b>025</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/025_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/025_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p026">
+  <header><b>026</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/026_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/026_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p027">
+  <header><b>027</b> <code>/settings/data-management/export-history</code> <span></span></header>
+  <a href="desktop/027_settings_data_management_export_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/027_settings_data_management_export_history.png"></a>
+  
+</article>
+
+<article id="p028">
+  <header><b>028</b> <code>/settings/customisation/dashboard</code> <span></span></header>
+  <a href="desktop/028_settings_customisation_dashboard.png" target="_blank"><img class="main" loading="lazy" src="desktop/028_settings_customisation_dashboard.png"></a>
+  <div class="states"><figure><a href="desktop/028_settings_customisation_dashboard__tab_Permissions.png" target="_blank"><img loading="lazy" src="desktop/028_settings_customisation_dashboard__tab_Permissions.png"></a><figcaption>tab: Permissions</figcaption></figure></div>
+</article>
+
+<article id="p029">
+  <header><b>029</b> <code>/settings/customisation/lead/lead-fields</code> <span></span></header>
+  <a href="desktop/029_settings_customisation_lead_lead_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/029_settings_customisation_lead_lead_fields.png"></a>
+  <div class="states"><figure><a href="desktop/029_settings_customisation_lead_lead_fields__create_Add_Field.png" target="_blank"><img loading="lazy" src="desktop/029_settings_customisation_lead_lead_fields__create_Add_Field.png"></a><figcaption>create: Add Field</figcaption></figure></div>
+</article>
+
+<article id="p030">
+  <header><b>030</b> <code>/settings/customisation/lead/lead-distribution</code> <span></span></header>
+  <a href="desktop/030_settings_customisation_lead_lead_distrib.png" target="_blank"><img class="main" loading="lazy" src="desktop/030_settings_customisation_lead_lead_distrib.png"></a>
+  
+</article>
+
+<article id="p031">
+  <header><b>031</b> <code>/settings/customisation/lead/module</code> <span></span></header>
+  <a href="desktop/031_settings_customisation_lead_module.png" target="_blank"><img class="main" loading="lazy" src="desktop/031_settings_customisation_lead_module.png"></a>
+  
+</article>
+
+<article id="p032">
+  <header><b>032</b> <code>/settings/customisation/deal/deal-fields</code> <span></span></header>
+  <a href="desktop/032_settings_customisation_deal_deal_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/032_settings_customisation_deal_deal_fields.png"></a>
+  <div class="states"><figure><a href="desktop/032_settings_customisation_deal_deal_fields__create_Add_Field.png" target="_blank"><img loading="lazy" src="desktop/032_settings_customisation_deal_deal_fields__create_Add_Field.png"></a><figcaption>create: Add Field</figcaption></figure></div>
+</article>
+
+<article id="p033">
+  <header><b>033</b> <code>/settings/customisation/meeting/fields</code> <span></span></header>
+  <a href="desktop/033_settings_customisation_meeting_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/033_settings_customisation_meeting_fields.png"></a>
+  <div class="states"><figure><a href="desktop/033_settings_customisation_meeting_fields__create_Add_Field.png" target="_blank"><img loading="lazy" src="desktop/033_settings_customisation_meeting_fields__create_Add_Field.png"></a><figcaption>create: Add Field</figcaption></figure></div>
+</article>
+
+<article id="p034">
+  <header><b>034</b> <code>/settings/customisation/meeting/statuses</code> <span></span></header>
+  <a href="desktop/034_settings_customisation_meeting_statuses.png" target="_blank"><img class="main" loading="lazy" src="desktop/034_settings_customisation_meeting_statuses.png"></a>
+  <div class="states"><figure><a href="desktop/034_settings_customisation_meeting_statuses__create_Add_Status.png" target="_blank"><img loading="lazy" src="desktop/034_settings_customisation_meeting_statuses__create_Add_Status.png"></a><figcaption>create: Add Status</figcaption></figure></div>
+</article>
+
+<article id="p035">
+  <header><b>035</b> <code>/settings/customisation/branch/fields</code> <span></span></header>
+  <a href="desktop/035_settings_customisation_branch_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/035_settings_customisation_branch_fields.png"></a>
+  <div class="states"><figure><a href="desktop/035_settings_customisation_branch_fields__create_Add_Field.png" target="_blank"><img loading="lazy" src="desktop/035_settings_customisation_branch_fields__create_Add_Field.png"></a><figcaption>create: Add Field</figcaption></figure></div>
+</article>
+
+<article id="p036">
+  <header><b>036</b> <code>/settings/customisation/source/fields</code> <span></span></header>
+  <a href="desktop/036_settings_customisation_source_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/036_settings_customisation_source_fields.png"></a>
+  <div class="states"><figure><a href="desktop/036_settings_customisation_source_fields__create_Add_Source.png" target="_blank"><img loading="lazy" src="desktop/036_settings_customisation_source_fields__create_Add_Source.png"></a><figcaption>create: Add Source</figcaption></figure></div>
+</article>
+
+<article id="p037">
+  <header><b>037</b> <code>/settings/customisation/group/fields</code> <span></span></header>
+  <a href="desktop/037_settings_customisation_group_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/037_settings_customisation_group_fields.png"></a>
+  <div class="states"><figure><a href="desktop/037_settings_customisation_group_fields__create_Add_Group.png" target="_blank"><img loading="lazy" src="desktop/037_settings_customisation_group_fields__create_Add_Group.png"></a><figcaption>create: Add Group</figcaption></figure></div>
+</article>
+
+<article id="p038">
+  <header><b>038</b> <code>/settings/customisation/stage/fields</code> <span></span></header>
+  <a href="desktop/038_settings_customisation_stage_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/038_settings_customisation_stage_fields.png"></a>
+  <div class="states"><figure><a href="desktop/038_settings_customisation_stage_fields__create_Add_New.png" target="_blank"><img loading="lazy" src="desktop/038_settings_customisation_stage_fields__create_Add_New.png"></a><figcaption>create: Add New</figcaption></figure></div>
+</article>
+
+<article id="p039">
+  <header><b>039</b> <code>/settings/pipeline</code> <span></span></header>
+  <a href="desktop/039_settings_pipeline.png" target="_blank"><img class="main" loading="lazy" src="desktop/039_settings_pipeline.png"></a>
+  <div class="states"><figure><a href="desktop/039_settings_pipeline__create_Create_New_Pipeline.png" target="_blank"><img loading="lazy" src="desktop/039_settings_pipeline__create_Create_New_Pipeline.png"></a><figcaption>create: Create New Pipeline</figcaption></figure></div>
+</article>
+
+<article id="p040">
+  <header><b>040</b> <code>/settings/pipeline</code> <span></span></header>
+  <a href="desktop/040_settings_pipeline.png" target="_blank"><img class="main" loading="lazy" src="desktop/040_settings_pipeline.png"></a>
+  
+</article>
+
+<article id="p041">
+  <header><b>041</b> <code>/settings/pipeline</code> <span></span></header>
+  <a href="desktop/041_settings_pipeline.png" target="_blank"><img class="main" loading="lazy" src="desktop/041_settings_pipeline.png"></a>
+  
+</article>
+
+<article id="p042">
+  <header><b>042</b> <code>/settings/pipeline</code> <span></span></header>
+  <a href="desktop/042_settings_pipeline.png" target="_blank"><img class="main" loading="lazy" src="desktop/042_settings_pipeline.png"></a>
+  
+</article>
+
+<article id="p043">
+  <header><b>043</b> <code>/settings/entity</code> <span></span></header>
+  <a href="desktop/043_settings_entity.png" target="_blank"><img class="main" loading="lazy" src="desktop/043_settings_entity.png"></a>
+  <div class="states"><figure><a href="desktop/043_settings_entity__create_Create_New_Entity.png" target="_blank"><img loading="lazy" src="desktop/043_settings_entity__create_Create_New_Entity.png"></a><figcaption>create: Create New Entity</figcaption></figure></div>
+</article>
+
+<article id="p044">
+  <header><b>044</b> <code>/settings/productAndServices</code> <span></span></header>
+  <a href="desktop/044_settings_productAndServices.png" target="_blank"><img class="main" loading="lazy" src="desktop/044_settings_productAndServices.png"></a>
+  <div class="states"><figure><a href="desktop/044_settings_productAndServices__create_Add_New.png" target="_blank"><img loading="lazy" src="desktop/044_settings_productAndServices__create_Add_New.png"></a><figcaption>create: Add New</figcaption></figure></div>
+</article>
+
+<article id="p045">
+  <header><b>045</b> <code>/settings/staff/staff-details</code> <span></span></header>
+  <a href="desktop/045_settings_staff_staff_details.png" target="_blank"><img class="main" loading="lazy" src="desktop/045_settings_staff_staff_details.png"></a>
+  <div class="states"><figure><a href="desktop/045_settings_staff_staff_details__create_Add_New.png" target="_blank"><img loading="lazy" src="desktop/045_settings_staff_staff_details__create_Add_New.png"></a><figcaption>create: Add New</figcaption></figure></div>
+</article>
+
+<article id="p046">
+  <header><b>046</b> <code>/settings/staff/staff-attendance</code> <span></span></header>
+  <a href="desktop/046_settings_staff_staff_attendance.png" target="_blank"><img class="main" loading="lazy" src="desktop/046_settings_staff_staff_attendance.png"></a>
+  
+</article>
+
+<article id="p047">
+  <header><b>047</b> <code>/settings/staff/roles-and-permission</code> <span></span></header>
+  <a href="desktop/047_settings_staff_roles_and_permission.png" target="_blank"><img class="main" loading="lazy" src="desktop/047_settings_staff_roles_and_permission.png"></a>
+  <div class="states"><figure><a href="desktop/047_settings_staff_roles_and_permission__create_Add_New_Role.png" target="_blank"><img loading="lazy" src="desktop/047_settings_staff_roles_and_permission__create_Add_New_Role.png"></a><figcaption>create: Add New Role</figcaption></figure></div>
+</article>
+
+<article id="p048">
+  <header><b>048</b> <code>/settings/staff/teams</code> <span></span></header>
+  <a href="desktop/048_settings_staff_teams.png" target="_blank"><img class="main" loading="lazy" src="desktop/048_settings_staff_teams.png"></a>
+  <div class="states"><figure><a href="desktop/048_settings_staff_teams__create_Add_New_Team.png" target="_blank"><img loading="lazy" src="desktop/048_settings_staff_teams__create_Add_New_Team.png"></a><figcaption>create: Add New Team</figcaption></figure></div>
+</article>
+
+<article id="p049">
+  <header><b>049</b> <code>/settings/staff/login-history</code> <span></span></header>
+  <a href="desktop/049_settings_staff_login_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/049_settings_staff_login_history.png"></a>
+  
+</article>
+
+<article id="p050">
+  <header><b>050</b> <code>/settings/staff/user-fields</code> <span></span></header>
+  <a href="desktop/050_settings_staff_user_fields.png" target="_blank"><img class="main" loading="lazy" src="desktop/050_settings_staff_user_fields.png"></a>
+  <div class="states"><figure><a href="desktop/050_settings_staff_user_fields__create_Add_Field.png" target="_blank"><img loading="lazy" src="desktop/050_settings_staff_user_fields__create_Add_Field.png"></a><figcaption>create: Add Field</figcaption></figure></div>
+</article>
+
+<article id="p051">
+  <header><b>051</b> <code>/settings/lead-general</code> <span></span></header>
+  <a href="desktop/051_settings_lead_general.png" target="_blank"><img class="main" loading="lazy" src="desktop/051_settings_lead_general.png"></a>
+  
+</article>
+
+<article id="p052">
+  <header><b>052</b> <code>/settings/lead-table</code> <span></span></header>
+  <a href="desktop/052_settings_lead_table.png" target="_blank"><img class="main" loading="lazy" src="desktop/052_settings_lead_table.png"></a>
+  
+</article>
+
+<article id="p053">
+  <header><b>053</b> <code>/settings/activity-forms</code> <span></span></header>
+  <a href="desktop/053_settings_activity_forms.png" target="_blank"><img class="main" loading="lazy" src="desktop/053_settings_activity_forms.png"></a>
+  <div class="states"><figure><a href="desktop/053_settings_activity_forms__create_Create.png" target="_blank"><img loading="lazy" src="desktop/053_settings_activity_forms__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p054">
+  <header><b>054</b> <code>/settings/customize</code> <span></span></header>
+  <a href="desktop/054_settings_customize.png" target="_blank"><img class="main" loading="lazy" src="desktop/054_settings_customize.png"></a>
+  
+</article>
+
+<article id="p055">
+  <header><b>055</b> <code>/settings/template</code> <span></span></header>
+  <a href="desktop/055_settings_template.png" target="_blank"><img class="main" loading="lazy" src="desktop/055_settings_template.png"></a>
+  <div class="states"><figure><a href="desktop/055_settings_template__create_Create.png" target="_blank"><img loading="lazy" src="desktop/055_settings_template__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p056">
+  <header><b>056</b> <code>/settings/birthday-greetings</code> <span></span></header>
+  <a href="desktop/056_settings_birthday_greetings.png" target="_blank"><img class="main" loading="lazy" src="desktop/056_settings_birthday_greetings.png"></a>
+  
+</article>
+
+<article id="p057">
+  <header><b>057</b> <code>/settings/logs</code> <span></span></header>
+  <a href="desktop/057_settings_logs.png" target="_blank"><img class="main" loading="lazy" src="desktop/057_settings_logs.png"></a>
+  
+</article>
+
+<article id="p058">
+  <header><b>058</b> <code>/payments</code> <span></span></header>
+  <a href="desktop/058_payments.png" target="_blank"><img class="main" loading="lazy" src="desktop/058_payments.png"></a>
+  
+</article>
+
+<article id="p059">
+  <header><b>059</b> <code>/automations</code> <span></span></header>
+  <a href="desktop/059_automations.png" target="_blank"><img class="main" loading="lazy" src="desktop/059_automations.png"></a>
+  <div class="states"><figure><a href="desktop/059_automations__create_Create.png" target="_blank"><img loading="lazy" src="desktop/059_automations__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p060">
+  <header><b>060</b> <code>/flow-automations</code> <span></span></header>
+  <a href="desktop/060_flow_automations.png" target="_blank"><img class="main" loading="lazy" src="desktop/060_flow_automations.png"></a>
+  <div class="states"><figure><a href="desktop/060_flow_automations__create_Create.png" target="_blank"><img loading="lazy" src="desktop/060_flow_automations__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p061">
+  <header><b>061</b> <code>/connectors</code> <span></span></header>
+  <a href="desktop/061_connectors.png" target="_blank"><img class="main" loading="lazy" src="desktop/061_connectors.png"></a>
+  
+</article>
+
+<article id="p062">
+  <header><b>062</b> <code>/marketing</code> <span></span></header>
+  <a href="desktop/062_marketing.png" target="_blank"><img class="main" loading="lazy" src="desktop/062_marketing.png"></a>
+  
+</article>
+
+<article id="p063">
+  <header><b>063</b> <code>/analytics/leads/leadPerformance</code> <span></span></header>
+  <a href="desktop/063_analytics_leads_leadPerformance.png" target="_blank"><img class="main" loading="lazy" src="desktop/063_analytics_leads_leadPerformance.png"></a>
+  
+</article>
+
+<article id="p064">
+  <header><b>064</b> <code>/zingly-chat</code> <span></span></header>
+  <a href="desktop/064_zingly_chat.png" target="_blank"><img class="main" loading="lazy" src="desktop/064_zingly_chat.png"></a>
+  
+</article>
+
+<article id="p065">
+  <header><b>065</b> <code>/zingly-bot-flow</code> <span></span></header>
+  <a href="desktop/065_zingly_bot_flow.png" target="_blank"><img class="main" loading="lazy" src="desktop/065_zingly_bot_flow.png"></a>
+  
+</article>
+
+<article id="p066">
+  <header><b>066</b> <code>/zingly-automation-flow</code> <span></span></header>
+  <a href="desktop/066_zingly_automation_flow.png" target="_blank"><img class="main" loading="lazy" src="desktop/066_zingly_automation_flow.png"></a>
+  
+</article>
+
+<article id="p067">
+  <header><b>067</b> <code>/zingly-channel</code> <span></span></header>
+  <a href="desktop/067_zingly_channel.png" target="_blank"><img class="main" loading="lazy" src="desktop/067_zingly_channel.png"></a>
+  
+</article>
+
+<article id="p068">
+  <header><b>068</b> <code>/reports/table-data</code> <span></span></header>
+  <a href="desktop/068_reports_table_data.png" target="_blank"><img class="main" loading="lazy" src="desktop/068_reports_table_data.png"></a>
+  
+</article>
+
+<article id="p069">
+  <header><b>069</b> <code>/dashboard</code> <span></span></header>
+  <a href="desktop/069_dashboard.png" target="_blank"><img class="main" loading="lazy" src="desktop/069_dashboard.png"></a>
+  
+</article>
+
+<article id="p070">
+  <header><b>070</b> <code>/analytics/leads/leadPerformance</code> <span></span></header>
+  <a href="desktop/070_analytics_leads_leadPerformance.png" target="_blank"><img class="main" loading="lazy" src="desktop/070_analytics_leads_leadPerformance.png"></a>
+  
+</article>
+
+<article id="p071">
+  <header><b>071</b> <code>/reports/table-data</code> <span></span></header>
+  <a href="desktop/071_reports_table_data.png" target="_blank"><img class="main" loading="lazy" src="desktop/071_reports_table_data.png"></a>
+  
+</article>
+
+<article id="p072">
+  <header><b>072</b> <code>/tasks</code> <span></span></header>
+  <a href="desktop/072_tasks.png" target="_blank"><img class="main" loading="lazy" src="desktop/072_tasks.png"></a>
+  
+</article>
+
+<article id="p073">
+  <header><b>073</b> <code>/meetings</code> <span></span></header>
+  <a href="desktop/073_meetings.png" target="_blank"><img class="main" loading="lazy" src="desktop/073_meetings.png"></a>
+  
+</article>
+
+<article id="p074">
+  <header><b>074</b> <code>/board-view</code> <span></span></header>
+  <a href="desktop/074_board_view.png" target="_blank"><img class="main" loading="lazy" src="desktop/074_board_view.png"></a>
+  <div class="states"><figure><a href="desktop/074_board_view__tab_JLT.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_JLT.png"></a><figcaption>tab: JLT</figcaption></figure><figure><a href="desktop/074_board_view__tab_Branch.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Branch.png"></a><figcaption>tab: Branch</figcaption></figure><figure><a href="desktop/074_board_view__tab_Magnum.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Magnum.png"></a><figcaption>tab: Magnum</figcaption></figure><figure><a href="desktop/074_board_view__tab_Other.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Other.png"></a><figcaption>tab: Other</figcaption></figure><figure><a href="desktop/074_board_view__tab_Dr_Meh.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Dr_Meh.png"></a><figcaption>tab: Dr Meh</figcaption></figure><figure><a href="desktop/074_board_view__tab_Dr_Fat.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Dr_Fat.png"></a><figcaption>tab: Dr Fat</figcaption></figure><figure><a href="desktop/074_board_view__tab_DSO.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_DSO.png"></a><figcaption>tab: DSO</figcaption></figure><figure><a href="desktop/074_board_view__tab_Shirle.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Shirle.png"></a><figcaption>tab: Shirle</figcaption></figure><figure><a href="desktop/074_board_view__tab_Krishy.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Krishy.png"></a><figcaption>tab: Krishy</figcaption></figure><figure><a href="desktop/074_board_view__tab_ARJAN.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_ARJAN.png"></a><figcaption>tab: ARJAN</figcaption></figure><figure><a href="desktop/074_board_view__tab_Appoin.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__tab_Appoin.png"></a><figcaption>tab: Appoin</figcaption></figure><figure><a href="desktop/074_board_view__create_New_In_call_JVC.png" target="_blank"><img loading="lazy" src="desktop/074_board_view__create_New_In_call_JVC.png"></a><figcaption>create: New In call JVC</figcaption></figure></div>
+</article>
+
+<article id="p075">
+  <header><b>075</b> <code>/lead/:id</code> <span></span></header>
+  <a href="desktop/075_lead_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/075_lead_id.png"></a>
+  <div class="states"><figure><a href="desktop/075_lead_id__tab_Phone.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Phone.png"></a><figcaption>tab: Phone</figcaption></figure><figure><a href="desktop/075_lead_id__tab_WhatsApp.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_WhatsApp.png"></a><figcaption>tab: WhatsApp</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Email.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Email.png"></a><figcaption>tab: Email</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Chat.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Chat.png"></a><figcaption>tab: Chat</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Activity.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Activity.png"></a><figcaption>tab: Activity</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Info.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Info.png"></a><figcaption>tab: Info</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Deal.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Deal.png"></a><figcaption>tab: Deal</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Notes.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Notes.png"></a><figcaption>tab: Notes</figcaption></figure><figure><a href="desktop/075_lead_id__tab_Website_Activity.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__tab_Website_Activity.png"></a><figcaption>tab: Website Activity</figcaption></figure><figure><a href="desktop/075_lead_id__create_Add_New.png" target="_blank"><img loading="lazy" src="desktop/075_lead_id__create_Add_New.png"></a><figcaption>create: Add New</figcaption></figure></div>
+</article>
+
+<article id="p076">
+  <header><b>076</b> <code>/choose-plan</code> <span></span></header>
+  <a href="desktop/076_choose_plan.png" target="_blank"><img class="main" loading="lazy" src="desktop/076_choose_plan.png"></a>
+  <div class="states"><figure><a href="desktop/076_choose_plan__tab_Quarterly.png" target="_blank"><img loading="lazy" src="desktop/076_choose_plan__tab_Quarterly.png"></a><figcaption>tab: Quarterly</figcaption></figure><figure><a href="desktop/076_choose_plan__tab_6_Month.png" target="_blank"><img loading="lazy" src="desktop/076_choose_plan__tab_6_Month.png"></a><figcaption>tab: 6-Month</figcaption></figure><figure><a href="desktop/076_choose_plan__tab_12_Month.png" target="_blank"><img loading="lazy" src="desktop/076_choose_plan__tab_12_Month.png"></a><figcaption>tab: 12-Month</figcaption></figure></div>
+</article>
+
+<article id="p077">
+  <header><b>077</b> <code>/settings/staff/roles-and-permission/:id</code> <span></span></header>
+  <a href="desktop/077_settings_staff_roles_and_permission_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/077_settings_staff_roles_and_permission_id.png"></a>
+  
+</article>
+
+<article id="p078">
+  <header><b>078</b> <code>/settings/staff/staff-attendance/:id</code> <span></span></header>
+  <a href="desktop/078_settings_staff_staff_attendance_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/078_settings_staff_staff_attendance_id.png"></a>
+  
+</article>
+
+<article id="p079">
+  <header><b>079</b> <code>/template/create/new</code> <span></span></header>
+  <a href="desktop/079_template_create_new.png" target="_blank"><img class="main" loading="lazy" src="desktop/079_template_create_new.png"></a>
+  
+</article>
+
+<article id="p080">
+  <header><b>080</b> <code>/automations/new</code> <span></span></header>
+  <a href="desktop/080_automations_new.png" target="_blank"><img class="main" loading="lazy" src="desktop/080_automations_new.png"></a>
+  
+</article>
+
+<article id="p081">
+  <header><b>081</b> <code>/automations/:id</code> <span></span></header>
+  <a href="desktop/081_automations_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/081_automations_id.png"></a>
+  
+</article>
+
+<article id="p082">
+  <header><b>082</b> <code>/flow-automations/new</code> <span></span></header>
+  <a href="desktop/082_flow_automations_new.png" target="_blank"><img class="main" loading="lazy" src="desktop/082_flow_automations_new.png"></a>
+  <div class="states"><figure><a href="desktop/082_flow_automations_new__create_Add_Node.png" target="_blank"><img loading="lazy" src="desktop/082_flow_automations_new__create_Add_Node.png"></a><figcaption>create: Add Node</figcaption></figure></div>
+</article>
+
+<article id="p083">
+  <header><b>083</b> <code>/connectors/facebook-pages</code> <span></span></header>
+  <a href="desktop/083_connectors_facebook_pages.png" target="_blank"><img class="main" loading="lazy" src="desktop/083_connectors_facebook_pages.png"></a>
+  
+</article>
+
+<article id="p084">
+  <header><b>084</b> <code>/connectors/unite-emr</code> <span></span></header>
+  <a href="desktop/084_connectors_unite_emr.png" target="_blank"><img class="main" loading="lazy" src="desktop/084_connectors_unite_emr.png"></a>
+  
+</article>
+
+<article id="p085">
+  <header><b>085</b> <code>/connectors/google-ads</code> <span></span></header>
+  <a href="desktop/085_connectors_google_ads.png" target="_blank"><img class="main" loading="lazy" src="desktop/085_connectors_google_ads.png"></a>
+  <div class="states"><figure><a href="desktop/085_connectors_google_ads__create_Add_Account.png" target="_blank"><img loading="lazy" src="desktop/085_connectors_google_ads__create_Add_Account.png"></a><figcaption>create: Add Account</figcaption></figure></div>
+</article>
+
+<article id="p086">
+  <header><b>086</b> <code>/connectors/google-lead-forms</code> <span></span></header>
+  <a href="desktop/086_connectors_google_lead_forms.png" target="_blank"><img class="main" loading="lazy" src="desktop/086_connectors_google_lead_forms.png"></a>
+  
+</article>
+
+<article id="p087">
+  <header><b>087</b> <code>/connectors/zingly-whatsapp</code> <span></span></header>
+  <a href="desktop/087_connectors_zingly_whatsapp.png" target="_blank"><img class="main" loading="lazy" src="desktop/087_connectors_zingly_whatsapp.png"></a>
+  <div class="states"><figure><a href="desktop/087_connectors_zingly_whatsapp__create_Create.png" target="_blank"><img loading="lazy" src="desktop/087_connectors_zingly_whatsapp__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p088">
+  <header><b>088</b> <code>/connectors/enhanced-webhook</code> <span></span></header>
+  <a href="desktop/088_connectors_enhanced_webhook.png" target="_blank"><img class="main" loading="lazy" src="desktop/088_connectors_enhanced_webhook.png"></a>
+  
+</article>
+
+<article id="p089">
+  <header><b>089</b> <code>/connectors/webhook-testing</code> <span></span></header>
+  <a href="desktop/089_connectors_webhook_testing.png" target="_blank"><img class="main" loading="lazy" src="desktop/089_connectors_webhook_testing.png"></a>
+  
+</article>
+
+<article id="p090">
+  <header><b>090</b> <code>/connectors/api-workflow</code> <span></span></header>
+  <a href="desktop/090_connectors_api_workflow.png" target="_blank"><img class="main" loading="lazy" src="desktop/090_connectors_api_workflow.png"></a>
+  <div class="states"><figure><a href="desktop/090_connectors_api_workflow__tab_Entity_Integrations.png" target="_blank"><img loading="lazy" src="desktop/090_connectors_api_workflow__tab_Entity_Integrations.png"></a><figcaption>tab: Entity Integrations</figcaption></figure><figure><a href="desktop/090_connectors_api_workflow__create_Create_Entity_Integration.png" target="_blank"><img loading="lazy" src="desktop/090_connectors_api_workflow__create_Create_Entity_Integration.png"></a><figcaption>create: Create Entity Integration</figcaption></figure></div>
+</article>
+
+<article id="p091">
+  <header><b>091</b> <code>/connectors/website-tracker</code> <span></span></header>
+  <a href="desktop/091_connectors_website_tracker.png" target="_blank"><img class="main" loading="lazy" src="desktop/091_connectors_website_tracker.png"></a>
+  
+</article>
+
+<article id="p092">
+  <header><b>092</b> <code>/connectors/brevo</code> <span></span></header>
+  <a href="desktop/092_connectors_brevo.png" target="_blank"><img class="main" loading="lazy" src="desktop/092_connectors_brevo.png"></a>
+  
+</article>
+
+<article id="p093">
+  <header><b>093</b> <code>/connectors/pinnacle</code> <span></span></header>
+  <a href="desktop/093_connectors_pinnacle.png" target="_blank"><img class="main" loading="lazy" src="desktop/093_connectors_pinnacle.png"></a>
+  <div class="states"><figure><a href="desktop/093_connectors_pinnacle__create_Create.png" target="_blank"><img loading="lazy" src="desktop/093_connectors_pinnacle__create_Create.png"></a><figcaption>create: Create</figcaption></figure></div>
+</article>
+
+<article id="p094">
+  <header><b>094</b> <code>/connectors/indiamart/doc</code> <span></span></header>
+  <a href="desktop/094_connectors_indiamart_doc.png" target="_blank"><img class="main" loading="lazy" src="desktop/094_connectors_indiamart_doc.png"></a>
+  
+</article>
+
+<article id="p095">
+  <header><b>095</b> <code>/connectors/ai-sensy/doc</code> <span></span></header>
+  <a href="desktop/095_connectors_ai_sensy_doc.png" target="_blank"><img class="main" loading="lazy" src="desktop/095_connectors_ai_sensy_doc.png"></a>
+  
+</article>
+
+<article id="p096">
+  <header><b>096</b> <code>/connectors/enquiry-distribution</code> <span></span></header>
+  <a href="desktop/096_connectors_enquiry_distribution.png" target="_blank"><img class="main" loading="lazy" src="desktop/096_connectors_enquiry_distribution.png"></a>
+  
+</article>
+
+<article id="p097">
+  <header><b>097</b> <code>/connectors/servetel</code> <span></span></header>
+  <a href="desktop/097_connectors_servetel.png" target="_blank"><img class="main" loading="lazy" src="desktop/097_connectors_servetel.png"></a>
+  
+</article>
+
+<article id="p098">
+  <header><b>098</b> <code>/connectors/manychat/doc</code> <span></span></header>
+  <a href="desktop/098_connectors_manychat_doc.png" target="_blank"><img class="main" loading="lazy" src="desktop/098_connectors_manychat_doc.png"></a>
+  
+</article>
+
+<article id="p099">
+  <header><b>099</b> <code>/connectors/claude-ai</code> <span></span></header>
+  <a href="desktop/099_connectors_claude_ai.png" target="_blank"><img class="main" loading="lazy" src="desktop/099_connectors_claude_ai.png"></a>
+  
+</article>
+
+<article id="p100">
+  <header><b>100</b> <code>/connectors/gemini-ai</code> <span></span></header>
+  <a href="desktop/100_connectors_gemini_ai.png" target="_blank"><img class="main" loading="lazy" src="desktop/100_connectors_gemini_ai.png"></a>
+  
+</article>
+
+<article id="p101">
+  <header><b>101</b> <code>/connectors/openai</code> <span></span></header>
+  <a href="desktop/101_connectors_openai.png" target="_blank"><img class="main" loading="lazy" src="desktop/101_connectors_openai.png"></a>
+  
+</article>
+
+<article id="p102">
+  <header><b>102</b> <code>/connectors/ledsak-mcp</code> <span></span></header>
+  <a href="desktop/102_connectors_ledsak_mcp.png" target="_blank"><img class="main" loading="lazy" src="desktop/102_connectors_ledsak_mcp.png"></a>
+  <div class="states"><figure><a href="desktop/102_connectors_ledsak_mcp__tab_ChatGPT.png" target="_blank"><img loading="lazy" src="desktop/102_connectors_ledsak_mcp__tab_ChatGPT.png"></a><figcaption>tab: ChatGPT</figcaption></figure></div>
+</article>
+
+<article id="p103">
+  <header><b>103</b> <code>/analytics/leads/branch</code> <span></span></header>
+  <a href="desktop/103_analytics_leads_branch.png" target="_blank"><img class="main" loading="lazy" src="desktop/103_analytics_leads_branch.png"></a>
+  
+</article>
+
+<article id="p104">
+  <header><b>104</b> <code>/analytics/leads/user</code> <span></span></header>
+  <a href="desktop/104_analytics_leads_user.png" target="_blank"><img class="main" loading="lazy" src="desktop/104_analytics_leads_user.png"></a>
+  
+</article>
+
+<article id="p105">
+  <header><b>105</b> <code>/analytics/leads/stage</code> <span></span></header>
+  <a href="desktop/105_analytics_leads_stage.png" target="_blank"><img class="main" loading="lazy" src="desktop/105_analytics_leads_stage.png"></a>
+  
+</article>
+
+<article id="p106">
+  <header><b>106</b> <code>/analytics/leads/source</code> <span></span></header>
+  <a href="desktop/106_analytics_leads_source.png" target="_blank"><img class="main" loading="lazy" src="desktop/106_analytics_leads_source.png"></a>
+  
+</article>
+
+<article id="p107">
+  <header><b>107</b> <code>/analytics/leads/group</code> <span></span></header>
+  <a href="desktop/107_analytics_leads_group.png" target="_blank"><img class="main" loading="lazy" src="desktop/107_analytics_leads_group.png"></a>
+  
+</article>
+
+<article id="p108">
+  <header><b>108</b> <code>/analytics/leads/pipeline</code> <span></span></header>
+  <a href="desktop/108_analytics_leads_pipeline.png" target="_blank"><img class="main" loading="lazy" src="desktop/108_analytics_leads_pipeline.png"></a>
+  
+</article>
+
+<article id="p109">
+  <header><b>109</b> <code>/analytics/ai</code> <span></span></header>
+  <a href="desktop/109_analytics_ai.png" target="_blank"><img class="main" loading="lazy" src="desktop/109_analytics_ai.png"></a>
+  
+</article>
+
+<article id="p110">
+  <header><b>110</b> <code>/analytics/visitors</code> <span></span></header>
+  <a href="desktop/110_analytics_visitors.png" target="_blank"><img class="main" loading="lazy" src="desktop/110_analytics_visitors.png"></a>
+  
+</article>
+
+<article id="p111">
+  <header><b>111</b> <code>/connectors/facebook-pages/:id</code> <span></span></header>
+  <a href="desktop/111_connectors_facebook_pages_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/111_connectors_facebook_pages_id.png"></a>
+  
+</article>
+
+<article id="p112">
+  <header><b>112</b> <code>/connectors/unite-emr/:id</code> <span></span></header>
+  <a href="desktop/112_connectors_unite_emr_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/112_connectors_unite_emr_id.png"></a>
+  <div class="states"><figure><a href="desktop/112_connectors_unite_emr_id__tab_Clinics_1.png" target="_blank"><img loading="lazy" src="desktop/112_connectors_unite_emr_id__tab_Clinics_1.png"></a><figcaption>tab: Clinics (1)</figcaption></figure><figure><a href="desktop/112_connectors_unite_emr_id__tab_Doctors_10.png" target="_blank"><img loading="lazy" src="desktop/112_connectors_unite_emr_id__tab_Doctors_10.png"></a><figcaption>tab: Doctors (10)</figcaption></figure><figure><a href="desktop/112_connectors_unite_emr_id__tab_Payments.png" target="_blank"><img loading="lazy" src="desktop/112_connectors_unite_emr_id__tab_Payments.png"></a><figcaption>tab: Payments</figcaption></figure></div>
+</article>
+
+<article id="p113">
+  <header><b>113</b> <code>/connectors/google-ads/:id</code> <span></span></header>
+  <a href="desktop/113_connectors_google_ads_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/113_connectors_google_ads_id.png"></a>
+  
+</article>
+
+<article id="p114">
+  <header><b>114</b> <code>/connectors/zingly-whatsapp/send-history</code> <span></span></header>
+  <a href="desktop/114_connectors_zingly_whatsapp_send_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/114_connectors_zingly_whatsapp_send_history.png"></a>
+  
+</article>
+
+<article id="p115">
+  <header><b>115</b> <code>/connectors/zingly-whatsapp/:id</code> <span></span></header>
+  <a href="desktop/115_connectors_zingly_whatsapp_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/115_connectors_zingly_whatsapp_id.png"></a>
+  
+</article>
+
+<article id="p116">
+  <header><b>116</b> <code>/connectors/website-tracker/visitors</code> <span></span></header>
+  <a href="desktop/116_connectors_website_tracker_visitors.png" target="_blank"><img class="main" loading="lazy" src="desktop/116_connectors_website_tracker_visitors.png"></a>
+  
+</article>
+
+<article id="p117">
+  <header><b>117</b> <code>/connectors/pinnacle/send-history</code> <span></span></header>
+  <a href="desktop/117_connectors_pinnacle_send_history.png" target="_blank"><img class="main" loading="lazy" src="desktop/117_connectors_pinnacle_send_history.png"></a>
+  
+</article>
+
+<article id="p118">
+  <header><b>118</b> <code>/connectors/facebook-pages/:id/form/:id</code> <span></span></header>
+  <a href="desktop/118_connectors_facebook_pages_id_form_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/118_connectors_facebook_pages_id_form_id.png"></a>
+  
+</article>
+
+<article id="p119">
+  <header><b>119</b> <code>/connectors/google-ads/:id/campaigns/:id</code> <span></span></header>
+  <a href="desktop/119_connectors_google_ads_id_campaigns_id.png" target="_blank"><img class="main" loading="lazy" src="desktop/119_connectors_google_ads_id_campaigns_id.png"></a>
+  
+</article>
+
+<article id="p120">
+  <header><b>120</b> <code>/connectors/zingly-whatsapp/send-history/:id</code> <span></span></header>
+  <a href="desktop/120_connectors_zingly_whatsapp_send_history_.png" target="_blank"><img class="main" loading="lazy" src="desktop/120_connectors_zingly_whatsapp_send_history_.png"></a>
+  <div class="states"><figure><a href="desktop/120_connectors_zingly_whatsapp_send_history___tab_Failed.png" target="_blank"><img loading="lazy" src="desktop/120_connectors_zingly_whatsapp_send_history___tab_Failed.png"></a><figcaption>tab: Failed</figcaption></figure></div>
+</article>
+
+<article id="p121">
+  <header><b>121</b> <code>/connectors/zingly-whatsapp/:id/templates</code> <span></span></header>
+  <a href="desktop/121_connectors_zingly_whatsapp_id_templates.png" target="_blank"><img class="main" loading="lazy" src="desktop/121_connectors_zingly_whatsapp_id_templates.png"></a>
+  
+</article>

@@ -1,0 +1,1305 @@
+[
+  {
+    "n": "001",
+    "route": "/dashboard",
+    "url": "https://account.ledsak.ai/dashboard",
+    "title": "",
+    "shot": "desktop/001_dashboard.png",
+    "states": [
+      {
+        "kind": "sidebar menu",
+        "label": "Activities",
+        "file": "desktop/001_dashboard__sidebar_Activities.png"
+      }
+    ]
+  },
+  {
+    "n": "002",
+    "route": "/allleads",
+    "url": "https://account.ledsak.ai/allleads",
+    "title": "",
+    "shot": "desktop/002_allleads.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create New",
+        "file": "desktop/002_allleads__create_Create_New.png"
+      }
+    ]
+  },
+  {
+    "n": "003",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=call&type=followup",
+    "title": "",
+    "shot": "desktop/003_opportunities.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Scheduled At",
+        "file": "desktop/003_opportunities__tab_Scheduled_At.png"
+      }
+    ]
+  },
+  {
+    "n": "004",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=task&type=followup",
+    "title": "",
+    "shot": "desktop/004_opportunities.png",
+    "states": []
+  },
+  {
+    "n": "005",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=task&type=overdue",
+    "title": "",
+    "shot": "desktop/005_opportunities.png",
+    "states": []
+  },
+  {
+    "n": "006",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=meeting&type=followup",
+    "title": "",
+    "shot": "desktop/006_opportunities.png",
+    "states": []
+  },
+  {
+    "n": "007",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=meeting&type=overdue",
+    "title": "",
+    "shot": "desktop/007_opportunities.png",
+    "states": []
+  },
+  {
+    "n": "008",
+    "route": "/opportunities",
+    "url": "https://account.ledsak.ai/opportunities?active=call&type=overdue",
+    "title": "",
+    "shot": "desktop/008_opportunities.png",
+    "states": []
+  },
+  {
+    "n": "009",
+    "route": "/calls",
+    "url": "https://account.ledsak.ai/calls?exact[status]=Pending",
+    "title": "",
+    "shot": "desktop/009_calls.png",
+    "states": []
+  },
+  {
+    "n": "010",
+    "route": "/all-deals",
+    "url": "https://account.ledsak.ai/all-deals",
+    "title": "",
+    "shot": "desktop/010_all_deals.png",
+    "states": []
+  },
+  {
+    "n": "011",
+    "route": "/settings/entity-types",
+    "url": "https://account.ledsak.ai/settings/entity-types",
+    "title": "",
+    "shot": "desktop/011_settings_entity_types.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/011_settings_entity_types__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "012",
+    "route": "/settings/profile/profile-details",
+    "url": "https://account.ledsak.ai/settings/profile/profile-details",
+    "title": "",
+    "shot": "desktop/012_settings_profile_profile_details.png",
+    "states": []
+  },
+  {
+    "n": "013",
+    "route": "/settings/profile/company-details",
+    "url": "https://account.ledsak.ai/settings/profile/company-details",
+    "title": "",
+    "shot": "desktop/013_settings_profile_company_details.png",
+    "states": []
+  },
+  {
+    "n": "014",
+    "route": "/settings/profile/notification",
+    "url": "https://account.ledsak.ai/settings/profile/notification",
+    "title": "",
+    "shot": "desktop/014_settings_profile_notification.png",
+    "states": []
+  },
+  {
+    "n": "015",
+    "route": "/settings/profile/subscription",
+    "url": "https://account.ledsak.ai/settings/profile/subscription",
+    "title": "",
+    "shot": "desktop/015_settings_profile_subscription.png",
+    "states": []
+  },
+  {
+    "n": "016",
+    "route": "/settings/profile/login-history",
+    "url": "https://account.ledsak.ai/settings/profile/login-history",
+    "title": "",
+    "shot": "desktop/016_settings_profile_login_history.png",
+    "states": []
+  },
+  {
+    "n": "017",
+    "route": "/settings/profile/user-inactivity",
+    "url": "https://account.ledsak.ai/settings/profile/user-inactivity",
+    "title": "",
+    "shot": "desktop/017_settings_profile_user_inactivity.png",
+    "states": []
+  },
+  {
+    "n": "018",
+    "route": "/settings/profile/ip-restrictions",
+    "url": "https://account.ledsak.ai/settings/profile/ip-restrictions",
+    "title": "",
+    "shot": "desktop/018_settings_profile_ip_restrictions.png",
+    "states": []
+  },
+  {
+    "n": "019",
+    "route": "/settings/profile/api-keys",
+    "url": "https://account.ledsak.ai/settings/profile/api-keys",
+    "title": "",
+    "shot": "desktop/019_settings_profile_api_keys.png",
+    "states": []
+  },
+  {
+    "n": "020",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history",
+    "title": "",
+    "shot": "desktop/020_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "021",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=lead",
+    "title": "",
+    "shot": "desktop/021_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "022",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=deal",
+    "title": "",
+    "shot": "desktop/022_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "023",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=entity",
+    "title": "",
+    "shot": "desktop/023_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "024",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=attendance",
+    "title": "",
+    "shot": "desktop/024_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "025",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=call",
+    "title": "",
+    "shot": "desktop/025_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "026",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=meeting",
+    "title": "",
+    "shot": "desktop/026_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "027",
+    "route": "/settings/data-management/export-history",
+    "url": "https://account.ledsak.ai/settings/data-management/export-history?exact%5Btype%5D=task",
+    "title": "",
+    "shot": "desktop/027_settings_data_management_export_history.png",
+    "states": []
+  },
+  {
+    "n": "028",
+    "route": "/settings/customisation/dashboard",
+    "url": "https://account.ledsak.ai/settings/customisation/dashboard",
+    "title": "",
+    "shot": "desktop/028_settings_customisation_dashboard.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Permissions",
+        "file": "desktop/028_settings_customisation_dashboard__tab_Permissions.png"
+      }
+    ]
+  },
+  {
+    "n": "029",
+    "route": "/settings/customisation/lead/lead-fields",
+    "url": "https://account.ledsak.ai/settings/customisation/lead/lead-fields",
+    "title": "",
+    "shot": "desktop/029_settings_customisation_lead_lead_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Field",
+        "file": "desktop/029_settings_customisation_lead_lead_fields__create_Add_Field.png"
+      }
+    ]
+  },
+  {
+    "n": "030",
+    "route": "/settings/customisation/lead/lead-distribution",
+    "url": "https://account.ledsak.ai/settings/customisation/lead/lead-distribution",
+    "title": "",
+    "shot": "desktop/030_settings_customisation_lead_lead_distrib.png",
+    "states": []
+  },
+  {
+    "n": "031",
+    "route": "/settings/customisation/lead/module",
+    "url": "https://account.ledsak.ai/settings/customisation/lead/module",
+    "title": "",
+    "shot": "desktop/031_settings_customisation_lead_module.png",
+    "states": []
+  },
+  {
+    "n": "032",
+    "route": "/settings/customisation/deal/deal-fields",
+    "url": "https://account.ledsak.ai/settings/customisation/deal/deal-fields",
+    "title": "",
+    "shot": "desktop/032_settings_customisation_deal_deal_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Field",
+        "file": "desktop/032_settings_customisation_deal_deal_fields__create_Add_Field.png"
+      }
+    ]
+  },
+  {
+    "n": "033",
+    "route": "/settings/customisation/meeting/fields",
+    "url": "https://account.ledsak.ai/settings/customisation/meeting/fields",
+    "title": "",
+    "shot": "desktop/033_settings_customisation_meeting_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Field",
+        "file": "desktop/033_settings_customisation_meeting_fields__create_Add_Field.png"
+      }
+    ]
+  },
+  {
+    "n": "034",
+    "route": "/settings/customisation/meeting/statuses",
+    "url": "https://account.ledsak.ai/settings/customisation/meeting/statuses",
+    "title": "",
+    "shot": "desktop/034_settings_customisation_meeting_statuses.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Status",
+        "file": "desktop/034_settings_customisation_meeting_statuses__create_Add_Status.png"
+      }
+    ]
+  },
+  {
+    "n": "035",
+    "route": "/settings/customisation/branch/fields",
+    "url": "https://account.ledsak.ai/settings/customisation/branch/fields",
+    "title": "",
+    "shot": "desktop/035_settings_customisation_branch_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Field",
+        "file": "desktop/035_settings_customisation_branch_fields__create_Add_Field.png"
+      }
+    ]
+  },
+  {
+    "n": "036",
+    "route": "/settings/customisation/source/fields",
+    "url": "https://account.ledsak.ai/settings/customisation/source/fields",
+    "title": "",
+    "shot": "desktop/036_settings_customisation_source_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Source",
+        "file": "desktop/036_settings_customisation_source_fields__create_Add_Source.png"
+      }
+    ]
+  },
+  {
+    "n": "037",
+    "route": "/settings/customisation/group/fields",
+    "url": "https://account.ledsak.ai/settings/customisation/group/fields",
+    "title": "",
+    "shot": "desktop/037_settings_customisation_group_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Group",
+        "file": "desktop/037_settings_customisation_group_fields__create_Add_Group.png"
+      }
+    ]
+  },
+  {
+    "n": "038",
+    "route": "/settings/customisation/stage/fields",
+    "url": "https://account.ledsak.ai/settings/customisation/stage/fields",
+    "title": "",
+    "shot": "desktop/038_settings_customisation_stage_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add New",
+        "file": "desktop/038_settings_customisation_stage_fields__create_Add_New.png"
+      }
+    ]
+  },
+  {
+    "n": "039",
+    "route": "/settings/pipeline",
+    "url": "https://account.ledsak.ai/settings/pipeline",
+    "title": "",
+    "shot": "desktop/039_settings_pipeline.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create New Pipeline",
+        "file": "desktop/039_settings_pipeline__create_Create_New_Pipeline.png"
+      }
+    ]
+  },
+  {
+    "n": "040",
+    "route": "/settings/pipeline",
+    "url": "https://account.ledsak.ai/settings/pipeline?tab=all",
+    "title": "",
+    "shot": "desktop/040_settings_pipeline.png",
+    "states": []
+  },
+  {
+    "n": "041",
+    "route": "/settings/pipeline",
+    "url": "https://account.ledsak.ai/settings/pipeline?tab=lead",
+    "title": "",
+    "shot": "desktop/041_settings_pipeline.png",
+    "states": []
+  },
+  {
+    "n": "042",
+    "route": "/settings/pipeline",
+    "url": "https://account.ledsak.ai/settings/pipeline?tab=entity",
+    "title": "",
+    "shot": "desktop/042_settings_pipeline.png",
+    "states": []
+  },
+  {
+    "n": "043",
+    "route": "/settings/entity",
+    "url": "https://account.ledsak.ai/settings/entity",
+    "title": "",
+    "shot": "desktop/043_settings_entity.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create New Entity",
+        "file": "desktop/043_settings_entity__create_Create_New_Entity.png"
+      }
+    ]
+  },
+  {
+    "n": "044",
+    "route": "/settings/productAndServices",
+    "url": "https://account.ledsak.ai/settings/productAndServices",
+    "title": "",
+    "shot": "desktop/044_settings_productAndServices.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add New",
+        "file": "desktop/044_settings_productAndServices__create_Add_New.png"
+      }
+    ]
+  },
+  {
+    "n": "045",
+    "route": "/settings/staff/staff-details",
+    "url": "https://account.ledsak.ai/settings/staff/staff-details",
+    "title": "",
+    "shot": "desktop/045_settings_staff_staff_details.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add New",
+        "file": "desktop/045_settings_staff_staff_details__create_Add_New.png"
+      }
+    ]
+  },
+  {
+    "n": "046",
+    "route": "/settings/staff/staff-attendance",
+    "url": "https://account.ledsak.ai/settings/staff/staff-attendance",
+    "title": "",
+    "shot": "desktop/046_settings_staff_staff_attendance.png",
+    "states": []
+  },
+  {
+    "n": "047",
+    "route": "/settings/staff/roles-and-permission",
+    "url": "https://account.ledsak.ai/settings/staff/roles-and-permission",
+    "title": "",
+    "shot": "desktop/047_settings_staff_roles_and_permission.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add New Role",
+        "file": "desktop/047_settings_staff_roles_and_permission__create_Add_New_Role.png"
+      }
+    ]
+  },
+  {
+    "n": "048",
+    "route": "/settings/staff/teams",
+    "url": "https://account.ledsak.ai/settings/staff/teams",
+    "title": "",
+    "shot": "desktop/048_settings_staff_teams.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add New Team",
+        "file": "desktop/048_settings_staff_teams__create_Add_New_Team.png"
+      }
+    ]
+  },
+  {
+    "n": "049",
+    "route": "/settings/staff/login-history",
+    "url": "https://account.ledsak.ai/settings/staff/login-history",
+    "title": "",
+    "shot": "desktop/049_settings_staff_login_history.png",
+    "states": []
+  },
+  {
+    "n": "050",
+    "route": "/settings/staff/user-fields",
+    "url": "https://account.ledsak.ai/settings/staff/user-fields",
+    "title": "",
+    "shot": "desktop/050_settings_staff_user_fields.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Field",
+        "file": "desktop/050_settings_staff_user_fields__create_Add_Field.png"
+      }
+    ]
+  },
+  {
+    "n": "051",
+    "route": "/settings/lead-general",
+    "url": "https://account.ledsak.ai/settings/lead-general",
+    "title": "",
+    "shot": "desktop/051_settings_lead_general.png",
+    "states": []
+  },
+  {
+    "n": "052",
+    "route": "/settings/lead-table",
+    "url": "https://account.ledsak.ai/settings/lead-table",
+    "title": "",
+    "shot": "desktop/052_settings_lead_table.png",
+    "states": []
+  },
+  {
+    "n": "053",
+    "route": "/settings/activity-forms",
+    "url": "https://account.ledsak.ai/settings/activity-forms",
+    "title": "",
+    "shot": "desktop/053_settings_activity_forms.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/053_settings_activity_forms__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "054",
+    "route": "/settings/customize",
+    "url": "https://account.ledsak.ai/settings/customize",
+    "title": "",
+    "shot": "desktop/054_settings_customize.png",
+    "states": []
+  },
+  {
+    "n": "055",
+    "route": "/settings/template",
+    "url": "https://account.ledsak.ai/settings/template",
+    "title": "",
+    "shot": "desktop/055_settings_template.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/055_settings_template__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "056",
+    "route": "/settings/birthday-greetings",
+    "url": "https://account.ledsak.ai/settings/birthday-greetings",
+    "title": "",
+    "shot": "desktop/056_settings_birthday_greetings.png",
+    "states": []
+  },
+  {
+    "n": "057",
+    "route": "/settings/logs",
+    "url": "https://account.ledsak.ai/settings/logs",
+    "title": "",
+    "shot": "desktop/057_settings_logs.png",
+    "states": []
+  },
+  {
+    "n": "058",
+    "route": "/payments",
+    "url": "https://account.ledsak.ai/payments",
+    "title": "",
+    "shot": "desktop/058_payments.png",
+    "states": []
+  },
+  {
+    "n": "059",
+    "route": "/automations",
+    "url": "https://account.ledsak.ai/automations",
+    "title": "",
+    "shot": "desktop/059_automations.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/059_automations__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "060",
+    "route": "/flow-automations",
+    "url": "https://account.ledsak.ai/flow-automations",
+    "title": "",
+    "shot": "desktop/060_flow_automations.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/060_flow_automations__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "061",
+    "route": "/connectors",
+    "url": "https://account.ledsak.ai/connectors",
+    "title": "",
+    "shot": "desktop/061_connectors.png",
+    "states": []
+  },
+  {
+    "n": "062",
+    "route": "/marketing",
+    "url": "https://account.ledsak.ai/marketing",
+    "title": "",
+    "shot": "desktop/062_marketing.png",
+    "states": []
+  },
+  {
+    "n": "063",
+    "route": "/analytics/leads/leadPerformance",
+    "url": "https://account.ledsak.ai/analytics/leads/leadPerformance",
+    "title": "",
+    "shot": "desktop/063_analytics_leads_leadPerformance.png",
+    "states": []
+  },
+  {
+    "n": "064",
+    "route": "/zingly-chat",
+    "url": "https://account.ledsak.ai/zingly-chat",
+    "title": "",
+    "shot": "desktop/064_zingly_chat.png",
+    "states": []
+  },
+  {
+    "n": "065",
+    "route": "/zingly-bot-flow",
+    "url": "https://account.ledsak.ai/zingly-bot-flow",
+    "title": "",
+    "shot": "desktop/065_zingly_bot_flow.png",
+    "states": []
+  },
+  {
+    "n": "066",
+    "route": "/zingly-automation-flow",
+    "url": "https://account.ledsak.ai/zingly-automation-flow",
+    "title": "",
+    "shot": "desktop/066_zingly_automation_flow.png",
+    "states": []
+  },
+  {
+    "n": "067",
+    "route": "/zingly-channel",
+    "url": "https://account.ledsak.ai/zingly-channel",
+    "title": "",
+    "shot": "desktop/067_zingly_channel.png",
+    "states": []
+  },
+  {
+    "n": "068",
+    "route": "/reports/table-data",
+    "url": "https://account.ledsak.ai/reports/table-data",
+    "title": "",
+    "shot": "desktop/068_reports_table_data.png",
+    "states": []
+  },
+  {
+    "n": "069",
+    "route": "/dashboard",
+    "url": "https://account.ledsak.ai/dashboard?selected=today&conditional%5BcreatedOn%5D%5B%24gte%5D=2026-10-24T18%3A30%3A00.000Z&conditional%5BcreatedOn%5D%5B%24lte%5D=2026-10-25T18%3A29%3A59.999Z",
+    "title": "",
+    "shot": "desktop/069_dashboard.png",
+    "states": []
+  },
+  {
+    "n": "070",
+    "route": "/analytics/leads/leadPerformance",
+    "url": "https://account.ledsak.ai/analytics/leads/leadPerformance?selected=this_month&conditional%5BcreatedOn%5D%5B%24gte%5D=2026-09-30T18%3A30%3A00.000Z&conditional%5BcreatedOn%5D%5B%24lte%5D=2026-10-31T18%3A29%3A59.999Z",
+    "title": "",
+    "shot": "desktop/070_analytics_leads_leadPerformance.png",
+    "states": []
+  },
+  {
+    "n": "071",
+    "route": "/reports/table-data",
+    "url": "https://account.ledsak.ai/reports/table-data?selected=this_month&conditional%5BcreatedOn%5D%5B%24gte%5D=2026-09-30T18%3A30%3A00.000Z&conditional%5BcreatedOn%5D%5B%24lte%5D=2026-10-31T18%3A29%3A59.999Z",
+    "title": "",
+    "shot": "desktop/071_reports_table_data.png",
+    "states": []
+  },
+  {
+    "n": "072",
+    "route": "/tasks",
+    "url": "https://account.ledsak.ai/tasks",
+    "title": "",
+    "shot": "desktop/072_tasks.png",
+    "states": []
+  },
+  {
+    "n": "073",
+    "route": "/meetings",
+    "url": "https://account.ledsak.ai/meetings",
+    "title": "",
+    "shot": "desktop/073_meetings.png",
+    "states": []
+  },
+  {
+    "n": "074",
+    "route": "/board-view",
+    "url": "https://account.ledsak.ai/board-view",
+    "title": "",
+    "shot": "desktop/074_board_view.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "JLT",
+        "file": "desktop/074_board_view__tab_JLT.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Branch",
+        "file": "desktop/074_board_view__tab_Branch.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Magnum",
+        "file": "desktop/074_board_view__tab_Magnum.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Other",
+        "file": "desktop/074_board_view__tab_Other.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Dr Meh",
+        "file": "desktop/074_board_view__tab_Dr_Meh.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Dr Fat",
+        "file": "desktop/074_board_view__tab_Dr_Fat.png"
+      },
+      {
+        "kind": "tab",
+        "label": "DSO",
+        "file": "desktop/074_board_view__tab_DSO.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Shirle",
+        "file": "desktop/074_board_view__tab_Shirle.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Krishy",
+        "file": "desktop/074_board_view__tab_Krishy.png"
+      },
+      {
+        "kind": "tab",
+        "label": "ARJAN",
+        "file": "desktop/074_board_view__tab_ARJAN.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Appoin",
+        "file": "desktop/074_board_view__tab_Appoin.png"
+      },
+      {
+        "kind": "create",
+        "label": "New In call JVC",
+        "file": "desktop/074_board_view__create_New_In_call_JVC.png"
+      }
+    ]
+  },
+  {
+    "n": "075",
+    "route": "/lead/:id",
+    "url": "https://account.ledsak.ai/lead/6addd326685407ea6e7f6e56",
+    "title": "",
+    "shot": "desktop/075_lead_id.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Phone",
+        "file": "desktop/075_lead_id__tab_Phone.png"
+      },
+      {
+        "kind": "tab",
+        "label": "WhatsApp",
+        "file": "desktop/075_lead_id__tab_WhatsApp.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Email",
+        "file": "desktop/075_lead_id__tab_Email.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Chat",
+        "file": "desktop/075_lead_id__tab_Chat.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Activity",
+        "file": "desktop/075_lead_id__tab_Activity.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Info",
+        "file": "desktop/075_lead_id__tab_Info.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Deal",
+        "file": "desktop/075_lead_id__tab_Deal.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Notes",
+        "file": "desktop/075_lead_id__tab_Notes.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Website Activity",
+        "file": "desktop/075_lead_id__tab_Website_Activity.png"
+      },
+      {
+        "kind": "create",
+        "label": "Add New",
+        "file": "desktop/075_lead_id__create_Add_New.png"
+      }
+    ]
+  },
+  {
+    "n": "076",
+    "route": "/choose-plan",
+    "url": "https://account.ledsak.ai/choose-plan",
+    "title": "",
+    "shot": "desktop/076_choose_plan.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Quarterly",
+        "file": "desktop/076_choose_plan__tab_Quarterly.png"
+      },
+      {
+        "kind": "tab",
+        "label": "6-Month",
+        "file": "desktop/076_choose_plan__tab_6_Month.png"
+      },
+      {
+        "kind": "tab",
+        "label": "12-Month",
+        "file": "desktop/076_choose_plan__tab_12_Month.png"
+      }
+    ]
+  },
+  {
+    "n": "077",
+    "route": "/settings/staff/roles-and-permission/:id",
+    "url": "https://account.ledsak.ai/settings/staff/roles-and-permission/6a294125275ca52c4a197333",
+    "title": "",
+    "shot": "desktop/077_settings_staff_roles_and_permission_id.png",
+    "states": []
+  },
+  {
+    "n": "078",
+    "route": "/settings/staff/staff-attendance/:id",
+    "url": "https://account.ledsak.ai/settings/staff/staff-attendance/6a3b97cec21aab92ba8e4c25",
+    "title": "",
+    "shot": "desktop/078_settings_staff_staff_attendance_id.png",
+    "states": []
+  },
+  {
+    "n": "079",
+    "route": "/template/create/new",
+    "url": "https://account.ledsak.ai/template/create/new",
+    "title": "",
+    "shot": "desktop/079_template_create_new.png",
+    "states": []
+  },
+  {
+    "n": "080",
+    "route": "/automations/new",
+    "url": "https://account.ledsak.ai/automations/new",
+    "title": "",
+    "shot": "desktop/080_automations_new.png",
+    "states": []
+  },
+  {
+    "n": "081",
+    "route": "/automations/:id",
+    "url": "https://account.ledsak.ai/automations/6a9e4ff24cb86821b71c4bc0",
+    "title": "",
+    "shot": "desktop/081_automations_id.png",
+    "states": []
+  },
+  {
+    "n": "082",
+    "route": "/flow-automations/new",
+    "url": "https://account.ledsak.ai/flow-automations/new",
+    "title": "",
+    "shot": "desktop/082_flow_automations_new.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Node",
+        "file": "desktop/082_flow_automations_new__create_Add_Node.png"
+      }
+    ]
+  },
+  {
+    "n": "083",
+    "route": "/connectors/facebook-pages",
+    "url": "https://account.ledsak.ai/connectors/facebook-pages",
+    "title": "",
+    "shot": "desktop/083_connectors_facebook_pages.png",
+    "states": []
+  },
+  {
+    "n": "084",
+    "route": "/connectors/unite-emr",
+    "url": "https://account.ledsak.ai/connectors/unite-emr",
+    "title": "",
+    "shot": "desktop/084_connectors_unite_emr.png",
+    "states": []
+  },
+  {
+    "n": "085",
+    "route": "/connectors/google-ads",
+    "url": "https://account.ledsak.ai/connectors/google-ads",
+    "title": "",
+    "shot": "desktop/085_connectors_google_ads.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Add Account",
+        "file": "desktop/085_connectors_google_ads__create_Add_Account.png"
+      }
+    ]
+  },
+  {
+    "n": "086",
+    "route": "/connectors/google-lead-forms",
+    "url": "https://account.ledsak.ai/connectors/google-lead-forms",
+    "title": "",
+    "shot": "desktop/086_connectors_google_lead_forms.png",
+    "states": []
+  },
+  {
+    "n": "087",
+    "route": "/connectors/zingly-whatsapp",
+    "url": "https://account.ledsak.ai/connectors/zingly-whatsapp",
+    "title": "",
+    "shot": "desktop/087_connectors_zingly_whatsapp.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/087_connectors_zingly_whatsapp__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "088",
+    "route": "/connectors/enhanced-webhook",
+    "url": "https://account.ledsak.ai/connectors/enhanced-webhook",
+    "title": "",
+    "shot": "desktop/088_connectors_enhanced_webhook.png",
+    "states": []
+  },
+  {
+    "n": "089",
+    "route": "/connectors/webhook-testing",
+    "url": "https://account.ledsak.ai/connectors/webhook-testing",
+    "title": "",
+    "shot": "desktop/089_connectors_webhook_testing.png",
+    "states": []
+  },
+  {
+    "n": "090",
+    "route": "/connectors/api-workflow",
+    "url": "https://account.ledsak.ai/connectors/api-workflow",
+    "title": "",
+    "shot": "desktop/090_connectors_api_workflow.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Entity Integrations",
+        "file": "desktop/090_connectors_api_workflow__tab_Entity_Integrations.png"
+      },
+      {
+        "kind": "create",
+        "label": "Create Entity Integration",
+        "file": "desktop/090_connectors_api_workflow__create_Create_Entity_Integration.png"
+      }
+    ]
+  },
+  {
+    "n": "091",
+    "route": "/connectors/website-tracker",
+    "url": "https://account.ledsak.ai/connectors/website-tracker",
+    "title": "",
+    "shot": "desktop/091_connectors_website_tracker.png",
+    "states": []
+  },
+  {
+    "n": "092",
+    "route": "/connectors/brevo",
+    "url": "https://account.ledsak.ai/connectors/brevo",
+    "title": "",
+    "shot": "desktop/092_connectors_brevo.png",
+    "states": []
+  },
+  {
+    "n": "093",
+    "route": "/connectors/pinnacle",
+    "url": "https://account.ledsak.ai/connectors/pinnacle",
+    "title": "",
+    "shot": "desktop/093_connectors_pinnacle.png",
+    "states": [
+      {
+        "kind": "create",
+        "label": "Create",
+        "file": "desktop/093_connectors_pinnacle__create_Create.png"
+      }
+    ]
+  },
+  {
+    "n": "094",
+    "route": "/connectors/indiamart/doc",
+    "url": "https://account.ledsak.ai/connectors/indiamart/doc",
+    "title": "",
+    "shot": "desktop/094_connectors_indiamart_doc.png",
+    "states": []
+  },
+  {
+    "n": "095",
+    "route": "/connectors/ai-sensy/doc",
+    "url": "https://account.ledsak.ai/connectors/ai-sensy/doc",
+    "title": "",
+    "shot": "desktop/095_connectors_ai_sensy_doc.png",
+    "states": []
+  },
+  {
+    "n": "096",
+    "route": "/connectors/enquiry-distribution",
+    "url": "https://account.ledsak.ai/connectors/enquiry-distribution",
+    "title": "",
+    "shot": "desktop/096_connectors_enquiry_distribution.png",
+    "states": []
+  },
+  {
+    "n": "097",
+    "route": "/connectors/servetel",
+    "url": "https://account.ledsak.ai/connectors/servetel",
+    "title": "",
+    "shot": "desktop/097_connectors_servetel.png",
+    "states": []
+  },
+  {
+    "n": "098",
+    "route": "/connectors/manychat/doc",
+    "url": "https://account.ledsak.ai/connectors/manychat/doc",
+    "title": "",
+    "shot": "desktop/098_connectors_manychat_doc.png",
+    "states": []
+  },
+  {
+    "n": "099",
+    "route": "/connectors/claude-ai",
+    "url": "https://account.ledsak.ai/connectors/claude-ai",
+    "title": "",
+    "shot": "desktop/099_connectors_claude_ai.png",
+    "states": []
+  },
+  {
+    "n": "100",
+    "route": "/connectors/gemini-ai",
+    "url": "https://account.ledsak.ai/connectors/gemini-ai",
+    "title": "",
+    "shot": "desktop/100_connectors_gemini_ai.png",
+    "states": []
+  },
+  {
+    "n": "101",
+    "route": "/connectors/openai",
+    "url": "https://account.ledsak.ai/connectors/openai",
+    "title": "",
+    "shot": "desktop/101_connectors_openai.png",
+    "states": []
+  },
+  {
+    "n": "102",
+    "route": "/connectors/ledsak-mcp",
+    "url": "https://account.ledsak.ai/connectors/ledsak-mcp",
+    "title": "",
+    "shot": "desktop/102_connectors_ledsak_mcp.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "ChatGPT",
+        "file": "desktop/102_connectors_ledsak_mcp__tab_ChatGPT.png"
+      }
+    ]
+  },
+  {
+    "n": "103",
+    "route": "/analytics/leads/branch",
+    "url": "https://account.ledsak.ai/analytics/leads/branch",
+    "title": "",
+    "shot": "desktop/103_analytics_leads_branch.png",
+    "states": []
+  },
+  {
+    "n": "104",
+    "route": "/analytics/leads/user",
+    "url": "https://account.ledsak.ai/analytics/leads/user",
+    "title": "",
+    "shot": "desktop/104_analytics_leads_user.png",
+    "states": []
+  },
+  {
+    "n": "105",
+    "route": "/analytics/leads/stage",
+    "url": "https://account.ledsak.ai/analytics/leads/stage",
+    "title": "",
+    "shot": "desktop/105_analytics_leads_stage.png",
+    "states": []
+  },
+  {
+    "n": "106",
+    "route": "/analytics/leads/source",
+    "url": "https://account.ledsak.ai/analytics/leads/source",
+    "title": "",
+    "shot": "desktop/106_analytics_leads_source.png",
+    "states": []
+  },
+  {
+    "n": "107",
+    "route": "/analytics/leads/group",
+    "url": "https://account.ledsak.ai/analytics/leads/group",
+    "title": "",
+    "shot": "desktop/107_analytics_leads_group.png",
+    "states": []
+  },
+  {
+    "n": "108",
+    "route": "/analytics/leads/pipeline",
+    "url": "https://account.ledsak.ai/analytics/leads/pipeline",
+    "title": "",
+    "shot": "desktop/108_analytics_leads_pipeline.png",
+    "states": []
+  },
+  {
+    "n": "109",
+    "route": "/analytics/ai",
+    "url": "https://account.ledsak.ai/analytics/ai",
+    "title": "",
+    "shot": "desktop/109_analytics_ai.png",
+    "states": []
+  },
+  {
+    "n": "110",
+    "route": "/analytics/visitors",
+    "url": "https://account.ledsak.ai/analytics/visitors",
+    "title": "",
+    "shot": "desktop/110_analytics_visitors.png",
+    "states": []
+  },
+  {
+    "n": "111",
+    "route": "/connectors/facebook-pages/:id",
+    "url": "https://account.ledsak.ai/connectors/facebook-pages/332178321064354",
+    "title": "",
+    "shot": "desktop/111_connectors_facebook_pages_id.png",
+    "states": []
+  },
+  {
+    "n": "112",
+    "route": "/connectors/unite-emr/:id",
+    "url": "https://account.ledsak.ai/connectors/unite-emr/6a881726a317fc52717018ea",
+    "title": "",
+    "shot": "desktop/112_connectors_unite_emr_id.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Clinics (1)",
+        "file": "desktop/112_connectors_unite_emr_id__tab_Clinics_1.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Doctors (10)",
+        "file": "desktop/112_connectors_unite_emr_id__tab_Doctors_10.png"
+      },
+      {
+        "kind": "tab",
+        "label": "Payments",
+        "file": "desktop/112_connectors_unite_emr_id__tab_Payments.png"
+      }
+    ]
+  },
+  {
+    "n": "113",
+    "route": "/connectors/google-ads/:id",
+    "url": "https://account.ledsak.ai/connectors/google-ads/69eb1d19b83679ce0a009323",
+    "title": "",
+    "shot": "desktop/113_connectors_google_ads_id.png",
+    "states": []
+  },
+  {
+    "n": "114",
+    "route": "/connectors/zingly-whatsapp/send-history",
+    "url": "https://account.ledsak.ai/connectors/zingly-whatsapp/send-history",
+    "title": "",
+    "shot": "desktop/114_connectors_zingly_whatsapp_send_history.png",
+    "states": []
+  },
+  {
+    "n": "115",
+    "route": "/connectors/zingly-whatsapp/:id",
+    "url": "https://account.ledsak.ai/connectors/zingly-whatsapp/6ac89260b4069ffaf7883981",
+    "title": "",
+    "shot": "desktop/115_connectors_zingly_whatsapp_id.png",
+    "states": []
+  },
+  {
+    "n": "116",
+    "route": "/connectors/website-tracker/visitors",
+    "url": "https://account.ledsak.ai/connectors/website-tracker/visitors",
+    "title": "",
+    "shot": "desktop/116_connectors_website_tracker_visitors.png",
+    "states": []
+  },
+  {
+    "n": "117",
+    "route": "/connectors/pinnacle/send-history",
+    "url": "https://account.ledsak.ai/connectors/pinnacle/send-history",
+    "title": "",
+    "shot": "desktop/117_connectors_pinnacle_send_history.png",
+    "states": []
+  },
+  {
+    "n": "118",
+    "route": "/connectors/facebook-pages/:id/form/:id",
+    "url": "https://account.ledsak.ai/connectors/facebook-pages/332178321064354/form/4081110712024406",
+    "title": "",
+    "shot": "desktop/118_connectors_facebook_pages_id_form_id.png",
+    "states": []
+  },
+  {
+    "n": "119",
+    "route": "/connectors/google-ads/:id/campaigns/:id",
+    "url": "https://account.ledsak.ai/connectors/google-ads/69eb1d19b83679ce0a009323/campaigns/7451007396",
+    "title": "",
+    "shot": "desktop/119_connectors_google_ads_id_campaigns_id.png",
+    "states": []
+  },
+  {
+    "n": "120",
+    "route": "/connectors/zingly-whatsapp/send-history/:id",
+    "url": "https://account.ledsak.ai/connectors/zingly-whatsapp/send-history/6ad629d10176134cc574b8d9",
+    "title": "",
+    "shot": "desktop/120_connectors_zingly_whatsapp_send_history_.png",
+    "states": [
+      {
+        "kind": "tab",
+        "label": "Failed",
+        "file": "desktop/120_connectors_zingly_whatsapp_send_history___tab_Failed.png"
+      }
+    ]
+  },
+  {
+    "n": "121",
+    "route": "/connectors/zingly-whatsapp/:id/templates",
+    "url": "https://account.ledsak.ai/connectors/zingly-whatsapp/6ac89260b4069ffaf7883981/templates",
+    "title": "",
+    "shot": "desktop/121_connectors_zingly_whatsapp_id_templates.png",
+    "states": []
+  }
+]

@@ -1,0 +1,4 @@
+/opportunities › tab Descending: locator.click: Timeout 4000ms exceeded.
+/board-view › tab Group: locator.click: Timeout 4000ms exceeded.
+/board-view › tab Irene: locator.click: Timeout 4000ms exceeded.
+/lead/:id › tab Overview: locator.click: Timeout 4000ms exceeded.
