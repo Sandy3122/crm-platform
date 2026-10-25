@@ -14,7 +14,7 @@ export function Checkbox({ className, children, ...props }: CheckboxProps) {
     >
       {(values) => (
         <>
-          <span className="flex size-4 shrink-0 items-center justify-center rounded-[min(var(--radius-control),4px)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] text-[color:var(--color-canvas)] transition-colors duration-[var(--duration-fast)] group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-offset-2 group-data-[focus-visible]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] group-data-[selected]:border-[color:var(--color-accent)] group-data-[selected]:bg-[var(--color-accent)] group-data-[indeterminate]:border-[color:var(--color-accent)] group-data-[indeterminate]:bg-[var(--color-accent)]">
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-[min(var(--radius-control),4px)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] text-[color:var(--color-on-accent)] shadow-[var(--shadow-button)] transition-colors duration-[var(--duration-fast)] group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-offset-2 group-data-[focus-visible]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] group-data-[selected]:border-[color:var(--color-accent)] group-data-[selected]:bg-[var(--color-accent)] group-data-[indeterminate]:border-[color:var(--color-accent)] group-data-[indeterminate]:bg-[var(--color-accent)]">
             <svg viewBox="0 0 16 16" aria-hidden className="size-3 fill-none stroke-current stroke-2">
               {values.isIndeterminate ? (
                 <path d="M3 8h10" />

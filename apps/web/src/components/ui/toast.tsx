@@ -12,7 +12,7 @@ export function Toaster({ toastOptions, ...props }: ToasterProps) {
         ...toastOptions,
         classNames: {
           toast:
-            'group !border !border-[var(--color-line)] !bg-[var(--color-surface)] !text-[var(--color-ink)] !rounded-[var(--radius-panel)] !shadow-[var(--shadow-float)] !text-sm',
+            'group !border !border-[var(--color-line)] !bg-[var(--color-surface)] !text-[var(--color-ink)] !rounded-[var(--radius-panel)] !shadow-[var(--shadow-elevated)] !text-sm',
           description: '!text-[var(--color-muted)]',
           ...toastOptions?.classNames,
         },

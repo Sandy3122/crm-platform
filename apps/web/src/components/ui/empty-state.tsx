@@ -19,7 +19,7 @@ export const EmptyStateIcon = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
       ref={ref}
       aria-hidden
       className={cn(
-        'flex size-12 items-center justify-center text-[var(--color-muted)] [&>svg]:size-full',
+        'flex size-12 items-center justify-center rounded-[var(--radius-panel)] bg-[color-mix(in_srgb,var(--color-muted)_8%,transparent)] p-2.5 text-[var(--color-muted)] [&>svg]:size-full',
         className,
       )}
       {...props}

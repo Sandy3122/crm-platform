@@ -159,22 +159,22 @@ export function Component() {
       dir={dir}
     >
       <Toaster />
-      <header className="sticky top-0 z-50 bg-[var(--color-surface)] border-b border-[var(--color-line)] px-6 py-3">
+      <header className="sticky top-0 z-50 border-b border-[var(--color-line)] bg-[color-mix(in_srgb,var(--color-surface)_85%,transparent)] px-6 py-3 backdrop-blur-xl">
         <div className="flex items-center justify-between">
-          <h1 className="text-[length:var(--text-2xl)] font-semibold">Component Gallery</h1>
+          <h1 className="text-[length:var(--text-2xl)] font-semibold tracking-tight">Component Gallery</h1>
           <div className="flex items-center gap-2">
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button
               type="button"
               onClick={toggleDensity}
-              className="px-3 py-1 text-[length:var(--text-sm)] rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)]"
+              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-all duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
             >
               {density === 'comfortable' ? 'Compact' : 'Comfortable'}
             </button>
             <button
               type="button"
               onClick={toggleDir}
-              className="px-3 py-1 text-[length:var(--text-sm)] rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)]"
+              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-all duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
             >
               {dir === 'ltr' ? 'RTL' : 'LTR'}
             </button>

@@ -19,7 +19,7 @@ function TabList<T extends object>({
   ...props
 }: Omit<ComponentProps<typeof AriaTabList<T>>, 'className'> & { className?: string }) {
   return (
-    <AriaTabList className={cn('flex gap-1 border-b border-[var(--color-line)]', className)} {...props} />
+    <AriaTabList className={cn('flex gap-1 rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-canvas)_80%,var(--color-line))] p-1', className)} {...props} />
   );
 }
 
@@ -30,8 +30,8 @@ function Tab({
   return (
     <AriaTab
       className={cn(
-        '-mb-px cursor-default border-b-2 border-transparent px-3 py-2 text-sm text-[var(--color-muted)] outline-none transition-colors duration-[var(--duration-fast)]',
-        'data-[hovered]:text-[var(--color-ink)] data-[selected]:border-[var(--color-accent)] data-[selected]:text-[var(--color-ink)]',
+        'cursor-default rounded-[calc(var(--radius-control)-2px)] px-3 py-1.5 text-sm font-medium text-[var(--color-muted)] outline-none transition-all duration-[var(--duration-fast)]',
+        'data-[hovered]:text-[var(--color-ink)] data-[selected]:bg-[var(--color-surface)] data-[selected]:text-[var(--color-ink)] data-[selected]:shadow-[var(--shadow-button)]',
         'data-[focus-visible]:ring-2 data-[focus-visible]:ring-[var(--color-focus)] data-[disabled]:opacity-50',
         className,
       )}

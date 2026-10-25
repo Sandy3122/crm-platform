@@ -31,7 +31,7 @@ function SheetContent({
       <Modal
         {...props}
         className={cn(
-          'fixed bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-float)] transition-transform duration-[var(--duration-normal)]',
+          'fixed border-s border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] transition-transform duration-[var(--duration-normal)]',
           sideClasses[side],
         )}
       >

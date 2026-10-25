@@ -12,7 +12,7 @@ function Popover({
     <AriaPopover
       offset={offset}
       className={cn(
-        'z-50 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-float)] outline-none transition-[opacity,transform] duration-[var(--duration-fast)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0',
+        'z-50 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] outline-none transition-[opacity,transform] duration-[var(--duration-fast)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0',
         className,
       )}
       {...props}
