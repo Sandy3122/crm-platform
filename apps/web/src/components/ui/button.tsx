@@ -8,9 +8,9 @@ const variants = {
   default:
     'bg-[image:var(--gradient-accent)] text-[color:var(--color-on-accent)] shadow-[var(--shadow-button)] data-[hovered]:bg-[image:var(--gradient-accent-hover)] data-[hovered]:shadow-md data-[pressed]:scale-[0.98] data-[pressed]:shadow-none',
   destructive:
-    'bg-[var(--color-danger)] text-white shadow-[var(--shadow-button)] data-[hovered]:brightness-110 data-[hovered]:shadow-md data-[pressed]:scale-[0.98] data-[pressed]:shadow-none',
+    'bg-[var(--color-danger)] text-[color:var(--color-on-danger)] shadow-[var(--shadow-button)] data-[hovered]:brightness-110 data-[hovered]:shadow-md data-[pressed]:scale-[0.98] data-[pressed]:shadow-none',
   outline:
-    'border-[color:var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] data-[hovered]:bg-[var(--color-canvas)] data-[hovered]:border-[color:var(--color-control-border)] data-[pressed]:scale-[0.98]',
+    'border-[color:var(--color-control-border)] bg-[var(--color-surface)] text-[color:var(--color-ink)] data-[hovered]:bg-[var(--color-canvas)] data-[hovered]:border-[color:var(--color-ink)] data-[pressed]:scale-[0.98]',
   secondary:
     'bg-[var(--color-canvas)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] data-[hovered]:bg-[var(--color-line)] data-[pressed]:scale-[0.98]',
   ghost:

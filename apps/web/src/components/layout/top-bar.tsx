@@ -20,11 +20,12 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
       <button
         type="button"
         onClick={onCommandPaletteOpen}
-        className="ms-2 flex h-8 flex-1 max-w-sm items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-control-border)]"
+        aria-label="Search or go to…"
+        className="ms-2 flex h-8 flex-1 max-w-sm items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
       >
         <Icon icon={Search} name="Search" className="size-3.5 shrink-0" />
-        <span className="hidden flex-1 text-start sm:inline">Search or go to…</span>
-        <Kbd className="ms-auto hidden sm:inline">⌘K</Kbd>
+        <span className="hidden flex-1 text-start sm:inline" aria-hidden="true">Search or go to…</span>
+        <Kbd className="ms-auto hidden sm:inline"><bdi>⌘K</bdi></Kbd>
       </button>
 
       <div className="ms-auto flex items-center gap-1">
@@ -92,7 +93,7 @@ function UserMenu() {
             <span>System theme</span>
           </MenuItem>
           <Separator className="my-1 h-px bg-[var(--color-line)]" />
-          <MenuItem className={cn(menuItemClass, 'text-[var(--color-danger)] data-[focused]:bg-[var(--color-danger)] data-[focused]:text-white')}>
+          <MenuItem className={cn(menuItemClass, 'text-[var(--color-danger)] data-[focused]:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] data-[focused]:text-[var(--color-danger)]')}>
             <Icon icon={LogOut} name="LogOut" className="size-4" />
             <span>Sign out</span>
           </MenuItem>

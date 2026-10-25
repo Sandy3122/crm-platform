@@ -2,33 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { contrastRatio, meetsAA, meetsControlContrast, validateAccentColour } from './contrast.ts';
 
 const LIGHT = {
-  canvas: '#f6f8f8',
+  canvas: '#f8f9fb',
   surface: '#ffffff',
-  ink: '#17232e',
-  muted: '#56616c',
-  line: '#d9dfe3',
-  controlBorder: '#7d8891',
-  accent: '#0e6f68',
-  focus: '#2563eb',
-  success: '#17703a',
-  warning: '#9a4a06',
-  danger: '#b42318',
-  info: '#1f4fbf',
+  ink: '#0f172a',
+  muted: '#556677',
+  line: '#e2e8f0',
+  controlBorder: '#64748b',
+  accent: '#4f46e5',
+  onAccent: '#ffffff',
+  focus: '#6366f1',
+  success: '#047857',
+  warning: '#a44b08',
+  danger: '#b91c1c',
+  info: '#2563eb',
 };
 
 const DARK = {
-  canvas: '#0f1519',
-  surface: '#161e24',
-  ink: '#e6ecef',
-  muted: '#9aa6b0',
-  line: '#2a353d',
-  controlBorder: '#66737d',
-  accent: '#3fb8ae',
-  focus: '#7aa2f7',
-  success: '#4ade80',
-  warning: '#f5a524',
+  canvas: '#000000',
+  surface: '#0a0a0a',
+  ink: '#f1f5f9',
+  muted: '#94a3b8',
+  line: '#1a1a1a',
+  controlBorder: '#606060',
+  accent: '#818cf8',
+  onAccent: '#000000',
+  focus: '#818cf8',
+  success: '#34d399',
+  warning: '#fbbf24',
   danger: '#f87171',
-  info: '#7aa2f7',
+  info: '#60a5fa',
 };
 
 describe('contrast — WCAG 2.2 AA compliance', () => {
@@ -57,8 +59,12 @@ describe('contrast — WCAG 2.2 AA compliance', () => {
       expect(meetsControlContrast(LIGHT.controlBorder, LIGHT.canvas)).toBe(true);
     });
 
-    it('white on accent meets AA (4.5:1)', () => {
-      expect(meetsAA('#ffffff', LIGHT.accent)).toBe(true);
+    it('on-accent on accent meets AA (4.5:1)', () => {
+      expect(meetsAA(LIGHT.onAccent, LIGHT.accent)).toBe(true);
+    });
+
+    it('on-danger on danger meets AA (4.5:1)', () => {
+      expect(meetsAA('#ffffff', LIGHT.danger)).toBe(true);
     });
 
     for (const [name, colour] of [
@@ -96,6 +102,14 @@ describe('contrast — WCAG 2.2 AA compliance', () => {
 
     it('control-border on canvas meets 3:1', () => {
       expect(meetsControlContrast(DARK.controlBorder, DARK.canvas)).toBe(true);
+    });
+
+    it('on-accent on accent meets AA (4.5:1)', () => {
+      expect(meetsAA(DARK.onAccent, DARK.accent)).toBe(true);
+    });
+
+    it('on-danger on danger meets AA (4.5:1)', () => {
+      expect(meetsAA('#000000', DARK.danger)).toBe(true);
     });
 
     for (const [name, colour] of [

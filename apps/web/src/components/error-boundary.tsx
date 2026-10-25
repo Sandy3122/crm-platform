@@ -41,8 +41,9 @@ export class ErrorBoundary extends Component<Props, State> {
     return { error, correlationId: id };
   }
 
-  override componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[ErrorBoundary]', error, info.componentStack);
+  override componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Intentionally no-op: raw errors may contain personal data (PADR-070 privacy rule).
+    // The correlation ID on screen is the reference for support.
   }
 
   override render() {

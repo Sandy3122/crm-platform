@@ -4,27 +4,35 @@ test('keyboard: today screen is keyboard navigable', async ({ page }) => {
   await page.goto('/_mock/today', { waitUntil: 'networkidle' });
 
   await page.keyboard.press('Tab');
-  const firstFocused = await page.evaluate(() => document.activeElement?.tagName);
-  expect(firstFocused).toBeTruthy();
+  const firstTag = await page.evaluate(() => document.activeElement?.tagName);
+  expect(firstTag).not.toBe('BODY');
 
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
   }
-  const hasFocusVisible = await page.evaluate(() => {
+  const hasFocusRing = await page.evaluate(() => {
     const el = document.activeElement;
-    if (!el) return false;
+    if (!el || el === document.body) return false;
     const styles = getComputedStyle(el);
-    return styles.outlineStyle !== 'none' || el.matches(':focus-visible');
+    const hasOutline = styles.outlineStyle !== 'none' && styles.outlineWidth !== '0px';
+    const hasBoxShadow = styles.boxShadow !== 'none' && styles.boxShadow !== '';
+    return hasOutline || hasBoxShadow;
   });
-  expect(hasFocusVisible, 'Focus indicator should be visible').toBe(true);
+  expect(hasFocusRing, 'Focused element should have a visible focus indicator (outline or box-shadow)').toBe(true);
 });
 
-test('keyboard: inbox screen tabs navigate conversations', async ({ page }) => {
+test('keyboard: inbox screen conversation list is navigable', async ({ page }) => {
   await page.goto('/_mock/inbox', { waitUntil: 'networkidle' });
 
   await page.keyboard.press('Tab');
-  const firstFocused = await page.evaluate(() => document.activeElement?.tagName);
-  expect(firstFocused).toBeTruthy();
+  const firstTag = await page.evaluate(() => document.activeElement?.tagName);
+  expect(firstTag).not.toBe('BODY');
+
+  const focusableCount = await page.evaluate(() => {
+    const focusable = document.querySelectorAll('a, button, [tabindex="0"], input, select, textarea');
+    return focusable.length;
+  });
+  expect(focusableCount, 'Page should have focusable interactive elements').toBeGreaterThan(0);
 });
 
 test('keyboard: patient screen tabs work', async ({ page }) => {

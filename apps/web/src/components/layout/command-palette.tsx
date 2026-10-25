@@ -33,7 +33,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       isDismissable
       className="fixed inset-0 z-50 bg-[color-mix(in_srgb,var(--color-ink)_40%,transparent)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
     >
-      <Modal className="fixed start-1/2 top-[min(20vh,160px)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0">
+      <Modal className="fixed inset-x-0 top-[min(20vh,160px)] mx-auto w-[calc(100%-2rem)] max-w-lg transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0">
         <Dialog
           aria-label="Command palette"
           className="overflow-hidden rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] shadow-[var(--shadow-elevated)] outline-none"

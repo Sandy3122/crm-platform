@@ -263,49 +263,6 @@ export function NotPermittedState({ resource, className }: NotPermittedStateProp
 }
 
 /* ------------------------------------------------------------------ */
-/* 4. DataAsOf                                                         */
-/* ------------------------------------------------------------------ */
-
-export interface DataAsOfProps {
-  timestamp: Date | string;
-  isRefreshing?: boolean;
-  className?: string;
-}
-
-export function DataAsOf({ timestamp, isRefreshing = false, className }: DataAsOfProps) {
-  const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
-  const valid = !Number.isNaN(date.getTime());
-  const formatted = valid
-    ? new Intl.DateTimeFormat(i18n.locale || undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-        date,
-      )
-    : t('states.dataAsOf.unknown', 'unknown');
-
-  return (
-    <p
-      data-state="data-as-of"
-      className={cn('inline-flex items-center gap-1.5 text-xs text-[var(--color-muted)]', className)}
-    >
-      <Icon
-        icon={isRefreshing ? RefreshCw : Clock}
-        name={isRefreshing ? 'RefreshCw' : 'Clock'}
-        className={cn('size-3.5', isRefreshing && 'animate-spin motion-reduce:animate-none')}
-      />
-      <span>
-        {isRefreshing
-          ? t('states.dataAsOf.refreshing', 'Refreshing. Data as of {time}', { time: formatted })
-          : t('states.dataAsOf.label', 'Data as of {time}', { time: formatted })}
-      </span>
-      {valid && (
-        <time dateTime={date.toISOString()} className="sr-only">
-          {date.toISOString()}
-        </time>
-      )}
-    </p>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* 5. ExternallyOwnedField                                             */
 /* ------------------------------------------------------------------ */
 

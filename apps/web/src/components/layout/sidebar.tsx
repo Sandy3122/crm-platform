@@ -129,7 +129,7 @@ export function BottomBar() {
           <Icon icon={item.icon} name={item.iconName} className="size-5" />
           <span>{item.label}</span>
           {item.count ? (
-            <span className="absolute end-1 top-1 flex size-4 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-danger)] text-[10px] font-medium text-white tabular-nums">
+            <span className="absolute end-1 top-1 flex size-4 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-accent)] text-[length:var(--text-xs)] font-medium text-[var(--color-on-accent)] tabular-nums">
               {item.count}
             </span>
           ) : null}
@@ -154,14 +154,21 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean })
       }
     >
       <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
-      {!collapsed && <span className="truncate">{item.label}</span>}
+      {collapsed ? (
+        <span className="sr-only">{item.label}</span>
+      ) : (
+        <span className="truncate">{item.label}</span>
+      )}
       {!collapsed && item.count ? (
-        <span className="ms-auto flex h-5 min-w-5 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-danger)] px-1.5 text-[10px] font-medium text-white tabular-nums">
+        <span className="ms-auto flex h-5 min-w-5 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-accent)] px-1.5 text-[length:var(--text-xs)] font-medium text-[var(--color-on-accent)] tabular-nums">
           {item.count}
         </span>
       ) : null}
       {collapsed && item.count ? (
-        <span className="absolute end-1 top-0.5 flex size-2 rounded-[var(--radius-full)] bg-[var(--color-danger)]" />
+        <>
+          <span className="absolute end-1 top-0.5 flex size-2 rounded-[var(--radius-full)] bg-[var(--color-accent)]" />
+          <span className="sr-only">{item.count} unread</span>
+        </>
       ) : null}
     </NavLink>
   );
@@ -200,7 +207,11 @@ function SidebarButton({
       )}
     >
       <Icon icon={icon} name={iconName} className="size-4 shrink-0" />
-      {!collapsed && <span className="truncate">{label}</span>}
+      {collapsed ? (
+        <span className="sr-only">{label}</span>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
     </button>
   );
 

@@ -24,7 +24,23 @@ const PAIRS = [
   { name: 'ink on canvas', fg: '--color-ink', bg: '--color-canvas', min: 4.5 },
   { name: 'muted on canvas', fg: '--color-muted', bg: '--color-canvas', min: 4.5 },
   { name: 'on-accent on accent', fg: '--color-on-accent', bg: '--color-accent', min: 4.5 },
+  { name: 'control-border on surface', fg: '--color-control-border', bg: '--color-surface', min: 3 },
+  { name: 'control-border on canvas', fg: '--color-control-border', bg: '--color-canvas', min: 3 },
+  { name: 'success on surface', fg: '--color-success', bg: '--color-surface', min: 3 },
+  { name: 'danger on surface', fg: '--color-danger', bg: '--color-surface', min: 3 },
+  { name: 'warning on surface', fg: '--color-warning', bg: '--color-surface', min: 3 },
 ];
+
+async function resolveColor(page: import('@playwright/test').Page, raw: string, varName: string): Promise<string> {
+  return page.evaluate((c) => {
+    const el = document.createElement('div');
+    el.style.color = c;
+    document.body.appendChild(el);
+    const resolved = getComputedStyle(el).color;
+    el.remove();
+    return resolved;
+  }, raw || `var(${varName})`);
+}
 
 for (const scheme of ['light', 'dark'] as const) {
   for (const pair of PAIRS) {
@@ -47,23 +63,8 @@ for (const scheme of ['light', 'dark'] as const) {
         { fg: pair.fg, bg: pair.bg },
       );
 
-      const fgResolved = await page.evaluate((c) => {
-        const el = document.createElement('div');
-        el.style.color = c;
-        document.body.appendChild(el);
-        const resolved = getComputedStyle(el).color;
-        el.remove();
-        return resolved;
-      }, colors.fg || `var(${pair.fg})`);
-
-      const bgResolved = await page.evaluate((c) => {
-        const el = document.createElement('div');
-        el.style.color = c;
-        document.body.appendChild(el);
-        const resolved = getComputedStyle(el).color;
-        el.remove();
-        return resolved;
-      }, colors.bg || `var(${pair.bg})`);
+      const fgResolved = await resolveColor(page, colors.fg, pair.fg);
+      const bgResolved = await resolveColor(page, colors.bg, pair.bg);
 
       const fgRgb = parseRgb(fgResolved);
       const bgRgb = parseRgb(bgResolved);
