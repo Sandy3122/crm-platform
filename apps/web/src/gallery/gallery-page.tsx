@@ -652,7 +652,7 @@ function AvatarGallery() {
             <AvatarFallback>SM</AvatarFallback>
           </Avatar>
           <Avatar>
-            <AvatarImage src="https://i.pravatar.cc/80?u=gallery" alt="Demo user" />
+            <AvatarImage src="" alt="Demo user" />
             <AvatarFallback>JD</AvatarFallback>
           </Avatar>
           <Avatar size="lg">

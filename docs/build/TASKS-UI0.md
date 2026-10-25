@@ -55,15 +55,15 @@ Acceptance:
 - [x] lucide icons; direction-aware icons flip in RTL.
 
 ## UI0-05 Component gallery and the first core components
-Status: todo · Depends on: UI0-04
+Status: done (2026-10-25, Claude Code) · Depends on: UI0-04
 Acceptance:
-- [ ] A dev-only gallery route (`/_gallery`, excluded from production builds) showing every component in every state,
+- [x] A dev-only gallery route (`/_gallery`, excluded from production builds) showing every component in every state,
       light/dark, LTR/RTL, both densities.
-- [ ] shadcn components added for the foundation: button, input, textarea, select, combobox, checkbox, radio group,
+- [x] shadcn components added for the foundation: button, input, textarea, select, combobox, checkbox, radio group,
       switch, label/field, form errors, dialog, sheet, popover, dropdown menu, tooltip, tabs, table, badge, avatar,
       skeleton, toast (sonner), command, calendar/date picker, breadcrumb, separator, scroll area, kbd, empty state,
       spinner — each adapted to tokens and recorded in `apps/web/COMPONENTS.md`.
-- [ ] Screenshot baselines (Playwright) for the gallery.
+- [x] Screenshot baselines (Playwright) for the gallery.
 
 ## UI0-06 Design direction review with the owner
 Status: todo · Depends on: UI0-05 · gate: owner approval
