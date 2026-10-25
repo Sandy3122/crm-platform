@@ -151,7 +151,9 @@ function Sidebar({ active }: { active: string }) {
   return (
     <aside className="flex w-56 shrink-0 flex-col border-e border-[var(--color-line)] bg-[var(--color-surface)]">
       <div className="p-4">
-        <p className="text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]">CRM Platform</p>
+        <p className="text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]">
+          CRM Platform
+        </p>
         <p className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">Marina Branch</p>
       </div>
       <Separator />
@@ -227,7 +229,7 @@ function ConversationList() {
           <span>Search conversations...</span>
         </div>
       </div>
-      <div className="flex-1 overflow-auto" tabIndex={0} aria-label="Conversations">
+      <div className="flex-1 overflow-auto" role="region" tabIndex={0} aria-label="Conversations">
         {CONVERSATIONS.map((conv) => (
           <a
             key={conv.id}
@@ -292,7 +294,12 @@ function ThreadView() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--color-canvas)]" tabIndex={0} aria-label="Messages">
+      <div
+        className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--color-canvas)]"
+        role="region"
+        tabIndex={0}
+        aria-label="Messages"
+      >
         {THREAD_MESSAGES.map((msg) => (
           <div key={msg.id} className={`flex ${msg.direction === 'out' ? 'justify-end' : 'justify-start'}`}>
             <div
@@ -354,7 +361,12 @@ function ThreadView() {
 
 function PatientContextPanel() {
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-s border-[var(--color-line)] bg-[var(--color-surface)] overflow-auto" tabIndex={0} aria-label="Patient context">
+    <aside
+      className="flex w-72 shrink-0 flex-col border-s border-[var(--color-line)] bg-[var(--color-surface)] overflow-auto"
+      role="region"
+      tabIndex={0}
+      aria-label="Patient context"
+    >
       <div className="p-4 text-center border-b border-[var(--color-line)]">
         <Avatar size="lg" className="mx-auto mb-2">
           <AvatarFallback className="text-lg">RP</AvatarFallback>

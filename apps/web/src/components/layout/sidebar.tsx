@@ -9,8 +9,9 @@ import {
   Lock,
   MessageSquare,
   Settings,
-  Stethoscope,
+  Shield,
   Users,
+  BarChart3,
 } from 'lucide-react';
 import { Icon } from '@/components/ui/icon';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
@@ -25,18 +26,33 @@ interface NavItem {
   bottomBar?: boolean;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: '/today', label: 'Today', icon: LayoutDashboard, iconName: 'LayoutDashboard', bottomBar: true },
-  { to: '/inbox', label: 'Inbox', icon: Inbox, iconName: 'Inbox', count: 3, bottomBar: true },
-  { to: '/calendar', label: 'Calendar', icon: CalendarDays, iconName: 'CalendarDays', bottomBar: true },
-  { to: '/patients', label: 'Patients', icon: Users, iconName: 'Users', bottomBar: true },
-  { to: '/enquiries', label: 'Enquiries', icon: MessageSquare, iconName: 'MessageSquare', bottomBar: true },
-  { to: '/reports', label: 'Reports', icon: Stethoscope, iconName: 'Stethoscope' },
+interface NavSection {
+  label: string;
+  items: NavItem[];
+}
+
+const NAV_SECTIONS: NavSection[] = [
+  {
+    label: 'Main',
+    items: [
+      { to: '/today', label: 'Today', icon: LayoutDashboard, iconName: 'LayoutDashboard', bottomBar: true },
+      { to: '/inbox', label: 'Inbox', icon: Inbox, iconName: 'Inbox', count: 3, bottomBar: true },
+      { to: '/calendar', label: 'Calendar', icon: CalendarDays, iconName: 'CalendarDays', bottomBar: true },
+      { to: '/patients', label: 'Patients', icon: Users, iconName: 'Users', bottomBar: true },
+      { to: '/enquiries', label: 'Enquiries', icon: MessageSquare, iconName: 'MessageSquare', bottomBar: true },
+      { to: '/reports', label: 'Reports', icon: BarChart3, iconName: 'BarChart3' },
+    ],
+  },
+  {
+    label: 'Admin',
+    items: [
+      { to: '/settings', label: 'Settings', icon: Settings, iconName: 'Settings' },
+      { to: '/roles', label: 'Roles & Permissions', icon: Shield, iconName: 'Shield' },
+    ],
+  },
 ];
 
-const BOTTOM_ITEMS: NavItem[] = [
-  { to: '/settings', label: 'Settings', icon: Settings, iconName: 'Settings' },
-];
+const ALL_BOTTOM_BAR_ITEMS = NAV_SECTIONS.flatMap((s) => s.items).filter((i) => i.bottomBar);
 
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
@@ -48,16 +64,25 @@ export function Sidebar() {
         collapsed ? 'w-16' : 'w-56',
       )}
     >
-      <nav className="flex flex-1 flex-col gap-1 px-2 pt-2" aria-label="Main">
-        {NAV_ITEMS.map((item) => (
-          <SidebarLink key={item.to} item={item} collapsed={collapsed} />
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-2" aria-label="Main">
+        {NAV_SECTIONS.map((section, idx) => (
+          <div key={section.label} className={idx > 0 ? 'mt-4' : ''}>
+            {!collapsed && (
+              <span className="mb-1 block px-2.5 text-[length:var(--text-xs)] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                {section.label}
+              </span>
+            )}
+            {collapsed && idx > 0 && (
+              <div className="mx-2 mb-1 border-t border-[var(--color-line)]" />
+            )}
+            {section.items.map((item) => (
+              <SidebarLink key={item.to} item={item} collapsed={collapsed} />
+            ))}
+          </div>
         ))}
       </nav>
 
-      <div className="flex flex-col gap-1 border-t border-[var(--color-line)] px-2 py-2">
-        {BOTTOM_ITEMS.map((item) => (
-          <SidebarLink key={item.to} item={item} collapsed={collapsed} />
-        ))}
+      <div className="flex flex-col gap-0.5 border-t border-[var(--color-line)] px-2 py-2">
         <SidebarButton
           icon={Lock}
           iconName="Lock"
@@ -85,13 +110,12 @@ export function Sidebar() {
 }
 
 export function BottomBar() {
-  const items = NAV_ITEMS.filter((i) => i.bottomBar);
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--color-line)] bg-[var(--color-surface)] px-2 pb-[env(safe-area-inset-bottom)] md:hidden"
       aria-label="Main"
     >
-      {items.map((item) => (
+      {ALL_BOTTOM_BAR_ITEMS.map((item) => (
         <NavLink
           key={item.to}
           to={item.to}
@@ -121,7 +145,7 @@ function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean })
       to={item.to}
       className={({ isActive }) =>
         cn(
-          'group flex h-9 items-center gap-3 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] font-medium transition-colors duration-[var(--duration-fast)]',
+          'group relative flex h-9 items-center gap-3 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] font-medium transition-colors duration-[var(--duration-fast)]',
           isActive
             ? 'bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent)]'
             : 'text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] hover:text-[var(--color-ink)]',

@@ -42,8 +42,8 @@ export const router = createBrowserRouter([
       {
         element: <AppShell />,
         children: [
-          { index: true, element: <PlaceholderPage title="Today" /> },
-          { path: 'today', element: <PlaceholderPage title="Today" /> },
+          { index: true, lazy: () => import('./pages/today.tsx') },
+          { path: 'today', lazy: () => import('./pages/today.tsx') },
           { path: 'inbox', element: <PlaceholderPage title="Inbox" /> },
           { path: 'calendar', element: <PlaceholderPage title="Calendar" /> },
           { path: 'patients', element: <PlaceholderPage title="Patients" /> },
