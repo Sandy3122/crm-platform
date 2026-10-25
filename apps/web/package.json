@@ -7,13 +7,33 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:ui": "npx playwright test --config playwright.config.ts",
+    "test:ui:update": "npx playwright test --config playwright.config.ts --update-snapshots",
+    "test:size": "npx size-limit"
   },
+  "size-limit": [
+    {
+      "path": "dist/assets/*.js",
+      "limit": "250 kB",
+      "gzip": true
+    },
+    {
+      "path": "dist/assets/*.css",
+      "limit": "50 kB",
+      "gzip": true
+    }
+  ],
   "dependencies": {
     "@fontsource-variable/ibm-plex-sans": "5.3.0",
     "@fontsource/ibm-plex-sans-arabic": "5.3.0",
     "@fontsource/ibm-plex-sans-devanagari": "5.3.0",
     "@internationalized/date": "3.12.4",
+    "@lingui/cli": "^5.9.5",
+    "@lingui/core": "^5.9.5",
+    "@lingui/macro": "^5.9.5",
+    "@lingui/react": "^5.9.5",
+    "@lingui/vite-plugin": "^5.9.5",
     "clsx": "2.1.1",
     "lucide-react": "1.61.0",
     "react": "19.3.1",
@@ -24,10 +44,15 @@
     "tailwind-merge": "3.7.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.52.0",
+    "@size-limit/file": "^11.2.0",
     "@tailwindcss/vite": "4.3.3",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
+    "axe-playwright": "^2.0.3",
+    "size-limit": "^11.2.0",
     "tailwindcss": "4.3.3",
     "typescript": "5.9.3",
     "vite": "8.3.5"
