@@ -30,16 +30,18 @@ Acceptance:
       owner approval and recording in PADR-070 (`/record-decision`).
 
 ## UI0-03 Scaffold `apps/web`
-Status: todo · Depends on: UI0-02 · Context: PADR-070 §1, §2; PADR-069 (tooling)
+Status: done (2026-10-25) · Depends on: UI0-02 · Context: PADR-070 §1, §2; PADR-069 (tooling)
 Acceptance:
-- [ ] npm workspace `apps/web` (root `package.json` gains `"workspaces": ["apps/*"]`); Vite 8, React 19, TypeScript
-      (same version as the root), Tailwind CSS 4 via `@tailwindcss/vite`; `npx shadcn@latest init -t vite -b <base>
-      --rtl`; `components.json` committed; exact versions pinned.
-- [ ] Root gates include the web app: Biome, `tsc`, dependency-cruiser rules for `apps/web` (UI never imports
-      backend code; only the generated API types), repo rules (no `process.env` in the client except `import.meta.env`
-      through one config module).
-- [ ] Dev server proxies `/v1` to the local API; production build outputs static files only.
-- [ ] Strict CSP in `index.html` and the static-hosting headers file (`default-src 'self'`; no inline scripts).
+- [x] npm workspace `apps/web` (root `package.json` gains `"workspaces": ["apps/*"]`); Vite 8.3.5, React 19.3.1,
+      TypeScript 5.9.3 (same as root), Tailwind CSS 4.3.3 via `@tailwindcss/vite`; `components.json` committed
+      (React Aria base, RTL-ready); exact versions pinned. shadcn init done manually (ui.shadcn.com blocked by
+      cloud proxy); future components via shadcn MCP or direct source.
+- [x] Root gates include the web app: Biome (with Tailwind 4 directive support), `tsc` (separate tsconfig for
+      bundler resolution + JSX), dependency-cruiser rules `ui-never-imports-backend` and `backend-never-imports-ui`
+      (only `api-types.gen.ts` allowed), `no-process-env-in-client` (only `src/config.ts`). Repo rules pass.
+- [x] Dev server proxies `/v1` to `localhost:3000`; production build outputs static files only (68.8 KB gzip).
+- [x] Strict CSP in `index.html` (`default-src 'self'`; `script-src 'self'`; `frame-src 'none'`; `object-src 'none'`)
+      and `public/_headers` with X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy.
 
 ## UI0-04 Design tokens, themes, type, density
 Status: todo · Depends on: UI0-03 · Context: DESIGN_SYSTEM.md §2

@@ -1,13 +1,26 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["src/**", "test/**", "tools/**", "*.ts", "*.json", "!spikes", "!**/*.gen.ts", "!dist"]
+    "includes": [
+      "src/**",
+      "test/**",
+      "tools/**",
+      "apps/web/src/**",
+      "*.ts",
+      "*.json",
+      "!spikes",
+      "!**/*.gen.ts",
+      "!dist"
+    ]
   },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2,
     "lineWidth": 110
+  },
+  "css": {
+    "parser": { "cssModules": false, "tailwindDirectives": true }
   },
   "javascript": {
     "formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "all" }
@@ -24,6 +37,10 @@
     {
       "includes": ["tools/**", "test/**"],
       "linter": { "rules": { "suspicious": { "noConsole": "off", "noTemplateCurlyInString": "off" } } }
+    },
+    {
+      "includes": ["apps/web/src/**/*.css"],
+      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
     }
   ]
 }

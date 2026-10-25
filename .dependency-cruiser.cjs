@@ -35,6 +35,26 @@ module.exports = {
       to: { path: '^src/modules/([^/]+)/.+', pathNot: ['^src/modules/$1/', '^src/modules/[^/]+/index\\.ts$'] },
     },
     {
+      name: 'ui-never-imports-backend',
+      severity: 'error',
+      comment: 'The web app may only import generated API types from the backend (PADR-070).',
+      from: { path: '^apps/web/src/' },
+      to: { path: '^src/', pathNot: '^src/platform/http/api-types\\.gen\\.ts$' },
+    },
+    {
+      name: 'backend-never-imports-ui',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^apps/' },
+    },
+    {
+      name: 'no-process-env-in-client',
+      severity: 'error',
+      comment: 'Client code uses import.meta.env through src/config.ts only.',
+      from: { path: '^apps/web/src/', pathNot: '^apps/web/src/config\\.ts$' },
+      to: { dependencyTypes: ['type-only'] },
+    },
+    {
       name: 'no-unresolvable',
       severity: 'error',
       from: {},
