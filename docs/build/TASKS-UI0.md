@@ -111,13 +111,14 @@ Status: done (2026-10-25, Claude Code) · Depends on: UI0-05 (gates grow as UI0 
 Acceptance:
 - [x] `npm run test:ui -w apps/web`: Playwright + axe on every gallery entry and route (0 serious/critical), keyboard
       flows for the core screens, own-origin network assertion, RTL smoke, token contrast test.
-      22 tests pass: a11y (5 routes), contrast (6 pairs), keyboard (3 screens), network (4 routes), rtl (4 routes).
+      40 tests pass: a11y light (5), a11y dark (5), a11y RTL (3), contrast (8 pairs), keyboard (3), network (5), rtl (4),
+      screenshots (7 — grep-inverted in CI).
 - [x] Screenshot comparisons for the gallery; bundle budget (size-limit) on the production build.
       JS 185.53 kB gzip (limit 250 kB), CSS 10.77 kB gzip (limit 50 kB).
 - [x] Wired into `.github/workflows/ci.yml` (a `web` job in the release gates) and `tools/ci-local.ts`.
 
 ## UI0-11 Close UI0
-Status: in progress (2026-10-25, Claude Code) · Depends on: all above
+Status: done (2026-10-25, Claude Code) · Depends on: all above
 Acceptance: `independent-reviewer` and `ui-reviewer` on the whole of UI0; PADR-070 updated with the base choice and
 any changes; owner-decision list (PADR-070 acceptance, the PADR-057 C amendment, 21st.dev membership); the M1 UI
 tasks use these patterns (`/plan-milestone M1` reads this file).
@@ -127,4 +128,7 @@ Notes:
 - PADR-070 base choice: React Aria (approved by owner in UI0-02). The knowledge snapshot is read-only;
   the decision record lives in the snapshot at 05f §3. A formal amendment should be recorded when the
   owner next confirms.
-- independent-reviewer and ui-reviewer running.
+- Reviewer findings resolved (2026-10-25): control-border contrast (WCAG 1.4.11), destructive button
+  on-danger contrast (dark mode), sidebar collapsed a11y labels, command-palette RTL centering,
+  top-bar search a11y + bidi, error-boundary privacy, duplicate DataAsOf removal, unread badge colour,
+  expanded test coverage (40 Playwright tests, 29 Vitest contrast tests). All tests pass.

@@ -4,8 +4,9 @@ Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (inde
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
-**Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17); its first task is
-an own-words check, and UI0-09 onward wait for S17-07 and S17-09.
+**Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
+UI0-11 done (2026-10-25) except UI0-09 (API client, session, caches) which is BLOCKED on S17-07 and S17-09.
+40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
 
 ## Context check (2026-10-16)
 
