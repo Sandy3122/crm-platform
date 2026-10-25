@@ -69,7 +69,7 @@ export function CalendarCell({ className, ...props }: CalendarCellProps) {
           'flex size-8 cursor-default items-center justify-center rounded-[var(--radius-full)] text-sm text-[var(--color-ink)] outline-none',
           'data-[hovered]:bg-[var(--color-canvas)]',
           'data-[today]:font-semibold data-[today]:underline data-[today]:underline-offset-4',
-          'data-[selected]:bg-[var(--color-accent)] data-[selected]:text-[var(--color-canvas)]',
+          'data-[selected]:bg-[var(--color-accent)] data-[selected]:text-[var(--color-on-accent)]',
           'data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-[var(--color-focus)]',
           'data-[outside-month]:invisible',
           'data-[disabled]:opacity-40 data-[unavailable]:text-[var(--color-danger)] data-[unavailable]:line-through',
@@ -130,7 +130,7 @@ export function DateSegment({ className, ...props }: DateSegmentProps) {
         cn(
           'rounded-[2px] px-0.5 text-sm tabular-nums text-[var(--color-ink)] outline-none',
           'data-[placeholder]:text-[var(--color-muted)]',
-          'data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-canvas)]',
+          'data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-on-accent)]',
           'data-[type=literal]:px-0 data-[disabled]:opacity-50',
           typeof className === 'function' ? className(values) : className,
         )

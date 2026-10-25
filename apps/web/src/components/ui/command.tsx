@@ -91,8 +91,8 @@ export function CommandItem<T extends object>({ className, ...props }: ListBoxIt
       className={(values) =>
         cn(
           'flex cursor-default items-center gap-2 rounded-[var(--radius-control)] px-2 py-1.5 text-sm outline-none',
-          'data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-canvas)]',
-          'data-[hovered]:bg-[var(--color-accent)] data-[hovered]:text-[var(--color-canvas)]',
+          'data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-on-accent)]',
+          'data-[hovered]:bg-[var(--color-accent)] data-[hovered]:text-[var(--color-on-accent)]',
           'data-[disabled]:opacity-50',
           typeof className === 'function' ? className(values) : className,
         )

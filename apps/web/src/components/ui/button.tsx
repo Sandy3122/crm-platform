@@ -6,15 +6,15 @@ const base =
 
 const variants = {
   default:
-    'bg-[var(--color-accent)] text-[color:var(--color-canvas)] data-[hovered]:brightness-110 data-[pressed]:brightness-90',
+    'bg-[var(--color-accent)] text-[color:var(--color-on-accent)] data-[hovered]:bg-[var(--color-accent-hover)] data-[pressed]:brightness-90',
   destructive:
-    'bg-[var(--color-danger)] text-[color:var(--color-canvas)] data-[hovered]:brightness-110 data-[pressed]:brightness-90',
+    'bg-[var(--color-danger)] text-white data-[hovered]:brightness-110 data-[pressed]:brightness-90',
   outline:
-    'border-[color:var(--color-control-border)] bg-transparent text-[color:var(--color-ink)] data-[hovered]:bg-[var(--color-canvas)] data-[pressed]:bg-[var(--color-line)]',
+    'border-[color:var(--color-control-border)] bg-transparent text-[color:var(--color-ink)] data-[hovered]:bg-[var(--color-surface)] data-[pressed]:bg-[var(--color-line)]',
   secondary:
     'bg-[var(--color-line)] text-[color:var(--color-ink)] data-[hovered]:brightness-95 data-[pressed]:brightness-90',
   ghost:
-    'bg-transparent text-[color:var(--color-ink)] data-[hovered]:bg-[var(--color-canvas)] data-[pressed]:bg-[var(--color-line)]',
+    'bg-transparent text-[color:var(--color-ink)] data-[hovered]:bg-[var(--color-surface)] data-[pressed]:bg-[var(--color-line)]',
   link: 'bg-transparent text-[color:var(--color-accent)] underline underline-offset-4 data-[hovered]:brightness-90',
 };
 

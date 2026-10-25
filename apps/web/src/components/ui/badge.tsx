@@ -3,7 +3,7 @@ import { forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 
 const variants = {
-  default: 'bg-[var(--color-accent)] text-[var(--color-canvas)]',
+  default: 'bg-[var(--color-accent)] text-[var(--color-on-accent)]',
   secondary: 'bg-[color-mix(in_srgb,var(--color-muted)_15%,transparent)] text-[var(--color-muted)]',
   outline: 'border border-[var(--color-line)] text-[var(--color-ink)]',
   success: 'bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]',

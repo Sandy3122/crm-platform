@@ -18,7 +18,7 @@ export const popoverClass =
 export const listBoxClass = 'max-h-72 p-1 outline-none';
 
 export const itemClass =
-  'flex min-h-8 cursor-default items-center rounded-[var(--radius-control)] px-2 py-1 text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[color:var(--color-canvas)] data-[hovered]:bg-[var(--color-accent)] data-[hovered]:text-[color:var(--color-canvas)] data-[disabled]:opacity-50';
+  'flex min-h-8 cursor-default items-center rounded-[var(--radius-control)] px-2 py-1 text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[color:var(--color-on-accent)] data-[hovered]:bg-[var(--color-accent)] data-[hovered]:text-[color:var(--color-on-accent)] data-[disabled]:opacity-50';
 
 interface SelectProps<T extends object> extends Omit<AriaSelectProps<T>, 'children'> {
   placeholder?: string;
