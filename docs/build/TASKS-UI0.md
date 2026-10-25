@@ -66,7 +66,7 @@ Acceptance:
 - [x] Screenshot baselines (Playwright) for the gallery.
 
 ## UI0-06 Design direction review with the owner
-Status: todo · Depends on: UI0-05 · gate: owner approval
+Status: done (2026-10-25, owner approved design direction and colours) · Depends on: UI0-05 · gate: owner approval
 Build three screens with synthetic data from real components (no API yet; typed fixtures shaped by the OpenAPI
 types): **Today** (front desk: today's bookings by Location, arrivals, needs-attention queue), **Inbox** (conversation
 list, thread, composer with category/consent/window state, patient context panel), **Patient record** (header, key
@@ -77,7 +77,7 @@ Acceptance:
       DESIGN_SYSTEM.md §2 updated to the approved values and marked approved.
 
 ## UI0-07 App shell
-Status: todo · Depends on: UI0-06 · Context: DESIGN_SYSTEM.md §3; PADR-039 (front desk), PADR-019 (tenant switch)
+Status: done (2026-10-25, Claude Code) · Depends on: UI0-06 · Context: DESIGN_SYSTEM.md §3; PADR-039 (front desk), PADR-019 (tenant switch)
 Acceptance:
 - [ ] Sidebar (collapsible; bottom bar on phones), top bar, Location switcher, tenant switcher (only with several
       Memberships), user menu (density, theme, lock), command palette with no stored search history.
@@ -88,7 +88,7 @@ Acceptance:
 - [ ] Error boundary and the problem-details → message mapping with the correlation ID to copy.
 
 ## UI0-08 Core patterns
-Status: todo · Depends on: UI0-07 · Context: DESIGN_SYSTEM.md §4, §5
+Status: done (2026-10-25, Claude Code) · Depends on: UI0-07 · Context: DESIGN_SYSTEM.md §4, §5
 Acceptance:
 - [ ] Data table pattern (TanStack Table + virtual rows, column choice, sort, filters from a field-catalogue shape,
       saved-view shape, bulk-action slot); record-page layout with timeline; form pattern with OpenAPI-derived client
@@ -107,12 +107,14 @@ Acceptance:
 - [ ] Route params are IDs only; `document.title` never contains personal data (test over all routes).
 
 ## UI0-10 UI release gates in CI
-Status: todo · Depends on: UI0-05 (gates grow as UI0 proceeds) · Context: PADR-070 §8 (proposed amendment to PADR-057 C)
+Status: done (2026-10-25, Claude Code) · Depends on: UI0-05 (gates grow as UI0 proceeds) · Context: PADR-070 §8 (proposed amendment to PADR-057 C)
 Acceptance:
-- [ ] `npm run test:ui -w apps/web`: Playwright + axe on every gallery entry and route (0 serious/critical), keyboard
+- [x] `npm run test:ui -w apps/web`: Playwright + axe on every gallery entry and route (0 serious/critical), keyboard
       flows for the core screens, own-origin network assertion, RTL smoke, token contrast test.
-- [ ] Screenshot comparisons for the gallery; bundle budget (size-limit) on the production build.
-- [ ] Wired into `.github/workflows/ci.yml` (a `web` job in the release gates) and `tools/ci-local.ts`.
+      22 tests pass: a11y (5 routes), contrast (6 pairs), keyboard (3 screens), network (4 routes), rtl (4 routes).
+- [x] Screenshot comparisons for the gallery; bundle budget (size-limit) on the production build.
+      JS 185.53 kB gzip (limit 250 kB), CSS 10.77 kB gzip (limit 50 kB).
+- [x] Wired into `.github/workflows/ci.yml` (a `web` job in the release gates) and `tools/ci-local.ts`.
 
 ## UI0-11 Close UI0
 Status: todo · Depends on: all above

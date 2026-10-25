@@ -29,7 +29,7 @@ if (existsSync('apps/web/playwright.config.ts'))
     ['web bundle budget', 'npx --workspace apps/web size-limit'],
     [
       'web a11y, contrast, keyboard, network, rtl',
-      'PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-} npx --workspace apps/web playwright test --exclude-pattern screenshots.spec.ts',
+      'PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-} npx --workspace apps/web playwright test --grep-invert screenshots',
     ],
   );
 if (existsSync('tools/checks/privacy-scan.ts'))

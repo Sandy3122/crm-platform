@@ -126,7 +126,7 @@ jobs:
       - name: Install Playwright Chromium
         run: npx --workspace apps/web playwright install --with-deps chromium
       - name: Playwright tests (a11y, contrast, keyboard, network, rtl)
-        run: npx --workspace apps/web playwright test --exclude-pattern screenshots.spec.ts
+        run: npx --workspace apps/web playwright test --grep-invert screenshots
 
   contract:
     name: OpenAPI lint and breaking-change check
