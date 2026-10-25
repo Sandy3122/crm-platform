@@ -151,7 +151,7 @@ function Sidebar({ active }: { active: string }) {
   return (
     <aside className="flex w-56 shrink-0 flex-col border-e border-[var(--color-line)] bg-[var(--color-surface)]">
       <div className="p-4">
-        <p className="text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]">Clinic CRM</p>
+        <p className="text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]">CRM Platform</p>
         <p className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">Marina Branch</p>
       </div>
       <Separator />
