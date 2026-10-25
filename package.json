@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "description": "Multi-tenant CRM platform: one modular-monolith backend (API and worker pools).",
   "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
   "engines": {
     "node": ">=22.18"
   },
@@ -21,7 +24,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "boundaries": "depcruise src --config .dependency-cruiser.cjs",
+    "boundaries": "depcruise src apps/web/src --config .dependency-cruiser.cjs",
     "check:repo": "node tools/checks/repo-rules.ts",
     "check:db": "node tools/checks/db-catalog.ts",
     "test": "vitest run",

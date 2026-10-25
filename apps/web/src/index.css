@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens from DESIGN_SYSTEM.md section 2 (proposal v0).
+ * Light theme is the default; dark via prefers-color-scheme.
+ * Naming: --color-<role>. Consumed by Tailwind via @theme.
+ */
+
+@theme {
+  /* Light theme colours */
+  --color-canvas: #f6f8f8;
+  --color-surface: #ffffff;
+  --color-ink: #17232e;
+  --color-muted: #56616c;
+  --color-line: #d9dfe3;
+  --color-control-border: #7d8891;
+  --color-accent: #0e6f68;
+  --color-focus: #2563eb;
+  --color-success: #17703a;
+  --color-warning: #9a4a06;
+  --color-danger: #b42318;
+  --color-info: #1f4fbf;
+
+  /* Radius tiers (4 px grid) */
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-dialog: 12px;
+  --radius-full: 9999px;
+
+  /* Elevation — floating layers only */
+  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+
+  /* Typography scale */
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", "IBM Plex Sans Devanagari", system-ui, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --text-3xl: 28px;
+
+  /* Density: row / target height */
+  --row-height: 44px;
+}
+
+/* Dark theme */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-canvas: #0f1519;
+    --color-surface: #161e24;
+    --color-ink: #e6ecef;
+    --color-muted: #9aa6b0;
+    --color-line: #2a353d;
+    --color-control-border: #66737d;
+    --color-accent: #3fb8ae;
+    --color-focus: #7aa2f7;
+    --color-success: #4ade80;
+    --color-warning: #f5a524;
+    --color-danger: #f87171;
+    --color-info: #7aa2f7;
+    --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.18);
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-canvas: #0f1519;
+  --color-surface: #161e24;
+  --color-ink: #e6ecef;
+  --color-muted: #9aa6b0;
+  --color-line: #2a353d;
+  --color-control-border: #66737d;
+  --color-accent: #3fb8ae;
+  --color-focus: #7aa2f7;
+  --color-success: #4ade80;
+  --color-warning: #f5a524;
+  --color-danger: #f87171;
+  --color-info: #7aa2f7;
+  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+/* Density classes */
+.density-compact {
+  --row-height: 32px;
+}
+
+.density-comfortable {
+  --row-height: 44px;
+}
+
+/* Base styles */
+body {
+  margin: 0;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.43;
+  font-feature-settings: "tnum" 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tabular figures for numbers */
+.tabular-nums {
+  font-feature-settings: "tnum" 1;
+}
+
+/* Focus ring */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
