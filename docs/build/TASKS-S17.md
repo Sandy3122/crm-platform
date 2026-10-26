@@ -374,3 +374,21 @@ Status: todo (waits for the features) · Depends on: S17-22 not required
 Acceptance: webhook route (rejected before storage), sweep of lost webhooks with a vendor-listing seam, template
 re-categorization (migration for `meta_category`), deadline tasks, paused-tenant consumer; see the gap list in STAGE17.md.
 
+---
+
+## Ledsak comparison gaps (added 2026-10-25, for M1/M9 planning)
+
+These three gaps were found in the Ledsak comparison (`docs/status/LEDSAK_COMPARISON.md`). They are
+not Stage 17 tasks but are recorded here so `/plan-milestone` picks them up.
+
+- **IP Restrictions**: tenant setting under PADR-017. Scope into M9. Admin configures allowed IP
+  ranges; enforcement on every request. No migration or architectural change needed.
+- **Product Catalogue**: add a `product` entity. Scope into M1 (core entities) or M9 (settings).
+  Field catalogue (PADR-004) and RLS patterns already support it. Needs a migration, routes,
+  and a Settings > Products UI.
+- **Custom Entities**: the vertical-extension seam (PADR-026) exists. A tenant-facing "create your
+  own entity type" UI is later-stage. Not needed at launch.
+
+Owner decision needed: scope IP restrictions and product catalogue into M1 or M9. Recommendation:
+M9 for both (they are settings features, not core CRM entities).
+
