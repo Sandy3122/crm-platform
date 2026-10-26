@@ -171,6 +171,14 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
+12. Ledsak comparison gaps (2026-10-25): scope IP Restrictions and Product Catalogue into M9 (both are tenant settings
+    features). Recommendation: M9 for both. Custom Entities is later-stage. Full comparison: `docs/status/LEDSAK_COMPARISON.md`.
+13. Config-driven 4-level navigation framework (2026-10-25): owner provided the spec (Module > Group > Page > Tabs).
+    Implement as the first task of M1 UI work, before building screens. Recommendation: yes; the spec is recorded in
+    `docs/build/TASKS-UI0.md` and `docs/status/LEDSAK_COMPARISON.md`.
+14. Industry-neutral SaaS branding (2026-10-25): the product is not healthcare-specific. Navigation labels, routes and
+    settings use generic CRM terms (Leads, Deals, Contacts, Activities), not healthcare terms (Patients, Bookings,
+    Enquiries). The dental vertical is a configuration layer, not the core identity. Recommendation: yes.
 
 ## Stage close (S17-19, 2026-10-24)
 
@@ -194,6 +202,24 @@ a code comment claiming a CI check exists must be verified (registry.ts).
 Own-words checks: Testing 3/4, Observability 3/4, Liveness 3/4; UI0-01 not yet asked.
 
 Decisions this stage: PADR-069 (recorded, awaiting confirmation), PADR-070 (proposed), PADR-071 (accepted), PADR-072 (proposed). Next number PADR-073.
+
+## Ledsak comparison (2026-10-25)
+
+Full comparison in `docs/status/LEDSAK_COMPARISON.md`. 121 screenshots analysed from `ledsak-ui/manifest.json`.
+Results: 13 modules EXCEED, 2 MATCH (messaging channels, templates), 3 minor gaps (IP restrictions, product
+catalogue, custom entities — none architectural). Settings screenshots confirmed as tenant-admin views, not
+platform admin; maps to our M9 (tenant settings). Owner confirmed: Ledsak is the feature baseline; our CRM
+must match or exceed every capability with better UX.
+
+Three gaps to scope:
+- IP Restrictions → add to M9 as a tenant setting (PADR-017 classifiable)
+- Product Catalogue → add entity to M1 or M9 (field catalogue and RLS patterns support it)
+- Custom Entities → vertical-extension seam (PADR-026) exists; tenant-facing UI is later-stage
+
+Owner decisions recorded:
+- Not using Keycloak OIDC (PADR-071 accepted 2026-10-23; e-mail OTP at launch, Keycloak as a later provider)
+- Config-driven 4-level navigation spec provided (Module > Group > Page > Tabs)
+- Industry-neutral SaaS (not healthcare-specific branding)
 
 ## Environment notes
 

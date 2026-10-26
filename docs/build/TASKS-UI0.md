@@ -101,8 +101,8 @@ Status: todo · Depends on: UI0-08, S17-07, S17-09 · Context: PADR-013, 039, 05
 Acceptance:
 - [ ] Typed client from the OpenAPI document (`openapi-fetch`) and TanStack Query; idempotency keys on creates and
       actions; `If-Match` on edits with 412 handling.
-- [ ] Login through the API's OIDC flow (Keycloak), session cookie, CSRF token on state changes; tenant switch and
-      logout clear every cache.
+- [ ] Login through the platform's own e-mail one-time-code flow (PADR-071; NOT Keycloak OIDC), session cookie,
+      CSRF token on state changes; tenant switch and logout clear every cache.
 - [ ] Service worker (vite-plugin-pwa) caches static assets only; a test proves API responses are never cached.
 - [ ] Route params are IDs only; `document.title` never contains personal data (test over all routes).
 
@@ -132,3 +132,51 @@ Notes:
   on-danger contrast (dark mode), sidebar collapsed a11y labels, command-palette RTL centering,
   top-bar search a11y + bidi, error-boundary privacy, duplicate DataAsOf removal, unread badge colour,
   expanded test coverage (40 Playwright tests, 29 Vitest contrast tests). All tests pass.
+
+---
+
+## Ledsak comparison and navigation spec (2026-10-25)
+
+Full comparison: `docs/status/LEDSAK_COMPARISON.md`. The Ledsak screenshots are tenant-admin views
+(what a clinic manager configures), not the SaaS platform admin dashboard.
+
+### Owner-specified navigation framework (config-driven, 4 levels)
+
+All future UI tasks use this structure. One config object drives routing, breadcrumbs, sidebar,
+permissions and URL patterns.
+
+```
+Level 1 — Module:  main sidebar item (Dashboard, Leads, Deals, Activities, Reports, Settings)
+Level 2 — Group:   optional; collapsible dropdown or secondary sidebar
+Level 3 — Page:    one screen with one main purpose
+Level 4 — Tabs:    horizontal tabs for views of the SAME thing; real routes
+```
+
+URL rules: `/{module}/{group}/{page}/{tab}` · Record detail: `/{module}/{id}/{tab}`
+Filters, date ranges, search, sorting = query parameters, NOT tabs.
+
+Config shape per item:
+```typescript
+{ id, label, icon, path, permission, subNav: 'dropdown' | 'sidebar', children, tabs }
+```
+
+Shared layouts: `AppLayout > ModuleLayout > PageLayout > Tab content`
+
+Behaviour: highlight active item at every level; auto-expand group holding the open page; main
+sidebar collapses to icons; hide items the user's role has no permission for; never nest deeper
+than 4 levels.
+
+### Three gaps to fill (from Ledsak comparison)
+
+1. **IP Restrictions** — add as a tenant setting in M9 (PADR-017 classifiable). UI: a table of
+   allowed IP ranges with add/remove, enforcement on every request.
+2. **Product Catalogue** — add a `product` entity in M1 or M9. UI: Settings > Products with CRUD,
+   association to Deals. Field catalogue and RLS already support it.
+3. **Custom Entities** — vertical-extension seam (PADR-026) exists. Tenant-facing "create entity"
+   UI is later-stage, not needed at launch.
+
+### Authentication (PADR-071, accepted)
+
+Owner confirmed: NOT using Keycloak OIDC. Staff sign in with the platform's own e-mail one-time
+code at launch, behind an identity-provider seam. UI0-09 login flow uses this, not the Keycloak
+OIDC flow originally specified. Keycloak becomes a later provider option.
