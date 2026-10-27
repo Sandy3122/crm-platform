@@ -1,1 +1,7 @@
--- Write the migration here. Expand/contract only (PADR-025).
+-- S17-23: add outcome_unknown state to work_item (PADR-049, A3 gap).
+-- Expand only: existing states unchanged; the new state is added to the check constraint.
+
+-- Drop and recreate the check constraint (cannot ALTER CHECK in PostgreSQL).
+alter table platform.work_item drop constraint if exists work_item_state_check;
+alter table platform.work_item add constraint work_item_state_check
+  check (state in ('ready', 'claimed', 'done', 'failed', 'dead', 'dropped', 'outcome_unknown'));

@@ -564,6 +564,167 @@ describe('A3 expiry, retries, dead letters, pause', () => {
   });
 });
 
+describe('A3 outcome_unknown: the platform records when the external effect is uncertain', () => {
+  it('a handler returning outcome_unknown puts the item into outcome_unknown state with its error code', async () => {
+    const clock = new TestClock('2026-03-01T08:00:00Z');
+    const reg = new WorkRegistry();
+    let attempt = 0;
+    reg.register({
+      ...base,
+      name: 'test.uncertain_call',
+      pool: 'b',
+      retry: { maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 10_000 },
+      handler: async (ctx) => {
+        attempt = ctx.item.attempt;
+        if (attempt === 1) {
+          return { status: 'outcome_unknown', errorCode: 'vendor_timeout_after_submit' };
+        }
+        await ctx.inTenant((tx) => ctx.completeIn(tx));
+        return { status: 'done' };
+      },
+    });
+    const id = (await enq(A, reg, clock, 'test.uncertain_call')) ?? '';
+    const pool = new WorkerPool(t.db, reg, clock, { pool: 'b', workerId: 'x', concurrency: 1 });
+    await pool.runOnce();
+    const s = await state(id, A);
+    expect(s).toMatchObject({
+      state: 'outcome_unknown',
+      last_error_code: 'vendor_timeout_after_submit',
+      failures: 1,
+    });
+    // outcome_unknown is a terminal state: the item is NOT retried (needs manual investigation)
+    clock.advance(60_000);
+    expect(await pool.runOnce()).toHaveLength(0);
+    expect(await state(id, A)).toMatchObject({ state: 'outcome_unknown' });
+  });
+
+  it('outcome_unknown is distinct from dead: dead comes from a known failure, outcome_unknown from uncertainty', async () => {
+    const clock = new TestClock('2026-03-01T08:00:00Z');
+    const reg = new WorkRegistry();
+    reg.register({
+      ...base,
+      name: 'test.dead_item',
+      pool: 'b',
+      handler: async () => ({ status: 'dead', errorCode: 'validation_failed' }),
+    });
+    reg.register({
+      ...base,
+      name: 'test.unknown_item',
+      pool: 'b',
+      handler: async () => ({ status: 'outcome_unknown', errorCode: 'reconcile_impossible' }),
+    });
+    const deadId = (await enq(A, reg, clock, 'test.dead_item')) ?? '';
+    const unknownId = (await enq(A, reg, clock, 'test.unknown_item')) ?? '';
+    const pool = new WorkerPool(t.db, reg, clock, { pool: 'b', workerId: 'x', concurrency: 4 });
+    await pool.runOnce();
+    expect(await state(deadId, A)).toMatchObject({ state: 'dead', last_error_code: 'validation_failed' });
+    expect(await state(unknownId, A)).toMatchObject({
+      state: 'outcome_unknown',
+      last_error_code: 'reconcile_impossible',
+    });
+  });
+});
+
+describe('A3 webhook bulkhead: real 15 s timeout, enqueue-to-start latency, second endpoint unaffected', () => {
+  it('webhook endpoint times out at 15 s; a different endpoint in another pool starts within 1 s of enqueue', async () => {
+    const reg = new WorkRegistry();
+    const webhookStarts: number[] = [];
+    const otherStarts: { enqueuedAt: number; startedAt: number }[] = [];
+    reg.register({
+      ...base,
+      name: 'test.webhook_slow',
+      pool: 'c',
+      timeoutMs: 15_000,
+      leaseMs: 30_000,
+      handler: async () => {
+        webhookStarts.push(Date.now());
+        await new Promise((r) => setTimeout(r, 25_000)); // 25 s: exceeds the 15 s timeout
+        return { status: 'done' };
+      },
+    });
+    reg.register({
+      ...base,
+      name: 'test.other_endpoint',
+      pool: 'a',
+      priority: 0,
+      handler: async (ctx) => {
+        otherStarts.push({ enqueuedAt: ctx.item.notBefore.getTime(), startedAt: Date.now() });
+        await ctx.inTenant((tx) => ctx.completeIn(tx));
+        return { status: 'done' };
+      },
+    });
+
+    // Enqueue 4 slow webhook items to saturate pool c
+    await t.db.withTenant(B, async (tx) => {
+      for (let i = 0; i < 4; i++)
+        await enqueue(tx, reg, systemClock, { kind: 'test.webhook_slow', correlationId: B });
+    });
+
+    const poolC = new WorkerPool(t.db, reg, systemClock, {
+      pool: 'c',
+      workerId: 'c1',
+      concurrency: 4,
+      pollMs: 100,
+    });
+    const poolA = new WorkerPool(t.db, reg, systemClock, {
+      pool: 'a',
+      workerId: 'a1',
+      concurrency: 4,
+      pollMs: 100,
+    });
+    poolC.start();
+    poolA.start();
+
+    // Wait for webhook handlers to start
+    await new Promise((r) => setTimeout(r, 500));
+    expect(webhookStarts.length).toBeGreaterThanOrEqual(1);
+
+    // Now enqueue items for the other endpoint while webhooks are stuck
+    const enqueueTime = Date.now();
+    for (let i = 0; i < 5; i++) {
+      await enq(B, reg, systemClock, 'test.other_endpoint');
+    }
+
+    // Wait for the other endpoint to process (should be fast since it's in pool a)
+    for (let i = 0; i < 100 && otherStarts.length < 5; i++) await new Promise((r) => setTimeout(r, 50));
+
+    expect(otherStarts).toHaveLength(5);
+
+    // Measure enqueue-to-start latency: every "other" item started within 1 s of enqueue
+    for (const s of otherStarts) {
+      const latency = s.startedAt - enqueueTime;
+      expect(latency).toBeLessThan(1_000);
+    }
+
+    // Wait for the 15 s timeout to fire on the webhook items
+    await new Promise((r) => setTimeout(r, 15_500));
+
+    await Promise.all([poolA.stop(), poolC.stop()]);
+
+    // The webhook items timed out and are back to ready with 'timeout' error
+    const webhookItems = await t.db.withTenant(
+      B,
+      async (tx) =>
+        (
+          await sql<{
+            state: string;
+            last_error_code: string | null;
+            failures: number;
+          }>`select state, last_error_code, failures from platform.work_item
+           where kind = 'test.webhook_slow' order by id`.execute(tx.db)
+        ).rows,
+    );
+    for (const wi of webhookItems) {
+      expect(wi).toMatchObject({ state: 'ready', last_error_code: 'timeout', failures: 1 });
+    }
+
+    console.log(
+      `A3 webhook bulkhead: ${webhookStarts.length} webhooks started, all timed out at 15 s; ` +
+        `other endpoint latency max ${Math.max(...otherStarts.map((s) => s.startedAt - enqueueTime))} ms`,
+    );
+  }, 60_000);
+});
+
 describe('A3 registry: every kind declares pool, ordering key, expiry, pause, retry, owner (CI)', () => {
   it('rejects incomplete or unsafe declarations', () => {
     const ok = {

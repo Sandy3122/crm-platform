@@ -394,6 +394,14 @@ export class WorkerPool {
         case 'reschedule':
           set = { state: 'ready', not_before: outcome.notBefore, lease_until: null, claimed_by: null };
           break;
+        case 'outcome_unknown':
+          set = {
+            state: 'outcome_unknown',
+            lease_until: null,
+            last_error_code: outcome.errorCode,
+            failures: sql<number>`failures + 1` as never,
+          };
+          break;
         case 'retry': {
           const current = await tx.db
             .selectFrom('platform.work_item')

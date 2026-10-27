@@ -113,7 +113,7 @@ export interface ServiceClientTable {
   disabled_at: Timestamp | null;
 }
 
-export type WorkState = 'ready' | 'claimed' | 'done' | 'failed' | 'dead' | 'dropped';
+export type WorkState = 'ready' | 'claimed' | 'done' | 'failed' | 'dead' | 'dropped' | 'outcome_unknown';
 export interface WorkItemTable {
   tenant_id: TenantId;
   id: Generated<string>;
