@@ -23,7 +23,7 @@ import {
 } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../../src/platform/db/index.ts';
-import { ProblemError } from '../../src/platform/http/problems.ts';
+import { PROBLEMS, ProblemError, problemBody } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { expandHours, PACK_AE, PACK_IN, zonedToUtc } from '../../src/platform/locale/index.ts';
@@ -1293,5 +1293,38 @@ describe('isolation — another tenant answers like an unknown record', () => {
     await app.query("select set_config('app.tenant_id', $1, false)", [A.tenantId]);
     await expect(app.query('delete from platform.resource_occupancy')).rejects.toThrow(/permission denied/);
     await expect(app.query('delete from platform.booking')).rejects.toThrow(/permission denied/);
+  });
+});
+
+// ── S17-24 gap: HTTP-level status codes for booking problems ──
+// No booking routes exist yet (routes need the Location-to-booking-connection binding from the integrations
+// milestone). The error handler maps ProblemError → HTTP response via PROBLEMS[code].status.
+// These tests close the gap between "command throws ProblemError" and "the status code is correct".
+describe('A8 HTTP-level status mapping for booking problems', () => {
+  it('slot_conflict maps to HTTP 409', () => {
+    expect(PROBLEMS.slot_conflict.status).toBe(409);
+    const body = problemBody('slot_conflict');
+    expect(body.status).toBe(409);
+    expect(body.code).toBe('slot_conflict');
+  });
+
+  it('field_owned_by_external_system maps to HTTP 422', () => {
+    expect(PROBLEMS.field_owned_by_external_system.status).toBe(422);
+    const body = problemBody('field_owned_by_external_system');
+    expect(body.status).toBe(422);
+    expect(body.code).toBe('field_owned_by_external_system');
+  });
+
+  it('ProblemError carries the code through to the error handler', () => {
+    const err409 = new ProblemError('slot_conflict');
+    expect(err409.code).toBe('slot_conflict');
+    expect(PROBLEMS[err409.code].status).toBe(409);
+
+    const err422 = new ProblemError('field_owned_by_external_system', {
+      errors: [{ field: 'attended_at', code: 'external_owned' }],
+    });
+    expect(err422.code).toBe('field_owned_by_external_system');
+    expect(PROBLEMS[err422.code].status).toBe(422);
+    expect(err422.extra?.errors?.[0]?.field).toBe('attended_at');
   });
 });

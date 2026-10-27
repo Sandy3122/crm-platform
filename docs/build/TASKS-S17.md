@@ -360,7 +360,7 @@ Acceptance: platform `outcome_unknown` state (or reword the criterion with the o
 start with the real 15 s timeout and 25 s window; a second endpoint proves "no other endpoint" is unaffected.
 
 ## S17-24 A8, A7, A2, A1 gaps
-Status: todo · Depends on: —
+Status: in progress (Claude Code) · Depends on: —
 Acceptance: A8 funnel read for attendance and HTTP-level 409/422; A7 phone cross-format and a phone test that cannot pass on the
 name; A2 a job already running when the Membership is removed; A1 router role reads routing identifiers only (catalog check;
 a change under `tools/checks/` needs the owner's approval).

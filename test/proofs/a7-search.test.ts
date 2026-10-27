@@ -491,6 +491,50 @@ describe('A7 phone normalization', () => {
     );
     expect(rows.map((r) => r.recordId)).toContain(uaeRec);
   });
+
+  // ── S17-24 gap: phone cross-format (store in one format, find in another) ──
+  const crossRec = uuidv7();
+  it('cross-format: store as E.164 +971501234567, find with local 050 123 4567', async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRowWithPhone(tx, clock, {
+        entityType: 'contact',
+        recordId: crossRec,
+        tier: 'normal',
+        nameKeys: ['Cross Format Person'],
+        phone: '+971501234567',
+        locationIds: [L1],
+      });
+    });
+    const rows = await find({ rawPhone: '050 123 4567', phoneCountry: 'AE' }, all, AE.tenantId);
+    expect(rows.map((r) => r.recordId)).toContain(crossRec);
+  });
+
+  it('cross-format: store as local 098765 43210, find with E.164 suffix', async () => {
+    const rows = await find({ phoneSuffix: '9876543210' }, all, IN.tenantId);
+    expect(rows.map((r) => r.recordId)).toContain(indiaRec);
+  });
+
+  // ── S17-24 gap: phone search that cannot pass on the name ──
+  it('phone-only search finds the record without any name in the query', async () => {
+    const phoneOnlyRec = uuidv7();
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRowWithPhone(tx, clock, {
+        entityType: 'contact',
+        recordId: phoneOnlyRec,
+        tier: 'normal',
+        nameKeys: ['Unique Xylophone Zebra'],
+        rawPhone: '055 999 8877',
+        phoneCountry: 'AE',
+        locationIds: [L1],
+      });
+    });
+    const rows = await find({ rawPhone: '055 999 8877', phoneCountry: 'AE' }, all, AE.tenantId);
+    expect(rows.map((r) => r.recordId)).toContain(phoneOnlyRec);
+    const nameRows = await find({ name: 'Unique Xylophone Zebra' }, all, AE.tenantId);
+    expect(nameRows.map((r) => r.recordId)).toContain(phoneOnlyRec);
+    const noNameRows = await find({ phoneSuffix: '998877' }, all, AE.tenantId);
+    expect(noNameRows.map((r) => r.recordId)).toContain(phoneOnlyRec);
+  });
 });
 
 // ── 7. Arabic and Indic scripts ───────────────────────────────────────

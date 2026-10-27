@@ -30,6 +30,8 @@ let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
 const registry = new WorkRegistry();
 const delivered: string[] = [];
+let slowStarted: (() => void) | undefined;
+let slowProceed: (() => void) | undefined;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -50,6 +52,30 @@ beforeAll(async () => {
     // No Membership check here on purpose: the platform worker re-checks before any handler runs.
     handler: async (ctx) => {
       const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        delivered.push(String(refId));
+        await ctx.completeIn(tx);
+        return { status: 'done' } as const;
+      });
+    },
+  });
+  registry.register({
+    name: 'test.slow_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 60_000,
+    timeoutMs: 30_000,
+    deadLetterOwner: 'tenant_admin',
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      slowStarted?.();
+      await new Promise<void>((resolve) => {
+        slowProceed = resolve;
+      });
       return ctx.inTenant(async (tx) => {
         delivered.push(String(refId));
         await ctx.completeIn(tx);
@@ -172,6 +198,69 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
         .executeTakeFirstOrThrow(),
     );
     expect(row).toEqual({ state: 'dropped', last_error_code: 'membership_removed' });
+  });
+
+  it('a handler already mid-execution when Membership is removed finishes; no new items dispatch after', async () => {
+    const m = await newMember(A.tenantId);
+    const mid = '01939c5e-0000-7000-8000-000000000003';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.slow_export',
+        correlationId: mid,
+        refId: mid,
+        membershipId: m.membershipId,
+      }),
+    );
+    const handlerStarted = new Promise<void>((resolve) => {
+      slowStarted = resolve;
+    });
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-mid',
+      concurrency: 2,
+    });
+    const claimed = await pool.dispatchOnce();
+    expect(claimed.map((c) => c.kind)).toContain('test.slow_export');
+    await handlerStarted;
+
+    await remove(A.tenantId, m.membershipId);
+
+    slowProceed!();
+    await pool.stop();
+
+    expect(delivered).toContain(mid);
+    const midRow = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', mid)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(midRow).toEqual({ state: 'done', last_error_code: null });
+
+    const after = '01939c5e-0000-7000-8000-000000000004';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.user_export',
+        correlationId: after,
+        refId: after,
+        membershipId: m.membershipId,
+      }),
+    );
+    await new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-after',
+      concurrency: 2,
+    }).runOnce();
+    expect(delivered).not.toContain(after);
+    const afterRow = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', after)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(afterRow).toEqual({ state: 'dropped', last_error_code: 'membership_removed' });
   });
 });
 
