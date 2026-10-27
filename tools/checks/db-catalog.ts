@@ -151,6 +151,20 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
   'platform.tenant': { select: ['id', 'state', 'mode'], update: [] },
 };
 
+// Column privileges the router may hold (PADR-053 A1: routing identifiers only, no personal data).
+const ROUTER_COLUMNS: Record<string, { select: string[]; insert: string[]; update: string[] }> = {
+  'inbound.route': {
+    select: ['id', 'tenant_id', 'system', 'external_id', 'status'],
+    insert: [],
+    update: [],
+  },
+  'inbound.parked_notification': {
+    select: ['id', 'system', 'external_id', 'vendor_event_id', 'received_at', 'resolved', 'resolved_at'],
+    insert: ['id', 'system', 'external_id', 'vendor_event_id', 'received_at', 'resolved', 'resolved_at'],
+    update: ['resolved', 'resolved_at'],
+  },
+};
+
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
 const APPEND_ONLY = [
   'platform.audit_log',
@@ -382,6 +396,25 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
         if (c.upd !== allowed.update.includes(c.attname))
           fail(`${tableId}.${c.attname}: crm_dispatcher UPDATE=${c.upd}`);
         if (c.ins) fail(`${tableId}.${c.attname}: crm_dispatcher INSERT`);
+      }
+      // router: only routing identifiers, no personal data (A1)
+      const routerCols = (
+        await db.query<{ attname: string; sel: boolean; upd: boolean; ins: boolean }>(
+          `select a.attname, has_column_privilege('crm_router', a.attrelid, a.attnum, 'SELECT') as sel,
+                  has_column_privilege('crm_router', a.attrelid, a.attnum, 'UPDATE') as upd,
+                  has_column_privilege('crm_router', a.attrelid, a.attnum, 'INSERT') as ins
+             from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped`,
+          [tableId],
+        )
+      ).rows;
+      const routerAllowed = ROUTER_COLUMNS[tableId] ?? { select: [], insert: [], update: [] };
+      for (const c of routerCols) {
+        if (c.sel !== routerAllowed.select.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_router SELECT=${c.sel}`);
+        if (c.upd !== routerAllowed.update.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_router UPDATE=${c.upd}`);
+        if (c.ins !== routerAllowed.insert.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_router INSERT=${c.ins}`);
       }
       // provisioner creates rows but never reads tenant data
       if (t.name !== 'platform.tenant' && t.name !== 'iam.identity') {
