@@ -355,12 +355,12 @@ hold, `needs_attention`, conflict refused, cancel not sent, no blind retry, requ
 from partial; tautological tests removed (a9:378-379, 564-565). Each key assertion has a mutation check.
 
 ## S17-23 A3 gaps
-Status: todo · Depends on: S17-21
+Status: done (Claude Code, 2026-10-27) · Depends on: S17-21
 Acceptance: platform `outcome_unknown` state (or reword the criterion with the owner); webhook bulkhead measured from enqueue to
 start with the real 15 s timeout and 25 s window; a second endpoint proves "no other endpoint" is unaffected.
 
 ## S17-24 A8, A7, A2, A1 gaps
-Status: in progress (Claude Code) · Depends on: —
+Status: done (Claude Code, 2026-10-27) · Depends on: —
 Acceptance: A8 funnel read for attendance and HTTP-level 409/422; A7 phone cross-format and a phone test that cannot pass on the
 name; A2 a job already running when the Membership is removed; A1 router role reads routing identifiers only (catalog check;
 a change under `tools/checks/` needs the owner's approval).

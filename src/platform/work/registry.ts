@@ -50,7 +50,8 @@ export type Outcome =
   | { status: 'retry'; errorCode: string; retryAfterMs?: number }
   | { status: 'dead'; errorCode: string } // non-retryable: straight to its owner
   | { status: 'dropped'; reason: string }
-  | { status: 'reschedule'; notBefore: Date };
+  | { status: 'reschedule'; notBefore: Date }
+  | { status: 'outcome_unknown'; errorCode: string }; // external effect may have happened; needs investigation
 
 export interface WorkKind {
   name: string;
