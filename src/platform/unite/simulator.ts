@@ -103,12 +103,12 @@ export class UniteSimulator {
     if (!appt) throw new UniteNotFoundError(appointmentId);
 
     if (this.#mode.updateBehaviour === 'full') {
-      // Full update mode: all fields must be present in the update; we just apply the changes.
-      if (changes.StartTime) appt.StartTime = changes.StartTime;
-      if (changes.EndTime) appt.EndTime = changes.EndTime;
-      if (changes.DoctorId) appt.DoctorId = changes.DoctorId;
+      // Full update mode: the entire record is replaced — omitted fields revert to empty.
+      appt.StartTime = changes.StartTime ?? '';
+      appt.EndTime = changes.EndTime ?? '';
+      appt.DoctorId = changes.DoctorId ?? '';
     } else {
-      // Partial update mode: only specified fields change.
+      // Partial update mode: only specified fields change; omitted fields keep their value.
       if (changes.StartTime) appt.StartTime = changes.StartTime;
       if (changes.EndTime) appt.EndTime = changes.EndTime;
       if (changes.DoctorId) appt.DoctorId = changes.DoctorId;
