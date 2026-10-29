@@ -14,6 +14,21 @@ export {
   reconcileCreate,
   splitOversized,
 } from './adapter.ts';
+export type { OperationRecord, WriteApi } from './operations.ts';
+export { OperationRunner } from './operations.ts';
+export type {
+  GraceHoldEntry,
+  HeldReminder,
+  MissingAction,
+  PipelineAlert,
+  PipelineConfig,
+  SyncResult,
+} from './pipeline.ts';
+export {
+  confirmMissing,
+  isAutomationAllowed,
+  runSyncCycle,
+} from './pipeline.ts';
 export {
   fingerprint,
   UniteAuthError,

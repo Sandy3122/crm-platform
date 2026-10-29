@@ -349,10 +349,13 @@ while suspended (tested). `src/platform/runtime` registers all 8 work kinds for 
 one pool per pool letter, queue metrics); `test/runtime.test.ts` checks every declaration and runs enqueued items through the pools.
 
 ## S17-22 Rebuild proof A9 as pipeline tests
-Status: todo · Depends on: S17-21 · Context: claude/14 §2(a) A9; PADR-046, 047, 006, 027, 063
+Status: done (Claude Code, 2026-10-29) · Depends on: S17-21 · Context: claude/14 §2(a) A9; PADR-046, 047, 006, 027, 063
 Acceptance: sync, diff, held reminder and staff task, `missing_in_external`, mass-disappearance alert, rebooked link and grace
 hold, `needs_attention`, conflict refused, cancel not sent, no blind retry, request splitting; simulator "full mode" differs
 from partial; tautological tests removed (a9:378-379, 564-565). Each key assertion has a mutation check.
+Done: 103 tests (was 73). New modules: `pipeline.ts` (runSyncCycle, isAutomationAllowed, confirmMissing), `operations.ts`
+(OperationRunner: create/reconcile, reschedule, cancel with APH guard). Simulator full/partial bug fixed (lines 105-115).
+Tautologies replaced with real pipeline tests. Mutation checks on mass-absence guard, grace hold, full-vs-partial mode.
 
 ## S17-23 A3 gaps
 Status: done (Claude Code, 2026-10-27) · Depends on: S17-21
