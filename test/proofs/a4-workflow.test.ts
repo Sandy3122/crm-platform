@@ -736,6 +736,66 @@ describe('A4.5 — opted-in chains stop at depth 3', () => {
   });
 });
 
+// ---- 5b. version-compare gap (Missing item b) -----------------------------------------------------------------------
+
+describe('A4.5b — version compare: a late event for a changed record still starts a run', () => {
+  it('the trigger stores the entity version on the run but the timer does not compare it', async () => {
+    const fx = await fixture('version-gap');
+    await publish(fx, 'send-on-create', 'booking.created', sendNow);
+    const b = await book(fx, at(200));
+    // before the queue runs, reschedule the booking so the entity version changes
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: at(201) }),
+    );
+    await drain();
+    // the run started from the original booking.created event still executes
+    const runs = await runsOf(fx);
+    const createRun = runs.find((r) => r.workflow === 'send-on-create' && r.origin === 'user');
+    expect(createRun).toBeDefined();
+    expect(createRun!.state).toBe('completed');
+    // verify the trigger_entity_version is stored but not checked
+    const runDetail = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select(['trigger_entity_version'])
+        .where('entity_id', '=', b)
+        .executeTakeFirst(),
+    );
+    expect(runDetail?.trigger_entity_version).toBeTruthy();
+    // the action executed despite the version mismatch (guards at wake-up are the protection, not version compare)
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+});
+
+// ---- 5e. depth-limit silent skip (Missing item e) -------------------------------------------------------------------
+
+describe('A4.5e — a run over the chain-depth limit is skipped silently', () => {
+  it('W4 at depth 4 is not started, no blocked state or audit record exists for it', async () => {
+    const link = (emit: string | null): WorkflowDefinition => ({
+      ...(emit ? { emits: [emit] } : {}),
+      steps: emit
+        ? [{ id: 's', type: 'action', action: 'change_field', params: { emit } }]
+        : [{ id: 's', type: 'action', action: 'send_message' }],
+    });
+    const fx = await fixture('depth-silent', { permissions: ['workflows.publish_chained'] });
+    await publish(fx, 'W0', 'booking.created', link('chain.e1'));
+    await publish(fx, 'W1', 'chain.e1', link('chain.e2'), true);
+    await publish(fx, 'W2', 'chain.e2', link('chain.e3'), true);
+    await publish(fx, 'W3', 'chain.e3', link('chain.e4'), true);
+    await publish(fx, 'W4', 'chain.e4', link(null), true);
+    await book(fx, at(210));
+    await drain();
+    const runs = await runsOf(fx);
+    expect(runs.some((r) => r.workflow === 'W4')).toBe(false);
+    // no 'blocked' or 'depth_exceeded' state recorded — it was simply skipped
+    const allStates = runs.map((r) => r.state);
+    expect(allStates.every((s) => s === 'completed')).toBe(true);
+    // no record that the depth-limited skip happened (the engine's continue at line 320 is silent)
+    const blocked = runs.filter((r) => r.reason === 'depth_exceeded' || (r.state as string) === 'blocked');
+    expect(blocked).toHaveLength(0);
+  });
+});
+
 // ---- 6. circuit breaker -----------------------------------------------------------------------------------------------
 
 describe('A4.6 — the circuit breaker pauses a runaway workflow', () => {

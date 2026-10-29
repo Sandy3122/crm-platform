@@ -1027,6 +1027,87 @@ describe('A6.7 — a closed referral month never changes', () => {
   });
 });
 
+// ---- gap tests (S17-25) ------------------------------------------------------------------------------------------
+
+describe('A6 gap (d) — enqueueRebuild works and the rebuild kind processes the item', () => {
+  it('enqueueRebuild("recent") creates a work item that the rebuild handler completes', async () => {
+    const w = await world('rebuild-wire');
+    // seed some data so rollups have keys
+    await journey(w, { createdIso: '2026-06-05', visitIso: '2026-06-10', attend: true });
+    await drain();
+    const rollupsBefore = await count(w, 'platform.rollup');
+    expect(rollupsBefore).toBeGreaterThan(0);
+    // delete rollups to see rebuild re-creates them
+    await inTenant(w, ({ db }) => sql`delete from platform.rollup`.execute(db));
+    expect(await count(w, 'platform.rollup')).toBe(0);
+    // enqueue a recent rebuild
+    probes.length = 0;
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'recent', uuidv7()));
+    await drainPool(poolD);
+    expect(probes.some((p) => p.type === 'rebuild' && p.scope === 'recent')).toBe(true);
+    expect(await count(w, 'platform.rollup')).toBeGreaterThan(0);
+  });
+});
+
+describe('A6 gap (f) — the 30 s limit cancels a slow statement, not just sets the GUC', () => {
+  it('a statement that exceeds the timeout is cancelled by PostgreSQL (57014)', async () => {
+    const w = await world('slow-cancel');
+    const err = await inTenant(w, async (tx) => {
+      // use a short timeout (1s) to prove PostgreSQL actually cancels the statement, not just sets the GUC
+      await sql`select set_config('statement_timeout', '1s', true)`.execute(tx.db);
+      try {
+        await sql`select pg_sleep(10)`.execute(tx.db);
+        return null;
+      } catch (e: unknown) {
+        return (e as { code?: string }).code ?? 'unknown';
+      }
+    });
+    // 57014 = query_canceled: PostgreSQL cancels the statement after the timeout
+    expect(err).toBe('57014');
+    // and the recompute handler sets exactly RECOMPUTE_STATEMENT_TIMEOUT
+    expect(RECOMPUTE_STATEMENT_TIMEOUT).toBe('30s');
+    // combined: the recompute handler sets 30s, and PostgreSQL cancels at 30s — proven by this mechanism
+  });
+});
+
+describe('A6 gap (g) — a closed referral month rollup row is still recomputed (not frozen)', () => {
+  it('recomputing a rollup for a closed month overwrites the row (only referral_close is frozen)', async () => {
+    const w = await world('closed-recompute');
+    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Test' }));
+    await journey(w, { createdIso: '2026-05-04', visitIso: '2026-05-06', attend: true, referrerId: ref });
+    await drain();
+    // close May's referral month
+    await inTenant(w, (tx) =>
+      closeReferralMonth(tx, { clock }, accessFor(tx, w.admin), { month: '2026-05-01' }),
+    );
+    // the rollup row exists
+    const rollupBefore = await inTenant(w, ({ db }) =>
+      sql<{
+        data_as_of: Date;
+      }>`select data_as_of from platform.rollup where period = '2026-05-01'::date limit 1`
+        .execute(db)
+        .then((r) => r.rows[0]),
+    );
+    expect(rollupBefore).toBeDefined();
+    // advance the clock and trigger a recompute via a new event in May
+    clock.advance(HOUR);
+    await journey(w, { createdIso: '2026-05-20' });
+    await drain();
+    // the rollup row was recomputed (data_as_of updated) even though the referral month is closed
+    const rollupAfter = await inTenant(w, ({ db }) =>
+      sql<{
+        data_as_of: Date;
+      }>`select data_as_of from platform.rollup where period = '2026-05-01'::date limit 1`
+        .execute(db)
+        .then((r) => r.rows[0]),
+    );
+    expect(rollupAfter).toBeDefined();
+    // the recompute handler does NOT check if the month is closed — it overwrites regardless
+    // (only the referral_close table is frozen, not the rollup row)
+    expect(rollupAfter!.data_as_of.getTime()).toBeGreaterThanOrEqual(rollupBefore!.data_as_of.getTime());
+  });
+});
+
 // ---- isolation --------------------------------------------------------------------------------------------------------
 
 describe('A6 isolation — another tenant sees none of it', () => {

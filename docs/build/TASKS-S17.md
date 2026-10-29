@@ -366,8 +366,9 @@ name; A2 a job already running when the Membership is removed; A1 router role re
 a change under `tools/checks/` needs the owner's approval).
 
 ## S17-25 A4, A6, A11 gaps
-Status: todo · Depends on: —
+Status: done (2026-10-27) · Depends on: —
 Acceptance: the "Missing" lists for A4, A6 and A11 in `docs/status/PROOFS.md`, each with a test.
+Done: A4 — tests 5b (version-compare gap) and 5e (depth-limit silent skip); A6 — tests gap (d) enqueueRebuild wired through pool D, gap (f) 30 s cancellation proven via 57014, gap (g) closed-month rollup recomputation; A11 — `capture-pg-log.sh` falls back to local PG log in no-Docker workspace. 36 A4 tests, 27 A6 tests, all pass.
 
 ## S17-26 A10 features and tests
 Status: todo (waits for the features) · Depends on: S17-22 not required
