@@ -3,9 +3,12 @@
 // phone-number id: an unknown id is parked with identifiers only, a known one is stored in that tenant's inbox
 // (paused tenants too: processing waits, acceptance never does). The answer is a fast 200; the work happens later.
 import type { FastifyInstance } from 'fastify';
+import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { parkNotification, resolveRoute, storeInboxEntry, verifySignature } from '../../inbound/index.ts';
+import { enqueueInboxProcessing } from '../../inbound/process.ts';
 import type { BoundLogger } from '../../log/index.ts';
+import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
 
 export const META_WEBHOOK_PATH = '/webhooks/meta';
@@ -78,9 +81,9 @@ export function extractEvents(body: unknown): WebhookEvent[] {
 
 export function registerWebhookRoutes(
   app: FastifyInstance,
-  deps: { db: Database; log: BoundLogger; appSecret: string },
+  deps: { db: Database; log: BoundLogger; clock: Clock; registry?: WorkRegistry; appSecret: string },
 ): void {
-  const { db, log, appSecret } = deps;
+  const { db, log, clock, registry, appSecret } = deps;
   // A child scope, so the raw-body parser applies to webhooks only and never to /v1.
   void app.register(async (scope) => {
     scope.addContentTypeParser(
@@ -120,15 +123,18 @@ export function registerWebhookRoutes(
           parked++;
           continue;
         }
-        await db.withTenant(route.tenantId, (tx) =>
-          storeInboxEntry(tx, {
+        await db.withTenant(route.tenantId, async (tx) => {
+          const entry = await storeInboxEntry(tx, {
             routeId: route.routeId,
             system: ev.system,
             vendorEventId: ev.vendorEventId,
             eventType: ev.eventType,
             payload: ev.payload,
-          }),
-        );
+          });
+          // processing is a work item in the same transaction; a vendor retry (duplicate) adds none
+          if (registry && !entry.duplicate)
+            await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
+        });
         stored++;
       }
       if (parked > 0) log.warn('inbound.webhook_parked', { count: parked });

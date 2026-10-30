@@ -118,7 +118,14 @@ export function buildServer(deps: {
   });
   registerLocationRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
-  if (deps.webhooks) registerWebhookRoutes(app, { db, log, appSecret: deps.webhooks.appSecret });
+  if (deps.webhooks)
+    registerWebhookRoutes(app, {
+      db,
+      log,
+      clock,
+      appSecret: deps.webhooks.appSecret,
+      ...(deps.registry ? { registry: deps.registry } : {}),
+    });
 
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),
