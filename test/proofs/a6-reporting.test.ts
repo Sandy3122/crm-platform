@@ -1104,7 +1104,10 @@ describe('A6 gap (g) — a closed referral month rollup row is still recomputed 
     expect(rollupAfter).toBeDefined();
     // the recompute handler does NOT check if the month is closed — it overwrites regardless
     // (only the referral_close table is frozen, not the rollup row)
-    expect(rollupAfter!.data_as_of.getTime()).toBeGreaterThanOrEqual(rollupBefore!.data_as_of.getTime());
+    expect(rollupBefore).toBeDefined();
+    expect(rollupAfter?.data_as_of.getTime() ?? Number.NEGATIVE_INFINITY).toBeGreaterThanOrEqual(
+      rollupBefore?.data_as_of.getTime() ?? Number.POSITIVE_INFINITY,
+    );
   });
 });
 

@@ -225,7 +225,7 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
 
     await remove(A.tenantId, m.membershipId);
 
-    slowProceed!();
+    slowProceed?.();
     await pool.stop();
 
     expect(delivered).toContain(mid);

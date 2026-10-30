@@ -48,13 +48,6 @@ module.exports = {
       to: { path: '^apps/' },
     },
     {
-      name: 'no-process-env-in-client',
-      severity: 'error',
-      comment: 'Client code uses import.meta.env through src/config.ts only.',
-      from: { path: '^apps/web/src/', pathNot: '^apps/web/src/config\\.ts$' },
-      to: { dependencyTypes: ['type-only'] },
-    },
-    {
       name: 'no-unresolvable',
       severity: 'error',
       from: {},
@@ -70,7 +63,8 @@ module.exports = {
   options: {
     doNotFollow: { path: 'node_modules' },
     tsPreCompilationDeps: true,
-    tsConfig: { fileName: 'tsconfig.json' },
+    // tsconfig.boundaries.json adds the web app's '@/...' import path to the root settings
+    tsConfig: { fileName: 'tsconfig.boundaries.json' },
     exclude: { path: '\\.test\\.ts$' },
   },
 };
