@@ -1,8 +1,8 @@
+import { i18n } from '@lingui/core';
+import { I18nProvider } from '@lingui/react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
-import { i18n } from '@lingui/core';
-import { I18nProvider } from '@lingui/react';
 import { Toaster } from '@/components/ui/toast';
 import { router } from './router.tsx';
 import './lib/i18n';

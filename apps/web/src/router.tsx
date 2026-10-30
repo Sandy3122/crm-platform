@@ -9,7 +9,9 @@ function PlaceholderPage({ title }: { title: string }) {
   return (
     <div className="p-6">
       <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">{title}</h1>
-      <p className="mt-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">This screen is not built yet.</p>
+      <p className="mt-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">
+        This screen is not built yet.
+      </p>
     </div>
   );
 }
