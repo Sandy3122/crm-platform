@@ -10,6 +10,7 @@ import type { Database } from '../db/index.ts';
 import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
+import { inboundProcessKind } from '../inbound/process.ts';
 import { MetricsRegistry } from '../log/index.ts';
 import { createReporting, createReportingRegistry, reportingImpls } from '../reporting/index.ts';
 import { type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
@@ -26,6 +27,7 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(idempotencyExpireKind(clock, () => registry));
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
+  registry.register(inboundProcessKind(clock));
   createReporting({ clock, registry, bus, rollups: createReportingRegistry(), impls: reportingImpls });
   createWorkflowEngine({
     clock,
