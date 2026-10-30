@@ -216,26 +216,74 @@ export async function getTemplate(
   connectionId: string,
   templateName: string,
   language: string,
-): Promise<{ id: string; effectiveCategory: string; metaStatus: string } | null> {
+): Promise<{ id: string; effectiveCategory: string; platformCategory: string; metaStatus: string } | null> {
   const row = await tx.db
     .selectFrom('inbound.whatsapp_template')
-    .select(['id', 'effective_category', 'meta_status'])
+    .select(['id', 'effective_category', 'platform_category', 'meta_status'])
     .where('connection_id', '=', connectionId)
     .where('template_name', '=', templateName)
     .where('language', '=', language)
     .executeTakeFirst();
   if (!row) return null;
-  return { id: row.id, effectiveCategory: row.effective_category, metaStatus: row.meta_status };
+  return {
+    id: row.id,
+    effectiveCategory: row.effective_category,
+    platformCategory: row.platform_category,
+    metaStatus: row.meta_status,
+  };
 }
 
-export function canSendTemplate(template: { effectiveCategory: string; metaStatus: string }): {
+/**
+ * A template that Meta paused, disabled or re-categorized blocks only its own sends (PADR-048). Re-categorized
+ * means Meta's category made the effective category stricter than the one the platform intended (a reminder
+ * template Meta now calls MARKETING): that send is held, never relabelled to get it through.
+ */
+export function canSendTemplate(template: {
+  effectiveCategory: string;
+  metaStatus: string;
+  platformCategory?: string;
+}): {
   allowed: boolean;
   reason?: string;
 } {
   if (template.metaStatus !== 'APPROVED') {
     return { allowed: false, reason: `template status is ${template.metaStatus}` };
   }
+  if (template.platformCategory === 'transactional' && template.effectiveCategory === 'marketing') {
+    return { allowed: false, reason: 'template re-categorized to marketing by Meta' };
+  }
   return { allowed: true };
+}
+
+/**
+ * Records the category Meta reports for a template (from the template sync or a Meta notification). The
+ * effective category is recomputed by the database. `becameStricter` tells the caller to hold the affected
+ * sends; creating the staff tasks and the one admin alert needs the task model (not built yet, see PROOFS.md A10).
+ */
+export async function applyMetaCategory(
+  tx: TenantTx,
+  templateId: string,
+  metaCategory: Selectable<WhatsAppTemplateTable>['meta_category'],
+  clock: Clock,
+): Promise<{ changed: boolean; becameStricter: boolean }> {
+  const before = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['meta_category', 'effective_category'])
+    .where('id', '=', templateId)
+    .executeTakeFirst();
+  // "record not found" is an error, not "nothing to do" (PADR-019)
+  if (!before) throw new Error('template not found');
+  if (before.meta_category === metaCategory) return { changed: false, becameStricter: false };
+  const after = await tx.db
+    .updateTable('inbound.whatsapp_template')
+    .set({ meta_category: metaCategory, updated_at: clock.now() })
+    .where('id', '=', templateId)
+    .returning('effective_category')
+    .executeTakeFirstOrThrow();
+  return {
+    changed: true,
+    becameStricter: before.effective_category === 'transactional' && after.effective_category === 'marketing',
+  };
 }
 
 // ---------------------------------------------------------------------------

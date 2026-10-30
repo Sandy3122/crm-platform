@@ -9,3 +9,7 @@ alter table platform.work_item add constraint work_item_state_check
 -- Schema version bump (S17-23 gap fix: the pending migration must replace the version function with its number).
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 11';
+
+-- S17-26: the app records the category Meta reports for a template (PADR-048). Expand only: one more updatable
+-- column; the effective category is a generated column, so the database recomputes it. No other column changes.
+grant update (meta_category) on inbound.whatsapp_template to crm_app;
