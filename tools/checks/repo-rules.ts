@@ -38,6 +38,13 @@ export const RULES: Rule[] = [
     message: 'read configuration through src/platform/config',
   },
   {
+    id: 'no-process-env-in-client',
+    appliesTo: /^apps\/web\/src\/.*\.tsx?$/,
+    allowIn: /^apps\/web\/src\/config\.ts$/,
+    pattern: /process\.env\b/,
+    message: 'client code reads configuration through import.meta.env in apps/web/src/config.ts only',
+  },
+  {
     id: 'no-console',
     appliesTo: /^src\/.*\.ts$/,
     allowIn: /^src\/platform\/log\//,
@@ -97,7 +104,7 @@ export function checkFiles(files: { path: string; text: string }[], rules: Rule[
 
 export function checkRepository(root: string): string[] {
   const files: string[] = [];
-  for (const d of ['src', 'migrations']) walk(join(root, d), root, files);
+  for (const d of ['src', 'migrations', 'apps/web/src']) walk(join(root, d), root, files);
   return checkFiles(files.map((p) => ({ path: p, text: readFileSync(join(root, p), 'utf8') })));
 }
 

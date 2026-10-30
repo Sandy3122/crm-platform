@@ -752,7 +752,7 @@ describe('A4.5b — version compare: a late event for a changed record still sta
     const runs = await runsOf(fx);
     const createRun = runs.find((r) => r.workflow === 'send-on-create' && r.origin === 'user');
     expect(createRun).toBeDefined();
-    expect(createRun!.state).toBe('completed');
+    expect(createRun?.state).toBe('completed');
     // verify the trigger_entity_version is stored but not checked
     const runDetail = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
       db

@@ -5,3 +5,7 @@
 alter table platform.work_item drop constraint if exists work_item_state_check;
 alter table platform.work_item add constraint work_item_state_check
   check (state in ('ready', 'claimed', 'done', 'failed', 'dead', 'dropped', 'outcome_unknown'));
+
+-- Schema version bump (S17-23 gap fix: the pending migration must replace the version function with its number).
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 11';

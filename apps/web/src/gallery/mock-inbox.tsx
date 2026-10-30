@@ -229,7 +229,8 @@ function ConversationList() {
           <span>Search conversations...</span>
         </div>
       </div>
-      <div className="flex-1 overflow-auto" role="region" tabIndex={0} aria-label="Conversations">
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1) */}
+      <section className="flex-1 overflow-auto" tabIndex={0} aria-label="Conversations">
         {CONVERSATIONS.map((conv) => (
           <a
             key={conv.id}
@@ -264,7 +265,7 @@ function ConversationList() {
             </div>
           </a>
         ))}
-      </div>
+      </section>
     </div>
   );
 }
@@ -294,9 +295,9 @@ function ThreadView() {
         </div>
       </div>
 
-      <div
+      <section
         className="flex-1 overflow-auto p-4 space-y-3 bg-[var(--color-canvas)]"
-        role="region"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
         tabIndex={0}
         aria-label="Messages"
       >
@@ -329,7 +330,7 @@ function ThreadView() {
             </div>
           </div>
         ))}
-      </div>
+      </section>
 
       <div className="border-t border-[var(--color-line)] bg-[var(--color-surface)] p-3">
         <div className="flex items-center gap-2 mb-2 text-[length:var(--text-xs)]">
@@ -363,7 +364,7 @@ function PatientContextPanel() {
   return (
     <aside
       className="flex w-72 shrink-0 flex-col border-s border-[var(--color-line)] bg-[var(--color-surface)] overflow-auto"
-      role="region"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
       tabIndex={0}
       aria-label="Patient context"
     >

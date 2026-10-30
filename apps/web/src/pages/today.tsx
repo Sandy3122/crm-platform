@@ -10,13 +10,9 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
+import { DashboardGrid, DashboardSection, StatCard } from '@/components/patterns/dashboard-section';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
-import {
-  DashboardGrid,
-  DashboardSection,
-  StatCard,
-} from '@/components/patterns/dashboard-section';
 
 export function Component() {
   return (
@@ -61,11 +57,46 @@ export function Component() {
         <div className="lg:col-span-2">
           <DashboardSection title="Lead sources" subtitle="By first-contact channel">
             <div className="flex flex-col gap-2.5">
-              <SourceRow icon={Phone} iconName="Phone" label="Phone" count={5} pct={38} color="var(--color-accent)" />
-              <SourceRow icon={MessageSquare} iconName="MessageSquare" label="WhatsApp" count={4} pct={31} color="var(--color-success)" />
-              <SourceRow icon={Inbox} iconName="Inbox" label="Website" count={2} pct={15} color="var(--color-info)" />
-              <SourceRow icon={Users} iconName="Users" label="Walk-in" count={1} pct={8} color="var(--color-warning)" />
-              <SourceRow icon={TrendingUp} iconName="TrendingUp" label="Referral" count={1} pct={8} color="var(--color-muted)" />
+              <SourceRow
+                icon={Phone}
+                iconName="Phone"
+                label="Phone"
+                count={5}
+                pct={38}
+                color="var(--color-accent)"
+              />
+              <SourceRow
+                icon={MessageSquare}
+                iconName="MessageSquare"
+                label="WhatsApp"
+                count={4}
+                pct={31}
+                color="var(--color-success)"
+              />
+              <SourceRow
+                icon={Inbox}
+                iconName="Inbox"
+                label="Website"
+                count={2}
+                pct={15}
+                color="var(--color-info)"
+              />
+              <SourceRow
+                icon={Users}
+                iconName="Users"
+                label="Walk-in"
+                count={1}
+                pct={8}
+                color="var(--color-warning)"
+              />
+              <SourceRow
+                icon={TrendingUp}
+                iconName="TrendingUp"
+                label="Referral"
+                count={1}
+                pct={8}
+                color="var(--color-muted)"
+              />
             </div>
           </DashboardSection>
         </div>
@@ -174,14 +205,15 @@ function SourceRow({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <span
-        className="size-2 shrink-0 rounded-[var(--radius-full)]"
-        style={{ backgroundColor: color }}
-      />
+      <span className="size-2 shrink-0 rounded-[var(--radius-full)]" style={{ backgroundColor: color }} />
       <Icon icon={icon} name={iconName} className="size-3.5 text-[var(--color-muted)]" />
       <span className="flex-1 text-[length:var(--text-sm)] text-[var(--color-ink)]">{label}</span>
-      <span className="text-[length:var(--text-sm)] font-medium tabular-nums text-[var(--color-ink)]">{count}</span>
-      <span className="w-8 text-end text-[length:var(--text-xs)] tabular-nums text-[var(--color-muted)]">{pct}%</span>
+      <span className="text-[length:var(--text-sm)] font-medium tabular-nums text-[var(--color-ink)]">
+        {count}
+      </span>
+      <span className="w-8 text-end text-[length:var(--text-xs)] tabular-nums text-[var(--color-muted)]">
+        {pct}%
+      </span>
     </div>
   );
 }
@@ -219,15 +251,7 @@ function ConversationRow({
   );
 }
 
-function FollowUpRow({
-  name,
-  reason,
-  due,
-}: {
-  name: string;
-  reason: string;
-  due: string;
-}) {
+function FollowUpRow({ name, reason, due }: { name: string; reason: string; due: string }) {
   return (
     <div className="flex items-center gap-3">
       <div className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-full)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[length:var(--text-xs)] font-medium text-[var(--color-warning)]">
@@ -242,15 +266,7 @@ function FollowUpRow({
   );
 }
 
-function ActivityRow({
-  action,
-  contact,
-  time,
-}: {
-  action: string;
-  contact: string;
-  time: string;
-}) {
+function ActivityRow({ action, contact, time }: { action: string; contact: string; time: string }) {
   return (
     <div className="flex items-center gap-3">
       <div className="flex size-6 shrink-0 items-center justify-center rounded-[var(--radius-full)] bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]">

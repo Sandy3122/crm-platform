@@ -1,14 +1,5 @@
+import { CalendarDays, Inbox, LayoutDashboard, MessageSquare, Settings, Sun, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import {
-  CalendarDays,
-  Inbox,
-  LayoutDashboard,
-  MessageSquare,
-  Moon,
-  Settings,
-  Sun,
-  Users,
-} from 'lucide-react';
 import { Dialog, Modal, ModalOverlay } from 'react-aria-components';
 import {
   Command,
@@ -40,12 +31,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         >
           <Command>
             <CommandInput aria-label="Search or go to…" />
-            <CommandList
-              items={[]}
-              renderEmptyState={() => (
-                <CommandEmpty>No results found.</CommandEmpty>
-              )}
-            >
+            <CommandList items={[]} renderEmptyState={() => <CommandEmpty>No results found.</CommandEmpty>}>
               <CommandGroup heading="Navigation">
                 <CommandItem textValue="Today" onAction={() => onOpenChange(false)}>
                   <Icon icon={LayoutDashboard} name="LayoutDashboard" className="size-4" />
@@ -73,12 +59,15 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 </CommandItem>
               </CommandGroup>
               <CommandGroup heading="Actions">
-                <CommandItem textValue="Toggle theme" onAction={() => {
-                  const html = document.documentElement;
-                  const current = html.dataset['theme'];
-                  html.dataset['theme'] = current === 'dark' ? 'light' : 'dark';
-                  onOpenChange(false);
-                }}>
+                <CommandItem
+                  textValue="Toggle theme"
+                  onAction={() => {
+                    const html = document.documentElement;
+                    const current = html.dataset.theme;
+                    html.dataset.theme = current === 'dark' ? 'light' : 'dark';
+                    onOpenChange(false);
+                  }}
+                >
                   <Icon icon={Sun} name="Sun" className="size-4" />
                   <span>Toggle theme</span>
                 </CommandItem>

@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { NavLink } from 'react-router';
 import {
+  BarChart3,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -11,8 +10,9 @@ import {
   Settings,
   Shield,
   Users,
-  BarChart3,
 } from 'lucide-react';
+import { useState } from 'react';
+import { NavLink } from 'react-router';
 import { Icon } from '@/components/ui/icon';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -39,7 +39,13 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/inbox', label: 'Inbox', icon: Inbox, iconName: 'Inbox', count: 3, bottomBar: true },
       { to: '/calendar', label: 'Calendar', icon: CalendarDays, iconName: 'CalendarDays', bottomBar: true },
       { to: '/patients', label: 'Patients', icon: Users, iconName: 'Users', bottomBar: true },
-      { to: '/enquiries', label: 'Enquiries', icon: MessageSquare, iconName: 'MessageSquare', bottomBar: true },
+      {
+        to: '/enquiries',
+        label: 'Enquiries',
+        icon: MessageSquare,
+        iconName: 'MessageSquare',
+        bottomBar: true,
+      },
       { to: '/reports', label: 'Reports', icon: BarChart3, iconName: 'BarChart3' },
     ],
   },
@@ -72,9 +78,7 @@ export function Sidebar() {
                 {section.label}
               </span>
             )}
-            {collapsed && idx > 0 && (
-              <div className="mx-2 mb-1 border-t border-[var(--color-line)]" />
-            )}
+            {collapsed && idx > 0 && <div className="mx-2 mb-1 border-t border-[var(--color-line)]" />}
             {section.items.map((item) => (
               <SidebarLink key={item.to} item={item} collapsed={collapsed} />
             ))}
@@ -207,11 +211,7 @@ function SidebarButton({
       )}
     >
       <Icon icon={icon} name={iconName} className="size-4 shrink-0" />
-      {collapsed ? (
-        <span className="sr-only">{label}</span>
-      ) : (
-        <span className="truncate">{label}</span>
-      )}
+      {collapsed ? <span className="sr-only">{label}</span> : <span className="truncate">{label}</span>}
     </button>
   );
 

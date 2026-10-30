@@ -19,7 +19,13 @@ function TabList<T extends object>({
   ...props
 }: Omit<ComponentProps<typeof AriaTabList<T>>, 'className'> & { className?: string }) {
   return (
-    <AriaTabList className={cn('flex gap-1 rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-canvas)_80%,var(--color-line))] p-1', className)} {...props} />
+    <AriaTabList
+      className={cn(
+        'flex gap-1 rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-canvas)_80%,var(--color-line))] p-1',
+        className,
+      )}
+      {...props}
+    />
   );
 }
 
