@@ -6,13 +6,16 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { parkNotification, resolveRoute, storeInboxEntry, verifySignature } from '../../inbound/index.ts';
-import { enqueueInboxProcessing } from '../../inbound/process.ts';
+import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../../inbound/process.ts';
 import type { BoundLogger } from '../../log/index.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
 
 export const META_WEBHOOK_PATH = '/webhooks/meta';
 const MAX_BODY_BYTES = 1_048_576;
+const MIN_SECRET_LENGTH = 16;
+const MAX_ID_LENGTH = 255; // the database limit on external and vendor event ids
+const MAX_PAYLOAD_CHARS = 60_000; // the inbox payload limit is 64 KiB
 
 type System = 'meta_leadgen' | 'whatsapp';
 
@@ -76,14 +79,24 @@ export function extractEvents(body: unknown): WebhookEvent[] {
       }
     }
   }
-  return events;
+  return events.map(boundEvent).filter((e): e is WebhookEvent => e !== null);
+}
+
+/** One bad event must not fail the whole batch: ids that cannot be stored are dropped, a huge payload is replaced. */
+function boundEvent(ev: WebhookEvent): WebhookEvent | null {
+  if (ev.externalId.length > MAX_ID_LENGTH || ev.vendorEventId.length > MAX_ID_LENGTH) return null;
+  const size = JSON.stringify(ev.payload).length;
+  return size > MAX_PAYLOAD_CHARS ? { ...ev, payload: { oversize: true } } : ev;
 }
 
 export function registerWebhookRoutes(
   app: FastifyInstance,
-  deps: { db: Database; log: BoundLogger; clock: Clock; registry?: WorkRegistry; appSecret: string },
+  deps: { db: Database; log: BoundLogger; clock: Clock; registry: WorkRegistry; appSecret: string },
 ): void {
   const { db, log, clock, registry, appSecret } = deps;
+  // An empty or short secret would let anyone forge a signature; a missing kind would store and never process.
+  if (appSecret.length < MIN_SECRET_LENGTH) throw new Error('webhook app secret is missing or too short');
+  registry.get(INBOUND_PROCESS_KIND);
   // A child scope, so the raw-body parser applies to webhooks only and never to /v1.
   void app.register(async (scope) => {
     scope.addContentTypeParser(
@@ -94,49 +107,60 @@ export function registerWebhookRoutes(
 
     scope.post(META_WEBHOOK_PATH, async (req, reply) => {
       reply.header('cache-control', 'no-store');
-      const raw = req.body as Buffer;
+      const raw = req.body;
       const header = req.headers['x-hub-signature-256'];
       const hex = typeof header === 'string' && header.startsWith('sha256=') ? header.slice(7) : '';
-      if (!verifySignature(appSecret, raw, hex)) {
+      if (!Buffer.isBuffer(raw) || !verifySignature(appSecret, raw, hex)) {
         // nothing from the body is logged or stored
         log.warn('inbound.webhook_rejected', { reason_code: 'bad_signature', status_code: 401 });
         throw new ProblemError('unauthenticated');
       }
       let body: unknown;
       try {
-        body = JSON.parse(raw.toString('utf8'));
+        body = JSON.parse((raw as Buffer).toString('utf8'));
       } catch {
         throw new ProblemError('bad_request');
       }
       let stored = 0;
       let parked = 0;
-      for (const ev of extractEvents(body)) {
-        const route = await db.withRouter((tx) => resolveRoute(tx, ev.system, ev.externalId));
-        if (!route) {
-          await db.withRouter((tx) =>
-            parkNotification(tx, {
+      let skipped = 0;
+      const events = extractEvents(body);
+      for (const ev of events) {
+        try {
+          const route = await db.withRouter((tx) => resolveRoute(tx, ev.system, ev.externalId));
+          if (!route) {
+            await db.withRouter((tx) =>
+              parkNotification(tx, {
+                system: ev.system,
+                external_id: ev.externalId,
+                vendor_event_id: ev.vendorEventId,
+              }),
+            );
+            parked++;
+            continue;
+          }
+          await db.withTenant(route.tenantId, async (tx) => {
+            const entry = await storeInboxEntry(tx, {
+              routeId: route.routeId,
               system: ev.system,
-              external_id: ev.externalId,
-              vendor_event_id: ev.vendorEventId,
-            }),
-          );
-          parked++;
-          continue;
-        }
-        await db.withTenant(route.tenantId, async (tx) => {
-          const entry = await storeInboxEntry(tx, {
-            routeId: route.routeId,
-            system: ev.system,
-            vendorEventId: ev.vendorEventId,
-            eventType: ev.eventType,
-            payload: ev.payload,
+              vendorEventId: ev.vendorEventId,
+              eventType: ev.eventType,
+              payload: ev.payload,
+            });
+            // processing is a work item in the same transaction; a vendor retry (duplicate) adds none
+            if (!entry.duplicate) await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
           });
-          // processing is a work item in the same transaction; a vendor retry (duplicate) adds none
-          if (registry && !entry.duplicate)
-            await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
-        });
-        stored++;
+          stored++;
+        } catch (e) {
+          // A value the database refuses (data or constraint error) would fail on every Meta retry and hold back
+          // other tenants' events in the batch: count it and go on. Anything else (database down) is a 500 so
+          // Meta retries the whole batch.
+          const code = (e as { code?: unknown }).code;
+          if (typeof code === 'string' && /^2[23]/.test(code)) skipped++;
+          else throw e;
+        }
       }
+      if (skipped > 0) log.warn('inbound.webhook_event_skipped', { count: skipped });
       if (parked > 0) log.warn('inbound.webhook_parked', { count: parked });
       log.info('inbound.webhook_accepted', { count: stored });
       return reply.code(200).send({});
