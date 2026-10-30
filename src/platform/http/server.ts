@@ -17,6 +17,7 @@ import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } fro
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
+import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
 export const READINESS_PATH = '/readyz';
@@ -40,6 +41,8 @@ export function buildServer(deps: {
   identity?: IdentityProvider;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
+  /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given */
+  webhooks?: { appSecret: string };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -115,6 +118,7 @@ export function buildServer(deps: {
   });
   registerLocationRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
+  if (deps.webhooks) registerWebhookRoutes(app, { db, log, appSecret: deps.webhooks.appSecret });
 
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),
