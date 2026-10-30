@@ -241,7 +241,7 @@ export async function getTemplate(
 export function canSendTemplate(template: {
   effectiveCategory: string;
   metaStatus: string;
-  platformCategory?: string;
+  platformCategory: string;
 }): {
   allowed: boolean;
   reason?: string;
@@ -270,6 +270,7 @@ export async function applyMetaCategory(
     .selectFrom('inbound.whatsapp_template')
     .select(['meta_category', 'effective_category'])
     .where('id', '=', templateId)
+    .forUpdate() // two notifications at once must not both (or neither) report the change
     .executeTakeFirst();
   // "record not found" is an error, not "nothing to do" (PADR-019)
   if (!before) throw new Error('template not found');

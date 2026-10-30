@@ -11,6 +11,7 @@ import { enqueueInboxProcessing } from './process.ts';
 export const INBOUND_SWEEP_KIND = 'inbound.sweep_leads';
 export const SWEEP_LOOKBACK_MS = 48 * 3_600_000;
 export const SWEEP_INTERVAL_MS = 3_600_000;
+const SWEEP_FAST_RETRIES = 3;
 
 export interface VendorLead {
   leadId: string;
@@ -87,10 +88,16 @@ export function inboundSweepKind(
           since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
         });
       } catch {
-        return { status: 'retry', errorCode: 'sweep_vendor_error' }; // nothing is logged from the error text
+        // Retry a few times with backoff, then keep trying once an hour: the sweep must never end in the dead
+        // letters, or that Page would silently stop being swept. Nothing is kept from the error text.
+        if (ctx.item.attempt <= SWEEP_FAST_RETRIES)
+          return { status: 'retry', errorCode: 'sweep_vendor_error' };
+        return { status: 'reschedule', notBefore: new Date(now.getTime() + SWEEP_INTERVAL_MS) };
       }
       return ctx.inTenant(async (tx) => {
         for (const lead of leads) {
+          // a lead the database would refuse must not stop the sweep (a failed statement aborts the transaction)
+          if (lead.leadId.length > 255 || JSON.stringify(lead.payload).length > 60_000) continue;
           const entry = await storeInboxEntry(tx, {
             routeId,
             system: 'meta_leadgen',
