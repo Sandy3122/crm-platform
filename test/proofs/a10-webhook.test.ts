@@ -2,7 +2,9 @@
 // The signature is checked over the raw bytes before anything is parsed or stored.
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TestClock } from '../../src/platform/clock/index.ts';
 import { connectRoute } from '../../src/platform/inbound/index.ts';
+import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { type ApiHarness, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
@@ -16,7 +18,10 @@ let A: Awaited<ReturnType<typeof makeTenant>>;
 
 beforeAll(async () => {
   t = await createTestDb();
-  api = await startApi(t.db, undefined, { webhooks: { appSecret: SECRET } });
+  api = await startApi(t.db, undefined, {
+    webhooks: { appSecret: SECRET },
+    registry: buildRuntime(new TestClock()).registry,
+  });
   A = await makeTenant(t.db, 'Clinic Alpha', 'AE');
   await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', PAGE));
   await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', PHONE));
