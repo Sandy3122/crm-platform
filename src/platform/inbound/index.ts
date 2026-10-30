@@ -169,8 +169,8 @@ export async function markParkedResolved(tx: RouterTx, id: string, clock: Clock)
 }
 
 // ---------------------------------------------------------------------------
-// Paused tenant — inbox still stores (criterion f): no special code; RLS and
-// inbox insertion work regardless of tenant state. The test proves this.
+// Paused tenant — inbox still stores (criterion f): storing needs no tenant-state check. Processing is the
+// work kind in ./process.ts, which is held while the tenant is suspended or in maintenance.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -257,7 +257,10 @@ export async function checkConsent(
     .orderBy('recorded_at', 'desc')
     .orderBy('id', 'desc')
     .executeTakeFirst();
-  return row?.granted ?? false;
+  if (!(row?.granted ?? false)) return false;
+  // An opt-out stops marketing at once, even if no revocation row was written (criterion k).
+  if (category === 'marketing' && (await isOptedOut(tx, connectionId, contactWaId))) return false;
+  return true;
 }
 
 export async function recordConsent(
