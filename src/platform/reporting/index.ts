@@ -12,3 +12,4 @@ export function createReportingRegistry(): RollupRegistry {
   return new RollupRegistry().register(FUNNEL_ACTIVITY).register(REFERRAL_COUNTS);
 }
 export const reportingImpls = [funnelActivityImpl, referralCountsImpl];
+export * from './health.ts';

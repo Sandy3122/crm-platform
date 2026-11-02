@@ -10,14 +10,22 @@ import type { Database } from '../db/index.ts';
 import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
+import { uuidv7 } from '../ids.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
-import { createReporting, createReportingRegistry, reportingImpls } from '../reporting/index.ts';
+import {
+  createReporting,
+  createReportingRegistry,
+  type Reporting,
+  reportingHealth,
+  reportingImpls,
+} from '../reporting/index.ts';
 import { type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
 export interface Runtime {
   registry: WorkRegistry;
   bus: EventBus;
+  reporting: Reporting;
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -28,7 +36,13 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
   registry.register(inboundProcessKind(clock));
-  createReporting({ clock, registry, bus, rollups: createReportingRegistry(), impls: reportingImpls });
+  const reporting = createReporting({
+    clock,
+    registry,
+    bus,
+    rollups: createReportingRegistry(),
+    impls: reportingImpls,
+  });
   createWorkflowEngine({
     clock,
     registry,
@@ -40,7 +54,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus };
+  return { registry, bus, reporting };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };
@@ -71,9 +85,24 @@ export function startWorkers(
       }),
   );
   for (const p of pools) p.start();
+  // Every tenant gets its nightly reporting rebuild (the item re-arms itself, so this only fills in new tenants).
+  const ensureNightly = async () => {
+    const tenants = await db.withPlatform(({ db: d }) =>
+      d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
+    );
+    for (const t of tenants)
+      await db.withTenant(t.id, (tx) => runtime.reporting.ensureNightlyRebuild(tx, uuidv7()));
+  };
+  const reportStaleness = reportingHealth(metrics, clock, opts.log);
+  let lastEnsure = Number.NEGATIVE_INFINITY;
   const timer = setInterval(() => {
     void wm.sampleOldestDue(db).catch(() => {});
     void wm.sampleOutcomeUnknown(db).catch(() => {});
+    void reportStaleness(db).catch(() => {});
+    if (clock.now().getTime() - lastEnsure >= 3_600_000) {
+      lastEnsure = clock.now().getTime();
+      void ensureNightly().catch(() => {});
+    }
   }, opts.sampleMs ?? 15_000);
   timer.unref();
   return {

@@ -17,6 +17,9 @@ import type { RollupKind, RollupRegistry } from './rollups.ts';
 export const REPORTING_EVENT_KIND = 'reporting.event';
 export const ROLLUP_RECOMPUTE_KIND = 'reporting.rollup_recompute';
 export const ROLLUP_REBUILD_KIND = 'reporting.rollup_rebuild';
+export const ROLLUP_NIGHTLY_KIND = 'reporting.nightly_rebuild';
+/** The nightly safety net runs at 02:00 UTC (the last three months, `recent`). */
+export const NIGHTLY_HOUR_UTC = 2;
 /** Pool (d) as the owner approved it (05e §7): one recompute per tenant at a time, two per pool copy. */
 export const REPORTING_POOL = { pool: 'd', concurrency: 2, inflightCapPerTenant: 1 } as const;
 export const RECOMPUTE_STATEMENT_TIMEOUT = '30s';
@@ -65,6 +68,17 @@ export interface Reporting {
   markDirty(tx: TenantTx, kind: string, key: RollupKey, correlationId: string): Promise<void>;
   /** Queue a rebuild of every key (`all`) or of the last three months (`recent`, the nightly safety net). */
   enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void>;
+  /**
+   * Make sure this tenant has its one nightly rebuild item (it re-arms itself every day). Safe to call again and
+   * again, also from two workers at once: a per-tenant advisory lock makes the check and the insert one step.
+   */
+  ensureNightlyRebuild(tx: TenantTx, correlationId: string): Promise<boolean>;
+}
+
+/** The next 02:00 UTC strictly after `now`. */
+export function nextNightly(now: Date): Date {
+  const t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), NIGHTLY_HOUR_UTC);
+  return new Date(t > now.getTime() ? t : t + 24 * 3_600_000);
 }
 
 const firstOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
@@ -123,6 +137,23 @@ export function createReporting(deps: ReportingDeps): Reporting {
       refType: `rebuild_${scope}`,
       dedupeKey: `rebuild:${scope}`,
     });
+  }
+
+  async function ensureNightlyRebuild(tx: TenantTx, correlationId: string): Promise<boolean> {
+    await sql`select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, 73))`.execute(
+      tx.db,
+    );
+    const live = await sql`select 1 from platform.work_item
+                           where kind = ${ROLLUP_NIGHTLY_KIND} and state in ('ready', 'claimed')`.execute(
+      tx.db,
+    );
+    if (live.rows.length > 0) return false;
+    await enqueue(tx, registry, clock, {
+      kind: ROLLUP_NIGHTLY_KIND,
+      correlationId,
+      notBefore: nextNightly(clock.now()),
+    });
+    return true;
   }
 
   const eventKind: WorkKind = {
@@ -270,10 +301,33 @@ export function createReporting(deps: ReportingDeps): Reporting {
     },
   };
 
+  // Nightly: queue the `recent` rebuild (coalesced with any already waiting), then wake again tomorrow. One perpetual
+  // item per tenant, so a rebuild that is slow or fails never stops the next night from being scheduled.
+  const nightlyKind: WorkKind = {
+    name: ROLLUP_NIGHTLY_KIND,
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a late nightly rebuild is still right; the next one is scheduled from now',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 10, baseDelayMs: 5000, maxDelayMs: 300_000 },
+    leaseMs: 60_000,
+    timeoutMs: 30_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      await ctx.inTenant((tx) => enqueueRebuild(tx, 'recent', ctx.item.id));
+      return { status: 'reschedule', notBefore: nextNightly(clock.now()) };
+    },
+  };
+
   registry.register(eventKind);
   registry.register(recomputeKind);
   registry.register(rebuildKind);
+  registry.register(nightlyKind);
   const types = new Set(rollups.list().flatMap((k) => k.dirtyingEvents));
   bus.subscribe({ consumer: 'reporting', eventTypes: [...types], kind: REPORTING_EVENT_KIND });
-  return { markDirty, enqueueRebuild };
+  return { markDirty, enqueueRebuild, ensureNightlyRebuild };
 }
