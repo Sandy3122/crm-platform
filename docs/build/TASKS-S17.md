@@ -316,7 +316,7 @@ Found by `isolation-auditor` and `migration-reviewer`: migration 10 was merged t
 between tenant tables; the app could rewrite what a route points at and revive a disconnected route; hosted-form entries
 could not be stored; templates defaulted to APPROVED; forms accepted every origin; wide update grants.
 Result: `(tenant_id, id)` keys and two-column links, column-level grants, a trigger that keeps a disconnected route
-disconnected, inbox/route system match, checks and limits, re-runnable block; 51 → 55 tests in the A10 file, 534 in all.
+disconnected, inbox/route system match, checks and limits, re-runnable block; 49 → 54 tests in the A10 file, 534 in all.
 Open (owner list item 11): route-write role, router allowlist in the catalog, PostgreSQL 16 allowance, public form key lookup.
 
 ## S17-20 Dependency audit: new advisory in a development-only tool
