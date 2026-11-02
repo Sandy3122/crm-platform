@@ -11,7 +11,7 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
-import { MetricsRegistry } from '../log/index.ts';
+import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
 import { createReporting, createReportingRegistry, reportingImpls } from '../reporting/index.ts';
 import { type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
@@ -55,10 +55,10 @@ export function startWorkers(
   db: Database,
   runtime: Runtime,
   clock: Clock,
-  opts: { workerId: string; pollMs?: number; sampleMs?: number },
+  opts: { workerId: string; pollMs?: number; sampleMs?: number; log?: BoundLogger },
 ): RunningWorkers {
   const metrics = new MetricsRegistry();
-  const wm = workMetrics(metrics, runtime.registry, clock);
+  const wm = workMetrics(metrics, runtime.registry, clock, opts.log);
   const pools = [...new Set(runtime.registry.all().map((k) => k.pool))].map(
     (pool) =>
       new WorkerPool(db, runtime.registry, clock, {
@@ -71,7 +71,10 @@ export function startWorkers(
       }),
   );
   for (const p of pools) p.start();
-  const timer = setInterval(() => void wm.sampleOldestDue(db).catch(() => {}), opts.sampleMs ?? 15_000);
+  const timer = setInterval(() => {
+    void wm.sampleOldestDue(db).catch(() => {});
+    void wm.sampleOutcomeUnknown(db).catch(() => {});
+  }, opts.sampleMs ?? 15_000);
   timer.unref();
   return {
     metrics,

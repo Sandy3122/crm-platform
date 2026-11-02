@@ -3,10 +3,53 @@
 // WorkerPool; call `sampleOldestDue` on a timer from the dispatcher process.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
-import type { MetricsRegistry } from '../log/index.ts';
+import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
 import type { ClaimedItem, Outcome, WorkRegistry } from './registry.ts';
 
-export function workMetrics(metrics: MetricsRegistry, registry: WorkRegistry, clock: Clock) {
+/** An item whose external effect is unknown must be looked at: older than this, it raises an alert. */
+export const OUTCOME_UNKNOWN_ALERT_MS = 15 * 60_000;
+
+export interface OutcomeUnknownSummary {
+  kind: string;
+  count: number;
+  /** age of the oldest item, measured from its last claim */
+  oldestAgeMs: number;
+}
+
+/** Items waiting for a person to find out what happened: counts per kind, no tenant data. */
+export async function outcomeUnknownSummary(db: Database, clock: Clock): Promise<OutcomeUnknownSummary[]> {
+  const now = clock.now();
+  const rows = await db.withDispatcher(({ db: d }) =>
+    sql<{ kind: string; n: string; oldest: Date | null }>`
+      select kind, count(*) as n, min(claimed_at) as oldest
+        from platform.work_item where state = 'outcome_unknown' group by kind order by kind`.execute(d),
+  );
+  return rows.rows.map((r) => ({
+    kind: r.kind,
+    count: Number(r.n),
+    oldestAgeMs: r.oldest ? Math.max(0, now.getTime() - new Date(r.oldest).getTime()) : 0,
+  }));
+}
+
+/** The IDs to investigate (ID, tenant, kind only), oldest first. */
+export async function listOutcomeUnknown(
+  db: Database,
+  limit = 100,
+): Promise<{ id: string; tenantId: string; kind: string }[]> {
+  const rows = await db.withDispatcher(({ db: d }) =>
+    sql<{ id: string; tenant_id: string; kind: string }>`
+      select id, tenant_id, kind from platform.work_item
+       where state = 'outcome_unknown' order by claimed_at nulls last, id limit ${limit}`.execute(d),
+  );
+  return rows.rows.map((r) => ({ id: r.id, tenantId: r.tenant_id, kind: r.kind }));
+}
+
+export function workMetrics(
+  metrics: MetricsRegistry,
+  registry: WorkRegistry,
+  clock: Clock,
+  log?: BoundLogger,
+) {
   const outcomes = metrics.counter('work_outcome_total', ['pool', 'kind', 'outcome']);
   const claimLatency = metrics.histogram(
     'work_claim_latency_ms',
@@ -14,6 +57,7 @@ export function workMetrics(metrics: MetricsRegistry, registry: WorkRegistry, cl
     ['pool'],
   );
   const oldestDue = metrics.gauge('work_oldest_due_age_ms', ['pool']);
+  const unknownItems = metrics.gauge('work_outcome_unknown_items', ['kind']);
   const poolOf = (kind: string): string => {
     try {
       return registry.get(kind).pool;
@@ -32,6 +76,20 @@ export function workMetrics(metrics: MetricsRegistry, registry: WorkRegistry, cl
         claimLatency.observe(Math.max(0, clock.now().getTime() - item.notBefore.getTime()), {
           pool: poolOf(item.kind),
         });
+    },
+    /** Gauge per kind, and an alert for each kind with an item waiting longer than 15 minutes. Run on a timer. */
+    async sampleOutcomeUnknown(db: Database): Promise<OutcomeUnknownSummary[]> {
+      const summary = await outcomeUnknownSummary(db, clock);
+      for (const s of summary) {
+        unknownItems.set(s.count, { kind: s.kind });
+        if (s.oldestAgeMs > OUTCOME_UNKNOWN_ALERT_MS)
+          log?.warn('work.outcome_unknown_stale', {
+            work_kind: s.kind,
+            count: s.count,
+            duration_ms: s.oldestAgeMs,
+          });
+      }
+      return summary;
     },
     async sampleOldestDue(db: Database): Promise<void> {
       const now = clock.now();

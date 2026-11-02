@@ -17,7 +17,13 @@ import {
 } from './registry.ts';
 
 export * from './registry.ts';
-export { workMetrics } from './telemetry.ts';
+export {
+  listOutcomeUnknown,
+  OUTCOME_UNKNOWN_ALERT_MS,
+  type OutcomeUnknownSummary,
+  outcomeUnknownSummary,
+  workMetrics,
+} from './telemetry.ts';
 
 export interface EnqueueInput {
   kind: string;

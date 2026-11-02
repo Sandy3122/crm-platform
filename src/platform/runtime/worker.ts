@@ -12,7 +12,7 @@ const log = createLogger({ clock: systemClock }).with({
   correlationId: 'worker-process',
 });
 const db = new Database(config.db);
-const workers = startWorkers(db, buildRuntime(systemClock), systemClock, { workerId: randomUUID() });
+const workers = startWorkers(db, buildRuntime(systemClock), systemClock, { workerId: randomUUID(), log });
 log.info('worker.started');
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

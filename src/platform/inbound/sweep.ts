@@ -4,6 +4,7 @@
 // WhatsApp has no list call, so it gets only an absence-of-traffic alert (not built here).
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
+import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { storeInboxEntry } from './index.ts';
 import { enqueueInboxProcessing } from './process.ts';
@@ -12,6 +13,28 @@ export const INBOUND_SWEEP_KIND = 'inbound.sweep_leads';
 export const SWEEP_LOOKBACK_MS = 48 * 3_600_000;
 export const SWEEP_INTERVAL_MS = 3_600_000;
 const SWEEP_FAST_RETRIES = 3;
+/** Alert from the third failed attempt in a row for one Page (a success starts a fresh item, so it resets the count). */
+export const SWEEP_ALERT_AFTER = 3;
+
+/** Told when a Page's sweep keeps failing; the vendor error text is never passed on. */
+export interface SweepAlert {
+  failing(info: { consecutive: number; routeId: string }): void;
+}
+
+/** The production alert: one event code and one counter, IDs and numbers only. */
+export function sweepAlert(log: BoundLogger, metrics: MetricsRegistry): SweepAlert {
+  const failing = metrics.counter('inbound_sweep_failing_total');
+  return {
+    failing({ consecutive, routeId }) {
+      failing.inc();
+      log.warn('inbound.sweep_failing', {
+        count: consecutive,
+        ref_id: routeId,
+        reason_code: 'sweep_vendor_error',
+      });
+    },
+  };
+}
 
 export interface VendorLead {
   leadId: string;
@@ -47,6 +70,7 @@ export function inboundSweepKind(
   clock: Clock,
   lister: VendorLeadLister,
   registry: () => WorkRegistry,
+  alert?: SweepAlert,
 ): WorkKind {
   return {
     name: INBOUND_SWEEP_KIND,
@@ -88,6 +112,9 @@ export function inboundSweepKind(
           since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
         });
       } catch {
+        // A third failure in a row (attempt counts this chain of tries; a success makes a fresh item) is an alert,
+        // then once an hour while it lasts. Nothing from the error is kept.
+        if (ctx.item.attempt >= SWEEP_ALERT_AFTER) alert?.failing({ consecutive: ctx.item.attempt, routeId });
         // Retry a few times with backoff, then keep trying once an hour: the sweep must never end in the dead
         // letters, or that Page would silently stop being swept. Nothing is kept from the error text.
         if (ctx.item.attempt <= SWEEP_FAST_RETRIES)
