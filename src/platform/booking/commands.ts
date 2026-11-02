@@ -177,7 +177,7 @@ export interface CreateBookingInput {
 
 export async function createBooking(
   tx: TenantTx,
-  deps: { clock: Clock; access: Access; events?: BookingEvents },
+  deps: { clock: Clock; access: Access; events: BookingEvents },
   input: CreateBookingInput,
 ): Promise<{ id: string }> {
   if (input.resourceIds.length === 0 || new Set(input.resourceIds).size !== input.resourceIds.length)
@@ -303,7 +303,7 @@ export async function addAttendee(
 
 export async function rescheduleBooking(
   tx: TenantTx,
-  deps: { clock: Clock; events?: BookingEvents },
+  deps: { clock: Clock; events: BookingEvents },
   input: { bookingId: string; startsAt: Date },
 ): Promise<void> {
   const b = await lockBooking(tx, input.bookingId);
@@ -352,7 +352,7 @@ export async function rescheduleBooking(
 
 export async function cancelBooking(
   tx: TenantTx,
-  deps: { clock: Clock; events?: BookingEvents },
+  deps: { clock: Clock; events: BookingEvents },
   input: { bookingId: string; reason: string },
 ): Promise<void> {
   if (input.reason.trim().length === 0)
@@ -392,7 +392,7 @@ export async function cancelBooking(
  */
 export async function linkRebooking(
   tx: TenantTx,
-  deps: { clock: Clock; events?: BookingEvents },
+  deps: { clock: Clock; events: BookingEvents },
   input: { cancelledBookingId: string; newBookingId: string },
 ): Promise<void> {
   if (input.cancelledBookingId === input.newBookingId)
@@ -430,7 +430,7 @@ const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show';
  */
 export async function recordAttendance(
   tx: TenantTx,
-  deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource; events?: BookingEvents },
+  deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource; events: BookingEvents },
   input: { bookingId: string; attendeeId: string; action: AttendanceAction },
 ): Promise<void> {
   const b = await lockBooking(tx, input.bookingId);
