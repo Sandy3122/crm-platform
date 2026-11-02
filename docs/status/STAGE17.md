@@ -5,7 +5,8 @@ proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
-UI0-11 done (2026-10-25) except UI0-09 (API client, session, caches) which is BLOCKED on S17-07 and S17-09.
+UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
+`__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
 
 ## Context check (2026-10-16)
@@ -128,6 +129,12 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
   before commit; found by `migration-reviewer` and `isolation-auditor`. Also: running a migration check as the database
   superuser gives the tables the wrong owner, and the re-run guard then hides it — run dev checks as `crm_owner` only.
 - Replayed Idempotency-Key responses are stored verbatim for 24 h: write handlers return identifiers and minimal fields.
+- UI0-09 (2026-11-02): the CSRF token PADR-039 requires had never been built (only the SameSite cookie), and login
+  CSRF was blocked only by Fastify's default body parsing. Both are now explicit and tested, with a walk over every
+  /v1 write route so a new route cannot skip the check. Lesson: a client task is a good audit of the server contract.
+- GitHub Actions has not run since 2026-10-29: every job stops with "recent account payments have failed or your
+  spending limit needs to be increased" (main and PR #30 alike). Local `npm run ci` is the only gate until the
+  owner fixes billing; PRs cannot show green checks until then.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
   dispatcher re-claims live work; fair order is least-recently-served tenant within a priority class.
@@ -179,6 +186,10 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 14. Industry-neutral SaaS branding (2026-10-25): the product is not healthcare-specific. Navigation labels, routes and
     settings use generic CRM terms (Leads, Deals, Contacts, Activities), not healthcare terms (Patients, Bookings,
     Enquiries). The dental vertical is a configuration layer, not the core identity. Recommendation: yes.
+15. PADR-070 §1 recorded change (2026-11-02, owner decision at UI0-09): keep React Router 7 (data mode, 7.18.5) instead of
+    TanStack Router; IDs-only route test, `requireSession` loader and fixed titles replace typed params; search text never in
+    URLs (PADR-053; the navigation spec's "search = query parameters" line changes). Recommendation: yes, and plan the
+    React Router 8 upgrade as a small dependency task (7.x still gets security updates). If no: about a day to switch routers.
 
 ## Stage close (S17-19, 2026-10-24)
 

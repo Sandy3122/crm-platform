@@ -97,14 +97,40 @@ Acceptance:
 - [ ] Omitted-field rendering: fields and columns absent from the API response are not rendered at all (test).
 
 ## UI0-09 API client, session and caches
-Status: todo · Depends on: UI0-08, S17-07, S17-09 · Context: PADR-013, 039, 053; PADR-070 §7
+Status: done 2026-11-02 (Claude Code; branch `ui0-09-api-client`; `npm run ci` all 13 gates: 34 test files, 649 tests,
+73 Playwright tests) · Depends on: UI0-08, S17-07, S17-09 · Context: PADR-013, 039, 053; PADR-070 §7 (+ §1 recorded change)
 Acceptance:
-- [ ] Typed client from the OpenAPI document (`openapi-fetch`) and TanStack Query; idempotency keys on creates and
-      actions; `If-Match` on edits with 412 handling.
-- [ ] Login through the platform's own e-mail one-time-code flow (PADR-071; NOT Keycloak OIDC), session cookie,
-      CSRF token on state changes; tenant switch and logout clear every cache.
-- [ ] Service worker (vite-plugin-pwa) caches static assets only; a test proves API responses are never cached.
-- [ ] Route params are IDs only; `document.title` never contains personal data (test over all routes).
+- [x] Typed client from the OpenAPI document (`openapi-fetch`) and TanStack Query; idempotency keys on creates and
+      actions; `If-Match` on edits with 412 handling. `src/api/client.ts` (types from `npm run api:types`): key on every
+      POST except the auth actions, kept across retries; PATCH/DELETE without If-Match refused before sending; retries
+      only 409 `request_in_progress` and 429 for reads and keyed writes; 412 → `ApiError.isStale` for `VersionConflict`.
+      Evidence: `src/api/client.test.ts` (15 tests).
+- [x] Login through the platform's own e-mail one-time-code flow (PADR-071; NOT Keycloak OIDC), session cookie,
+      CSRF token on state changes; tenant switch and logout clear every cache. Backend step 0 (was missing): CSRF token
+      derived from the session secret and checked in the pipeline for every cookie write (403 `csrf_token_invalid`),
+      `__Host-crm_session` cookie, `GET /v1/auth/session`, JSON-only sign-in routes (login CSRF). Client:
+      `pages/sign-in.tsx`, `api/auth.ts`, `api/clear.ts` (query cache, session, drafts, other tabs). Evidence:
+      `test/http-csrf.test.ts` (14, incl. a walk over every /v1 write route), `tests/session.spec.ts` (31),
+      `src/api/clear.test.ts`; mutation checks: no CSRF check fails 3, no JSON guard fails 1.
+- [x] Service worker (vite-plugin-pwa) caches static assets only; a test proves API responses are never cached.
+      `tests/sw.spec.ts` on the production build (2); mutation: adding a /v1 runtime cache fails both. Updates are offered
+      with a Reload notice (`src/sw-update.ts`, 3 tests).
+- [x] Route params are IDs only; `document.title` never contains personal data (test over all routes).
+      `src/route-params.test.ts` (mutation: a `:name` param fails it), title test over 12 routes in `tests/session.spec.ts`.
+
+Reviews: `isolation-auditor` on step 0 (no critical/high; fixed M1 login CSRF and L1 route walk); `ui-reviewer` (fixed
+B1 session-check loading and error states, S1–S9, S11, S12, P1–P3). Open items:
+- S10: strings use a local `t(id, message)` wrapper (as all of UI0 does), so `lingui extract` cannot collect them;
+  move to `@lingui/core/macro` across apps/web in one task before Arabic/Hindi catalogues are filled.
+- The organisation choice shows "Organisation N": `POST /v1/auth/session` returns tenant ids only. Add tenant display
+  names (additive) when a person in several tenants exists; there is also no list-my-tenants endpoint for a switcher.
+- P4: `tools/checks/repo-rules.ts` message still names the deleted `apps/web/src/config.ts` (owner approval to edit).
+- isolation-auditor L2/L3: `GET /v1/auth/session` counts as activity; the old `crm_session` cookie is not cleared
+  (development only).
+- Precache holds every font subset (about 1.6 MB); trim to the supported locales.
+- `vite-plugin-pwa` adds 8 build-time advisories (moderate/low); the high-level audit gate passes.
+- Lock-and-switch UI waits for the PIN decision (PADR-071, deferred); it will call `clearClientState()`.
+- React Router 8 upgrade as a small dependency task (PADR-070 §1 recorded change).
 
 ## UI0-10 UI release gates in CI
 Status: done (2026-10-25, Claude Code) · Depends on: UI0-05 (gates grow as UI0 proceeds) · Context: PADR-070 §8 (proposed amendment to PADR-057 C)
@@ -153,7 +179,7 @@ Level 4 — Tabs:    horizontal tabs for views of the SAME thing; real routes
 ```
 
 URL rules: `/{module}/{group}/{page}/{tab}` · Record detail: `/{module}/{id}/{tab}`
-Filters, date ranges, search, sorting = query parameters, NOT tabs.
+Filters, date ranges, sorting and page = query parameters (IDs and categories only), NOT tabs; search text is never in a URL (PADR-053; PADR-070 §1 recorded change 2026-11-02).
 
 Config shape per item:
 ```typescript
