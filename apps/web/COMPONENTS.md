@@ -340,3 +340,25 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Adaptations: sort headers are buttons with `aria-sort` and a screen-reader hint; checkbox column for single and bulk select (`getRowId` keeps selection stable); bulk-action bar only while rows are selected, in a polite live region; column-visibility menu (keeps at least one column); `filters` slot; client or server paging with page-size select; skeleton rows in the final layout (`aria-busy`); `EmptyState` when no rows; spacer-row virtualisation inside a real `<table>`; roving-tabindex keyboard (Arrow/Home/End/PageUp/PageDown move, Enter opens, Space selects); `meta.align: 'end'` for numbers; tokens and logical properties only; strings through Lingui
 - Gallery: pending · Tests: pending
 - Used in: —
+
+---
+
+## Libraries (not components)
+
+### API client and data cache (UI0-09)
+- Source: npm · Date pulled: 2026-11-02
+- Licence: MIT (openapi-fetch 0.17.0, @tanstack/react-query 5.105.1; checked on the npm registry 2026-11-02)
+- Dependencies added: openapi-fetch 0.17.0, @tanstack/react-query 5.105.1 (exact versions) · Bundle cost: JS
+  185.53 → 208.55 kB gzip for the whole app with the sign-in screen (budget 250 kB)
+- Use: `src/api/` only — one client (`api()`), `unwrap`, TanStack Query defaults (`query.ts`), memory only (no persister)
+
+### Service worker (UI0-09)
+- Source: npm · Date pulled: 2026-11-02
+- Licence: MIT (vite-plugin-pwa 2.0.0, workbox-build and workbox-precaching 7.4.1; checked 2026-11-02)
+- Dependencies added: vite-plugin-pwa 2.0.0 (dev, exact) · Bundle cost: none in the app bundle (registered by hand
+  in `src/pwa.ts`); `sw.js` plus the workbox runtime are served separately. Precache: 29 files, about 1.59 MB, mostly
+  font subsets (follow-up: precache only the subsets the supported locales need)
+- Audit: adds 6 moderate and 2 low advisories in build-time tools only (workbox-build, ejs, glob); the gate
+  (`--audit-level=high`) passes; nothing flagged ships to the browser
+- Config: `vite.config.ts` — precache the build output, no runtime caching, `/v1` and health routes never served
+  from the cache, update offered with a Reload notice (`src/sw-update.ts`)

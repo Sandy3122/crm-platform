@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { expect, mockSignedIn, test } from './fixtures';
 import AxeBuilder from '@axe-core/playwright';
 
 const ROUTES = [
@@ -29,6 +29,7 @@ for (const route of ROUTES) {
 for (const route of ROUTES) {
   test(`a11y dark: ${route.name} has no serious or critical violations`, async ({ browser }) => {
     const context = await browser.newContext({ colorScheme: 'dark' });
+    await mockSignedIn(context);
     const page = await context.newPage();
     await page.goto(route.path, { waitUntil: 'networkidle' });
     const results = await new AxeBuilder({ page })

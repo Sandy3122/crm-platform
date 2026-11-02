@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { Button as AriaButton, type ButtonProps as AriaButtonProps } from 'react-aria-components';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +27,7 @@ const sizes = {
 };
 
 interface ButtonProps extends AriaButtonProps {
+  ref?: Ref<HTMLButtonElement>;
   variant?: keyof typeof variants;
   size?: keyof typeof sizes;
 }

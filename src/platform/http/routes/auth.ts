@@ -1,15 +1,24 @@
 // Sign-in, sign-out and tenant switch (PADR-039, 071). The code request answers 202 whatever the address;
 // every refusal at the code check answers the same 401. The cookie is the only place a session secret travels.
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
 import { isUuid } from '../../ids.ts';
-import type { Pipeline } from '../auth.ts';
+import { csrfTokenOf, type Pipeline, SESSION_OVERALL_MS } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { clearedSessionCookie, createSession, endSession, sessionCookie } from '../session.ts';
 
 const email = { type: 'string', minLength: 3, maxLength: 254 } as const;
+
+// Login CSRF guard for the two routes that take no session: a cross-site form can send only form or text
+// bodies, and a JSON body from another site needs a CORS preflight this API never grants. Checked before the
+// body is parsed against the schema, so a future form or text parser cannot reopen it.
+async function requireJson(req: FastifyRequest): Promise<void> {
+  const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
+  if (type !== 'application/json')
+    throw new ProblemError('bad_request', { errors: [{ field: 'content-type', code: 'json_required' }] });
+}
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -20,6 +29,7 @@ export function registerAuthRoutes(
   app.post<{ Body: { email: string } }>(
     '/v1/auth/code',
     {
+      preValidation: requireJson,
       schema: {
         body: { type: 'object', required: ['email'], additionalProperties: false, properties: { email } },
       },
@@ -39,6 +49,7 @@ export function registerAuthRoutes(
   app.post<{ Body: { email: string; code: string; tenant_id?: string } }>(
     '/v1/auth/session',
     {
+      preValidation: requireJson,
       schema: {
         body: {
           type: 'object',
@@ -70,12 +81,27 @@ export function registerAuthRoutes(
         createSession(tx, { identityId: r.identityId, now: clock.now(), correlationId: req.id }),
       );
       if (!session) throw new ProblemError('unauthenticated');
-      return reply
-        .code(201)
-        .header('set-cookie', sessionCookie(session.cookie))
-        .send({ status: 'signed_in', tenant_id: r.tenantId, expires_at: session.expiresAt.toISOString() });
+      return reply.code(201).header('set-cookie', sessionCookie(session.cookie)).send({
+        status: 'signed_in',
+        tenant_id: r.tenantId,
+        expires_at: session.expiresAt.toISOString(),
+        csrf_token: session.csrfToken,
+      });
     },
   );
+
+  // "Am I signed in?" for the staff client, which cannot read the HttpOnly cookie. Identifiers and the CSRF
+  // token only: no name or e-mail. It counts as activity, like any other request, so the client must not poll it.
+  app.get('/v1/auth/session', async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const p = await pipeline.run(req, async ({ principal }) => principal);
+    if (p.kind !== 'membership') throw new ProblemError('forbidden');
+    return reply.code(200).send({
+      tenant_id: p.tenantId,
+      expires_at: new Date(p.authenticatedAt.getTime() + SESSION_OVERALL_MS).toISOString(),
+      csrf_token: csrfTokenOf(req),
+    });
+  });
 
   app.post('/v1/auth/logout', async (req, reply) => {
     await pipeline.run(req, async ({ tx, principal }) => {
@@ -133,10 +159,12 @@ export function registerAuthRoutes(
           correlationId: req.id,
         }),
       );
-      return reply
-        .code(200)
-        .header('set-cookie', sessionCookie(session.cookie))
-        .send({ status: 'switched', tenant_id: target, expires_at: session.expiresAt.toISOString() });
+      return reply.code(200).header('set-cookie', sessionCookie(session.cookie)).send({
+        status: 'switched',
+        tenant_id: target,
+        expires_at: session.expiresAt.toISOString(),
+        csrf_token: session.csrfToken,
+      });
     },
   );
 }

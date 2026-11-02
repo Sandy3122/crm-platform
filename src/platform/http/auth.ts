@@ -3,7 +3,7 @@
 // cookie's tenant part is a selector: authority is the hash of the secret found under that tenant's row
 // level security; a bearer token carries one tenant). A tenant header that disagrees is a 400; a requested
 // record never chooses the tenant. Whatever is wrong with a credential answers the same 401.
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
@@ -21,11 +21,15 @@ import type { BearerVerifier } from './identity.ts';
 import { ProblemError } from './problems.ts';
 import type { RateLimiter } from './rate-limit.ts';
 
-export const SESSION_COOKIE = 'crm_session';
+// The __Host- prefix makes the browser refuse the cookie unless it is Secure, has Path=/ and no Domain, so a
+// sibling subdomain cannot plant or overwrite it.
+export const SESSION_COOKIE = '__Host-crm_session';
+export const CSRF_HEADER = 'x-csrf-token';
 export const TENANT_HEADER = 'x-tenant-id';
 export const SESSION_OVERALL_MS = 24 * 3_600_000;
 export const SESSION_IDLE_MS = 3_600_000;
 const TOUCH_AFTER_MS = 60_000;
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 const CREDENTIAL_PARAMS = new Set([
@@ -41,11 +45,12 @@ const CREDENTIAL_PARAMS = new Set([
   'secret',
   'client_secret',
   'password',
-  SESSION_COOKIE,
+  'crm_session',
+  SESSION_COOKIE.toLowerCase(), // the check lowercases the parameter name
 ]);
 
 export type Principal =
-  | { kind: 'membership'; id: string; tenantId: string; sessionId: string }
+  | { kind: 'membership'; id: string; tenantId: string; sessionId: string; authenticatedAt: Date }
   | { kind: 'service_client'; id: string; tenantId: string };
 
 export interface PipelineContext {
@@ -59,6 +64,31 @@ type Credential = { kind: 'session'; tenantId: string; secret: string } | { kind
 
 export function hashSecret(secret: string): Buffer {
   return createHash('sha256').update(secret).digest();
+}
+
+/**
+ * The anti-CSRF token of a session (PADR-039 Stage 06). Derived from the cookie's secret, which only the
+ * server and the HttpOnly cookie hold, so another site can neither read nor compute it; nothing is stored.
+ * The prefix keeps it distinct from the stored hash of the secret.
+ */
+export function csrfToken(secret: string): string {
+  return createHash('sha256').update(`csrf:${secret}`).digest('base64url');
+}
+
+/** The CSRF token for the session cookie on this request (call only after the pipeline accepted it). */
+export function csrfTokenOf(req: FastifyRequest): string {
+  const cred = parseCredential(req);
+  if (cred.kind !== 'session') throw new ProblemError('forbidden');
+  return csrfToken(cred.secret);
+}
+
+/** A state change made with the session cookie must carry the session's token in the X-CSRF-Token header. */
+function checkCsrf(req: FastifyRequest, secret: string): void {
+  if (SAFE_METHODS.has(req.method)) return;
+  const sent = req.headers[CSRF_HEADER];
+  const want = Buffer.from(csrfToken(secret));
+  const got = Buffer.from(typeof sent === 'string' ? sent : '');
+  if (got.length !== want.length || !timingSafeEqual(got, want)) throw new ProblemError('csrf_token_invalid');
 }
 
 /** Credentials belong in the Authorization header or the session cookie, never in the URL. */
@@ -164,7 +194,13 @@ export function createPipeline(deps: {
         .where('id', '=', row.session_id)
         .execute();
     }
-    return { kind: 'membership', id: row.membership_id, tenantId: tx.tenantId, sessionId: row.session_id };
+    return {
+      kind: 'membership',
+      id: row.membership_id,
+      tenantId: tx.tenantId,
+      sessionId: row.session_id,
+      authenticatedAt: new Date(row.authenticated_at),
+    };
   }
 
   async function run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T> {
@@ -185,6 +221,7 @@ export function createPipeline(deps: {
       } else {
         tenantId = cred.tenantId;
         limiter.preAuth(req.ip, tenantId); // only a selector so far: bound per source address before the database
+        checkCsrf(req, cred.secret); // before the database: a forged request costs nothing
       }
       const header = req.headers[TENANT_HEADER];
       if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');

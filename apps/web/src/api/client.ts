@@ -1,0 +1,120 @@
+// The one API client (PADR-070 §1): typed from api/openapi.yaml with openapi-fetch, same-origin only. One
+// middleware adds what PADR-013 and 039 require of a staff client on every request:
+// - Idempotency-Key on creates and actions (POST), kept across retries so the server runs the write once;
+// - If-Match on PATCH and DELETE (a missing one is a programming error, caught here before the request);
+// - X-CSRF-Token on every state change made with the session cookie.
+// Retries (PADR-013): only 409 request_in_progress and 429, after Retry-After, and only for reads and keyed
+// writes; a network failure of a keyed write is retried with the same key, because a timeout means "unknown",
+// not "failed". No other 4xx is retried, and unkeyed actions (sign-in) are never retried.
+import createClient, { type Middleware } from 'openapi-fetch';
+import { ApiError, apiErrorFrom } from './errors';
+import type { paths } from './schema.gen';
+import { sessionStore } from './session';
+
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** Actions that take no Idempotency-Key: their answers carry a session secret, which is never stored for replay. */
+const NO_KEY = new Set(['/v1/auth/code', '/v1/auth/session', '/v1/auth/logout', '/v1/auth/switch']);
+/** Here a 401 means "wrong code" or "not signed in yet", not "the session ended". */
+const SIGN_IN = new Set(['/v1/auth/code', '/v1/auth/session']);
+
+export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+export const CSRF_HEADER = 'X-CSRF-Token';
+const MAX_ATTEMPTS = 4;
+const MAX_WAIT_S = 30;
+
+export interface ApiClientOptions {
+  fetch?: (req: Request) => Promise<Response>;
+  sleep?: (ms: number) => Promise<void>;
+  /** a request was refused 401 outside sign-in: the session has ended */
+  onSessionEnded?: () => void;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Exponential backoff with full jitter, for network failures that carry no Retry-After. */
+const backoffMs = (attempt: number) => Math.random() * Math.min(8_000, 250 * 2 ** attempt);
+
+function retryingFetch(base: (req: Request) => Promise<Response>, sleep: (ms: number) => Promise<void>) {
+  return async (req: Request): Promise<Response> => {
+    const keyed = req.headers.has(IDEMPOTENCY_HEADER);
+    const retryNetwork = SAFE.has(req.method) || keyed;
+    for (let attempt = 1; ; attempt++) {
+      let res: Response;
+      try {
+        res = await base(req.clone());
+      } catch (e) {
+        if (!retryNetwork || attempt >= MAX_ATTEMPTS) throw e;
+        await sleep(backoffMs(attempt));
+        continue;
+      }
+      // an unkeyed action (sign-in) is answered at once: the person sees "try again in N seconds" (S2)
+      if (!retryNetwork || attempt >= MAX_ATTEMPTS || !(await isRetryable(res))) return res;
+      const after = Number(res.headers.get('retry-after'));
+      await sleep(
+        Number.isFinite(after) && after > 0 ? Math.min(after, MAX_WAIT_S) * 1000 : backoffMs(attempt),
+      );
+    }
+  };
+}
+
+async function isRetryable(res: Response): Promise<boolean> {
+  if (res.status === 429) return true;
+  if (res.status !== 409) return false;
+  return (await apiErrorFrom(res)).code === 'request_in_progress';
+}
+
+export function createApiClient(opts: ApiClientOptions = {}) {
+  const client = createClient<paths>({
+    baseUrl: globalThis.location.origin, // same origin only (PADR-070 §7): the paths already start with /v1
+    fetch: retryingFetch(opts.fetch ?? ((r) => globalThis.fetch(r)), opts.sleep ?? defaultSleep),
+    credentials: 'same-origin',
+  });
+
+  const rules: Middleware = {
+    onRequest({ request, schemaPath }) {
+      const method = request.method;
+      if (SAFE.has(method)) return request;
+      if (method === 'POST' && !NO_KEY.has(schemaPath) && !request.headers.has(IDEMPOTENCY_HEADER))
+        request.headers.set(IDEMPOTENCY_HEADER, crypto.randomUUID());
+      if ((method === 'PATCH' || method === 'DELETE') && !request.headers.has('If-Match'))
+        throw new Error(`${method} ${schemaPath} needs If-Match: pass the version the person was editing`);
+      const csrf = sessionStore.get()?.csrfToken;
+      if (csrf) request.headers.set(CSRF_HEADER, csrf);
+      return request;
+    },
+    onResponse({ response, schemaPath }) {
+      if (response.status === 401 && !SIGN_IN.has(schemaPath)) opts.onSessionEnded?.();
+      return undefined;
+    },
+  };
+  client.use(rules);
+  return client;
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+/**
+ * Turns an openapi-fetch result into its data or a thrown ApiError, the shape TanStack Query expects.
+ * Use for every call: `api.GET('/v1/locations').then(unwrap)`.
+ */
+export async function unwrap<T>(r: { data?: T; error?: unknown; response: Response }): Promise<T> {
+  if (r.response.ok) return r.data as T;
+  throw await apiErrorFrom(r.response, r.error);
+}
+
+/** The strong ETag the server sent with a record, for If-Match on the next edit. */
+export const etagOf = (res: Response): string | null => res.headers.get('etag');
+
+let shared: ApiClient | null = null;
+let sessionEnded: () => void = () => {};
+
+/** The app's client; main.tsx sets what happens when the session ends. */
+export function api(): ApiClient {
+  shared ??= createApiClient({ onSessionEnded: () => sessionEnded() });
+  return shared;
+}
+export function onSessionEnded(fn: () => void): void {
+  sessionEnded = fn;
+}
+
+export { ApiError };

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const SCREENS = [
   { path: '/_gallery', name: 'gallery' },

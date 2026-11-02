@@ -4,11 +4,13 @@
 import { randomBytes } from 'node:crypto';
 import { audit } from '../audit/index.ts';
 import type { TenantTx } from '../db/index.ts';
-import { hashSecret, SESSION_COOKIE, SESSION_OVERALL_MS } from './auth.ts';
+import { csrfToken, hashSecret, SESSION_COOKIE, SESSION_OVERALL_MS } from './auth.ts';
 
 export interface NewSession {
   cookie: string;
   expiresAt: Date;
+  /** sent in the response body for the client to echo in X-CSRF-Token; derived, never stored */
+  csrfToken: string;
 }
 
 /**
@@ -53,6 +55,7 @@ export async function createSession(
   return {
     cookie: `s1.${tx.tenantId}.${secret}`,
     expiresAt: new Date(input.now.getTime() + SESSION_OVERALL_MS),
+    csrfToken: csrfToken(secret),
   };
 }
 
