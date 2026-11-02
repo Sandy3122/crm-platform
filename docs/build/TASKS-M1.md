@@ -1,0 +1,272 @@
+# Tasks — M1 Core records (Contact, Company, Inquiry, Deal, Task, Conversation shell)
+
+Status: APPROVED by the owner 2026-11-03 ("go with recommended"); active task file. Drafted 2026-11-03. Source: claude/14 §4 M1 (lines 116-119),
+`docs/claude-code/MASTER_PROMPTS.md` 153-172, PADR-073 (`docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` 407-476).
+Format follows `docs/build/TASKS-S17.md`. One task = one session = one branch from the latest `main`.
+
+## Owner decisions — all answered 2026-11-03 (recorded in 05f §7)
+
+Nothing is open for M1. The answers that shape M1 tasks:
+
+| # | Decision | Answer | Used in |
+|---|---|---|---|
+| 1 | PADR-073 M1 entry rule | Accepted | M1 starts |
+| 2 | Staff invite e-mail (closes A2 C3) | Built in M1 | M1-16 |
+| 3 | PADR-069, 070, 071, 072 | Accepted (PADR-071 heading fixed) | all |
+| 4 | `crm_router` allowlist (A1); A6 criterion-8 check stays a test | Approved both | — |
+| 5 | A4 h: engine acts as the system at delivery | Yes | M6 |
+| 6 | Q-056 staff-UI languages | English at launch, i18n- and RTL-ready and tested | M1-18 |
+| 7 | Product Catalogue, IP Restrictions | M9 | not M1 |
+| 8 | Skill and prompt wording to match PADR-073 | Done 2026-11-03 | — |
+| 9 | Four-level navigation framework first | Yes | M1-18 |
+| 10 | Generic UI labels (Contacts, Companies, Leads, Deals, Activities); API names stay core names | Yes | M1-18 |
+| 11 | Opt-out append-only for the app role | Yes | M1-04 |
+| 12 | PostgreSQL 18 only; repo rule for the one locking occupancy writer; repo-rules message fix | Yes | M1-02b |
+| 13 | Second factor (passkey, TOTP fallback) for tenant admins and operator access | Yes, before go-live, with M9 | not M1 |
+
+Facts the owner must supply: none for M1. Owner actions for later milestones are in 05f §7.3.
+
+## Rules for every M1 task
+
+- Use `/new-tenant-table` for every table. Tables get the standard RLS policy, an isolation test and an A1 entry.
+- Every record write also writes the change feed (closes A5 gap 1 as each module lands) and the audit trail.
+- Not-yours, unknown and malformed ids answer the same 404. A merged record answers 301/409 and an erased one 410.
+- Phones and dates come only from the locale component. No personal data in logs, URLs or the change feed (IDs and codes only).
+- Synthetic data only. Check the existing schema (`src/platform/db/schema.ts`) for a field-definition table before building one.
+- After each task: `npm run ci`, update this file, commit (2-3 files per commit, author Seeram Sandeep), no Co-Authored lines.
+- Docs are updated once per batch (owner preference). Task status must still match git.
+
+---
+
+## M1-01 Own-words check: domain modeling
+Status: todo · Depends on: — · gate: own-words Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure) · Context: `.claude/skills/own-words-check/SKILL.md`, PADR-014, 028, 029
+Steps:
+1. Run `/own-words-check` with the topic above. One scenario, options A-D, wait for the owner's letter and one line.
+2. Score 0-4 on the owner's own words only, explain, record in the `docs/status/STAGE17.md` checks table.
+Acceptance:
+- [ ] Score and explanation recorded. The gate for M1-04, M1-07, M1-08 and M1-14 is met (a score below 3 means we re-teach first).
+Reviewers: none.
+
+## M1-02 Independent check of the proof labels
+Status: todo · Depends on: — · Context: PADR-073 (05f §6, §7), `docs/status/PROOFS.md` "Open gaps and where they close", `docs/build/TASKS-S17.md` S17-27 triage
+Done already (2026-11-03, planning session): decisions recorded in 05f §7; STAGE17 and the skill and prompt wording updated; every open gap tied to a task in `PROOFS.md`.
+Steps:
+1. `independent-reviewer`: for each of A1-A11, check that no "now" gap is left and that each open gap has a task.
+2. Apply the label "PARTIAL – criteria met except milestone-bound gaps" only where the reviewer agrees.
+Acceptance:
+- [ ] Reviewer verdict recorded per proof in `PROOFS.md`; `npm run check:repo` passes.
+Reviewers: `independent-reviewer`.
+
+## M1-02b Platform clean-ups the owner approved
+Status: todo · Depends on: — · Context: 05f §7.1 #16, #19, #20; `tools/dev-setup.ts`, `tools/db/`, `tools/checks/repo-rules.ts`, `src/platform/booking/commands.ts`
+Steps:
+1. Remove the PostgreSQL 16 allowance and the `uuidv7` stand-in; setup refuses anything older than PostgreSQL 18.
+2. Add a repo rule: occupancy rows are written only through the one locking writer; show it catches a deliberate violation.
+3. Fix the stale `apps/web/src/config.ts` name in a repo-rules message.
+Acceptance:
+- [ ] `npm run setup:dev` on PostgreSQL 16 fails with a clear message; on 18 it passes.
+- [ ] A direct occupancy write outside `commands.ts` fails `npm run check:repo` (mutation shown); A8 still green.
+- [ ] `npm run ci` green.
+Reviewers: `isolation-auditor`.
+
+## M1-03 Custom fields: definitions, JSONB values, typed index (PADR-004)
+Status: todo · Depends on: M1-01 · Context: PADR-004 (05a 140-187), 017, 026, 036 (05c 31-59), 05e §2.3
+Steps:
+1. Field definition table (platform-owned), types, `searchable` flag, health classification for free text (05b 182).
+2. Typed index table for range filters and sorting, per-tenant unique values; a helper that writes values and index in one transaction.
+3. Field visibility goes through the one policy enforcement point (`src/platform/policy`). External-owned fields are read-only.
+Acceptance:
+- [ ] A range filter, a sort and a per-tenant unique value work on the typed index; the same value is allowed in two tenants.
+- [ ] Hidden fields never appear in values, index results, sort order or errors for a viewer without permission.
+- [ ] A1 lists the new tables; a table without the standard policy fails the catalog check.
+Isolation cases: another tenant's definition id answers 404; index query never crosses tenants; unique check does not leak existence across tenants.
+Reviewers: `isolation-auditor`, `migration-reviewer` before `db:commit`.
+
+## M1-04 Contact and contact points, shared contact points, consent
+Status: todo · Depends on: M1-01, M1-03 · gate: own-words Domain modeling · Context: PADR-014 (05a 395-432), 028 (05b 277-299), 05e 108, 09 blueprint 208-218
+Steps:
+1. Contact table and contact points (E.164 through the locale phone component, e-mail). A contact point can belong to several Contacts (shared phone, e.g. a family).
+2. Consent and opt-out records per channel, with source and time from the platform clock. Append-only for `crm_app`
+   (no UPDATE or DELETE grant; 05f §7.1 #18): a new consent is a new record, never an undone opt-out.
+3. Commands (create, update, add and remove contact point) in the Contact module's public `index.ts`.
+Acceptance:
+- [ ] A UAE and an India phone are stored as E.164 and shown in each pack's format; an invalid number is refused.
+- [ ] A shared phone resolves to all its Contacts; opt-out on a channel stops sends on every Contact sharing it only if the rule says so (test states the rule).
+- [ ] Each write adds a feed entry (IDs and versions only) and an audit row.
+Isolation cases: both tables, every command, feed entries.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-05 Contact API and contract tests
+Status: todo · Depends on: M1-04 · Context: PADR-013 (05a 353-394, 05e §7), 040, 036, `src/platform/http`
+Steps:
+1. Routes for list, get, create, update with idempotency keys, problem+json errors, snake_case names, field visibility and Location scope.
+2. Contract tests including unknown, other-tenant and malformed ids (byte-identical 404), merged (301/409) and erased (410) responses.
+Acceptance:
+- [ ] The A1 API test pattern (`a1-api.test.ts`) is repeated for Contact and passes.
+- [ ] OpenAPI types regenerate (`api-types.gen.ts`) with no diff left uncommitted.
+- [ ] Median timing of the 404 cases stays within 5 ms of each other.
+Isolation cases: list never holds another tenant's rows; write by the wrong tenant is refused.
+Reviewers: `isolation-auditor`.
+
+## M1-06 Relationships: guardian_of and authorized_representative_of
+Status: todo · Depends on: M1-04 · Context: PADR-028, 040 (05e 118), Q-028, Q-034
+Steps:
+1. Relationship table with recorded authorization, verification, limited scope, revocation.
+2. Age of majority read from the locale component (never a literal).
+3. Guardian or representative access goes through the one permission point.
+Acceptance:
+- [ ] A revoked relationship stops access at the next request.
+- [ ] Age of majority differs between the UAE and India packs in a test; a Contact who turns of age loses guardian access by rule.
+- [ ] Scope limits are enforced (a limited representative cannot read health-only fields).
+Isolation cases: relationships between Contacts of two tenants cannot be created.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-07 Staff-confirmed merge
+Status: todo · Depends on: M1-05, M1-06 · gate: own-words Domain modeling · Context: PADR-014, 029 (05b 300-335), 05e §2.3, 013
+Steps:
+1. Merge command: staff proposes, a second step confirms; moves contact points, relationships, inquiries and notes; keeps a merge record.
+2. Old id answers 301/409 per the contract. A4 guard catalogue gets a "merge in progress" guard (`TASKS-S17` 430).
+Acceptance:
+- [ ] A merge never runs without confirmation; two concurrent merges of the same Contact leave one winner.
+- [ ] Old id returns the contract response; search and the feed show the winner only.
+- [ ] A merged-away person's data is not left on the loser in search or the typed index.
+Isolation cases: cross-tenant merge refused as 404.
+Reviewers: `isolation-auditor`.
+
+## M1-08 Retention hold and erasure ledger
+Status: todo · Depends on: M1-05 · gate: own-words Domain modeling · Context: PADR-029 (05b 300-335), 042 (05c 192-215), 05e §2.3 (29-37), Q-025, Q-029 (08b 33)
+Steps:
+1. Retention hold with reason and review date; no default hold for the clinical-records duty (Q-025). Views of held records are audited.
+2. Erasure ledger: UUID-only entries, plus a keyed fingerprint of erased phones and e-mails used only to block re-import (on by default). Erasure lag 35 days.
+3. `retention.manage` permission gates holds and erasure.
+Acceptance:
+- [ ] The ledger holds no name, phone or e-mail in clear text (privacy scan finds none).
+- [ ] A held record cannot be erased; releasing the hold allows it.
+- [ ] A fingerprint of an erased phone blocks re-import of the same phone and only that.
+Isolation cases: ledger and holds per tenant; fingerprint key per tenant.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-09 Erasure execution
+Status: todo · Depends on: M1-07, M1-08 · Context: PADR-029, 042, 004 (05a 173), PROOFS A7, `TASKS-S17` 441
+Steps:
+1. Erasure work kind (declares pool, priority, ordering key, expiry, pause, retry, lease, timeout, dead-letter owner; emits no business events).
+2. Clears the Contact, contact points, relationships, typed index, search entries, audit values and the import archive; keeps the ledger entry.
+3. Restore plus rebuild must not bring an erased person back (closes A7 gap).
+Acceptance:
+- [ ] After erasure no table, search entry, index row, audit value or archive row holds the person (test scans every tenant table).
+- [ ] After a restore and rebuild the person is found nowhere (A7).
+- [ ] Erased id answers 410; the objection record is kept (05e 120).
+Isolation cases: erasing in tenant A touches nothing in tenant B.
+Reviewers: `isolation-auditor`, `independent-reviewer`.
+
+## M1-10 Company
+Status: todo · Depends on: M1-05 · Context: PADR-014, 017, `docs/knowledge/09` blueprint 208-258
+Steps: Company table, link to Contacts, API, custom fields, feed and audit. Product Catalogue is M9 (05f §7.1 #22).
+Acceptance:
+- [ ] CRUD and contract tests as in M1-05; a Contact can belong to several Companies.
+Isolation cases: table, routes, feed.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-11 Inquiry: stages, attribution, Referrer, inactivity
+Status: todo · Depends on: M1-05 · Context: PADR-014, 038 (05c 86-110), 017 (05a 428), Q-033, `src/platform/reporting`
+Steps:
+1. Inquiry table; tenant stages mapped to open/won/lost.
+2. First-touch attribution with provenance. Referrer is a separate credit.
+3. Inactivity parameter with a bulk preview (what would change), applied through a parameter-change work kind that emits no business events.
+4. Real Inquiry source for reporting, replacing the proof stub (`TASKS-S17` 437).
+Acceptance:
+- [ ] Moving a stage changes the open/won/lost state the reports read.
+- [ ] Attribution is written once and never overwritten by later touches; Referrer credit is separate.
+- [ ] Bulk preview matches what the change then does.
+Isolation cases: table, preview, parameter-change kind.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-12 Task model
+Status: todo · Depends on: M1-05 · Context: PADR-014, 051, `src/platform/automation`, `TASKS-S17` 430, 434, 451
+Steps:
+1. Task table (owner, due, subject link, state), API.
+2. Automation task action and deadline tasks (A10 gap); guard catalogue entries for consent and retention hold.
+Acceptance:
+- [ ] An automation rule creates a task through the registry action; a retention hold or opt-out guard blocks the rule action.
+- [ ] A10 deadline tasks and the one admin alert for re-categorized templates are tested.
+Isolation cases: table, routes, automation action.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-13 Conversation shell
+Status: todo · Depends on: M1-05 · Context: PADR-014, `docs/knowledge/09` blueprint; no channel logic (M4)
+Steps: conversation and message-stub tables linked to Contact; no sending. API, feed, audit. Message bodies are classed as health data by default.
+Acceptance:
+- [ ] A conversation attaches to a Contact; visibility follows the Contact's permissions; erasure (M1-09) clears it.
+Isolation cases: table, routes.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-14 Deal, Deal Parties and subject links
+Status: todo · Depends on: M1-10, M1-11 · gate: own-words Domain modeling · Context: PADR-014 amendment A (05a 423) and 256, R-004
+Steps:
+1. First, check mainstream multi-party deal models (R-004) from authoritative sources; write a one-page note with a recommendation.
+2. Deal keeps one primary Contact; Deal Parties with their own visibility rules; subject links.
+Acceptance:
+- [ ] The note is saved and reviewed before tables are built.
+- [ ] A Deal Party sees only what its visibility rule allows; the primary Contact is exactly one.
+Isolation cases: table, parties, routes.
+Reviewers: `isolation-auditor`, `migration-reviewer`, `independent-reviewer` on the note.
+
+## M1-15 List filters and saved views
+Status: todo · Depends on: M1-03, M1-05 · Context: PADR-004, 036, 053, `TASKS-S17` 435
+Steps: list filters and saved views run with the viewer's permissions; drill-down from reports through the list API (A6 gap).
+Acceptance:
+- [ ] A saved view shared with another user shows that user's own permitted rows and fields.
+- [ ] A filter on a field the viewer cannot see answers `filter_not_permitted`.
+- [ ] A6 drill-down numbers equal the list counts.
+Isolation cases: saved views per tenant and user.
+Reviewers: `isolation-auditor`.
+
+## M1-16 Staff invite e-mail (closes A2 C3)
+Status: todo · Depends on: — · Context: PADR-071, 039, `src/platform/identity`, `src/platform/mail`, PROOFS A2
+Steps: staff invite creates a Membership and sends a one-time link through the mail component; the link is single-use and expires.
+Acceptance:
+- [ ] A link used after the Membership is removed is refused (real link, not test-local).
+- [ ] A used or expired link is refused; the e-mail address never appears in logs or URLs.
+Isolation cases: invite for tenant A cannot create a Membership in tenant B.
+Reviewers: `isolation-auditor`.
+
+## M1-17 Real change-feed endpoint and entity_type check
+Status: todo · Depends on: M1-05 · Context: PADR-013, 049, PROOFS A5
+Steps: a real feed endpoint replaces the test-only route; `entity_type` gets a CHECK listing the M1 entities.
+Acceptance:
+- [ ] An expired cursor answers 410 `cursor_expired` on the real route, and a read from the purge point continues.
+- [ ] Inserting an unknown `entity_type` fails.
+Isolation cases: feed route per tenant.
+Reviewers: `isolation-auditor`, `migration-reviewer`.
+
+## M1-18 Staff UI: navigation framework and record screens
+Status: todo · Depends on: M1-05 · Context: PADR-070 (accepted), 05f §7.1 #5, #23, #24 (English at launch; navigation framework first; generic default labels such as "Leads" for Inquiry, tenant-configurable), `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md`
+Steps: config-driven navigation framework first; then Contact, Company, Inquiry, Deal and Task list/detail screens with every designed state (empty, loading, error, forbidden, erased, merged). Use `frontend-builder`.
+Acceptance:
+- [ ] Each record type has an API and a UI demo (c14 exit).
+- [ ] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA).
+Reviewers: `ui-reviewer` with screenshots in light, dark and right-to-left.
+
+## M1-19 Two-tenant demo: UAE and India packs
+Status: todo · Depends on: M1-18 · Context: Q-053 (08b 60-67), `src/platform/locale`
+Acceptance:
+- [ ] Two synthetic tenants (UAE and India) show correct phones, dates and age of majority on every M1 screen and API response.
+Reviewers: `ui-reviewer`.
+
+## M1-20 Proof re-runs and PADR-073 closure
+Status: todo · Depends on: M1-09, M1-12, M1-15, M1-16, M1-17 · Context: PADR-073 points 3 and 6, `docs/status/PROOFS.md`
+Steps: re-run A1 (every new table), A5, A7; bring A2, A3, A5 and A11 to PASS, or tie each remaining gap to a named task in a later milestone.
+Acceptance:
+- [ ] `PROOFS.md` shows PASS, or PARTIAL with each remaining gap named to a later task, for A2, A3, A5, A11; evidence listed.
+Reviewers: `proof-runner`, then `independent-reviewer`.
+
+## M1-21 Exit verification and stage close
+Status: todo · Depends on: all above · Context: c14 119, `/stage-close`
+Acceptance:
+- [ ] API and UI demo per record type.
+- [ ] Contract tests include merged 301/409 and erased 410.
+- [ ] A1 covers every new table; `npm run ci` is green.
+- [ ] Erasure clears records, typed index, audit values and import archive.
+- [ ] UAE and India demo is shown.
+- [ ] `/stage-close M1` run; status files match `git log`.
+Reviewers: `independent-reviewer`, `isolation-auditor`.
