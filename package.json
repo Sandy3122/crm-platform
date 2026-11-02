@@ -32,7 +32,7 @@
     "privacy:scan": "node tools/checks/privacy-scan.ts",
     "api:lint": "redocly lint api/openapi.yaml",
     "api:bundle": "redocly bundle api/openapi.yaml -o dist/openapi.json",
-    "api:types": "openapi-typescript api/openapi.yaml -o src/platform/http/api-types.gen.ts",
+    "api:types": "openapi-typescript api/openapi.yaml -o src/platform/http/api-types.gen.ts && openapi-typescript api/openapi.yaml -o apps/web/src/api/schema.gen.ts",
     "security:audit": "npm audit --audit-level=high",
     "ci": "node tools/ci-local.ts"
   },
