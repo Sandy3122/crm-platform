@@ -8,7 +8,7 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
 **S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40; the rest
-are bound to a named milestone or need owner input. S17-28 (migration 000011) done 2026-11-02. **Next: S17-29** (A3 flake). Only A5 is PASS; M1
+are bound to a named milestone or need owner input. S17-28 (migration 000011) and S17-29 (A3 flake: a test race in the webhook bulkhead) done 2026-11-02. **Next: S17-30** (A7 name matching). Only A5 is PASS; M1
 starts after the "close now" tasks (PADR-073 draft, owner-decision item 16). S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
 all 13 local gates green on the merged `main`: 39 test files, 686 tests, 73 Playwright tests).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.

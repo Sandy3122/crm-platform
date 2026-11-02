@@ -499,10 +499,20 @@ Acceptance:
   reserved"); the pools then wait with no timeout, and one A3 file run hung for 606 s. Run one suite at a time.
 
 ## S17-29 A3 ordering-keys flake
-Status: todo · Depends on: — · Context: `test/proofs/a3-work-queue.test.ts`, `src/platform/work`
+Status: done 2026-11-02 (Claude Code; the flake was the webhook-bulkhead test, not ordering keys; test-only fix) · Depends on: — · Context: `test/proofs/a3-work-queue.test.ts`, `src/platform/work`
 Acceptance:
-- [ ] The cause is found and written down (test timing or a real ordering bug); a real bug is fixed in `src/platform/work`.
-- [ ] `a3-work-queue.test.ts` green 20 runs in a row; no criterion weakened.
+- [x] Cause found. The ordering-keys test is not flaky: 20 of 20 alone. The failing test under load was the webhook
+      bulkhead (S17-23): (1) after the 15 s timeout an item goes back to `ready` with the kind's 1 s base retry delay
+      and full jitter (0-1 s), and the test stopped the pools only after a fixed 15.5 s sleep, so pool c sometimes
+      claimed the item again first and the check saw `claimed` or 2 failures; (2) pool c's default per-tenant in-flight
+      cap is `ceil(4/2) = 2`, so only 2 of the "4 saturating" items ran at once and items 3-4 started at ~15 s. No bug
+      in `src/platform/work`: retry with jitter and the per-tenant cap behave as designed. Fix (test only): the slow kind
+      retries after 60 s, pool c allows 4 in flight, the test waits until all 4 items have recorded `timeout` instead
+      of sleeping, and asserts all 4 started and nothing timed out before 15 s. Mutation: a 2 s timeout fails with
+      "expected 2068 to be greater than or equal to 15000". Criterion unchanged (real 15 s timeout, other pool < 1 s).
+- [x] `a3-work-queue.test.ts` green 20 runs in a row (all 15 tests each run; fairness same-class wait ~0.6 s, other
+      endpoint max 287 ms); `npm run ci` green. The other A3 failures seen on 2026-11-02 came from running several
+      suites at once (connection slots exhausted, a 97 s fairness wait, a 606 s hang), not from the code.
 
 ## S17-30 A7 name matching: multi-word, compound and spaced variants, sweep particles
 Status: todo · Depends on: — · Context: PADR-053 (amended), claude/14 A7 line 49, `src/platform/search/variants.ts`
