@@ -14,11 +14,13 @@
 //   executor receives it as the idempotency key towards the vendor;
 // - a circuit breaker pauses a workflow that acts faster than its limit (soft: runs acting at the same moment can
 //   overshoot it by the number in flight, never by the backlog; it guards against runaways, not exact quotas).
+import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { consumeOnce, type EventBus } from '../events/index.ts';
 import { ProblemError } from '../http/problems.ts';
-import type { Access } from '../policy/index.ts';
+import type { BoundLogger } from '../log/index.ts';
+import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
 
@@ -70,6 +72,8 @@ export interface EngineDeps {
   automation: AutomationRegistry;
   executor: ActionExecutor;
   breaker?: Breaker;
+  /** receives `automation.run_blocked` and `automation.breaker_tripped`; the audit entries are written either way */
+  log?: BoundLogger;
 }
 
 interface RunRow {
@@ -180,7 +184,14 @@ export function hasChainCycle(chained: { name: string; triggerEvent: string; emi
 
 export async function publishWorkflow(
   tx: TenantTx,
-  deps: { clock: Clock; access: Access; automation: AutomationRegistry },
+  deps: {
+    clock: Clock;
+    access: Access;
+    automation: AutomationRegistry;
+    /** who publishes, for the audit entry */
+    actor: Actor;
+    correlationId: string;
+  },
   input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
 ): Promise<{ id: string }> {
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
@@ -215,6 +226,16 @@ export async function publishWorkflow(
       })
       .returning('id')
       .executeTakeFirstOrThrow();
+    // Publishing changes what the system sends on its own: it is on the record, with who did it (IDs and codes only).
+    await audit(tx, {
+      actorType: deps.actor.kind,
+      actorId: deps.actor.id,
+      action: 'workflow.published',
+      entityType: 'workflow',
+      entityId: r.id,
+      correlationId: deps.correlationId,
+      data: { trigger_event: input.triggerEvent, chained, steps: input.definition.steps.length },
+    });
     return { id: r.id };
   } catch (e) {
     if ((e as { code?: string })?.code === '23505')
@@ -317,7 +338,27 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       where trigger_event = ${ev.type} and status = 'active'`.execute(tx.db);
     const trigger = automation.triggers().find((t) => t.eventType === ev.type);
     for (const wf of wfs.rows) {
-      if (ev.origin === 'automation' && (!wf.allow_chained || ev.chain_depth > MAX_CHAIN_DEPTH)) continue;
+      // The origin rule: an automation-made event starts only workflows published as chained. By design, no record.
+      if (ev.origin === 'automation' && !wf.allow_chained) continue;
+      // The depth limit is different: a workflow that WOULD have run is stopped, so the stop is on the run history
+      // (state exited, reason chain_depth_exceeded) and logged, never silent.
+      if (ev.origin === 'automation' && ev.chain_depth > MAX_CHAIN_DEPTH) {
+        const blocked = await sql<{ id: string }>`
+          insert into platform.workflow_run
+            (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
+             chain_depth, state, reason, correlation_id, created_at, updated_at)
+          values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin},
+                  ${ev.chain_depth}, 'exited', 'chain_depth_exceeded', ${ev.correlation_id}, ${now}, ${now})
+          on conflict do nothing
+          returning id`.execute(tx.db);
+        if (blocked.rows[0])
+          deps.log?.warn('automation.run_blocked', {
+            reason_code: 'chain_depth_exceeded',
+            ref_id: wf.id,
+            count: ev.chain_depth,
+          });
+        continue;
+      }
       const grace = ev.origin === 'sync' && wf.definition.syncGraceMs ? wf.definition.syncGraceMs : 0;
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
@@ -461,9 +502,28 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             const used = await sql<{ n: number }>`
               select count(*)::int as n from platform.workflow_action_log
               where workflow_id = ${wf.id} and created_at > ${new Date(now.getTime() - HOUR)}`.execute(tx.db);
-            if ((used.rows[0]?.n ?? 0) >= (await limitFor(tx, wf, now))) {
-              await sql`update platform.workflow set status = 'paused', pause_reason = 'circuit_breaker'
-                        where id = ${wf.id}`.execute(tx.db);
+            const limit = await limitFor(tx, wf, now);
+            if ((used.rows[0]?.n ?? 0) >= limit) {
+              // Several runs can see the trip at once (the limit is soft): only the one that pauses it reports it.
+              const paused = await sql<{ id: string }>`
+                update platform.workflow set status = 'paused', pause_reason = 'circuit_breaker'
+                where id = ${wf.id} and status = 'active' returning id`.execute(tx.db);
+              if (paused.rows[0]) {
+                await audit(tx, {
+                  actorType: 'automation',
+                  actorId: wf.id,
+                  action: 'workflow.breaker_tripped',
+                  entityType: 'workflow',
+                  entityId: wf.id,
+                  correlationId: run.correlation_id,
+                  data: { limit, used: used.rows[0]?.n ?? 0 },
+                });
+                deps.log?.warn('automation.breaker_tripped', {
+                  reason_code: 'circuit_breaker',
+                  ref_id: wf.id,
+                  count: used.rows[0]?.n ?? 0,
+                });
+              }
               await finish(tx, run.id, 'exited', 'circuit_breaker');
               return done();
             }
