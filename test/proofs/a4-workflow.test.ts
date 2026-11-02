@@ -40,6 +40,7 @@ import { createAccess, platformPermissions } from '../../src/platform/policy/ind
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { type ApiHarness, csrfOf, grantPermissions, makeSession, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { testEvents } from '../support/events.ts';
 import { testKeys } from '../support/identity.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
@@ -496,7 +497,7 @@ describe('A4.2 — cancel-and-recreate starts nothing (grace hold, rebook link, 
     expect(await runsOf(fx)).toMatchObject([{ state: 'waiting', origin: 'sync' }]); // held, nothing sent yet
     const moved = await book(fx, at(41), 'sync');
     await inTenant(fx, (tx) =>
-      linkRebooking(tx, { clock }, { cancelledBookingId: old, newBookingId: moved }),
+      linkRebooking(tx, { events: testEvents(), clock }, { cancelledBookingId: old, newBookingId: moved }),
     );
     await advanceTo(new Date(clock.now().getTime() + GRACE + MIN));
     expect(deliveredFor(old)).toHaveLength(0);
@@ -1014,22 +1015,30 @@ describe('A4 linkRebooking isolation', () => {
     const A = await fixture('link-a');
     const B = await fixture('link-b');
     const a1 = await book(A, at(131));
-    await inTenant(A, (tx) => cancelBooking(tx, { clock }, { bookingId: a1, reason: 'moved elsewhere' }));
+    await inTenant(A, (tx) =>
+      cancelBooking(tx, { events: testEvents(), clock }, { bookingId: a1, reason: 'moved elsewhere' }),
+    );
     const b1 = await book(B, at(131));
     const code = async (p: Promise<unknown>) => ((await p.catch((e: unknown) => e)) as ProblemError).code;
     expect(
       await code(
-        inTenant(B, (tx) => linkRebooking(tx, { clock }, { cancelledBookingId: a1, newBookingId: b1 })),
+        inTenant(B, (tx) =>
+          linkRebooking(tx, { events: testEvents(), clock }, { cancelledBookingId: a1, newBookingId: b1 }),
+        ),
       ),
     ).toBe('not_found');
     expect(
       await code(
-        inTenant(A, (tx) => linkRebooking(tx, { clock }, { cancelledBookingId: a1, newBookingId: b1 })),
+        inTenant(A, (tx) =>
+          linkRebooking(tx, { events: testEvents(), clock }, { cancelledBookingId: a1, newBookingId: b1 }),
+        ),
       ),
     ).toBe('not_found');
     expect(
       await code(
-        inTenant(A, (tx) => linkRebooking(tx, { clock }, { cancelledBookingId: a1, newBookingId: a1 })),
+        inTenant(A, (tx) =>
+          linkRebooking(tx, { events: testEvents(), clock }, { cancelledBookingId: a1, newBookingId: a1 }),
+        ),
       ),
     ).toBe('bad_request');
   });

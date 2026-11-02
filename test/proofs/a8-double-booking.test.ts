@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   addAttendee,
+  type BookingEvents,
   bookingSourceFor,
   cancelBooking,
   createBooking,
@@ -31,6 +32,7 @@ import { createAccess, platformPermissions } from '../../src/platform/policy/ind
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { grantPermissions } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { testEvents } from '../support/events.ts';
 import { testKeys } from '../support/identity.ts';
 import { PACK_TEST_NORTH, PACK_TEST_SOUTH } from '../support/locale-packs.ts';
 
@@ -72,10 +74,13 @@ async function staff(tenant: Tenant, permissions: string[]): Promise<Actor> {
 function run<T>(
   tenant: Tenant,
   actor: Actor,
-  fn: (tx: TenantTx, deps: { clock: TestClock; access: ReturnType<typeof createAccess> }) => Promise<T>,
+  fn: (
+    tx: TenantTx,
+    deps: { clock: TestClock; access: ReturnType<typeof createAccess>; events: BookingEvents },
+  ) => Promise<T>,
 ): Promise<T> {
   return t.db.withTenant(tenant.tenantId, (tx) =>
-    fn(tx, { clock, access: createAccess({ tx, catalogue, actor, clock }) }),
+    fn(tx, { clock, access: createAccess({ tx, catalogue, actor, clock }), events: testEvents() }),
   );
 }
 
@@ -393,6 +398,7 @@ describe('A8 — the proof can fail', () => {
             createBooking(
               tx,
               {
+                events: testEvents(),
                 clock,
                 access: createAccess({ tx, catalogue, actor: { kind: 'membership', id: uuidv7() }, clock }),
               },
@@ -1051,7 +1057,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
       run(A, x.admin, (tx, deps) =>
         recordAttendance(
           tx,
-          { clock: deps.clock, sourceOf: () => source },
+          { events: testEvents(), clock: deps.clock, sourceOf: () => source },
           { bookingId: x.bookingId, attendeeId: x.attendeeId, action },
         ),
       );
@@ -1067,7 +1073,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
     await run(A, y.admin, (tx, deps) =>
       recordAttendance(
         tx,
-        { clock: deps.clock, sourceOf: () => source },
+        { events: testEvents(), clock: deps.clock, sourceOf: () => source },
         { bookingId: y.bookingId, attendeeId: y.attendeeId, action: 'no_show' },
       ),
     );
@@ -1084,7 +1090,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
         run(A, x.admin, (tx, deps) =>
           recordAttendance(
             tx,
-            { clock: deps.clock, sourceOf: () => source },
+            { events: testEvents(), clock: deps.clock, sourceOf: () => source },
             { bookingId: x.bookingId, attendeeId: x.attendeeId, action },
           ),
         ),
@@ -1106,7 +1112,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
       run(A, x.admin, (tx, deps) =>
         recordAttendance(
           tx,
-          { clock: deps.clock, sourceOf: () => bookingSourceFor([]) },
+          { events: testEvents(), clock: deps.clock, sourceOf: () => bookingSourceFor([]) },
           {
             bookingId: x.bookingId,
             attendeeId: x.attendeeId,
@@ -1241,7 +1247,7 @@ describe('isolation — another tenant answers like an unknown record', () => {
       run(B, adminB, (tx, deps) =>
         recordAttendance(
           tx,
-          { clock: deps.clock, sourceOf: () => bookingSourceFor([]) },
+          { events: testEvents(), clock: deps.clock, sourceOf: () => bookingSourceFor([]) },
           { bookingId: bk.id, attendeeId: uuidv7(), action: 'confirm' },
         ),
       ),
