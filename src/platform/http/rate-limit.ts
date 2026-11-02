@@ -16,6 +16,8 @@ export interface RateLimitConfig {
   uiPerMinute: number;
   /** requests per minute per source address and tenant selector before any database work */
   preAuthPerMinute: number;
+  /** signed vendor webhook requests per minute per source address (default 6000: far above normal traffic) */
+  webhookPerMinute?: number;
 }
 
 interface Bucket {
@@ -85,6 +87,15 @@ export class RateLimiter {
   /** Before any database work, for a session cookie whose tenant part is only a selector. */
   preAuth(source: string, selector: string): void {
     this.#take([[`pre:${source}:${selector}`, this.#cfg.preAuthPerMinute]]);
+  }
+
+  /**
+   * A vendor webhook whose signature already verified, so only the vendor's own traffic spends tokens. Keyed by the
+   * source address; the limit sits far above normal traffic because nothing recovers a WhatsApp message we refuse
+   * (the lead sweep only recovers leads), so a trip is logged by the route as an alert.
+   */
+  webhook(source: string): void {
+    this.#take([[`webhook:${source}`, this.#cfg.webhookPerMinute ?? 6000]]);
   }
 
   /** A verified service client: its own bucket (a share of the tenant's) and the tenant's. */

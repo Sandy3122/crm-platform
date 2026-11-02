@@ -10,12 +10,15 @@ import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../../inbound/proc
 import type { BoundLogger } from '../../log/index.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
+import type { RateLimiter } from '../rate-limit.ts';
 
 export const META_WEBHOOK_PATH = '/webhooks/meta';
 const MAX_BODY_BYTES = 1_048_576;
 const MIN_SECRET_LENGTH = 16;
 const MAX_ID_LENGTH = 255; // the database limit on external and vendor event ids
 const MAX_PAYLOAD_CHARS = 60_000; // the inbox payload limit is 64 KiB
+/** Events accepted from one request; more is refused before anything is stored (not checked against Meta's batch size: owner question). */
+export const MAX_EVENTS_PER_REQUEST = 2_000;
 
 type System = 'meta_leadgen' | 'whatsapp';
 
@@ -91,9 +94,16 @@ function boundEvent(ev: WebhookEvent): WebhookEvent | null {
 
 export function registerWebhookRoutes(
   app: FastifyInstance,
-  deps: { db: Database; log: BoundLogger; clock: Clock; registry: WorkRegistry; appSecret: string },
+  deps: {
+    db: Database;
+    log: BoundLogger;
+    clock: Clock;
+    registry: WorkRegistry;
+    appSecret: string;
+    limiter: RateLimiter;
+  },
 ): void {
-  const { db, log, clock, registry, appSecret } = deps;
+  const { db, log, clock, registry, appSecret, limiter } = deps;
   // An empty or short secret would let anyone forge a signature; a missing kind would store and never process.
   if (appSecret.length < MIN_SECRET_LENGTH) throw new Error('webhook app secret is missing or too short');
   registry.get(INBOUND_PROCESS_KIND);
@@ -115,6 +125,13 @@ export function registerWebhookRoutes(
         log.warn('inbound.webhook_rejected', { reason_code: 'bad_signature', status_code: 401 });
         throw new ProblemError('unauthenticated');
       }
+      // Only signed traffic reaches the limiter, so a stranger cannot spend the vendor's tokens. A trip is an alert.
+      try {
+        limiter.webhook(req.ip);
+      } catch (e) {
+        log.warn('inbound.webhook_rate_limited', { reason_code: 'rate_limited', status_code: 429 });
+        throw e;
+      }
       let body: unknown;
       try {
         body = JSON.parse((raw as Buffer).toString('utf8'));
@@ -125,6 +142,14 @@ export function registerWebhookRoutes(
       let parked = 0;
       let skipped = 0;
       const events = extractEvents(body);
+      if (events.length > MAX_EVENTS_PER_REQUEST) {
+        log.warn('inbound.webhook_rejected', {
+          reason_code: 'too_many_events',
+          status_code: 400,
+          count: events.length,
+        });
+        throw new ProblemError('bad_request');
+      }
       for (const ev of events) {
         try {
           const route = await db.withRouter((tx) => resolveRoute(tx, ev.system, ev.externalId));

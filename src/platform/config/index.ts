@@ -24,6 +24,7 @@ export interface Config {
       clientShare: number;
       uiPerMinute: number;
       preAuthPerMinute: number;
+      webhookPerMinute?: number;
     };
   };
   db: {
@@ -61,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         clientShare: 0.5,
         uiPerMinute: int(env.CRM_RATE_UI_PER_MINUTE, 600),
         preAuthPerMinute: int(env.CRM_RATE_PREAUTH_PER_MINUTE, 6000),
+        webhookPerMinute: int(env.CRM_RATE_WEBHOOK_PER_MINUTE, 6000),
       },
     },
     db: {
