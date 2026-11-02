@@ -1052,6 +1052,51 @@ describe('Proof A9 — Unite pipeline tests', () => {
       expect(appt.StartTime).toBe('2026-06-02 11:00');
     });
 
+    // S17-35: the three outcomes after a reschedule write times out, driven through OperationRunner with the fault on
+    // the write itself (the fresh read before it is untouched). One write reaches the vendor each time: no blind retry.
+    describe('reschedule timeout through OperationRunner (PADR-047:355-357)', () => {
+      const seed = () =>
+        sim.seed('clinic-1', [makeAppt({ AppointmentId: 'A-001', StartTime: '2026-06-02 09:00' })]);
+
+      it('the vendor applied it and the answer was lost → applied, one write', () => {
+        seed();
+        sim.injectWriteFault('timeout_after_apply');
+        const rec = new OperationRunner(sim).executeReschedule('A-001', { StartTime: '2026-06-02 11:00' });
+        expect(rec.state).toBe('applied');
+        expect(defined(sim.getAppointment('A-001')).StartTime).toBe('2026-06-02 11:00');
+        expect(sim.writes).toEqual(['reschedule:A-001']);
+      });
+
+      it('the vendor never got it → pending (safe to send again later), still one write and nothing changed', () => {
+        seed();
+        sim.injectWriteFault('timeout');
+        const rec = new OperationRunner(sim).executeReschedule('A-001', { StartTime: '2026-06-02 11:00' });
+        expect(rec.state).toBe('pending');
+        expect(rec.error).toMatch(/not applied/);
+        expect(defined(sim.getAppointment('A-001')).StartTime).toBe('2026-06-02 09:00');
+        expect(sim.writes).toEqual(['reschedule:A-001']); // the runner did not send it a second time
+      });
+
+      it('someone else changed it during the outage → needs_attention, one write, their edit is kept', () => {
+        seed();
+        sim.injectWriteFault('timeout', () =>
+          sim.editAppointment('A-001', { StartTime: '2026-06-02 15:00' }),
+        );
+        const rec = new OperationRunner(sim).executeReschedule('A-001', { StartTime: '2026-06-02 11:00' });
+        expect(rec.state).toBe('needs_attention');
+        expect(rec.error).toMatch(/modified by someone else/);
+        expect(defined(sim.getAppointment('A-001')).StartTime).toBe('2026-06-02 15:00');
+        expect(sim.writes).toEqual(['reschedule:A-001']);
+      });
+
+      it('a fault aimed at the write leaves the fresh read alone (the test would be meaningless otherwise)', () => {
+        seed();
+        sim.injectWriteFault('timeout');
+        expect(sim.getAppointment('A-001')).toBeDefined(); // the read passes; the fault is still waiting
+        expect(() => sim.rescheduleAppointment('A-001', { StartTime: '2026-06-02 11:00' })).toThrow();
+      });
+    });
+
     it('reschedule timeout — outcome 1: change landed (re-fetch shows new value)', () => {
       sim.seed('clinic-1', [makeAppt({ AppointmentId: 'A-001', StartTime: '2026-06-02 09:00' })]);
       const before = defined(sim.getAppointment('A-001'));
