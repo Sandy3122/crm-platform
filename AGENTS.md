@@ -86,7 +86,11 @@ requests; the service worker never caches API responses; caches cleared on lock-
 
 - Commit author: Seeram Sandeep <seeram87@gmail.com> (`git -c user.name=... -c user.email=...`). Small commits, 2-3 files each.
 - One branch per task, from the latest `main`. When the task is done and the gates are green, merge into `main` with
-  `--no-ff` (locally, or by pull request when working in the cloud) and delete the branch.
+  `--no-ff` (locally, or by pull request when working in the cloud).
+- Branch retention: keep `main` plus the 3 most recent branches, locally and on GitHub. Before removing an older branch,
+  tag its last commit `archive/<branch>` (annotated, with the restore command `git switch -c <branch> archive/<branch>`),
+  push the tag, then delete the branch in both places. Never delete a branch with work not in `main` without the
+  owner's decision. The archive tags are never deleted.
 - Status files must match git. Before saying what is pending, done or next, check `git log` and `git status`; update the
   task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` in the same change as the work. Never report state from a
   status file alone.
