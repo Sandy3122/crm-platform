@@ -68,11 +68,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the current session
+         * @description Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token again after a page load. No personal data. It counts as activity, so clients must not poll it.
+         */
+        get: operations["readSession"];
         put?: never;
         /**
          * Sign in with the code
-         * @description 201 sets the `crm_session` cookie (HttpOnly, Secure, SameSite=Lax; 24 h overall, 1 h inactivity) bound to one tenant. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code, unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
+         * @description 201 sets the `__Host-crm_session` cookie (HttpOnly, Secure, SameSite=Lax, Path=/; 24 h overall, 1 h inactivity) bound to one tenant, and returns the session's `csrf_token`. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code, unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
          */
         post: operations["createSession"];
         delete?: never;
@@ -147,6 +151,18 @@ export interface components {
             tenant_id: string;
             /** Format: date-time */
             expires_at: string;
+            /** @description Echo in X-CSRF-Token on state changes. */
+            csrf_token: string;
+        };
+        SessionInfo: {
+            /** Format: uuid */
+            tenant_id: string;
+            /**
+             * Format: date-time
+             * @description The 24 h overall limit; idle time also ends it.
+             */
+            expires_at: string;
+            csrf_token: string;
         };
         Problem: {
             /** @constant */
@@ -157,7 +173,7 @@ export interface components {
              * @description Stable snake_case code. Codes are never renamed or reused; new codes are additive.
              * @enum {string}
              */
-            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "slot_conflict" | "capacity_full" | "booking_cancelled" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
+            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "csrf_token_invalid" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "slot_conflict" | "capacity_full" | "booking_cancelled" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
             detail?: string;
             /** @description Field errors, by field name only (never values). */
             errors?: {
@@ -207,6 +223,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+        CsrfToken: string;
         /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
         IdempotencyKey: string;
     };
@@ -300,6 +318,30 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    readSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     createSession: {
         parameters: {
             query?: never;
@@ -342,7 +384,10 @@ export interface operations {
     endSession: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -364,7 +409,10 @@ export interface operations {
     switchTenant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
             path?: never;
             cookie?: never;
         };

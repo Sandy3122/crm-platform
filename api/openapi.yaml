@@ -98,8 +98,8 @@ paths:
       tags: [Authentication]
       summary: Sign in with the code
       description: >
-        201 sets the `crm_session` cookie (HttpOnly, Secure, SameSite=Lax; 24 h overall, 1 h inactivity) bound
-        to one tenant. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not
+        201 sets the `__Host-crm_session` cookie (HttpOnly, Secure, SameSite=Lax, Path=/; 24 h overall, 1 h
+        inactivity) bound to one tenant, and returns the session's `csrf_token`. A person who belongs to several tenants first gets 200 `choose_tenant` (the code is not
         used up) and repeats the call with `tenant_id`. Every refusal (wrong, used, expired or voided code,
         unknown address, no Membership) is the same 401. 10 failed tries per account in 15 minutes give 429.
       security: []
@@ -127,6 +127,25 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: readSession
+      tags: [Authentication]
+      summary: Read the current session
+      description: >
+        Tells the staff client whether it is signed in (the cookie is HttpOnly) and gives it the CSRF token
+        again after a page load. No personal data. It counts as activity, so clients must not poll it.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The current session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionInfo' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -134,6 +153,8 @@ paths:
       summary: Sign out
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
       responses:
         '204':
           description: Signed out; the cookie is cleared.
@@ -151,6 +172,8 @@ paths:
         after the new one exists. No Membership, or no such tenant, is the same 403.
       security:
         - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
       requestBody:
         required: true
         content:
@@ -176,13 +199,23 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: crm_session
-      description: Opaque server-side session, `s1.<tenant>.<secret>`.
+      name: __Host-crm_session
+      description: >
+        Opaque server-side session, `s1.<tenant>.<secret>`. Every request with this cookie other than GET, HEAD
+        and OPTIONS must also send the session's token in `X-CSRF-Token` (403 `csrf_token_invalid` otherwise).
     bearerToken:
       type: http
       scheme: bearer
       description: Short-lived client-credentials token, bound to one tenant and one client. Header only.
   parameters:
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: >
+        Required when the request is authenticated by the session cookie (not with a bearer token): the
+        `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`.
+      schema: { type: string, minLength: 1, maxLength: 64 }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -246,12 +279,21 @@ components:
         tenant_id: { type: string, format: uuid }
     SessionStarted:
       type: object
-      required: [status, tenant_id, expires_at]
+      required: [status, tenant_id, expires_at, csrf_token]
       additionalProperties: false
       properties:
         status: { type: string, enum: [signed_in, switched] }
         tenant_id: { type: string, format: uuid }
         expires_at: { type: string, format: date-time }
+        csrf_token: { type: string, description: Echo in X-CSRF-Token on state changes. }
+    SessionInfo:
+      type: object
+      required: [tenant_id, expires_at, csrf_token]
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, description: The 24 h overall limit; idle time also ends it. }
+        csrf_token: { type: string }
     Problem:
       type: object
       required: [type, title, status, code]
@@ -271,6 +313,7 @@ components:
             - unauthenticated
             - forbidden
             - tenant_suspended
+            - csrf_token_invalid
             - field_owned_by_external_system
             - plan_limit_reached
             - field_not_permitted
