@@ -11,6 +11,7 @@ import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
+import { recordLog } from './telemetry-capture.ts';
 
 export const AUDIENCE = 'crm-api';
 export const ISSUER = 'https://id.test.invalid/realms/crm';
@@ -69,6 +70,7 @@ export async function startApi(
     clock,
     destination: {
       write: (line: string) => {
+        recordLog(line); // every HTTP test feeds the privacy scan (S17-36)
         opts.logSink?.(line);
         return true;
       },

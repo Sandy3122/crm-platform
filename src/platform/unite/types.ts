@@ -31,6 +31,8 @@ export interface SimulatorMode {
 /** A fault the simulator can inject into a single call. */
 export type FaultKind =
   | 'timeout'
+  /** the vendor applied the write, then the answer was lost (the caller sees the same timeout) */
+  | 'timeout_after_apply'
   | 'partial_response'
   | 'malformed_date'
   | 'unknown_status'

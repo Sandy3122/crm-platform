@@ -6,9 +6,11 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { FEED_SEQUENCE_KIND } from '../src/platform/feed/index.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger } from '../src/platform/log/index.ts';
 import { buildRuntime, startWorkers } from '../src/platform/runtime/index.ts';
 import { enqueue, validateKind } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { recordLog, recordMetrics } from './support/telemetry-capture.ts';
 
 let t: TestDb;
 const clock = new TestClock('2026-04-01T10:00:00Z');
@@ -73,7 +75,19 @@ describe('worker pools', () => {
       enqueue(tx, runtime.registry, clock, { kind: IDEMPOTENCY_EXPIRE_KIND, correlationId: uuidv7() }),
     );
     expect(idem).toBeTruthy();
-    const workers = startWorkers(t.db, runtime, clock, { workerId: 'rt', pollMs: 20, sampleMs: 100_000 });
+    const log = createLogger({
+      clock,
+      destination: { write: (l: string) => (recordLog(l), true) } as never,
+    }).with({
+      tenantId: 'platform',
+      correlationId: 'runtime-test',
+    });
+    const workers = startWorkers(t.db, runtime, clock, {
+      workerId: 'rt',
+      pollMs: 20,
+      sampleMs: 100_000,
+      log,
+    });
     try {
       const su = await t.raw('postgres');
       let states: string[] = [];
@@ -86,6 +100,7 @@ describe('worker pools', () => {
       }
       expect(states).toEqual(['done', 'done']);
     } finally {
+      recordMetrics(workers.metrics.snapshot());
       await workers.stop();
     }
   });

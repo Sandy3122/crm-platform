@@ -1,14 +1,18 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000011 committed (000011 on 2026-11-02, S17-28: `outcome_unknown` state and `meta_category` grant, schema 11), `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000012 committed (000011 `outcome_unknown` state and `meta_category` grant; 000012 `search_entry.field_values`, schema 12, both 2026-11-02), `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
-**S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40; the rest
-are bound to a named milestone or need owner input. S17-28 (migration 000011) and S17-29 (A3 flake: a test race in the webhook bulkhead) done 2026-11-02. **Next: S17-30** (A7 name matching). Only A5 is PASS; M1
+**S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40 (all done); the rest
+are bound to a named milestone or need owner input. S17-28 to S17-37, S17-39 and S17-40 done 2026-11-02 (migrations 000011 and 000012; real code: search field filter and
+held-search audit, webhook limits, sweep and `outcome_unknown` alerts, engine records and audits, nightly reporting
+rebuild, one locking writer for room occupancy, required events). `npm run ci` green: 13 gates, 722 tests. S17-34 keeps
+one point for the owner (record the attempt before the provider call). **S17-38 done: the independent check says A5 is
+not a plain PASS, so no list (a) proof is PASS now. Next: the owner's decision on PADR-073, then M1 planning.**. No list (a) proof is plain PASS (A5 re-checked 2026-11-02); M1
 starts after the "close now" tasks (PADR-073 draft, owner-decision item 16). S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
 all 13 local gates green on the merged `main`: 39 test files, 686 tests, 73 Playwright tests).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
@@ -136,6 +140,11 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 - UI0-09 (2026-11-02): the CSRF token PADR-039 requires had never been built (only the SameSite cookie), and login
   CSRF was blocked only by Fastify's default body parsing. Both are now explicit and tested, with a walk over every
   /v1 write route so a new route cannot skip the check. Lesson: a client task is a good audit of the server contract.
+- 2026-11-02 batch (S17-28..S17-40): running several test suites at once exhausts PostgreSQL connection slots and the pools
+  then wait with no timeout (one A3 run hung 606 s): run one suite at a time. The dispatcher role may read `claimed_at`
+  but not `finished_at` on `work_item` (column grants), so cross-tenant health checks use `claimed_at`. Row security is
+  forced on `work_item`: a raw owner-role UPDATE in a test silently changes nothing, so assert the update count.
+  A one-shot simulator fault is eaten by the runner's fresh read: aim faults at the call they are meant for.
 - GitHub Actions has not run since 2026-10-29: every job stops with "recent account payments have failed or your
   spending limit needs to be increased" (main and PR #30 alike). Local `npm run ci` is the only gate until the
   owner fixes billing; PRs cannot show green checks until then.

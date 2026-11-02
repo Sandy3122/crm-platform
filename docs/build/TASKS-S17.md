@@ -515,86 +515,128 @@ Acceptance:
       suites at once (connection slots exhausted, a 97 s fairness wait, a 606 s hang), not from the code.
 
 ## S17-30 A7 name matching: multi-word, compound and spaced variants, sweep particles
-Status: todo · Depends on: — · Context: PADR-053 (amended), claude/14 A7 line 49, `src/platform/search/variants.ts`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-053 (amended), claude/14 A7 line 49, `src/platform/search/variants.ts`
 Acceptance:
-- [ ] A multi-word query ("mohammed ali") matches only records holding both names (every token must match).
-- [ ] "Abdul Rahman", "Abdulrahman", "Abdel Rahman", "Abd al-Rahman" find each other, and a plain "Rahman" record is
+- [x] A multi-word query ("mohammed ali") matches only records holding both names (every token must match).
+- [x] "Abdul Rahman", "Abdulrahman", "Abdel Rahman", "Abd al-Rahman" find each other, and a plain "Rahman" record is
       not returned for "Abdulrahman"; each with a test that fails without the variant logic.
-- [ ] `nameSweep` ignores particles (al, el, bin, ibn, abu, bint) as stand-alone terms; a sweep for "Al Noor" does not
+- [x] `nameSweep` ignores particles (al, el, bin, ibn, abu, bint) as stand-alone terms; a sweep for "Al Noor" does not
       list every "Al" record.
+Result: `variants.ts` folds Abd compounds (`foldCompounds`) and `PARTICLES`; `search/index.ts` joins name words with AND
+(`nameCondition`) and refuses a name with no word. Tests in `a7-search.test.ts` ("A7 name matching (S17-30)"); mutations
+AND→OR, no compound folding, no particle filter each fail a named test. 690 tests, ci green.
 
 ## S17-31 A7 named-field filter and audited held search
-Status: todo · Depends on: — · Context: PADR-053, 036; claude/14 A7 line 49; `src/platform/audit`, `src/platform/policy`
+Status: done 2026-11-02 (Claude Code; migration committed as 000012, schema 12) · Depends on: — · Context: PADR-053, 036; claude/14 A7 line 49; `src/platform/audit`, `src/platform/policy`
 Acceptance:
-- [ ] `findCandidates` with a `namedFieldFilter` the viewer cannot read throws 403 `filter_not_permitted` itself
+- [x] `findCandidates` with a `namedFieldFilter` the viewer cannot read throws 403 `filter_not_permitted` itself
       (no caller-side helper needed); a permitted filter is applied.
-- [ ] `findHeld` writes an audit entry (actor, action, counts, no search text) in the same transaction; a test reads it,
+- [x] `findHeld` writes an audit entry (actor, action, counts, no search text) in the same transaction; a test reads it,
       and a second test proves the entry rolls back with the transaction.
+Result: `Viewer.canFilterField` (fails closed; a Location-scoped viewer needs the field permission in every searched
+Location); permitted filters match the new `search_entry.field_values` column, apart from `external_refs` so a typed
+reference cannot reach them. Held search writes `search.held_read` (actor, result count). Migration 000012 (reviewer: add
+`lock_timeout`, done). 8 new tests, mutation-checked (no 403, filter not applied, no audit). Open: nothing writes
+`fieldValues` yet; when a module starts, existing rows need a reindex.
 
 ## S17-32 A10 webhook rate limit and event cap
-Status: todo · Depends on: — · Context: PADR-045, 022; `src/platform/http/rate-limit.ts`, `/webhooks/meta`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-045, 022; `src/platform/http/rate-limit.ts`, `/webhooks/meta`
 Acceptance:
-- [ ] `/webhooks/meta` has a cap on entries per request (rejected before storage) and a rate limit keyed by the
+- [x] `/webhooks/meta` has a cap on entries per request (rejected before storage) and a rate limit keyed by the
       vendor app plus the source address (429 with Retry-After before storage); tests prove nothing is stored when either
       trips. Meta retries non-2xx deliveries and the sweep recovers leads, but nothing recovers WhatsApp messages: the
       limit must sit far above normal traffic and its trip must log an event code (documented in the task).
+Result: after the signature check, `RateLimiter.webhook(source)` (default 6000 a minute per source address,
+`CRM_RATE_WEBHOOK_PER_MINUTE`) answers 429 + Retry-After and logs `inbound.webhook_rate_limited`; more than 2000 events
+in one request answers 400 (`MAX_EVENTS_PER_REQUEST`, not checked against Meta's real batch size: owner question).
+Bad signatures never spend the limit. `a10-webhook-limits.test.ts` (5 tests), 3 mutations caught.
 
 ## S17-33 Alerts: repeated sweep failures and `outcome_unknown` items
-Status: todo · Depends on: — · Context: PADR-059 A, 049; `src/platform/log`, `src/platform/work/telemetry.ts`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-059 A, 049; `src/platform/log`, `src/platform/work/telemetry.ts`
 Acceptance:
-- [ ] "Keeps failing" = 3 consecutive failed sweeps for one Page: the kind logs a defined alert event code and
+- [x] "Keeps failing" = 3 consecutive failed sweeps for one Page: the kind logs a defined alert event code and
       increments a metric (no personal data); a success resets the count; tested.
-- [ ] A read and a metric give the count of `outcome_unknown` items per kind (IDs only), and any item older than 15
+- [x] A read and a metric give the count of `outcome_unknown` items per kind (IDs only), and any item older than 15
       minutes logs an alert event code; tested on TestClock.
+Result: `sweepAlert` (event `inbound.sweep_failing`, counter, route id + count only) from the third failed try; reads
+`outcomeUnknownSummary` / `listOutcomeUnknown`, gauge `work_outcome_unknown_items`, alert `work.outcome_unknown_stale`,
+sampled by the worker. `test/alerts.test.ts` (4 tests), 5 mutations caught. The sweep kind is still registered in
+`buildRuntime` only with M11 (pass `sweepAlert(log, metrics)` then).
 
 ## S17-34 A4 visibility: depth-limit block, breaker and publish audit
-Status: todo · Depends on: — · Context: PADR-051 (+05e §12.1), 016; `src/platform/automation/engine.ts`
+Status: done in part 2026-11-02 (Claude Code; the third point waits for an owner decision) · Depends on: — · Context: PADR-051 (+05e §12.1), 016; `src/platform/automation/engine.ts`
 Acceptance:
-- [ ] A run over the chain-depth limit is recorded (state `blocked` or an action-log row) and logged with an event code,
+- [x] A run over the chain-depth limit is recorded (state `blocked` or an action-log row) and logged with an event code,
       not skipped silently; test A4.5e changes from "proves silence" to "proves the record".
-- [ ] A breaker trip and a publish each write an audit entry; tests read them.
+- [x] A breaker trip and a publish each write an audit entry; tests read them.
 - [ ] The action attempt (execution key, attempt number) is recorded before the provider call, so a vendor that does
       not dedupe still gets one delivery after a crash; the test vendor stops deduping in that test.
+      OPEN, owner decision: recording the attempt before the call would make a crash mid-call an unknown outcome that
+      must be reconciled, not resent (PADR-005, 047). That changes the delivery guarantee for vendors that do not
+      dedupe on our key (at-most-once with reconcile, instead of the current at-least-once). Recommendation: decide
+      with M6 when the first real messaging action exists.
+Result: a depth stop is a run (`exited`, `chain_depth_exceeded`) + `automation.run_blocked`; breaker trip audits once
+(`workflow.breaker_tripped`) + `automation.breaker_tripped`; `publishWorkflow` audits `workflow.published` and now takes
+the actor and a correlation id. A4 37 tests; 5 mutations caught.
 
 ## S17-35 A9 reschedule timeout through OperationRunner
-Status: todo · Depends on: — · Context: claude/14 A9 line 51; `src/platform/unite/operations.ts`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: claude/14 A9 line 51; `src/platform/unite/operations.ts`
 Acceptance:
-- [ ] With a timeout injected on the reschedule call, `executeReschedule` reaches each of the three outcomes (landed →
+- [x] With a timeout injected on the reschedule call, `executeReschedule` reaches each of the three outcomes (landed →
       applied, old values → pending, something else changed → needs_attention), with no blind second write.
+Result: simulator gained `timeout_after_apply`, `injectWriteFault` (reads no longer eat the one-shot fault) and a
+`writes` log; 4 tests in `a9-unite-simulator.test.ts`, 3 mutations caught (incl. a blind retry). A9 107 tests.
 
 ## S17-36 A11 telemetry capture from HTTP and worker tests
-Status: todo · Depends on: — · Context: PROOFS A11 residual risk 1; `test/support/telemetry-capture.ts`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PROOFS A11 residual risk 1; `test/support/telemetry-capture.ts`
 Acceptance:
-- [ ] `test/http-pipeline.test.ts` and `test/runtime.test.ts` feed the capture; the privacy scan reads their output;
+- [x] `test/http-pipeline.test.ts` and `test/runtime.test.ts` feed the capture; the privacy scan reads their output;
       a planted leak there fails the scan.
-- [ ] The A7 telemetry test fails when its capture is missing and no longer swallows search errors.
+- [x] The A7 telemetry test fails when its capture is missing and no longer swallows search errors.
+Result: `startApi` records every log line (all HTTP tests), `runtime.test.ts` records the worker's logger and metrics;
+the scan read 130 real log lines and passed; a planted e-mail in the capture fails it (`app-log:131 email`). A7 gained a
+canary, a no-swallow search and a planted-term test.
 
 ## S17-37 A6 nightly rebuild schedule and stale-key alert
-Status: todo · Depends on: — · Context: PADR-052 (amended), 05e §7; `src/platform/reporting`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-052 (amended), 05e §7; `src/platform/reporting`
 Acceptance:
-- [ ] A scheduled kind enqueues the nightly scope rebuild per tenant once a day (tested on TestClock).
-- [ ] A read/metric reports the oldest dirty key age; above 15 minutes it logs an alert event code (tested).
-- [ ] No successful recompute for a tenant with dirty keys in 30 minutes logs an alert event code (tested).
-- [ ] A short rebuild runbook (`docs/runbooks/reporting-rebuild.md`). Definition-version change: deferred to M7 (triage).
+- [x] A scheduled kind enqueues the nightly scope rebuild per tenant once a day (tested on TestClock).
+- [x] A read/metric reports the oldest dirty key age; above 15 minutes it logs an alert event code (tested).
+- [x] No successful recompute for a tenant with dirty keys in 30 minutes logs an alert event code (tested).
+- [x] A short rebuild runbook (`docs/runbooks/reporting-rebuild.md`). Definition-version change: deferred to M7 (triage).
+Result: `reporting.nightly_rebuild` (perpetual per tenant, 02:00 UTC, re-arms itself; `ensureNightlyRebuild` is race-free
+with an advisory lock and runs from the worker at start and hourly); `reportingHealth` (gauge + `reporting.dirty_stale`,
+`reporting.recompute_stalled`) counted from the work queue through the dispatcher's own columns (it may read
+`claimed_at`, not `finished_at`). `test/reporting-schedule.test.ts` (7 tests), 5 mutations caught.
 
 ## S17-38 A5 independent check and PROOFS clean-up
-Status: todo · Depends on: — · Context: claude/14 A5 line 47; PROOFS A5, A10
+Status: done 2026-11-02 (Claude Code; independent-reviewer: A5 is not a plain PASS, recorded as PARTIAL with two product-bound gaps) · Depends on: — · Context: claude/14 A5 line 47; PROOFS A5, A10
 Acceptance:
-- [ ] `independent-reviewer` checks every A5 criterion against a passing test; the result reads PASS (no "platform
+- [x] `independent-reviewer` checks every A5 criterion against a passing test; the result reads PASS (no "platform
       level") or lists the gap.
-- [ ] Out-of-date "Missing" text corrected: A5 "HTTP 410 mapping"; A10 (a), (f), (k) closed by S17-26; A10 sweep and
+- [x] Out-of-date "Missing" text corrected: A5 "HTTP 410 mapping"; A10 (a), (f), (k) closed by S17-26; A10 sweep and
       lister milestone M5 (not M11).
+Result: reviewer per criterion - late commit PASS (no mutation was on record: added, the filter removal fails the test),
+restore/migration entries WEAK (origin labels written by the test; no real writer), no personal data PASS (columns), 410
+PASS (test-only route), sequencer while paused PASS (maintenance and suspension). A5 now reads PARTIAL; 5 fresh green runs.
+PROOFS: A5 "HTTP 410 mapping" and "7 of 7" corrected; A10 list (a), (f), (k) already closed by S17-26 and the sweep/lister
+milestone is M5 in the A10 text above.
 
 ## S17-39 A8 one occupancy-write helper that always locks
-Status: todo · Depends on: — · Context: PADR-061; `src/platform/booking/commands.ts` (`lockResources`)
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-061; `src/platform/booking/commands.ts` (`lockResources`)
 Acceptance:
-- [ ] Every insert or update of `resource_occupancy` goes through one helper that calls `lockResources` first; a test
+- [x] Every insert or update of `resource_occupancy` goes through one helper that calls `lockResources` first; a test
       (source scan or behaviour) fails if a write bypasses it.
+Result: `booking/occupancy.ts` is the only writer; `occupy` and `moveOccupancy` need the `LockedResources` that only
+`lockResources` returns (same transaction, same resources). 3 tests in `a8-double-booking.test.ts`; 4 mutations caught,
+including removing the row lock (the race tests fail). A8 38 tests.
 
 ## S17-40 Booking commands require the event bus
-Status: todo · Depends on: — · Context: PADR-052 (A6 gap j), 051; `src/platform/booking/commands.ts`
+Status: done 2026-11-02 (Claude Code) · Depends on: — · Context: PADR-052 (A6 gap j), 051; `src/platform/booking/commands.ts`
 Acceptance:
-- [ ] `events` is a required argument of the booking commands (type error if missing); existing callers pass it.
+- [x] `events` is a required argument of the booking commands (type error if missing); existing callers pass it.
+Result: required on create, reschedule, cancel, rebook and attendance; 54 test call sites now pass `testEvents()`
+(`test/support/events.ts`). A4, A6, A8 green.
 
 ---
 

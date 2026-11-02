@@ -22,8 +22,30 @@ export class UniteSimulator {
     return { ...this.#mode };
   }
 
-  injectFault(fault: FaultKind | null): void {
+  /** Every write the simulator received, in order, including ones that timed out (a blind retry shows up here). */
+  readonly writes: string[] = [];
+  #nextEffect: (() => void) | null = null;
+  #faultOnWriteOnly = false;
+
+  /**
+   * The next API call hits this fault, once. `effect` runs when it fires, while the caller waits: a front-desk edit
+   * that lands during an outage, for example.
+   */
+  injectFault(fault: FaultKind | null, effect?: () => void, onWriteOnly = false): void {
     this.#nextFault = fault;
+    this.#nextEffect = effect ?? null;
+    this.#faultOnWriteOnly = onWriteOnly;
+  }
+
+  /** Like injectFault, but reads pass untouched: only the next reschedule write meets the fault. */
+  injectWriteFault(fault: FaultKind, effect?: () => void): void {
+    this.injectFault(fault, effect, true);
+  }
+
+  #fireEffect(): void {
+    const e = this.#nextEffect;
+    this.#nextEffect = null;
+    e?.();
   }
 
   setOversizeThreshold(n: number): void {
@@ -97,8 +119,12 @@ export class UniteSimulator {
     appointmentId: string,
     changes: Partial<Pick<UniteAppointment, 'StartTime' | 'EndTime' | 'DoctorId'>>,
   ): UniteAppointment {
-    const fault = this.#consumeFault();
-    if (fault === 'timeout') throw new UniteTimeoutError();
+    this.writes.push(`reschedule:${appointmentId}`);
+    const fault = this.#consumeFault(true);
+    if (fault === 'timeout') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
+    }
     const appt = this.#findById(appointmentId);
     if (!appt) throw new UniteNotFoundError(appointmentId);
 
@@ -112,6 +138,10 @@ export class UniteSimulator {
       if (changes.StartTime) appt.StartTime = changes.StartTime;
       if (changes.EndTime) appt.EndTime = changes.EndTime;
       if (changes.DoctorId) appt.DoctorId = changes.DoctorId;
+    }
+    if (fault === 'timeout_after_apply') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
     }
     return { ...appt };
   }
@@ -190,9 +220,11 @@ export class UniteSimulator {
     return undefined;
   }
 
-  #consumeFault(): FaultKind | null {
+  #consumeFault(isWrite = false): FaultKind | null {
+    if (this.#faultOnWriteOnly && !isWrite) return null; // a read leaves a write-only fault for the write
     const f = this.#nextFault;
     this.#nextFault = null;
+    this.#faultOnWriteOnly = false;
     return f;
   }
 }
