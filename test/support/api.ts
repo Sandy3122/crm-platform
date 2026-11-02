@@ -47,6 +47,8 @@ export interface StartOptions {
   trustProxyHops?: number;
   /** Meta webhook receiver (/webhooks/meta) */
   webhooks?: { appSecret: string };
+  /** receives every log line (JSON text); default discards */
+  logSink?: (line: string) => void;
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
 }
@@ -63,7 +65,15 @@ export async function startApi(
     key: publicKey,
     now: () => clock.now(),
   });
-  const log = createLogger({ clock, destination: { write: () => true } as never }).with({
+  const log = createLogger({
+    clock,
+    destination: {
+      write: (line: string) => {
+        opts.logSink?.(line);
+        return true;
+      },
+    } as never,
+  }).with({
     tenantId: 'platform',
     correlationId: 'test',
   });
