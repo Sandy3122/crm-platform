@@ -35,6 +35,7 @@ import { IDEMPOTENCY_EXPIRE_KIND, idempotencyExpireKind } from '../../src/platfo
 import type { ProblemError } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { createLogger } from '../../src/platform/log/index.ts';
 import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { type ApiHarness, csrfOf, grantPermissions, makeSession, startApi } from '../support/api.ts';
@@ -118,6 +119,11 @@ const executor: ActionExecutor = async (tx, req) => {
 let t: TestDb;
 let api: ApiHarness;
 let seq = 0;
+const logLines: string[] = [];
+const engineLog = createLogger({
+  clock,
+  destination: { write: (l: string) => (logLines.push(l), true) } as never,
+}).with({ tenantId: 'platform', correlationId: 'a4-engine' });
 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 8 });
@@ -128,6 +134,7 @@ beforeAll(async () => {
     automation,
     executor,
     breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10 },
+    log: engineLog,
   });
   registry.register(idempotencyExpireKind(clock, () => registry));
   api = await startApi(t.db, clock, {
@@ -250,7 +257,11 @@ const publish = (
   allowChained = false,
 ) =>
   inTenant(fx, (tx, access) =>
-    publishWorkflow(tx, { clock, access, automation }, { name, triggerEvent, definition, allowChained }),
+    publishWorkflow(
+      tx,
+      { clock, access, automation, actor: fx.admin, correlationId: uuidv7() },
+      { name, triggerEvent, definition, allowChained },
+    ),
   );
 
 const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'a4', concurrency: 4 });
@@ -276,6 +287,17 @@ const runsOf = (fx: Fx) =>
       .orderBy('r.created_at')
       .orderBy('r.id')
       .execute(),
+  );
+const auditsOf = (fx: Fx, action: string) =>
+  t.db.withTenant(
+    fx.tenant.tenantId,
+    async (tx) =>
+      (
+        await sql<{ actor_id: string; actor_type: string; entity_id: string; data: Record<string, unknown> }>`
+        select actor_id, actor_type, entity_id, data from platform.audit_log where action = ${action}`.execute(
+          tx.db,
+        )
+      ).rows,
   );
 const logCount = (fx: Fx) =>
   t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
@@ -725,13 +747,14 @@ describe('A4.5 — opted-in chains stop at depth 3', () => {
     await publish(fx, 'W4', 'chain.e4', link(null), true);
     await book(fx, at(51));
     await drain();
-    const runs = await runsOf(fx);
+    const runs = (await runsOf(fx)).filter((r) => r.reason !== 'chain_depth_exceeded');
     expect(runs.map((r) => [r.workflow, r.chain_depth])).toEqual([
       ['W0', 0],
       ['W1', 1],
       ['W2', 2],
       ['W3', 3],
     ]);
+    // W4 never ran: it is on the history as stopped by the depth limit (S17-34), nothing more
     expect(runs.some((r) => r.workflow === 'W4')).toBe(false);
     expect(Math.max(...runs.map((r) => r.chain_depth))).toBe(MAX_CHAIN_DEPTH);
   });
@@ -768,32 +791,42 @@ describe('A4.5b — version compare: a late event for a changed record still sta
   });
 });
 
-// ---- 5e. depth-limit silent skip (Missing item e) -------------------------------------------------------------------
+// ---- 5e. depth limit is recorded, not silent (S17-34) ----------------------------------------------------------------
 
-describe('A4.5e — a run over the chain-depth limit is skipped silently', () => {
-  it('W4 at depth 4 is not started, no blocked state or audit record exists for it', async () => {
+describe('A4.5e — a run stopped by the chain-depth limit is on the record', () => {
+  it('W4 at depth 4 does not act, but its stop is a run (exited, chain_depth_exceeded) and a log line', async () => {
     const link = (emit: string | null): WorkflowDefinition => ({
       ...(emit ? { emits: [emit] } : {}),
       steps: emit
         ? [{ id: 's', type: 'action', action: 'change_field', params: { emit } }]
         : [{ id: 's', type: 'action', action: 'send_message' }],
     });
-    const fx = await fixture('depth-silent', { permissions: ['workflows.publish_chained'] });
+    const fx = await fixture('depth-recorded', { permissions: ['workflows.publish_chained'] });
     await publish(fx, 'W0', 'booking.created', link('chain.e1'));
     await publish(fx, 'W1', 'chain.e1', link('chain.e2'), true);
     await publish(fx, 'W2', 'chain.e2', link('chain.e3'), true);
-    await publish(fx, 'W3', 'chain.e3', link('chain.e4'), true);
-    await publish(fx, 'W4', 'chain.e4', link(null), true);
+    const w3 = await publish(fx, 'W3', 'chain.e3', link('chain.e4'), true);
+    const w4 = await publish(fx, 'W4', 'chain.e4', link(null), true);
+    const acted = logCount(fx);
     await book(fx, at(210));
     await drain();
     const runs = await runsOf(fx);
-    expect(runs.some((r) => r.workflow === 'W4')).toBe(false);
-    // no 'blocked' or 'depth_exceeded' state recorded — it was simply skipped
-    const allStates = runs.map((r) => r.state);
-    expect(allStates.every((s) => s === 'completed')).toBe(true);
-    // no record that the depth-limited skip happened (the engine's continue at line 320 is silent)
-    const blocked = runs.filter((r) => r.reason === 'depth_exceeded' || (r.state as string) === 'blocked');
-    expect(blocked).toHaveLength(0);
+    const stopped = runs.filter((r) => r.workflow === 'W4');
+    expect(stopped).toEqual([
+      expect.objectContaining({
+        state: 'exited',
+        reason: 'chain_depth_exceeded',
+        chain_depth: MAX_CHAIN_DEPTH + 1,
+      }),
+    ]);
+    // the four that ran completed; the stopped one did not act (W0-W3 acted once each, W4 never)
+    expect(runs.filter((r) => r.workflow !== 'W4').every((r) => r.state === 'completed')).toBe(true);
+    expect(await logCount(fx)).toBe((await acted) + 4);
+    // and it was said out loud, with the workflow id and the depth, nothing else
+    const line = logLines.find((l) => l.includes('automation.run_blocked') && l.includes(w4.id));
+    expect(line).toBeDefined();
+    expect(line).toContain('"count":4');
+    expect(line).not.toContain(w3.id);
   });
 });
 
@@ -814,6 +847,15 @@ describe('A4.6 — the circuit breaker pauses a runaway workflow', () => {
       db.selectFrom('platform.workflow').select(['status', 'pause_reason']).executeTakeFirstOrThrow(),
     );
     expect(wf).toEqual({ status: 'paused', pause_reason: 'circuit_breaker' });
+    // the trip is on the audit log exactly once, even though several runs saw it, and logged
+    const tripped = await auditsOf(fx, 'workflow.breaker_tripped');
+    expect(tripped).toHaveLength(1);
+    expect(tripped[0]).toMatchObject({ actor_type: 'automation', data: { limit: BREAKER_CAP } });
+    expect(
+      logLines.some(
+        (l) => l.includes('automation.breaker_tripped') && l.includes(tripped[0]?.entity_id ?? '?'),
+      ),
+    ).toBe(true);
     const states = (await runsOf(fx)).map((r) => r.reason ?? r.state);
     expect(states.filter((s) => s === 'circuit_breaker').length).toBeGreaterThanOrEqual(1);
     // every run that did not act ended as exited for the breaker or because the workflow was already paused
@@ -1049,5 +1091,27 @@ describe('A4.1c — polling reschedules and follow-ups', () => {
     await advanceTo(new Date(at(405).getTime() + DAY + MIN));
     expect(deliveredFor(b)).toHaveLength(1);
     expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
+  });
+});
+
+// ---- publish is audited (S17-34) -------------------------------------------------------------------------------------
+
+describe('A4 publish audit', () => {
+  it('a publish writes one audit entry with who and what; a refused publish writes none', async () => {
+    const denied = await fixture('publish-audit-denied', { bare: true });
+    const e = await publish(denied, 'nope', 'booking.created', sendNow).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('forbidden');
+    expect(await auditsOf(denied, 'workflow.published')).toEqual([]);
+
+    const fx = await fixture('publish-audit');
+    const { id } = await publish(fx, 'audited', 'booking.created', sendNow);
+    const entries = await auditsOf(fx, 'workflow.published');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      actor_id: fx.admin.id,
+      actor_type: fx.admin.kind,
+      entity_id: id,
+      data: { trigger_event: 'booking.created', chained: false, steps: sendNow.steps.length },
+    });
   });
 });
