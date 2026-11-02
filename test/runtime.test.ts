@@ -21,6 +21,7 @@ const EXPECTED = [
   'platform.idempotency_expire',
   'platform.feed_sequence',
   'booking.reservation_expire',
+  'inbound.process_inbox',
   'reporting.event',
   'reporting.rollup_recompute',
   'reporting.rollup_rebuild',

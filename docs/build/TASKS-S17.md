@@ -374,9 +374,22 @@ Acceptance: the "Missing" lists for A4, A6 and A11 in `docs/status/PROOFS.md`, e
 Done: A4 — tests 5b (version-compare gap) and 5e (depth-limit silent skip); A6 — tests gap (d) enqueueRebuild wired through pool D, gap (f) 30 s cancellation proven via 57014, gap (g) closed-month rollup recomputation; A11 — `capture-pg-log.sh` falls back to local PG log in no-Docker workspace. 36 A4 tests, 27 A6 tests, all pass.
 
 ## S17-26 A10 features and tests
-Status: todo (waits for the features) · Depends on: S17-22 not required
+Status: done in part 2026-10-30 (Claude Code; webhook route, sweep, paused-tenant processing, re-categorization and opt-out built with tests; A10 stays PARTIAL, see the list below) · Depends on: S17-22 not required
 Acceptance: webhook route (rejected before storage), sweep of lost webhooks with a vendor-listing seam, template
 re-categorization (migration for `meta_category`), deadline tasks, paused-tenant consumer; see the gap list in STAGE17.md.
+
+Result (2026-10-30, branch `s17-26-a10-features`; evidence: `npm run ci` all 13 gates, 34 test files, 651 tests):
+- [x] Webhook route `POST /webhooks/meta`: signature over raw bytes before storage (`a10-webhook`, `a10-hardening`).
+- [x] Sweep with a vendor-listing seam (`src/platform/inbound/sweep.ts`, `a10-sweep`). The real Meta lister and the
+      production registration wait for M11.
+- [x] Template re-categorization: `applyMetaCategory`, `meta_category` update grant (pending in `migrations/current.sql`),
+      `canSendTemplate` hold (`a10-recategorization`).
+- [ ] Deadline tasks and the one admin alert for affected bookings: need the task model (not built). Open.
+- [x] Paused-tenant consumer: `inbound.process_inbox` held while suspended or in maintenance (`a10-pause-and-optout`).
+- [x] Opt-out blocks marketing without a revocation row (A10 k).
+- Reviews: `migration-reviewer` (fixed: build needs schema 11, one ALTER with lock_timeout and NOT VALID; still to do: a
+  later migration validates `work_item_state_check`), `isolation-auditor` (fixed: bad-event isolation, empty body,
+  weak secret, sweep never dead, isolation tests; open: wamid in the parked table, rate limit/event cap, sweep alert).
 
 ---
 

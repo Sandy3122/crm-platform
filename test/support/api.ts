@@ -45,6 +45,8 @@ export interface StartOptions {
   /** person sign-in routes (/v1/auth/*) */
   identity?: IdentityProvider;
   trustProxyHops?: number;
+  /** Meta webhook receiver (/webhooks/meta) */
+  webhooks?: { appSecret: string };
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
 }
@@ -79,6 +81,7 @@ export async function startApi(
     bearer,
     ...(opts.registry ? { registry: opts.registry } : {}),
     ...(opts.identity ? { identity: opts.identity } : {}),
+    ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();
