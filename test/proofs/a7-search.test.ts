@@ -30,7 +30,7 @@ import {
   writeSearchRowWithPhone,
 } from '../../src/platform/search/index.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
-import { CAPTURE_DIR } from '../support/telemetry-capture.ts';
+import { CAPTURE_DIR, recordLog } from '../support/telemetry-capture.ts';
 
 let t: TestDb;
 let AE: Awaited<ReturnType<typeof makeTenant>>;
@@ -688,25 +688,26 @@ describe('A7 privacy', () => {
   });
 
   it('telemetry capture from this test run contains no search terms', async () => {
-    // Run a search so that any telemetry would be emitted
-    const v = viewer(['locations.view']);
-    await t.db.withTenant(AE.tenantId, async (tx) => {
-      try {
-        await findCandidates(tx, v, { name: 'telemetry-leak-check' });
-      } catch {
-        // may find nothing; that's fine
-      }
-    });
+    const term = 'telemetry-leak-check';
+    // A search that logs would show up in the capture. Errors are NOT swallowed: a failing search fails the test.
+    // The canary line proves the capture is being written, so "no leak found" cannot mean "nothing was captured".
+    recordLog(JSON.stringify({ event: 'a7.canary' }));
+    await t.db.withTenant(AE.tenantId, (tx) =>
+      findCandidates(tx, viewer(['locations.view']), { name: term }),
+    );
 
-    // Check that captured telemetry doesn't contain the search term
-    const files = ['app-log.jsonl', 'metrics.jsonl', 'traces.jsonl', 'errors.jsonl'];
-    for (const file of files) {
+    const log = `${CAPTURE_DIR}/app-log.jsonl`;
+    expect(existsSync(log), 'the capture directory must exist: nothing was recorded').toBe(true);
+    expect(readFileSync(log, 'utf8')).toContain('a7.canary');
+    for (const file of ['app-log.jsonl', 'metrics.jsonl', 'traces.jsonl', 'errors.jsonl']) {
       const path = `${CAPTURE_DIR}/${file}`;
-      if (existsSync(path)) {
-        const content = readFileSync(path, 'utf8');
-        expect(content).not.toContain('telemetry-leak-check');
-      }
+      if (existsSync(path)) expect(readFileSync(path, 'utf8'), file).not.toContain(term);
     }
+  });
+
+  it('the leak check can fail: a term written to the capture is found', () => {
+    recordLog(JSON.stringify({ event: 'a7.planted', note: 'planted-term-for-check' }));
+    expect(readFileSync(`${CAPTURE_DIR}/app-log.jsonl`, 'utf8')).toContain('planted-term-for-check');
   });
 });
 
