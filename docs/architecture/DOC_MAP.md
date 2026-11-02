@@ -944,36 +944,36 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (60 KB, 368 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (65 KB, 406 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
   - 104: 3. PADR-070 — Staff UI: design system, component sources and frontend stack
-  - 147: 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
-    - 153: Exact text that changes
-    - 180: Decision
-    - 203: Problem/Context
-    - 207: Alternatives (strongest case for each)
-    - 215: Reason
-    - 219: Trade-offs
-    - 225: Risks
-    - 234: Operational Impact
-    - 240: Security/Scalability Impact
-    - 246: Future Migration Path
-    - 252: Sources (read 2026-10-22)
-    - 260: Classification
-    - 266: Follow-ups once the owner accepts (not done here)
-  - 272: 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
-    - 278: Exact text that changes
-    - 298: Decision
-    - 313: Problem/Context
-    - 317: Alternatives (strongest case for each)
-    - 326: Reason
-    - 330: Trade-offs
-    - 336: Risks (security and privacy, not legal gates; the owner accepts or mitigates each)
-    - 349: Operational Impact
-    - 353: Security/Scalability Impact
-    - 357: Future Migration Path
-    - 361: Sources (read 2026-10-22)
-    - 365: Classification
+  - 185: 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
+    - 191: Exact text that changes
+    - 218: Decision
+    - 241: Problem/Context
+    - 245: Alternatives (strongest case for each)
+    - 253: Reason
+    - 257: Trade-offs
+    - 263: Risks
+    - 272: Operational Impact
+    - 278: Security/Scalability Impact
+    - 284: Future Migration Path
+    - 290: Sources (read 2026-10-22)
+    - 298: Classification
+    - 304: Follow-ups once the owner accepts (not done here)
+  - 310: 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
+    - 316: Exact text that changes
+    - 336: Decision
+    - 351: Problem/Context
+    - 355: Alternatives (strongest case for each)
+    - 364: Reason
+    - 368: Trade-offs
+    - 374: Risks (security and privacy, not legal gates; the owner accepts or mitigates each)
+    - 387: Operational Impact
+    - 391: Security/Scalability Impact
+    - 395: Future Migration Path
+    - 399: Sources (read 2026-10-22)
+    - 403: Classification
 
