@@ -636,6 +636,9 @@ describe('A3 webhook bulkhead: real 15 s timeout, enqueue-to-start latency, seco
       pool: 'c',
       timeoutMs: 15_000,
       leaseMs: 30_000,
+      // A long retry delay keeps a timed-out item out of pool c until the test has read it. With the 1 s base
+      // delay of `base`, full jitter let pool c claim it again before stop() (S17-29: state 'claimed' or 2 failures).
+      retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 60_000 },
       handler: async () => {
         webhookStarts.push(Date.now());
         await new Promise((r) => setTimeout(r, 25_000)); // 25 s: exceeds the 15 s timeout
@@ -664,6 +667,7 @@ describe('A3 webhook bulkhead: real 15 s timeout, enqueue-to-start latency, seco
       pool: 'c',
       workerId: 'c1',
       concurrency: 4,
+      inflightCapPerTenant: 4, // all 4 slow items run at once: pool c is really saturated (default cap is 2)
       pollMs: 100,
     });
     const poolA = new WorkerPool(t.db, reg, systemClock, {
@@ -677,7 +681,7 @@ describe('A3 webhook bulkhead: real 15 s timeout, enqueue-to-start latency, seco
 
     // Wait for webhook handlers to start
     await new Promise((r) => setTimeout(r, 500));
-    expect(webhookStarts.length).toBeGreaterThanOrEqual(1);
+    expect(webhookStarts).toHaveLength(4);
 
     // Now enqueue items for the other endpoint while webhooks are stuck
     const enqueueTime = Date.now();
@@ -696,8 +700,19 @@ describe('A3 webhook bulkhead: real 15 s timeout, enqueue-to-start latency, seco
       expect(latency).toBeLessThan(1_000);
     }
 
-    // Wait for the 15 s timeout to fire on the webhook items
-    await new Promise((r) => setTimeout(r, 15_500));
+    // Wait until every webhook item has recorded its timeout (no fixed sleep: under load the round trip varies).
+    const timedOut = () =>
+      t.db.withTenant(B, async (tx) =>
+        Number(
+          (
+            await sql<{ n: string }>`select count(*) as n from platform.work_item
+             where kind = 'test.webhook_slow' and last_error_code = 'timeout'`.execute(tx.db)
+          ).rows[0]?.n,
+        ),
+      );
+    for (let i = 0; i < 400 && (await timedOut()) < 4; i++) await new Promise((r) => setTimeout(r, 50));
+    const firstStart = Math.min(...webhookStarts);
+    expect(Date.now() - firstStart).toBeGreaterThanOrEqual(15_000); // nothing timed out before 15 s
 
     await Promise.all([poolA.stop(), poolC.stop()]);
 
