@@ -7,8 +7,9 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
-**Next: S17-27 proof gap triage** (owner decision 2026-11-02). Only A5 is PASS; M1 starts after the triage and the
-"close now" tasks. S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
+**S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40; the rest
+are bound to a named milestone or need owner input. **Next: S17-28** (commit migration 000011). Only A5 is PASS; M1
+starts after the "close now" tasks (PADR-073 draft, owner-decision item 16). S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
 all 13 local gates green on the merged `main`: 39 test files, 686 tests, 73 Playwright tests).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
 
@@ -193,6 +194,17 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
     TanStack Router; IDs-only route test, `requireSession` loader and fixed titles replace typed params; search text never in
     URLs (PADR-053; the navigation spec's "search = query parameters" line changes). Recommendation: yes, and plan the
     React Router 8 upgrade as a small dependency task (7.x still gets security updates). If no: about a day to switch routers.
+16. PADR-073 (proposed 2026-11-02, S17-27): M1 entry rule. M1 starts once every "close now" gap (S17-28 to S17-40) is
+    closed; proofs whose remaining gaps are all milestone-bound or outside are recorded "PARTIAL – criteria met except
+    milestone-bound gaps"; each such gap is a named task in the milestone that owns it and closes before that exit;
+    A2, A3, A5, A11 (no later re-run in claude/14) reach PASS before M1 exit or bind each gap to a task; every proof PASS
+    before production go-live. Recommendation: accept. If no: M1 waits until features that M1-M8 build exist (a loop).
+    Triage questions for the owner (recommended answer first): (a) staff invite e-mail (closes A2 C3) in M1, not M9;
+    (b) mark PADR-071 accepted in 05f (STAGE17 says accepted, 05f still says proposed); (c) approve the `crm_router`
+    allowlist in `tools/checks/db-catalog.ts` (A1); (d) keep the A6 criterion-8 check as a test in the release gate,
+    not a `tools/checks` gate; (e) the engine acts as the system at delivery, no publisher Membership re-check (A4 h),
+    decide before M6; (f) Meta facts before M4: webhook body maximum and whether a wamid encodes the phone number;
+    (g) Unite sandbox access for the live A9 proofs before M3 exit.
 
 ## Stage close (S17-19, 2026-10-24)
 
@@ -216,7 +228,7 @@ S17-26 lessons: a mutation made with `sed` can silently not apply (code reformat
 
 Own-words checks: Testing 3/4, Observability 3/4, Liveness 3/4; UI0-01 not yet asked.
 
-Decisions this stage: PADR-069 (recorded, awaiting confirmation), PADR-070 (proposed), PADR-071 (accepted), PADR-072 (proposed). Next number PADR-073.
+Decisions this stage: PADR-069 (recorded, awaiting confirmation), PADR-070 (proposed), PADR-071 (accepted), PADR-072 (proposed), PADR-073 (proposed 2026-11-02, M1 entry rule). Next number PADR-074.
 
 ## Ledsak comparison (2026-10-25)
 
