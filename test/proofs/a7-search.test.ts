@@ -15,7 +15,7 @@ import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { ProblemError } from '../../src/platform/http/problems.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { Grants } from '../../src/platform/policy/index.ts';
+import { FieldCatalogue, Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import {
   assertFilterPermitted,
   deleteSearchRows,
@@ -59,8 +59,9 @@ afterAll(async () => t?.dispose());
 
 const find = (q: Parameters<typeof findCandidates>[2], v: Viewer, tenant = AE.tenantId) =>
   t.db.withTenant(tenant, (tx) => findCandidates(tx, v, q));
+const HELD_ACTOR = { actorId: uuidv7(), correlationId: uuidv7() };
 const findH = (q: Parameters<typeof findHeld>[2], v: Viewer, tenant = AE.tenantId) =>
-  t.db.withTenant(tenant, (tx) => findHeld(tx, v, q));
+  t.db.withTenant(tenant, (tx) => findHeld(tx, v, q, HELD_ACTOR));
 const sweep = (names: string[], v: Viewer, tenant = AE.tenantId) =>
   t.db.withTenant(tenant, (tx) => nameSweep(tx, v, names));
 
@@ -725,7 +726,7 @@ describe('A7 statement timeout', () => {
   it('findHeld sets statement_timeout to 5s', async () => {
     const v = viewer(['locations.view', 'retention_hold.view']);
     await t.db.withTenant(AE.tenantId, async (tx) => {
-      await findHeld(tx, v, { name: 'timeout-check-nonexistent' });
+      await findHeld(tx, v, { name: 'timeout-check-nonexistent' }, HELD_ACTOR);
       const result = await tx.db.executeQuery(
         sql`select current_setting('statement_timeout') as val`.compile(tx.db),
       );
@@ -742,5 +743,182 @@ describe('A7 statement timeout', () => {
       );
       expect((result.rows[0] as { val: string }).val).toBe('5s');
     });
+  });
+});
+
+// ── S17-31: named-field filter and audited held search ────────────────────
+describe('A7 named-field filter (PADR-036)', () => {
+  const L4 = uuidv7();
+  const fields = new FieldCatalogue(platformPermissions())
+    .register({
+      id: 'contact.city',
+      module: 'crm',
+      entity: 'contact',
+      type: 'text',
+      label: 'City',
+      permission: 'locations.view',
+      classification: 'normal',
+    })
+    .register({
+      id: 'contact.blood_type',
+      module: 'crm',
+      entity: 'contact',
+      type: 'text',
+      label: 'Blood type',
+      permission: 'health_data.view',
+      classification: 'health',
+    });
+  const plain = viewerFor(grant(['locations.view'], L4), 'locations.view', fields);
+  const clinical = viewerFor(grant(['locations.view', 'health_data.view']), 'locations.view', fields);
+  const noCatalogue = viewerFor(grant(['locations.view', 'health_data.view']), 'locations.view');
+  const dubai = uuidv7();
+  const pune = uuidv7();
+  const other = uuidv7();
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      const base = { entityType: 'contact', tier: 'normal' as const, locationIds: [L4] };
+      await writeSearchRow(tx, clock, {
+        ...base,
+        recordId: dubai,
+        nameKeys: ['Filter Dubai'],
+        fieldValues: { 'contact.city': 'Dubai' },
+      });
+      await writeSearchRow(tx, clock, {
+        ...base,
+        recordId: pune,
+        nameKeys: ['Filter Pune'],
+        fieldValues: { 'contact.city': 'Pune' },
+      });
+      await writeSearchRow(tx, clock, { ...base, recordId: other, nameKeys: ['Filter Other'] });
+      await writeSearchRow(tx, clock, {
+        ...base,
+        tier: 'health',
+        recordId: dubai,
+        nameKeys: ['Filter Dubai'],
+        fieldValues: { 'contact.blood_type': 'O+' },
+      });
+    });
+  });
+
+  const ids = (rows: { recordId: string }[]) => rows.map((r) => r.recordId).sort();
+
+  it('a permitted filter is applied: only records holding the value come back (case-insensitive)', async () => {
+    expect(ids(await find({ namedFieldFilter: { fieldId: 'contact.city', value: 'dubai' } }, plain))).toEqual(
+      [dubai],
+    );
+    expect(
+      ids(
+        await find({ name: 'filter', namedFieldFilter: { fieldId: 'contact.city', value: 'PUNE' } }, plain),
+      ),
+    ).toEqual([pune]);
+  });
+
+  it('a filter on a field the viewer cannot read throws 403 filter_not_permitted from the search itself', async () => {
+    await expect(
+      find({ namedFieldFilter: { fieldId: 'contact.blood_type', value: 'O+' } }, plain),
+    ).rejects.toMatchObject({
+      code: 'filter_not_permitted',
+    });
+    // not silently dropped: even with a name that would otherwise match
+    await expect(
+      find({ name: 'filter', namedFieldFilter: { fieldId: 'contact.blood_type', value: 'O+' } }, plain),
+    ).rejects.toBeInstanceOf(ProblemError);
+  });
+
+  it('the health holder can filter on the health field; the value never reaches a plain viewer', async () => {
+    expect(
+      ids(await find({ namedFieldFilter: { fieldId: 'contact.blood_type', value: 'o+' } }, clinical)),
+    ).toEqual([dubai]);
+  });
+
+  it('fails closed: no catalogue, an unknown field and a typed external reference all give nothing', async () => {
+    await expect(
+      find({ namedFieldFilter: { fieldId: 'contact.city', value: 'dubai' } }, noCatalogue),
+    ).rejects.toMatchObject({
+      code: 'filter_not_permitted',
+    });
+    await expect(
+      find({ namedFieldFilter: { fieldId: 'contact.nope', value: 'x' } }, plain),
+    ).rejects.toMatchObject({
+      code: 'filter_not_permitted',
+    });
+    // the stored key cannot be reached by typing it as an external reference
+    expect(await find({ externalRef: 'contact.blood_type=o+' }, clinical)).toEqual([]);
+  });
+});
+
+describe('A7 held search is audited', () => {
+  const rec = uuidv7();
+  const holdViewer = viewer(['locations.view', 'retention_hold.view']);
+  const audits = (corr: string) =>
+    t.db.withTenant(
+      AE.tenantId,
+      async (tx) =>
+        (
+          await sql<{ action: string; actor_id: string; data: Record<string, unknown> }>`
+          select action, actor_id, data from platform.audit_log where correlation_id = ${corr}`.execute(tx.db)
+        ).rows,
+    );
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: rec,
+        tier: 'normal',
+        nameKeys: ['Audited Holdperson'],
+        locationIds: [L1],
+      });
+      await setHeld(tx, clock, 'contact', rec, true);
+    });
+  });
+
+  it('writes one entry with the actor and the result count, and never the search text', async () => {
+    const corr = uuidv7();
+    const actor = { actorId: uuidv7(), correlationId: corr };
+    const rows = await t.db.withTenant(AE.tenantId, (tx) =>
+      findHeld(tx, holdViewer, { name: 'audited holdperson' }, actor),
+    );
+    expect(rows).toHaveLength(1);
+    const entries = await audits(corr);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      action: 'search.held_read',
+      actor_id: actor.actorId,
+      data: { results: 1 },
+    });
+    expect(JSON.stringify(entries)).not.toMatch(/audited|holdperson/i);
+  });
+
+  it('is in the same transaction: a rollback removes it', async () => {
+    const corr = uuidv7();
+    await expect(
+      t.db.withTenant(AE.tenantId, async (tx) => {
+        await findHeld(
+          tx,
+          holdViewer,
+          { name: 'audited holdperson' },
+          { actorId: uuidv7(), correlationId: corr },
+        );
+        throw new Error('caller fails after the search');
+      }),
+    ).rejects.toThrow('caller fails');
+    expect(await audits(corr)).toEqual([]);
+  });
+
+  it('a refused search (no permission) writes nothing', async () => {
+    const corr = uuidv7();
+    await expect(
+      t.db.withTenant(AE.tenantId, (tx) =>
+        findHeld(
+          tx,
+          viewer(['locations.view']),
+          { name: 'audited holdperson' },
+          { actorId: uuidv7(), correlationId: corr },
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ProblemError);
+    expect(await audits(corr)).toEqual([]);
   });
 });
