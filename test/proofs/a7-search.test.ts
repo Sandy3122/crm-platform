@@ -438,6 +438,95 @@ describe('A7 name variants', () => {
   });
 });
 
+// S17-30: every query word must match; "Abd" compounds written four ways find each other and not a bare
+// second part; the erasure sweep skips particles. Own Location so earlier records cannot satisfy a check.
+describe('A7 name matching (S17-30)', () => {
+  const L3 = uuidv7();
+  // Location-scoped viewing (only L3 records), tenant-wide hold permission (the sweep needs it)
+  const v = viewerFor(
+    new Grants([
+      { permission: 'locations.view', scope: { type: 'location', locationId: L3 } },
+      { permission: 'retention_hold.view', scope: { type: 'tenant' } },
+    ]),
+    'locations.view',
+  );
+  const ids = {
+    mohammedAli: uuidv7(),
+    muhammadKhan: uuidv7(),
+    aliHassan: uuidv7(),
+    abdulRahman: uuidv7(),
+    abdulrahman: uuidv7(),
+    abdelRahman: uuidv7(),
+    abdAlRahman: uuidv7(),
+    plainRahman: uuidv7(),
+    alNoor: uuidv7(),
+    aliAlMansoori: uuidv7(),
+  };
+  const names: Record<keyof typeof ids, string> = {
+    mohammedAli: 'Mohammed Ali',
+    muhammadKhan: 'Muhammad Khan',
+    aliHassan: 'Ali Hassan',
+    abdulRahman: 'Abdul Rahman Saeed',
+    abdulrahman: 'Abdulrahman Nasser',
+    abdelRahman: 'Abdel Rahman Fathi',
+    abdAlRahman: 'Abd al-Rahman Qasim',
+    plainRahman: 'Rahman Lateef',
+    alNoor: 'Huda Al Noor',
+    aliAlMansoori: 'Ali Al Mansoori',
+  };
+  const ids3 = (rows: { recordId: string }[]) => rows.map((r) => r.recordId).sort();
+
+  beforeAll(async () => {
+    await t.db.withTenant(AE.tenantId, async (tx) => {
+      for (const key of Object.keys(ids) as (keyof typeof ids)[]) {
+        await writeSearchRow(tx, clock, {
+          entityType: 'contact',
+          recordId: ids[key],
+          tier: 'normal',
+          nameKeys: [names[key]],
+          locationIds: [L3],
+        });
+      }
+    });
+  });
+
+  it('a two-word query matches only records holding both words (AND, not OR)', async () => {
+    expect(ids3(await find({ name: 'mohammed ali' }, v))).toEqual([ids.mohammedAli]);
+    // the variant still applies per word
+    expect(ids3(await find({ name: 'muhammad ali' }, v))).toEqual([ids.mohammedAli]);
+    // one word alone still finds every holder
+    expect(ids3(await find({ name: 'ali' }, v))).toEqual(
+      [ids.mohammedAli, ids.aliHassan, ids.aliAlMansoori].sort(),
+    );
+  });
+
+  it('Abdul Rahman written four ways: each spelling finds all four, never a bare Rahman', async () => {
+    const abd = [ids.abdulRahman, ids.abdulrahman, ids.abdelRahman, ids.abdAlRahman].sort();
+    for (const q of [
+      'Abdul Rahman',
+      'Abdulrahman',
+      'Abdel Rahman',
+      'Abd al-Rahman',
+      'abd al rahman',
+      'abdelrahman',
+    ]) {
+      expect(ids3(await find({ name: q }, v)), q).toEqual(abd);
+    }
+    // the second part on its own is still a name word: it finds the compounds and the plain record
+    expect(ids3(await find({ name: 'rahman' }, v))).toEqual([...abd, ids.plainRahman].sort());
+  });
+
+  it('a name with no word in it is refused, not sent to the database', async () => {
+    await expect(find({ name: '--' }, v)).rejects.toBeInstanceOf(SearchQueryRejected);
+  });
+
+  it('the erasure sweep skips particles: "Al Noor" lists the Noor record, not every "al"', async () => {
+    expect(ids3(await sweep(['Al Noor'], v))).toEqual([ids.alNoor]);
+    // a particle alone sweeps nothing rather than everything
+    expect(await sweep(['al'], v)).toEqual([]);
+  });
+});
+
 // ── 6. Phone normalization ────────────────────────────────────────────
 describe('A7 phone normalization', () => {
   const uaeRec = uuidv7();
