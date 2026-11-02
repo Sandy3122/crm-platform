@@ -4,7 +4,7 @@ import { generateKeyPair, SignJWT } from 'jose';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
-import { hashSecret } from '../../src/platform/http/auth.ts';
+import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/platform/http/auth.ts';
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
 import type { IdentityProvider } from '../../src/platform/identity/index.ts';
@@ -170,8 +170,15 @@ export async function grantPermissions(
   });
 }
 
+/** The X-CSRF-Token for a session, from its "s1.<tenant>.<secret>" value or a Cookie header that holds it. */
+export const csrfOf = (cookie: string): string => {
+  const m = /(?:^|; *)(?:__Host-crm_session=)?s1\.[0-9a-f-]{36}\.([A-Za-z0-9_-]+)/.exec(cookie);
+  if (!m?.[1]) throw new Error('no session cookie in that value');
+  return csrfToken(m[1]);
+};
+
 export const withSession = (cookie: string, extra: Record<string, string> = {}) => ({
-  headers: { cookie: `crm_session=${cookie}`, ...extra },
+  headers: { cookie: `${SESSION_COOKIE}=${cookie}`, [CSRF_HEADER]: csrfOf(cookie), ...extra },
 });
 
 export interface Captured {

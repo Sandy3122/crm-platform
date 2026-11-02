@@ -6,7 +6,7 @@ import {
   type IdentityKeys,
 } from '../../src/platform/identity/index.ts';
 import type { LoginCodeMail, Mailer } from '../../src/platform/mail/index.ts';
-import { grantPermissions } from './api.ts';
+import { csrfOf, grantPermissions } from './api.ts';
 
 export class OutboxMailer implements Mailer {
   readonly sent: LoginCodeMail[] = [];
@@ -23,14 +23,19 @@ export class OutboxMailer implements Mailer {
 
 export const testKeys = (): IdentityKeys => ({ hmacKey: randomBytes(32), encryptionKey: randomBytes(32) });
 
+/** A POST; with a session cookie it also sends that session's CSRF token, as the staff client does. */
 export const post = (base: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(`${base}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
+    headers: {
+      'content-type': 'application/json',
+      ...(headers.cookie ? { 'x-csrf-token': csrfOf(headers.cookie) } : {}),
+      ...headers,
+    },
     body: JSON.stringify(body),
   });
 
-/** "crm_session=s1...." from a Set-Cookie header, as a Cookie header value */
+/** "__Host-crm_session=s1...." from a Set-Cookie header, as a Cookie header value */
 export const cookieFrom = (res: Response): string => {
   const raw = res.headers.get('set-cookie') ?? '';
   return raw.split(';')[0] ?? '';
