@@ -482,12 +482,21 @@ triage (fixed in S17-38).
 ---
 
 ## S17-28 Commit the pending migration (000011)
-Status: todo · Depends on: S17-27 · Context: `.claude/rules/migrations.md`, PROOFS A3 (S17-23) and A10 (S17-26)
+Status: done 2026-11-02 (Claude Code; committed as 000011; `current.sql` empty) · Depends on: S17-27 · Context: `.claude/rules/migrations.md`, PROOFS A3 (S17-23) and A10 (S17-26)
 Steps: `migration-reviewer` on `migrations/current.sql`; `npm run db:commit`; check `SUPPORTED_SCHEMA` and the template
 database; record in PROOFS.md and STAGE17.md.
 Acceptance:
-- [ ] `migrations/committed/000011-*.sql` exists, `current.sql` is empty, `npm run ci` green.
-- [ ] `migration-reviewer` verdict recorded.
+- [x] `migrations/committed/000011-outcome_unknown-work-item-state-and-meta_category-grant-sche.sql` exists (via
+      `npm run db:commit`, shadow and dev databases both ran it), `current.sql` holds only its placeholder comment,
+      `npm run ci` green (all 13 gates).
+- [x] `migration-reviewer` verdict: COMMIT. Applies from empty and twice in a row (ran on `crm_shadow` and `crm_dev`
+      inside a rolled-back transaction); the constraint name matches the one 000001 created, so `drop ... if exists`
+      really removes it; rolling deploy safe both ways (old build `min: 9` accepts 11, new build on 10 reports
+      not-ready); NOT VALID keeps the ACCESS EXCLUSIVE lock short. Follow-ups: VALIDATE goes in its own later
+      migration (in the same file it would scan under the exclusive lock; alone it needs only SHARE UPDATE EXCLUSIVE);
+      `outcome_unknown` rows are outside the `work_item_finished` clean-up index, so they need the S17-33 list/alert.
+- Found: running several test suites at once exhausts PostgreSQL's connection slots ("remaining connection slots are
+  reserved"); the pools then wait with no timeout, and one A3 file run hung for 606 s. Run one suite at a time.
 
 ## S17-29 A3 ordering-keys flake
 Status: todo · Depends on: — · Context: `test/proofs/a3-work-queue.test.ts`, `src/platform/work`

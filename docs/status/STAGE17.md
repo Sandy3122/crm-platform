@@ -1,6 +1,6 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000010 committed, `current.sql` holds the uncommitted S17-23 and S17-26 changes (schema 11); A10 partial since 2026-10-24 (S17-17b); most other list (a)
+Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000011 committed (000011 on 2026-11-02, S17-28: `outcome_unknown` state and `meta_category` grant, schema 11), `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
@@ -8,7 +8,7 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
 **S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40; the rest
-are bound to a named milestone or need owner input. **Next: S17-28** (commit migration 000011). Only A5 is PASS; M1
+are bound to a named milestone or need owner input. S17-28 (migration 000011) done 2026-11-02. **Next: S17-29** (A3 flake). Only A5 is PASS; M1
 starts after the "close now" tasks (PADR-073 draft, owner-decision item 16). S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
 all 13 local gates green on the merged `main`: 39 test files, 686 tests, 73 Playwright tests).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
