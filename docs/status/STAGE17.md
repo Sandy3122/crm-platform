@@ -1,10 +1,12 @@
 # Stage 17 — Foundation and Proofs (build mode) — status and handover
 
-Status: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000012 committed (000011 `outcome_unknown` state and `meta_category` grant; 000012 `search_entry.field_values`, schema 12, both 2026-11-02), `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
+Status: CLOSED 2026-11-03 as BUILT, NOT READY (owner decision; 05f §7). M1 has started under PADR-073 (accepted
+2026-11-03): no list (a) proof is plain PASS, every open gap is tied to a milestone task. Every owner-decision item is
+decided (05f §7.1); owner actions with dates are in 05f §7.3. History: IN PROGRESS (started 2026-10-16). Development readiness: NOT READY (independent review 2026-10-24 downgraded A3, A5, A8, A9 to PARTIAL, see 'Stage close'; earlier: A5 passes since 2026-10-21; A11 partial since 2026-10-22; A2 partial since 2026-10-23; A8 passes at command level since 2026-10-23; A4 partial since 2026-10-23; A6 partial since 2026-10-23; A7 partial since 2026-10-23; S17-11, S17-12 done 2026-10-23; migrations 000001-000012 committed (000011 `outcome_unknown` state and `meta_category` grant; 000012 `search_entry.field_values`, schema 12, both 2026-11-02), `current.sql` empty; A10 partial since 2026-10-24 (S17-17b); most other list (a)
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
-**Active task file: `docs/build/TASKS-S17.md`** (run `/next-task`). How the agentic build runs: `docs/build/WORKFLOW.md`.
-**Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
+**Active task file: `docs/build/TASKS-M1.md`** (run `/next-task`; first task M1-01, the own-words check). Stage 17 tasks: `docs/build/TASKS-S17.md` (all done or carried into milestones). How the agentic build runs: `docs/build/WORKFLOW.md`.
+**Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, accepted 2026-11-03). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
 **S17-27 proof gap triage done 2026-11-02** (table in TASKS-S17): thirteen "close now" tasks S17-28 to S17-40 (all done); the rest
@@ -107,6 +109,8 @@ this repository" (private repository on a personal account). Owner chose 2026-10
 
 ## Next steps
 
+Now (2026-11-03): M1 in `docs/build/TASKS-M1.md`, M1-01 first. The Stage 17 plan below is history.
+
 The ordered, agent-sized tasks with acceptance criteria are in `docs/build/TASKS-S17.md` (S17-01 … S17-19):
 A5 run and migration commit → Observability check → telemetry and A11 → liveness check → HTTP layer → request
 pipeline and A1 API part → idempotency and rate limits → identity and A2 → locale packs → minimal shared components →
@@ -159,6 +163,11 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
   every tenant; mitigated by statement and idle-transaction timeouts and the 60 s alert.
 
 ## Owner-decision list (draft, finalised at the stage close)
+
+**CLOSED 2026-11-03.** The owner took the recommendation on every item below and on every open question in the task
+files ("go with recommended"). The answers, with the one recorded change (PADR-071: second factor for tenant admins
+and operator access), are in `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §7. Owner actions and facts still owed,
+each with the milestone that needs it, are in 05f §7.3; none blocks M1. The items below are kept as the record.
 
 1. Confirm PADR-069 (stack choices and the own dispatcher). Recommendation: yes.
 2. Correction to PADR-069 item 2: TypeScript 5.9.3 instead of 6.0, because openapi-typescript 7.13 only supports
