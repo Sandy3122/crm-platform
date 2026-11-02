@@ -7,6 +7,8 @@
 //   5. recurring hours are correct across daylight-saving changes for two packs
 //   6. attendance actions move the funnel on Scheduling Locations; on external Locations: 422 field_owned_by_external_system
 // Plus isolation: another tenant's booking, resource and reservation answer like unknown ones.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   addAttendee,
@@ -15,6 +17,8 @@ import {
   cancelBooking,
   createBooking,
   createReservation,
+  type LockedResources,
+  lockResources,
   RESERVATION_EXPIRE_KIND,
   RESERVATION_HOLD_MS,
   recordAttendance,
@@ -22,6 +26,7 @@ import {
   rescheduleBooking,
   reservationExpireKind,
 } from '../../src/platform/booking/index.ts';
+import { moveOccupancy, occupy } from '../../src/platform/booking/occupancy.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../../src/platform/db/index.ts';
 import { PROBLEMS, ProblemError, problemBody } from '../../src/platform/http/problems.ts';
@@ -1332,5 +1337,83 @@ describe('A8 HTTP-level status mapping for booking problems', () => {
     expect(err422.code).toBe('field_owned_by_external_system');
     expect(PROBLEMS[err422.code].status).toBe(422);
     expect(err422.extra?.errors?.[0]?.field).toBe('attended_at');
+  });
+});
+
+// ---- the lock is not a convention any more (S17-39) ------------------------------------------------------------------
+
+describe('A8 every write to resource_occupancy goes through one locking module', () => {
+  it('no source file except booking/occupancy.ts inserts into, updates or deletes from the table', () => {
+    const write = /(insert\s+into|update|delete\s+from)\s+platform\.resource_occupancy/i;
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, e.name);
+        if (e.isDirectory()) walk(path);
+        else if (e.name.endsWith('.ts') && write.test(readFileSync(path, 'utf8'))) offenders.push(path);
+      }
+    };
+    walk('src');
+    expect(offenders).toEqual([join('src', 'platform', 'booking', 'occupancy.ts')]);
+  });
+
+  it('occupy and moveOccupancy refuse a lock that is missing, forged, from another transaction or for other resources', async () => {
+    const r1 = await makeResource(A, locA, `Lock 1 ${++seq}`);
+    const r2 = await makeResource(A, locA, `Lock 2 ${++seq}`);
+    const range = { from: at('08:00'), to: at('09:00') };
+    const forged = { ids: [r1] } as unknown as LockedResources;
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        occupy(tx, forged, { resourceId: r1, reservationId: uuidv7(), ...range }),
+      ),
+    ).rejects.toThrow(/without the resource lock/);
+
+    // a real lock taken in one transaction does not carry over to another
+    const other = await t.db.withTenant(A.tenantId, (tx) => lockResources(tx, [r1]));
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        occupy(tx, other, { resourceId: r1, reservationId: uuidv7(), ...range }),
+      ),
+    ).rejects.toThrow(/without the resource lock/);
+
+    // a lock on r1 does not cover r2, for a new slot or for a move
+    await expect(
+      t.db.withTenant(A.tenantId, async (tx) =>
+        occupy(tx, await lockResources(tx, [r1]), { resourceId: r2, reservationId: uuidv7(), ...range }),
+      ),
+    ).rejects.toThrow(/without the resource lock/);
+    await expect(
+      t.db.withTenant(A.tenantId, async (tx) =>
+        moveOccupancy(
+          tx,
+          await lockResources(tx, [r1]),
+          [{ id: uuidv7(), resource_id: r2 }],
+          range.from,
+          range.to,
+        ),
+      ),
+    ).rejects.toThrow(/without the resource lock/);
+  });
+
+  it('with its own lock the same call goes through (and a clash is still slot_conflict)', async () => {
+    const r = await makeResource(A, locA, `Lock ok ${++seq}`);
+    const range = { from: at('10:00'), to: at('11:00') };
+    await expect(
+      t.db.withTenant(A.tenantId, async (tx) => {
+        const locked = await lockResources(tx, [r]);
+        const a = await tx.db
+          .insertInto('platform.slot_reservation')
+          .values({ resource_id: r, starts_at: range.from, ends_at: range.to, expires_at: at('12:00') })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        await occupy(tx, locked, { resourceId: r, reservationId: a.id, ...range });
+        const b = await tx.db
+          .insertInto('platform.slot_reservation')
+          .values({ resource_id: r, starts_at: range.from, ends_at: range.to, expires_at: at('12:00') })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        await occupy(tx, locked, { resourceId: r, reservationId: b.id, ...range });
+      }),
+    ).rejects.toMatchObject({ code: 'slot_conflict' });
   });
 });
