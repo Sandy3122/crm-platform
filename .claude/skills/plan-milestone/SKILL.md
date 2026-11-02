@@ -7,8 +7,10 @@ argument-hint: "<M1..M14 | stage id>"
 
 Plan $ARGUMENTS. No code in this command.
 
-1. Check readiness: feature milestones (M1+) start only when every list (a) proof in `docs/status/PROOFS.md` is PASS.
-   If not, say so and stop.
+1. Check readiness (PADR-073): a feature milestone starts when every "now" gap is closed and each list (a) proof in
+   `docs/status/PROOFS.md` is PASS or "PARTIAL – criteria met except milestone-bound gaps", with every open gap tied
+   to a named task ("Open gaps and where they close"). If not, say so and stop. Add the gaps this milestone owns
+   to its task file; they close before its exit.
 2. Ask `context-scout` for the milestone's scope (claude/14 section 4), its decisions (via the PADR locator, with
    precedence), its exit criteria, the proofs to re-run on product code, and the open owner questions it depends on.
 3. Write `docs/build/TASKS-$ARGUMENTS.md` in the format of `docs/build/TASKS-S17.md`:

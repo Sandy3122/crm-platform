@@ -153,7 +153,8 @@ Each milestone runs in two steps:
 ### M1 — Core records
 
 ```text
-Start milestone M1 — Core records. Development readiness is READY for feature work (all list (a) proofs pass).
+Start milestone M1 — Core records. The M1 entry rule of PADR-073 is met (every "now" gap closed; each open proof gap
+is tied to a milestone task in docs/status/PROOFS.md "Open gaps and where they close").
 Read CLAUDE.md, docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md section 4 "M1", and PADR-014 (A–E), 028, 029, 042,
 004, 017, 026, 036, 037, 038, 013 and 05e section 2.3 in docs/knowledge/claude/.
 Begin with /own-words-check Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure), and wait for my answer.
