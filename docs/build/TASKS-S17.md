@@ -391,6 +391,24 @@ Result (2026-10-30, branch `s17-26-a10-features`; evidence: `npm run ci` all 13 
   later migration validates `work_item_state_check`), `isolation-auditor` (fixed: bad-event isolation, empty body,
   weak secret, sweep never dead, isolation tests; open: wamid in the parked table, rate limit/event cap, sweep alert).
 
+## S17-27 Proof gap triage before M1
+Status: todo · Depends on: S17-26 (merged 2026-11-02), UI0-09 (merged 2026-11-02) · Context: `docs/status/PROOFS.md`
+(A1–A11), claude/14 §2(a) list (a) proofs, `.claude/skills/plan-milestone/SKILL.md` step 1 (M1 starts only when every
+list (a) proof is PASS); owner decision 2026-11-02: triage first.
+Steps:
+1. For every PARTIAL proof (A1–A4, A6–A11), list each open gap with its source line in PROOFS.md or the task file.
+2. Sort each gap: **close now** (platform code or tests only), **needs an M1 feature** (name the feature, e.g. the task
+   model for A10 deadline tasks), or **needs outside input** (e.g. A2 C3: the first real e-mailed link; Keycloak or
+   load-balancer logs for A11). Use `independent-reviewer` for a second opinion on the sort.
+3. Write each "close now" gap as its own task (S17-28 onward) with acceptance criteria a test can prove.
+4. Draft the decision for the owner (`decision-recorder`): M1 may start once every "close now" gap is closed; the
+   "needs an M1 feature" gaps become named M1 tasks that must close before M1 exit; "outside input" gaps get an owner
+   and a date.
+Acceptance:
+- [ ] A triage table in this task (proof, gap, class, reason, follow-up id) covering every PARTIAL proof.
+- [ ] Tasks S17-28 onward written for every "close now" gap.
+- [ ] Decision draft on the owner-decision list in `docs/status/STAGE17.md`.
+
 ---
 
 ## Ledsak comparison gaps (added 2026-10-25, for M1/M9 planning)

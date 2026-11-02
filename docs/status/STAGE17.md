@@ -7,6 +7,9 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, proposed 2026-10-17). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
+**Next: S17-27 proof gap triage** (owner decision 2026-11-02). Only A5 is PASS; M1 starts after the triage and the
+"close now" tasks. S17-26 and UI0-09 were merged into `main` locally on 2026-11-02 (GitHub Actions blocked by billing;
+all 13 local gates green on the merged `main`: 39 test files, 686 tests, 73 Playwright tests).
 40 Playwright tests pass (a11y light+dark+RTL, contrast, keyboard, network, rtl, screenshots). Typecheck clean.
 
 ## Context check (2026-10-16)
