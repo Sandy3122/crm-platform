@@ -19,7 +19,7 @@ Workspace facts verified (2026-10-16): no GitHub account linked to the session; 
 
 ## 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
 
-Status: RECORDED 2026-10-16 (mentor decision within the scope PADR-068 delegated to Stage 17 — "framework and library choices are made in Stage 17 against the recorded rules"). On the Stage 17 owner-decision list for confirmation.
+Status: ACCEPTED by the owner 2026-11-03, with the TypeScript 5.9.3 correction to item 2 (section 7). Was: RECORDED 2026-10-16 (mentor decision within the scope PADR-068 delegated to Stage 17 — "framework and library choices are made in Stage 17 against the recorded rules"). On the Stage 17 owner-decision list for confirmation.
 
 Decision:
 1. **Runtime**: Node.js 24 LTS now; the production image moves to Node.js 26 when it enters Active LTS (scheduled 2026-10-28). CI runs both until then. `engines.node >= 24`. (The Stage 17 workspace only has Node.js 22.22; code avoids anything newer than 22 needs until CI runs.)
@@ -103,7 +103,7 @@ Corrections recorded while building (2026-10-16, explicit, not silent; on the ow
 
 ## 3. PADR-070 — Staff UI: design system, component sources and frontend stack
 
-Status: PROPOSED (2026-10-17). Owner direction (2026-10-17): "The UI should be very clear and very professional, and we should use the latest components from 21st.dev and shadcn." The owner-decided parts (shadcn/ui and 21st.dev as component sources; a clear, professional UI) are recorded as the owner's direction; the rest is mentor design, on the owner-decision list for acceptance. Refines PADR-068 (React web app, responsive and installable) and PADR-069 item 12 (frontend tooling chosen at the first UI milestone).
+Status: ACCEPTED by the owner 2026-11-03, including the recorded change to item 1 (React Router 7) and the PADR-057 C UI-gate amendment (section 7). Was: PROPOSED (2026-10-17). Owner direction (2026-10-17): "The UI should be very clear and very professional, and we should use the latest components from 21st.dev and shadcn." The owner-decided parts (shadcn/ui and 21st.dev as component sources; a clear, professional UI) are recorded as the owner's direction; the rest is mentor design, on the owner-decision list for acceptance. Refines PADR-068 (React web app, responsive and installable) and PADR-069 item 12 (frontend tooling chosen at the first UI milestone).
 
 Decision:
 1. **Frontend app**: one React 19 + TypeScript single-page application built with Vite 8, served as static files (claude/14 §1.2: "the frontend is a separate static deployment"), installable as a progressive web app. It calls only the public API (PADR-013 Stage 06: no private back door). It lives in `apps/web` as an npm workspace of the repository. Server state through TanStack Query; typed calls through `openapi-fetch` from the OpenAPI document (PADR-069 item 4); routes through React Router 7 in data mode (see the recorded change below). Not Next.js: a staff app behind login needs no server rendering or SEO, and a second server runtime would add a component to run, secure and keep in the deployment's footprint.
@@ -182,9 +182,9 @@ Classification: Build for launch: React Router 7 data mode, `requireSession`, ti
 
 ---
 
-## 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
+## 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, ACCEPTED)
 
-Status: ACCEPTED by the owner in conversation on 2026-10-23 ("approve the recommendations", at S17-09 planning); the heading keeps PROPOSED until the owner's refresh of the snapshot. Earlier text: PROPOSED (2026-10-22). Owner decision in conversation (2026-10-22): at launch staff sign in with the platform's own e-mail + one-time-code login instead of self-hosted Keycloak, because the owner's current system already uses only e-mail + one-time code and that is judged sufficient to start; Keycloak may be integrated later. The mechanism below is mentor design on the owner-decision list. What the owner's current system protects is unverified.
+Status: ACCEPTED by the owner in conversation on 2026-10-23 ("approve the recommendations", at S17-09 planning); heading corrected to ACCEPTED 2026-11-03 (owner), with the recorded change on tenant-admin and operator sign-in in section 7. Earlier text: PROPOSED (2026-10-22). Owner decision in conversation (2026-10-22): at launch staff sign in with the platform's own e-mail + one-time-code login instead of self-hosted Keycloak, because the owner's current system already uses only e-mail + one-time code and that is judged sufficient to start; Keycloak may be integrated later. The mechanism below is mentor design on the owner-decision list. What the owner's current system protects is unverified.
 
 AMENDMENT (PROPOSED) to PADR-010, PADR-039 and the Keycloak parts of PADR-044. It also amends the matching lines of PADR-068 (Identity), PADR-069 item 10, blueprint section 8 and the Stage 17 tasks S17-07 and S17-09. Under the precedence rule 05f > 05e it governs where it differs, once accepted.
 
@@ -307,9 +307,9 @@ Update `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` (status table row 071, 
 
 ---
 
-## 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
+## 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, ACCEPTED)
 
-Status: PROPOSED (2026-10-22). Not accepted; the owner accepts. Owner decisions in conversation (2026-10-22): there are no region-specific restrictions on AI usage, the AI region guard is removed completely, the generic AWS Region deny stays for the data-bearing services with Bedrock inference exempted, and the platform must have no obstacle to AI use cases. The mechanism below is mentor design, for the owner-decision list.
+Status: ACCEPTED by the owner 2026-11-03 (section 7). Was: PROPOSED (2026-10-22). Owner decisions in conversation (2026-10-22): there are no region-specific restrictions on AI usage, the AI region guard is removed completely, the generic AWS Region deny stays for the data-bearing services with Bedrock inference exempted, and the platform must have no obstacle to AI use cases. The mechanism below is mentor design, for the owner-decision list.
 
 AMENDMENT (PROPOSED) to PADR-054 B and gate 1 of A, PADR-056, PADR-057 C and D, and the AI line of PADR-060 (05e §5). It also amends PADR-024's footprint sentence (as superseded by PADR-060), the PADR-055 D accounts line, blueprint 09, claude/12 and claude/14 (B5), and Q-048 (08b). Under 05f > 05e > Part 2 it governs where it differs, once accepted.
 
@@ -404,9 +404,9 @@ Project: 05f numbering (this file §4); Part 2 lines 28-62, 317, 407-435, 533-59
 
 Build for launch: remove the guard and its CI step; keep the gateway, allow-list code, no-training and retention rules, the disclosure text and the least-privilege gateway role. Design the seam now: a per-tenant `ai.processing_scope` setting (only if the owner wants it). Not needed until measurements justify: any in-country AI infrastructure.
 
-## 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, PROPOSED)
+## 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, ACCEPTED)
 
-Status: PROPOSED (2026-11-02). The owner accepts. Amends claude/14 §2c (M1 entry, line 79) and the §4 M0 exit
+Status: ACCEPTED by the owner 2026-11-03 (section 7). Was: PROPOSED (2026-11-02). Amends claude/14 §2c (M1 entry, line 79) and the §4 M0 exit
 (line 114). Nothing else. Under 05f > 05e > Part 2 it governs once accepted.
 
 ### Exact text that changes
@@ -485,3 +485,89 @@ claude/14 §2(a) lines 41–53, §2c line 79, §4 lines 114–160; `docs/build/T
 ### Classification
 
 Build for launch (applies now). Build-process rule: no runtime setting, tenant configuration or code path.
+
+## 7. Owner decisions of 2026-11-03 (the Stage 17 owner-decision list closed)
+
+Status: ACCEPTED by the owner 2026-11-03 ("go with recommended"; answer every pending question so the build has no
+blockages). Each line takes the recommendation already written on the owner-decision list (`docs/status/STAGE17.md`)
+or in the task files. Nothing here changes an accepted decision except the recorded change in 7.2, which tightens
+PADR-071 in the direction its own recommendation gave. Under 05f > 05e > Part 2 these govern.
+
+### 7.1 Decisions taken
+
+| # | Question (source) | Decision |
+|---|---|---|
+| 1 | PADR-069 stack choices and the own dispatcher (owner list 1) | Accepted. |
+| 2 | PADR-069 item 2: TypeScript 5.9.3, not 6.0 (owner list 2) | Accepted; move up when openapi-typescript supports 6.x. |
+| 3 | PADR-070 staff UI, with the item 1 change (React Router 7) (owner list 5, 15) | Accepted. The React Router 8 upgrade is a small dependency task when 8.x is stable for our stack. |
+| 4 | PADR-057 C: add the UI gates (axe, keyboard flows, own-origin requests, screenshots, bundle budget, token contrast) (owner list 6) | Accepted. |
+| 5 | Q-056 staff-UI languages at launch (owner list 7) | English at launch, built and tested i18n- and RTL-ready (pseudo-locale and RTL tests in CI). Arabic when a customer needs it; the `@lingui/core/macro` move (UI0 open item S10) is done before any second catalogue is filled. |
+| 6 | Product name, logo; 21st.dev membership (owner list 8) | Placeholder name and logo until the owner supplies them; free 21st.dev tier only. |
+| 7 | PADR-071 heading (triage b) | ACCEPTED (it was accepted 2026-10-23); see 7.2 for the admin sign-in question. |
+| 8 | PADR-072 AI region guard removal | Accepted. |
+| 9 | PADR-073 M1 entry rule (owner list 16) | Accepted. M1 may start. |
+| 10 | Stage 17 close (owner list 11, first part) | Stage 17 closes as BUILT, NOT READY; open proof gaps carry into milestones under PADR-073. |
+| 11 | Staff invite e-mail (triage a; closes A2 C3) | Built in M1. |
+| 12 | `crm_router` column allowlist in `tools/checks/db-catalog.ts` (triage c; A1; owner list 11b) | Approved as a release gate. |
+| 13 | A6 criterion-8 check (triage d) | Stays a Vitest test in the `npm test` release gate; no `tools/checks` gate. |
+| 14 | A4 h: who the engine acts as at delivery (triage e) | The engine acts as the system; no publisher Membership re-check at delivery. Publishing still needs the permission at publish time. |
+| 15 | A10 11a: `crm_app` can insert routes | Move route writes to a narrow role, done with the vendor sign-in callback that creates routes (M5 lead ads; M4 for WhatsApp numbers). Until then no route-creating endpoint exists. |
+| 16 | A10 11c: PostgreSQL 16 allowance in `tools/dev-setup.ts` and the `uuidv7` stand-in in `tools/db/` | Revert to PostgreSQL 18 only (task M1-02b). |
+| 17 | A10 11d: public hosted-form key lookup without a tenant in the request | Decide the mechanism in M5 with the hosted-form endpoint; it must use an approved policy from `tools/checks/db-catalog.ts` and return only the route identifiers. |
+| 18 | A10 11e: the app role can undo an opt-out | Opt-out records become append-only for `crm_app` (no UPDATE or DELETE); a new consent is a new record with its source. Built in M1-04 with consent. |
+| 19 | A8: deadlock-free lock order is a convention | Add a repo rule: occupancy rows are written only through the one locking writer in `src/platform/booking/commands.ts` (task M1-02b; `tools/checks/` change approved). |
+| 20 | UI0 P4: stale file name in a `tools/checks/repo-rules.ts` message | Approved; fixed in M1-02b. |
+| 21 | S17-34 point 3: record the action attempt before the provider call | Decided with M6, when the first real messaging action exists; until then at-least-once with the vendor key stays. A4 keeps this gap bound to M6. |
+| 22 | Ledsak comparison: IP Restrictions and Product Catalogue (owner list 12) | M9 for both. Custom Entities later. |
+| 23 | Config-driven four-level navigation framework (owner list 13) | The first M1 UI task, before screens. |
+| 24 | Industry-neutral branding (owner list 14) | Accepted. Staff UI labels are generic by default (Contacts, Companies, Leads, Deals, Activities/Tasks) and tenant-configurable; the dental vertical is configuration. API and entity names stay the PADR-013/014 core names (Inquiry shows as "Leads" by default). |
+| 25 | Q-055 Unite consume-once records | Decided at that part of the Unite milestone (as the owner set on 2026-10-15). |
+| 26 | Q-052 payment provider | Decided before the billing milestone (deferred 2026-10-16). |
+| 27 | Q-018 revenue before verification; Q-051 first tenant's peak | Mentor defaults stay in force (revenue hidden until the link is verified on test data; PADR-055 E design numbers). |
+
+### 7.2 Recorded change to PADR-071: stronger sign-in for tenant admins and operator support access
+
+Decision: tenant admins and operator support access must add a second factor to the e-mail one-time code: a passkey
+(WebAuthn), with an authenticator app (TOTP) as the fallback. Ordinary staff keep the e-mail code at launch. Built
+behind the existing identity-provider seam before production go-live, planned with M9 (tenant settings and admin).
+
+Problem/Context: PADR-071 records single-factor sign-in as a launch exception to PADR-039 (MFA/AAL2) and left open
+whether admins and operators get a stronger method. These accounts can change permissions, export data and reach every
+Location, so one stolen mailbox would expose a whole tenant.
+
+Alternatives: e-mail code for everyone (simplest, matches today's system, but one mailbox opens a tenant); a second
+factor for everyone (strongest, but heavy for front-desk staff at launch); Keycloak now (rejected in PADR-071).
+
+Reason: the risk sits with a few powerful accounts; a second factor for them only costs little and closes most of it.
+
+Trade-offs: admins enrol a passkey or app; a recovery path (operator-verified reset, audited) is needed.
+
+Risks: lost devices lock admins out (mitigated by two registered factors and the audited reset); a bug in the new
+factor check locks everyone out (mitigated by the seam's tests and a per-tenant switch during rollout).
+
+Operational Impact: enrolment at tenant setup; support runbook for resets.
+
+Security/Scalability Impact: meets PADR-039 for privileged accounts; no scale impact.
+
+Future Migration Path: the same seam later serves Keycloak or an external identity provider; staff-wide MFA can be
+switched on per tenant.
+
+Sources: PADR-071 recommendation text (section 4); PADR-039; owner list item 10.
+
+### 7.3 Owner actions and facts (not decisions; none blocks M1)
+
+| Item | Needed by |
+|---|---|
+| AWS accounts (production, non-production, backup; Hyderabad enabled) for list (b) and A11 load-balancer/WAF logs | Before list (b) proofs; before go-live |
+| GitHub: fix Actions billing; buy Pro (or make the repository public after a secret and personal-data review) for CodeQL and a required `release gates` check | As soon as possible; local `npm run ci` is the gate until then |
+| Meta facts: webhook body maximum; whether a wamid encodes the phone number (A10). The mentor checks Meta's documentation first; the owner confirms anything it leaves open | Before M4 |
+| Unite sandbox or the clinic's written agreement to the controlled live proof (Q-046 B; A9 live) | Before M3 exit |
+| First tenant's WhatsApp number (Q-042), Meta access (Q-043) | Before M4 / M5 onboarding |
+| Sample Ledsak export (column headers or made-up rows) and the meaning of its source field (Q-020/Q-031) | Before M12 imports |
+| Assistant content (Q-049) | Before the assistant is enabled |
+| Product name and logo | Any time; placeholder until then |
+
+### 7.4 Knowledge snapshot follow-up
+
+`docs/knowledge/` is not edited. At the next `/sync-knowledge` the owner refreshes: claude/14 line 79, line 114 and
+§2c (PADR-073); 05_CRM_DECISIONS_INDEX rows 069-073 (accepted); 08b Q-054 (done), Q-056 (decided).

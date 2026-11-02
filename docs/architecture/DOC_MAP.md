@@ -944,12 +944,12 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (69 KB, 488 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (78 KB, 574 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
   - 104: 3. PADR-070 — Staff UI: design system, component sources and frontend stack
-  - 185: 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, PROPOSED)
+  - 185: 4. PADR-071 — Launch staff sign-in with the platform's own e-mail one-time-code, behind an identity-provider seam (AMENDMENT, ACCEPTED)
     - 191: Exact text that changes
     - 218: Decision
     - 241: Problem/Context
@@ -963,7 +963,7 @@
     - 290: Sources (read 2026-10-22)
     - 298: Classification
     - 304: Follow-ups once the owner accepts (not done here)
-  - 310: 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, PROPOSED)
+  - 310: 5. PADR-072 — Remove the AI region restriction and the AI region guard (AMENDMENT, ACCEPTED)
     - 316: Exact text that changes
     - 336: Decision
     - 351: Problem/Context
@@ -976,7 +976,7 @@
     - 395: Future Migration Path
     - 399: Sources (read 2026-10-22)
     - 403: Classification
-  - 407: 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, PROPOSED)
+  - 407: 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, ACCEPTED)
     - 412: Exact text that changes
     - 422: Decision
     - 435: Problem/Context
@@ -989,4 +989,9 @@
     - 476: Future Migration Path
     - 480: Sources (read 2026-11-02)
     - 485: Classification
+  - 489: 7. Owner decisions of 2026-11-03 (the Stage 17 owner-decision list closed)
+    - 496: 7.1 Decisions taken
+    - 528: 7.2 Recorded change to PADR-071: stronger sign-in for tenant admins and operator support access
+    - 557: 7.3 Owner actions and facts (not decisions; none blocks M1)
+    - 570: 7.4 Knowledge snapshot follow-up
 
