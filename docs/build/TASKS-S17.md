@@ -392,7 +392,7 @@ Result (2026-10-30, branch `s17-26-a10-features`; evidence: `npm run ci` all 13 
   weak secret, sweep never dead, isolation tests; open: wamid in the parked table, rate limit/event cap, sweep alert).
 
 ## S17-27 Proof gap triage before M1
-Status: todo · Depends on: S17-26 (merged 2026-11-02), UI0-09 (merged 2026-11-02) · Context: `docs/status/PROOFS.md`
+Status: done 2026-11-02 (Claude Code; triage below; tasks S17-28 to S17-40; decision draft PADR-073 on the owner-decision list) · Depends on: S17-26 (merged 2026-11-02), UI0-09 (merged 2026-11-02) · Context: `docs/status/PROOFS.md`
 (A1–A11), claude/14 §2(a) list (a) proofs, `.claude/skills/plan-milestone/SKILL.md` step 1 (M1 starts only when every
 list (a) proof is PASS); owner decision 2026-11-02: triage first.
 Steps:
@@ -405,9 +405,177 @@ Steps:
    "needs an M1 feature" gaps become named M1 tasks that must close before M1 exit; "outside input" gaps get an owner
    and a date.
 Acceptance:
-- [ ] A triage table in this task (proof, gap, class, reason, follow-up id) covering every PARTIAL proof.
-- [ ] Tasks S17-28 onward written for every "close now" gap.
-- [ ] Decision draft on the owner-decision list in `docs/status/STAGE17.md`.
+- [x] A triage table in this task (proof, gap, class, reason, follow-up id) covering every PARTIAL proof.
+- [x] Tasks S17-28 onward written for every "close now" gap.
+- [x] Decision draft on the owner-decision list in `docs/status/STAGE17.md` (item 16, PADR-073 draft).
+
+### Triage (2026-11-02)
+
+Sources: `docs/status/PROOFS.md` row of each proof ("Missing" column and the notes in "Evidence"), claude/14 §2(a)
+lines 41-53 (criteria) and §4 lines 116-160 (milestone scope and exits). Classes: **now** = platform code or tests
+only, no new product feature; **feature** = needs a product feature, named with its milestone (claude/14 §4 already
+re-runs A1, A4, A6, A7, A8, A9 and A10 on product code at those exits); **outside** = needs an owner decision, vendor
+facts or infrastructure. "Beyond the criterion" marks gaps against the full decision, not against the §2(a) text.
+
+| Proof | Gap (source) | Class | Reason | Follow-up |
+|---|---|---|---|---|
+| A1 | Coverage grows with each feature: routes, background items, webhooks, search, exports, rollups, feed, AI retrieval (PROOFS A1 Missing) | feature | The criterion itself says coverage grows; M1 exit "A1 covers every new table" | Every milestone exit |
+| A1 | `crm_router` column allowlist in `tools/checks/db-catalog.ts` is built but the release-gate change still needs approval (PROOFS A1 Evidence; STAGE17 owner list 11b) | outside | `tools/checks/` changes need the owner | Owner, next review |
+| A2 | C3: an e-mailed link used after removal is refused; no real e-mailed link exists (PROOFS A2 Missing) | feature | Needs the first real e-mailed link (staff invite, PADR-071 sign-in mail) | Staff invite feature (M1 or M9; owner picks) |
+| A2 | Keycloak channel not built (PROOFS A2 Missing) | outside | PADR-071 removed Keycloak at launch; 05f still shows PADR-071 as PROPOSED while STAGE17 says accepted | Owner: mark PADR-071 accepted in 05f |
+| A3 | Ordering-keys test flakes (PROOFS A3 Evidence, "pre-existing on main") | now | A flaky release gate hides real failures | S17-29 |
+| A3 | Product re-runs: Unite operations, webhook endpoint marked failing (PROOFS A3 Missing) | feature | Unite operations M3; outbound webhooks (PADR-050) later milestone | M3, outbound-webhook milestone |
+| A3 | `outcome_unknown` items have no view or alert (PROOFS A10 "Still open") | now | Terminal state nobody sees is a silent failure | S17-33 |
+| A3/A10 | Migration for `outcome_unknown` and `meta_category` not committed; `current.sql` not empty on `main` (PROOFS A10; STAGE17 S17-26 lessons) | now | Every later migration task needs a clean `current.sql` | S17-28 |
+| A4 | (a) guard catalogue: consent, retention hold, merge, erasure (PROOFS A4 Missing) | feature | Those records come with M1 Contact; sync state with M3 | M1, M3, M6 |
+| A4 | (b) version compare, (c) pause hold and resume, versions, (d) per-step drop_after, (g) actions in their own pool, (k) run retention (PROOFS A4 Missing) | feature | Beyond the criterion; M6 scope "versions, guards, drop_after, run history" | M6 |
+| A4 | (e) a run over the depth limit is skipped silently; (f) breaker trips not audited; (h) publish not audited (PROOFS A4 Missing) | now | Silent failure and missing audit in platform code that exists today | S17-34 |
+| A4 | (h) publisher Membership re-check at delivery (PROOFS A4 Missing) | outside | Owner decision: engine acts as the system or as the publisher | Owner, before M6 |
+| A4 | (i) attendee-level cancellation reason; (j) real messaging, task and field actions (PROOFS A4 Missing) | feature | Attendees M2; task model M1; messaging M4 | M1, M2, M4 |
+| A6 | (a) drill-down through the list API, shared dashboards; (b) cached reads with watermark; (c) cohort, unattributed, LTV and other views; (j) portfolio viewer list from the route (PROOFS A6 Missing) | feature | List API with record authorization is M1; dashboards and portfolio are M7 | M1, M7 |
+| A6 | (d) nightly rebuild has no scheduler; no stale-key alert (PROOFS A6 Missing) | now | Platform work kind and metric only | S17-37 |
+| A6 | (e) old-value keys and (h) proof stubs instead of module sources (PROOFS A6 Missing) | feature | Real sources come with M1 (Inquiry), M2 (Booking), invoices with M3 | M1-M3, M7 |
+| A6 | (i) criterion 8 is a Vitest test, not a `tools/checks` gate (PROOFS A6 Missing) | outside | The test runs in the `npm test` release gate; moving it needs owner approval for `tools/checks/` | Owner (recommend: keep as test) |
+| A7 | (a) `namedFieldFilter` never applied inside `findCandidates`; (b) `findHeld` writes no audit record (PROOFS A7 Missing) | now | Criterion text ("named-field filter returns 403", "audited held search") in platform code | S17-31 |
+| A7 | (e) Abdul Rahman variant test vacuous; multi-word queries OR across tokens; spaced groups never match; (i) particles in `nameSweep` (PROOFS A7 Missing) | now | Variant and query logic in platform code | S17-30 |
+| A7 | (c) erased people found after restore plus rebuild (PROOFS A7 Missing) | feature | Needs the M1 erasure ledger ("erasure with UUID-only ledger") | M1 (erasure), M8 |
+| A7 | (f) telemetry and URL coverage, (g) route tests, (h) Indian variants from a language pack (PROOFS A7 Missing) | feature | M8 scope: `POST /v1/search`, script and language packs | M8 |
+| A8 | End-to-end 409/422 through a booking route; availability search; funnel read for attendance (PROOFS A8 Missing) | feature | Booking routes, availability and the funnel demo are M2 | M2 |
+| A8 | Deadlock-free ordering is a convention (`lockResources` first) (PROOFS A8 Missing) | outside | Enforcing it needs a repo-rule change in `tools/checks/` (owner approval) | Owner |
+| A9 | Reschedule timeout x three outcomes proven at simulator level only, not through `OperationRunner` with fault injection (PROOFS A9 Missing) | now | Test-only change on existing code | S17-35 |
+| A9 | Persistence of pipeline and operations (PROOFS A9 Missing) | feature | M3 | M3 |
+| A9 | Live Unite endpoint and Finance consume-once (PROOFS A9 Missing) | outside | Unite sandbox access (Q-046 B); live proofs are a go-live prerequisite | Owner, before M3 exit |
+| A10 | No rate limit or event cap on `/webhooks/meta` (PROOFS A10 Still open) | now | Platform route code | S17-32 |
+| A10 | 1 MiB body limit unchecked against Meta's maximum; wamid in the tenant-less parked table (PROOFS A10 Still open) | outside | Vendor facts from Meta documentation (owner question on wamid) | Owner, before M4 |
+| A10 | Sweep failures raise no alert (PROOFS A10 Still open) | now | Logger event and metric in an existing kind | S17-33 |
+| A10 | (h) deadline tasks and admin alert for re-categorized templates (PROOFS A10 Still open) | feature | Needs the M1 task model; the re-categorization flow is M4 | M1, M4 |
+| A10 | Real Meta lister, sweep registration and `scheduleSweep` caller; WhatsApp absence-of-traffic alert (PROOFS A10 Still open) | feature | M5 (lead ads, sweep), M4 (WhatsApp) | M4, M5 |
+| A10 | (g) hosted-form rate-limit enforcement, bot check, public key lookup; vendor sign-in proof before `connectRoute`; app role can insert routes (PROOFS A10 Open; STAGE17 owner list 11) | feature / outside | Hosted form endpoint is M5; route-write role is an owner decision (11a) | M5; owner 11a |
+| A11 | Residual risk (1): capture fed only by logger and work-telemetry tests, not HTTP or worker tests (PROOFS A11 Evidence) | now | Test wiring only | S17-36 |
+| A11 | Keycloak events (PROOFS A11 Missing) | outside | No Keycloak at launch (PADR-071); the source stays ready | Owner: accept PADR-071 wording for A11 |
+| A11 | Load-balancer and WAF logs (PROOFS A11 Missing) | outside | Needs the AWS accounts (list (b)) | Owner, AWS accounts |
+| A5 | "PASS (platform level)" is not a documented result; the Missing text "HTTP 410 mapping" is out of date (closed by S17-21) | now | Independent check, then correct the wording | S17-38 |
+| A4 | (g)/(j) "a step retried after a crash sends once" passes only because the test vendor dedupes by key; the attempt is not recorded before the provider call (PROOFS A4 Missing g) | now | Engine code; this is the criterion itself, not only M6 scope | S17-34 |
+| A4 | (e) the cycle check trusts the declared `emits`; (f) breaker limit is soft, 05e §12.1 per-conversation caps not built (PROOFS A4 Missing) | feature | Beyond the criterion; message caps need M4 conversations | M6, M4 |
+| A6 | (d) "no successful recompute in 30 minutes" alert; rebuild runbook (PROOFS A6 Missing d) | now | Metric, log event and a document | S17-37 |
+| A6 | (d) a definition-version change keeps serving old rows (PROOFS A6 Missing d) | feature | Definition versions come with M7 dashboards | M7 |
+| A6 | (j) booking commands take `events` as optional, so a route can leave them out (PROOFS A6 Missing j) | now | Platform code: make it required | S17-40 |
+| A6 | (f) restore simulated; concurrency proven through claim rules, not separate worker processes (PROOFS A6 Missing f) | feature | Real restore drill is list (b) (AWS); separate workers come with the M7 product re-run | M7, list (b) |
+| A7 | Count, snippet and suggestion leak without the health permission untested (PROOFS A7 Evidence) | feature | No counts, snippets or suggestions exist; autocomplete is M8 scope | M8 |
+| A7 | (f) part: the telemetry test swallows search errors and asserts nothing when the capture file is missing (`a7-search.test.ts` ~600-620) | now | A test that cannot fail | S17-36 |
+| A8 | The 422 on a Unite Location uses a source the test injects (PROOFS A8 Evidence) | feature | The real Location-to-connection binding is M3 | M3 |
+| A8 | Lock order: every `resource_occupancy` write must call `lockResources` first (PROOFS A8 Missing) | now | One write helper that always locks, with a test; no `tools/checks` change needed | S17-39 |
+
+The A8 lock-order row above it ("outside") is superseded by S17-39; the repo-rule version stays an owner option.
+
+### Review (independent-reviewer, 2026-11-02)
+
+Verdict: mostly sound; it found missed gaps, closable items parked under later milestones and weak acceptance
+criteria. All applied: rows added above (A4 g/j attempt record, A4 e/f, A6 d/j/f, A7 counts and telemetry test, A8 Unite
+source and lock order, A5 wording); acceptance criteria of S17-31/32/33/36/37 tightened; A5 moved to its own task S17-38.
+Two points go to the owner via PADR-073: (1) claude/14 never re-runs A2, A3, A5 or A11 at a milestone exit, so their
+milestone-bound gaps (A2 C3 staff invite; A3 webhook marked failing, M11) must be written into that milestone's exit;
+(2) dropping Keycloak events from A2/A11 changes an accepted pass criterion and needs a recorded amendment, not only
+PADR-071's wording. PROOFS A10 says M11 for the sweep and lister while claude/14 puts them in M5: PROOFS follows the
+triage (fixed in S17-38).
+
+---
+
+## S17-28 Commit the pending migration (000011)
+Status: todo · Depends on: S17-27 · Context: `.claude/rules/migrations.md`, PROOFS A3 (S17-23) and A10 (S17-26)
+Steps: `migration-reviewer` on `migrations/current.sql`; `npm run db:commit`; check `SUPPORTED_SCHEMA` and the template
+database; record in PROOFS.md and STAGE17.md.
+Acceptance:
+- [ ] `migrations/committed/000011-*.sql` exists, `current.sql` is empty, `npm run ci` green.
+- [ ] `migration-reviewer` verdict recorded.
+
+## S17-29 A3 ordering-keys flake
+Status: todo · Depends on: — · Context: `test/proofs/a3-work-queue.test.ts`, `src/platform/work`
+Acceptance:
+- [ ] The cause is found and written down (test timing or a real ordering bug); a real bug is fixed in `src/platform/work`.
+- [ ] `a3-work-queue.test.ts` green 20 runs in a row; no criterion weakened.
+
+## S17-30 A7 name matching: multi-word, compound and spaced variants, sweep particles
+Status: todo · Depends on: — · Context: PADR-053 (amended), claude/14 A7 line 49, `src/platform/search/variants.ts`
+Acceptance:
+- [ ] A multi-word query ("mohammed ali") matches only records holding both names (every token must match).
+- [ ] "Abdul Rahman", "Abdulrahman", "Abdel Rahman", "Abd al-Rahman" find each other, and a plain "Rahman" record is
+      not returned for "Abdulrahman"; each with a test that fails without the variant logic.
+- [ ] `nameSweep` ignores particles (al, el, bin, ibn, abu, bint) as stand-alone terms; a sweep for "Al Noor" does not
+      list every "Al" record.
+
+## S17-31 A7 named-field filter and audited held search
+Status: todo · Depends on: — · Context: PADR-053, 036; claude/14 A7 line 49; `src/platform/audit`, `src/platform/policy`
+Acceptance:
+- [ ] `findCandidates` with a `namedFieldFilter` the viewer cannot read throws 403 `filter_not_permitted` itself
+      (no caller-side helper needed); a permitted filter is applied.
+- [ ] `findHeld` writes an audit entry (actor, action, counts, no search text) in the same transaction; a test reads it,
+      and a second test proves the entry rolls back with the transaction.
+
+## S17-32 A10 webhook rate limit and event cap
+Status: todo · Depends on: — · Context: PADR-045, 022; `src/platform/http/rate-limit.ts`, `/webhooks/meta`
+Acceptance:
+- [ ] `/webhooks/meta` has a cap on entries per request (rejected before storage) and a rate limit keyed by the
+      vendor app plus the source address (429 with Retry-After before storage); tests prove nothing is stored when either
+      trips. Meta retries non-2xx deliveries and the sweep recovers leads, but nothing recovers WhatsApp messages: the
+      limit must sit far above normal traffic and its trip must log an event code (documented in the task).
+
+## S17-33 Alerts: repeated sweep failures and `outcome_unknown` items
+Status: todo · Depends on: — · Context: PADR-059 A, 049; `src/platform/log`, `src/platform/work/telemetry.ts`
+Acceptance:
+- [ ] "Keeps failing" = 3 consecutive failed sweeps for one Page: the kind logs a defined alert event code and
+      increments a metric (no personal data); a success resets the count; tested.
+- [ ] A read and a metric give the count of `outcome_unknown` items per kind (IDs only), and any item older than 15
+      minutes logs an alert event code; tested on TestClock.
+
+## S17-34 A4 visibility: depth-limit block, breaker and publish audit
+Status: todo · Depends on: — · Context: PADR-051 (+05e §12.1), 016; `src/platform/automation/engine.ts`
+Acceptance:
+- [ ] A run over the chain-depth limit is recorded (state `blocked` or an action-log row) and logged with an event code,
+      not skipped silently; test A4.5e changes from "proves silence" to "proves the record".
+- [ ] A breaker trip and a publish each write an audit entry; tests read them.
+- [ ] The action attempt (execution key, attempt number) is recorded before the provider call, so a vendor that does
+      not dedupe still gets one delivery after a crash; the test vendor stops deduping in that test.
+
+## S17-35 A9 reschedule timeout through OperationRunner
+Status: todo · Depends on: — · Context: claude/14 A9 line 51; `src/platform/unite/operations.ts`
+Acceptance:
+- [ ] With a timeout injected on the reschedule call, `executeReschedule` reaches each of the three outcomes (landed →
+      applied, old values → pending, something else changed → needs_attention), with no blind second write.
+
+## S17-36 A11 telemetry capture from HTTP and worker tests
+Status: todo · Depends on: — · Context: PROOFS A11 residual risk 1; `test/support/telemetry-capture.ts`
+Acceptance:
+- [ ] `test/http-pipeline.test.ts` and `test/runtime.test.ts` feed the capture; the privacy scan reads their output;
+      a planted leak there fails the scan.
+- [ ] The A7 telemetry test fails when its capture is missing and no longer swallows search errors.
+
+## S17-37 A6 nightly rebuild schedule and stale-key alert
+Status: todo · Depends on: — · Context: PADR-052 (amended), 05e §7; `src/platform/reporting`
+Acceptance:
+- [ ] A scheduled kind enqueues the nightly scope rebuild per tenant once a day (tested on TestClock).
+- [ ] A read/metric reports the oldest dirty key age; above 15 minutes it logs an alert event code (tested).
+- [ ] No successful recompute for a tenant with dirty keys in 30 minutes logs an alert event code (tested).
+- [ ] A short rebuild runbook (`docs/runbooks/reporting-rebuild.md`). Definition-version change: deferred to M7 (triage).
+
+## S17-38 A5 independent check and PROOFS clean-up
+Status: todo · Depends on: — · Context: claude/14 A5 line 47; PROOFS A5, A10
+Acceptance:
+- [ ] `independent-reviewer` checks every A5 criterion against a passing test; the result reads PASS (no "platform
+      level") or lists the gap.
+- [ ] Out-of-date "Missing" text corrected: A5 "HTTP 410 mapping"; A10 (a), (f), (k) closed by S17-26; A10 sweep and
+      lister milestone M5 (not M11).
+
+## S17-39 A8 one occupancy-write helper that always locks
+Status: todo · Depends on: — · Context: PADR-061; `src/platform/booking/commands.ts` (`lockResources`)
+Acceptance:
+- [ ] Every insert or update of `resource_occupancy` goes through one helper that calls `lockResources` first; a test
+      (source scan or behaviour) fails if a write bypasses it.
+
+## S17-40 Booking commands require the event bus
+Status: todo · Depends on: — · Context: PADR-052 (A6 gap j), 051; `src/platform/booking/commands.ts`
+Acceptance:
+- [ ] `events` is a required argument of the booking commands (type error if missing); existing callers pass it.
 
 ---
 

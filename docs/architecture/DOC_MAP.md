@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (65 KB, 406 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (69 KB, 488 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -976,4 +976,17 @@
     - 395: Future Migration Path
     - 399: Sources (read 2026-10-22)
     - 403: Classification
+  - 407: 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, PROPOSED)
+    - 412: Exact text that changes
+    - 422: Decision
+    - 435: Problem/Context
+    - 441: Alternatives
+    - 450: Reason
+    - 455: Trade-offs
+    - 459: Risks
+    - 466: Operational Impact
+    - 471: Security/Scalability Impact
+    - 476: Future Migration Path
+    - 480: Sources (read 2026-11-02)
+    - 485: Classification
 
