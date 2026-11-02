@@ -3,12 +3,20 @@
 // A reader passes the tiers and Location scope the enforcement point gave it; held records never come
 // back from findCandidates (only from the audited findHeld). Limits: names need 2+ characters, phone
 // suffixes 6+ digits, pages are at most 50 with a cursor and no totals. Search text never goes to logs.
+
+import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import { isUuid } from '../ids.ts';
 import { normalizePhone } from '../locale/phone.ts';
-import { type Classification, type Grants, type LocationFilter, visibleTiers } from '../policy/index.ts';
+import {
+  type Classification,
+  type FieldCatalogue,
+  type Grants,
+  type LocationFilter,
+  visibleTiers,
+} from '../policy/index.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
@@ -29,8 +37,13 @@ export interface SearchRow {
   phone?: string;
   /** External Reference values staff type (e.g. the Unite PIN with its clinic) */
   externalRefs?: string[];
+  /** Values of searchable fields, by field id. Only a named-field filter can match them (PADR-036). */
+  fieldValues?: Record<string, string>;
   locationIds?: string[];
 }
+
+const fieldValueKey = (fieldId: string, value: string) =>
+  `${fieldId}=${value.normalize('NFKC').toLowerCase().trim()}`;
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
@@ -67,6 +80,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
     external_refs: row.externalRefs ?? [],
+    field_values: Object.entries(row.fieldValues ?? {}).map(([id, v]) => fieldValueKey(id, v)),
     location_ids: row.locationIds ?? [],
     updated_at: clock.now(),
   };
@@ -85,6 +99,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
         phone_digits: eb.ref('excluded.phone_digits'),
         phone_reversed: eb.ref('excluded.phone_reversed'),
         external_refs: eb.ref('excluded.external_refs'),
+        field_values: eb.ref('excluded.field_values'),
         location_ids: eb.ref('excluded.location_ids'),
         updated_at: eb.ref('excluded.updated_at'),
       })),
@@ -137,13 +152,28 @@ export interface Viewer {
   readonly tiers: Classification[];
   readonly locations: LocationFilter;
   readonly canViewHeld: boolean;
+  /** May this viewer filter on the field? Fails closed: no catalogue, unknown or archived field, no permission. */
+  readonly canFilterField: (fieldId: string) => boolean;
 }
 
-export function viewerFor(grants: Grants, locationPermission: string): Viewer {
+export function viewerFor(grants: Grants, locationPermission: string, fields?: FieldCatalogue): Viewer {
+  const locations = grants.locations(locationPermission);
+  // A tenant-wide grant of the field permission, or (for a Location-scoped viewer) the grant in every Location
+  // the search covers: results never reveal a value the viewer could not read where the record lives.
+  const canFilterField = (fieldId: string): boolean => {
+    if (!fields) return false;
+    if (fields.canRead(grants, fieldId)) return true;
+    if (locations === 'all' || locations === 'none') return false;
+    return (
+      locations.locationIds.length > 0 &&
+      locations.locationIds.every((l) => fields.canRead(grants, fieldId, l))
+    );
+  };
   return {
     tiers: visibleTiers(grants),
-    locations: grants.locations(locationPermission),
+    locations,
     canViewHeld: grants.has('retention_hold.view'),
+    canFilterField,
   } as unknown as Viewer;
 }
 
@@ -199,7 +229,15 @@ export async function findCandidates(
   const hasName = name !== undefined && name.length > 0;
   const hasSuffix = suffix !== undefined && suffix.length > 0;
   const hasRef = q.externalRef !== undefined && q.externalRef.length > 0;
-  if (!hasName && !hasSuffix && !hasRef) throw new SearchQueryRejected('no search term');
+  const filter = q.namedFieldFilter;
+  // A filter on a field the viewer cannot read is 403, never silently dropped (PADR-036); checked before anything runs.
+  if (filter && !viewer.canFilterField(filter.fieldId)) {
+    throw new ProblemError('filter_not_permitted', {
+      errors: [{ field: filter.fieldId, code: 'not_permitted' }],
+    });
+  }
+  const hasFilter = filter !== undefined && filter.value.trim().length > 0;
+  if (!hasName && !hasSuffix && !hasRef && !hasFilter) throw new SearchQueryRejected('no search term');
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (hasSuffix && (suffix as string).length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
@@ -233,6 +271,9 @@ export async function findCandidates(
   if (hasRef) {
     b = b.where(sql<boolean>`${q.externalRef as string} = any(external_refs)`);
   }
+  if (filter && hasFilter) {
+    b = b.where(sql<boolean>`${fieldValueKey(filter.fieldId, filter.value)} = any(field_values)`);
+  }
   const rows = await b
     .groupBy(['record_id', 'entity_type'])
     .orderBy('record_id')
@@ -243,10 +284,17 @@ export async function findCandidates(
 }
 
 /** Audited held-records search, only for retention_hold.view holders. */
+/** Who is searching held records; recorded in the audit log with the result count, never the search text. */
+export interface HeldSearchActor {
+  actorId: string;
+  correlationId: string;
+}
+
 export async function findHeld(
   tx: TenantTx,
   viewer: Viewer,
   q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after'>,
+  actor: HeldSearchActor,
 ): Promise<{ recordId: string; entityType: string }[]> {
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
@@ -279,6 +327,15 @@ export async function findHeld(
     .orderBy('entity_type')
     .limit(limit)
     .execute();
+  // Same transaction as the read: if the caller rolls back, the audit row goes too; if the audit fails, no result.
+  await audit(tx, {
+    actorType: 'membership',
+    actorId: actor.actorId,
+    action: 'search.held_read',
+    entityType: q.entityType,
+    correlationId: actor.correlationId,
+    data: { results: rows.length },
+  });
   return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
 }
 

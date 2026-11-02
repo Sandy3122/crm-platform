@@ -126,6 +126,7 @@ export function buildServer(deps: {
       clock,
       registry: deps.registry,
       appSecret: deps.webhooks.appSecret,
+      limiter: new RateLimiter(clock, config.rateLimit),
     });
   }
 

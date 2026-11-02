@@ -70,6 +70,7 @@ export interface SearchEntryTable {
   phone_digits: string | null;
   phone_reversed: string | null;
   external_refs: Generated<string[]>;
+  field_values: Generated<string[]>;
   location_ids: Generated<string[]>;
   held: Generated<boolean>;
   updated_at: Timestamp;

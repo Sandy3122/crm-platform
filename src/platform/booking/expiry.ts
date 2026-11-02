@@ -3,6 +3,7 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { freeReservation } from './occupancy.ts';
 
 export const RESERVATION_EXPIRE_KIND = 'booking.reservation_expire';
 
@@ -57,9 +58,7 @@ export function reservationExpireKind(clock: Clock): WorkKind {
           const due = new Date(row.expires_at);
           if (due > now) return { status: 'reschedule' as const, notBefore: due };
           await sql`update platform.slot_reservation set state = 'expired' where id = ${id}`.execute(tx.db);
-          await sql`update platform.resource_occupancy set active = false where reservation_id = ${id}`.execute(
-            tx.db,
-          );
+          await freeReservation(tx, id);
         }
         await ctx.completeIn(tx);
         return { status: 'done' as const };

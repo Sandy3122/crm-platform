@@ -57,6 +57,7 @@ import {
 import { claim, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { grantPermissions } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+import { testEvents } from '../support/events.ts';
 import { testKeys } from '../support/identity.ts';
 
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
@@ -335,11 +336,19 @@ describe('A6.8 — every rollup kind declares its dirtying events; published vie
     const x = await newBooking(w, noon('2026-06-20'));
     await invoice('INV-K2', x.bookingId);
     await inTenant(w, (tx) =>
-      cancelBooking(tx, { clock }, { bookingId: x.bookingId, reason: 'moved elsewhere' }),
+      cancelBooking(
+        tx,
+        { events: testEvents(), clock },
+        { bookingId: x.bookingId, reason: 'moved elsewhere' },
+      ),
     );
     const y = await newBooking(w, noon('2026-07-02'));
     await inTenant(w, (tx) =>
-      linkRebooking(tx, { clock }, { cancelledBookingId: x.bookingId, newBookingId: y.bookingId }),
+      linkRebooking(
+        tx,
+        { events: testEvents(), clock },
+        { cancelledBookingId: x.bookingId, newBookingId: y.bookingId },
+      ),
     );
     const entity: Record<string, { entityType: string; entityId: string }> = {
       'inquiry.created': { entityType: 'inquiry', entityId: j.inquiryId },

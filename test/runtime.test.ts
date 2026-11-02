@@ -25,6 +25,7 @@ const EXPECTED = [
   'reporting.event',
   'reporting.rollup_recompute',
   'reporting.rollup_rebuild',
+  'reporting.nightly_rebuild',
   'workflow.event',
   'workflow.timer',
 ];
