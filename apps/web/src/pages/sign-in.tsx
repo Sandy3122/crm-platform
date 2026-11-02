@@ -1,0 +1,273 @@
+// Staff sign-in with an e-mailed code (PADR-071). Three steps in one screen: address → code → organisation
+// (only for a person who belongs to several). The address lives in this component's memory only: never in the
+// URL, the title or browser storage. Every refusal of a code is the same message, as the server answers.
+import { i18n } from '@lingui/core';
+import { useMutation } from '@tanstack/react-query';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { requestCode, signIn } from '@/api/auth';
+import { ApiError, problemMessage } from '@/api/errors';
+import { signInContext } from '@/api/session';
+import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+
+const t = (id: string, message: string, values?: Record<string, unknown>) => i18n._(id, values, { message });
+
+const RESEND_WAIT_S = 30;
+
+type Step = { kind: 'email' } | { kind: 'code' } | { kind: 'choose'; tenantIds: string[] };
+
+function messageFor(e: unknown, step: 'email' | 'code'): string {
+  if (e instanceof ApiError) {
+    if (step === 'code' && e.status === 401)
+      return t('signIn.code.refused', 'That code is wrong, used or expired. Check it or ask for a new one.');
+    if (step === 'email' && e.status === 400)
+      return t('signIn.email.invalid', 'Enter a valid e-mail address.');
+    return problemMessage(e);
+  }
+  return t('signIn.offline', 'We could not reach the server. Check your connection and try again.');
+}
+
+function noticeFor(reason: string | null): string | null {
+  if (reason === 'session_ended')
+    return t('signIn.notice.ended', 'Your session ended, so you were signed out. Sign in again to continue.');
+  if (reason === 'signed_out_elsewhere')
+    return t('signIn.notice.elsewhere', 'Your session changed in another tab. Sign in again to continue.');
+  return null;
+}
+
+function Pending({ busy }: { busy: boolean }) {
+  return busy ? <Spinner size="sm" tone="current" decorative /> : null;
+}
+
+export function Component() {
+  const navigate = useNavigate();
+  // why the person is here and where they were: read once, kept for this sign-in only (memory)
+  const [context] = useState(() => signInContext.take());
+  const [step, setStep] = useState<Step>({ kind: 'email' });
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [fieldError, setFieldError] = useState<{ email?: string; code?: string }>({});
+  const [resent, setResent] = useState(false);
+  const [waitS, setWaitS] = useState(0);
+  const codeInput = useRef<HTMLInputElement>(null);
+  const firstChoice = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (waitS <= 0) return;
+    const timer = setTimeout(() => setWaitS((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [waitS]);
+
+  const sendCode = useMutation({
+    mutationFn: () => requestCode(email.trim()),
+    onSuccess: () => {
+      setWaitS(RESEND_WAIT_S);
+      if (step.kind === 'code') {
+        verify.reset();
+        setResent(true);
+      } else setStep({ kind: 'code' });
+      setCode('');
+    },
+  });
+  const verify = useMutation({
+    mutationFn: (tenantId?: string) => signIn(email.trim(), code, tenantId),
+    onSuccess: (r) => {
+      if (r.kind === 'choose_tenant') return setStep({ kind: 'choose', tenantIds: r.tenantIds });
+      setEmail('');
+      setCode('');
+      void navigate(context.returnTo ?? '/', { replace: true });
+    },
+  });
+
+  const codeRefused = verify.error instanceof ApiError && verify.error.status === 401;
+  useEffect(() => {
+    if (codeRefused) codeInput.current?.select(); // typing again replaces the wrong code
+  }, [codeRefused]);
+  useEffect(() => {
+    if (step.kind === 'choose') firstChoice.current?.focus();
+  }, [step.kind]);
+
+  const submitEmail = (e: FormEvent) => {
+    e.preventDefault();
+    if (sendCode.isPending) return;
+    if (!/^[^\s@]+@[^\s@]+$/.test(email.trim()))
+      return setFieldError({ email: t('signIn.email.required', 'Enter your work e-mail address.') });
+    setFieldError({});
+    sendCode.mutate();
+  };
+  const submitCode = (e: FormEvent) => {
+    e.preventDefault();
+    if (verify.isPending) return;
+    if (!/^[0-9]{6}$/.test(code))
+      return setFieldError({ code: t('signIn.code.required', 'Enter the 6-digit code from the e-mail.') });
+    setFieldError({});
+    setResent(false);
+    verify.mutate(undefined);
+  };
+  const restart = () => {
+    sendCode.reset();
+    verify.reset();
+    setCode('');
+    setResent(false);
+    setFieldError({});
+    setStep({ kind: 'email' });
+  };
+
+  const notice = noticeFor(context.reason);
+  const codeStepError = verify.isError
+    ? messageFor(verify.error, 'code')
+    : sendCode.isError
+      ? messageFor(sendCode.error, 'email')
+      : null;
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[var(--color-canvas)] p-4">
+      <div className="flex w-full max-w-sm flex-col gap-6 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-6">
+        <div>
+          <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">
+            {t('signIn.heading', 'Sign in')}
+          </h1>
+          <div aria-live="polite" className="mt-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">
+            {step.kind === 'email' && <p>{t('signIn.email.intro', 'We will e-mail you a 6-digit code.')}</p>}
+            {step.kind === 'code' && (
+              <>
+                <p>
+                  {t(
+                    'signIn.code.sentTo',
+                    'If this address belongs to a staff account, a code is on its way to:',
+                  )}
+                </p>
+                <p className="font-medium text-[var(--color-ink)]">
+                  <bdi dir="ltr">{email.trim()}</bdi>
+                </p>
+                <p>{t('signIn.code.validity', 'It works once, for 10 minutes.')}</p>
+              </>
+            )}
+            {step.kind === 'choose' && (
+              <p>
+                {t(
+                  'signIn.choose.intro',
+                  'You work for more than one organisation. Choose one for this session.',
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {notice && step.kind === 'email' && (
+          <p
+            role="status"
+            className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+          >
+            {notice}
+          </p>
+        )}
+
+        {step.kind === 'email' && (
+          <form className="flex flex-col gap-4" onSubmit={submitEmail} noValidate>
+            <FormErrorSummary message={sendCode.isError ? messageFor(sendCode.error, 'email') : null} />
+            <FormField
+              name="email"
+              label={t('signIn.email.label', 'Work e-mail')}
+              type="email"
+              value={email}
+              onChange={(v) => {
+                setEmail(v);
+                setFieldError({});
+              }}
+              error={fieldError.email}
+              isRequired
+              validationBehavior="aria"
+              autoFocus
+            >
+              <Input dir="ltr" autoComplete="username" inputMode="email" spellCheck={false} />
+            </FormField>
+            <Button type="submit" isDisabled={sendCode.isPending}>
+              <Pending busy={sendCode.isPending} />
+              {t('signIn.email.submit', 'Send code')}
+            </Button>
+          </form>
+        )}
+
+        {step.kind === 'code' && (
+          <form className="flex flex-col gap-4" onSubmit={submitCode} noValidate>
+            <FormErrorSummary message={codeStepError} />
+            {resent && !codeStepError && (
+              <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+                {t('signIn.code.resent', 'We sent a new code. Earlier codes no longer work.')}
+              </p>
+            )}
+            <FormField
+              name="code"
+              label={t('signIn.code.label', 'Code')}
+              value={code}
+              onChange={(v) => {
+                setCode(v.replace(/\D/g, '').slice(0, 6));
+                setFieldError({});
+              }}
+              error={fieldError.code}
+              isInvalid={Boolean(fieldError.code) || codeRefused}
+              isRequired
+              validationBehavior="aria"
+              autoFocus
+            >
+              <Input
+                ref={codeInput}
+                dir="ltr"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={6}
+              />
+            </FormField>
+            <Button type="submit" isDisabled={verify.isPending}>
+              <Pending busy={verify.isPending} />
+              {t('signIn.code.submit', 'Sign in')}
+            </Button>
+            <div className="flex flex-wrap justify-between gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={() => sendCode.mutate()}
+                isDisabled={waitS > 0 || sendCode.isPending}
+              >
+                {waitS > 0
+                  ? t('signIn.code.resendIn', 'Send a new code ({seconds} s)', { seconds: waitS })
+                  : t('signIn.code.resend', 'Send a new code')}
+              </Button>
+              <Button variant="ghost" size="sm" onPress={restart}>
+                {t('signIn.code.otherAddress', 'Use another address')}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {step.kind === 'choose' && (
+          <div className="flex flex-col gap-3">
+            <FormErrorSummary message={verify.isError ? messageFor(verify.error, 'code') : null} />
+            <ul className="flex flex-col gap-2">
+              {step.tenantIds.map((id, i) => (
+                <li key={id}>
+                  <Button
+                    ref={i === 0 ? firstChoice : undefined}
+                    variant="outline"
+                    className="w-full justify-start"
+                    isDisabled={verify.isPending}
+                    onPress={() => verify.mutate(id)}
+                  >
+                    {t('signIn.choose.option', 'Organisation {n}', { n: i + 1 })}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <Button variant="ghost" size="sm" onPress={restart}>
+              {t('signIn.code.otherAddress', 'Use another address')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

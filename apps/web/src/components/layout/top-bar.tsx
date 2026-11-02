@@ -1,5 +1,7 @@
 import { ChevronDown, LogOut, Monitor, Moon, Search, Sun, User } from 'lucide-react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from 'react-aria-components';
+import { useNavigate } from 'react-router';
+import { logout } from '@/api/auth';
 import { Icon } from '@/components/ui/icon';
 import { Kbd } from '@/components/ui/kbd';
 import { cn } from '@/lib/utils';
@@ -69,6 +71,13 @@ function LocationSwitcher() {
 }
 
 function UserMenu() {
+  const navigate = useNavigate();
+  // logout clears every client cache even when the server cannot be reached; then the sign-in screen
+  const signOut = () => {
+    void logout()
+      .catch(() => undefined)
+      .finally(() => navigate('/sign-in', { replace: true }));
+  };
   return (
     <MenuTrigger>
       <Button
@@ -96,6 +105,7 @@ function UserMenu() {
           </MenuItem>
           <Separator className="my-1 h-px bg-[var(--color-line)]" />
           <MenuItem
+            onAction={signOut}
             className={cn(
               menuItemClass,
               'text-[var(--color-danger)] data-[focused]:bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] data-[focused]:text-[var(--color-danger)]',
