@@ -403,3 +403,85 @@ Project: 05f numbering (this file §4); Part 2 lines 28-62, 317, 407-435, 533-59
 ### Classification
 
 Build for launch: remove the guard and its CI step; keep the gateway, allow-list code, no-training and retention rules, the disclosure text and the least-privilege gateway role. Design the seam now: a per-tenant `ai.processing_scope` setting (only if the owner wants it). Not needed until measurements justify: any in-country AI infrastructure.
+
+## 6. PADR-073 — M1 entry rule after the proof gap triage (AMENDMENT, PROPOSED)
+
+Status: PROPOSED (2026-11-02). The owner accepts. Amends claude/14 §2c (M1 entry, line 79) and the §4 M0 exit
+(line 114). Nothing else. Under 05f > 05e > Part 2 it governs once accepted.
+
+### Exact text that changes
+
+- claude/14 line 79: "Full feature development (M1 onward) starts when every list (a) proof passes in CI." becomes:
+  "M1 starts when every 'now' gap from the S17-27 triage is closed, and each list (a) proof is either PASS or
+  'PARTIAL – criteria met except milestone-bound gaps' (PADR-073)."
+- claude/14 line 114: "exit = list (a) green in CI" becomes "exit = the M1 entry rule in §2c (PADR-073)".
+- claude/14 §2c, new bullet under production go-live: "Every list (a) proof is PASS in CI."
+- `.claude/skills/plan-milestone/SKILL.md` step 1: same wording as line 79 (editing `.claude/` needs the owner's approval).
+- `docs/status/PROOFS.md`: adds the result label "PARTIAL – criteria met except milestone-bound gaps".
+
+### Decision
+
+1. M1 may start once every "now" gap (S17-28 to S17-40) is closed.
+2. A proof whose remaining gaps are all "feature" or "outside" is recorded as "PARTIAL – criteria met except
+   milestone-bound gaps", with each gap listed next to its follow-up.
+3. Each "feature" gap becomes a named task in the milestone that owns it and must close before that milestone's exit
+   (not M1's exit unless M1 owns it).
+4. Each "outside" gap gets an owner and a date on the owner-decision list.
+5. No proof is called PASS while any gap is open.
+6. Proofs that claude/14 §4 never re-runs later (A2, A3, A5, A11) reach PASS before M1 exit, or each remaining gap is
+   tied to a named milestone task.
+7. Every list (a) proof is PASS before production go-live.
+
+### Problem/Context
+
+Only A5 is PASS; the rest are PARTIAL (PROOFS.md). The triage (TASKS-S17 S17-27) shows many gaps cannot close without
+M1–M8 features: the task model (A10 deadline tasks), the erasure ledger (A7 restore and rebuild), booking routes (A8 end
+to end). Taken word for word, line 79 blocks M1 for ever: the proofs wait on features and the features wait on the proofs.
+
+### Alternatives
+
+- Keep the rule as written. Strongest case: nothing is built on weak foundations. But it cannot be met, so people would
+  work around it quietly.
+- Build stub features now to close the gaps. Strongest case: every proof turns green early. But each feature is built
+  twice, and stubs are tested instead of product code.
+- Drop the gate and start M1. Fastest, but nothing forces milestone-bound gaps to close; they would be forgotten.
+- This rule: every gap has a home and a deadline, and PASS keeps its meaning.
+
+### Reason
+
+The rule splits gaps by who can close them and when. Platform work that can be done now is done now; every other gap
+is tied to a named milestone exit, and claude/14 §4 already re-runs most proofs on product code at those exits.
+
+### Trade-offs
+
+M1 starts with proofs that are honestly PARTIAL. Some risk moves from M0 to later milestone exits, which get heavier.
+
+### Risks
+
+- A gap gets lost. Mitigation: every gap has a follow-up id in the triage table and in PROOFS.md; the milestone exit lists it.
+- "Milestone-bound" becomes a dumping ground. Mitigation: the class needs a named feature and milestone; the independent
+  reviewer checks it.
+- A11 has no later re-run in claude/14 §4 and has AWS-bound gaps (load-balancer and WAF logs, also B12); point 6 covers it.
+
+### Operational Impact
+
+PROOFS.md gets the new label and follow-up ids. `/plan-milestone` adds the inherited gaps to each milestone's task file.
+The owner-decision list gets dates.
+
+### Security/Scalability Impact
+
+None at runtime. Isolation, privacy and silent-failure gaps that need only platform code are all "now", so they close
+before M1 starts. Point 7 keeps real patient data out until every proof passes.
+
+### Future Migration Path
+
+When every proof reaches PASS, the PARTIAL label goes away and line 79 can return to its original wording.
+
+### Sources (read 2026-11-02)
+
+claude/14 §2(a) lines 41–53, §2c line 79, §4 lines 114–160; `docs/build/TASKS-S17.md` S17-27 "Triage (2026-11-02)";
+`docs/status/PROOFS.md`. No outside facts used.
+
+### Classification
+
+Build for launch (applies now). Build-process rule: no runtime setting, tenant configuration or code path.
