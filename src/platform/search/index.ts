@@ -10,7 +10,7 @@ import { isUuid } from '../ids.ts';
 import { normalizePhone } from '../locale/phone.ts';
 import { type Classification, type Grants, type LocationFilter, visibleTiers } from '../policy/index.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
-import { expandNameKeys, resolveQueryTerm } from './variants.ts';
+import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
 export const MIN_NAME_CHARS = 2;
 export const MIN_PHONE_DIGITS = 6;
@@ -166,16 +166,23 @@ export interface Query {
 
 export class SearchQueryRejected extends Error {}
 
-function buildNameConditions(name: string): string[] {
+/** The query's name tokens; every one must match a stored key as a prefix (S17-30: AND, not OR). */
+function queryNameTokens(name: string): string[] {
   const script = detectScript(name);
-  if (script === 'arabic') {
-    const normalized = normalizeArabic(name).toLowerCase();
-    return [normalized];
-  }
-  if (script === 'indic') {
-    return [name.normalize('NFKC').trim()];
-  }
+  const split = (s: string) => s.split(/\s+/).filter((t) => t.length > 0);
+  if (script === 'arabic') return split(normalizeArabic(name).toLowerCase());
+  if (script === 'indic') return split(name.normalize('NFKC').trim());
   return resolveQueryTerm(name);
+}
+
+function nameCondition(name: string) {
+  const tokens = queryNameTokens(name);
+  if (tokens.length === 0) throw new SearchQueryRejected('no name word'); // e.g. only hyphens
+  const conditions = tokens.map((term) => {
+    const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
+    return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
+  });
+  return sql<boolean>`(${sql.join(conditions, sql` and `)})`;
 }
 
 export async function findCandidates(
@@ -215,14 +222,7 @@ export async function findCandidates(
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
   if (q.after)
     b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
-  if (hasName) {
-    const nameTerms = buildNameConditions(name as string);
-    const conditions = nameTerms.map((term) => {
-      const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
-      return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-    });
-    b = b.where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
-  }
+  if (hasName) b = b.where(nameCondition(name as string));
   if (hasSuffix) {
     const rev = [...(suffix as string)]
       .reverse()
@@ -261,18 +261,12 @@ export async function findHeld(
     sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
   );
 
-  const nameTerms = buildNameConditions(name);
-  const conditions = nameTerms.map((term) => {
-    const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
-    return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-  });
-
   let b = tx.db
     .selectFrom('platform.search_entry')
     .select(['record_id', 'entity_type'])
     .where('tier', 'in', viewer.tiers)
     .where('held', '=', true)
-    .where(sql<boolean>`(${sql.join(conditions, sql` or `)})`);
+    .where(nameCondition(name));
   if (viewer.locations !== 'all') {
     b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
   }
@@ -308,7 +302,7 @@ export async function nameSweep(
     for (const k of expandNameKeys(n)) allTerms.add(k);
   }
   const conditions = [...allTerms]
-    .filter((t) => t.length >= MIN_NAME_CHARS)
+    .filter((t) => t.length >= MIN_NAME_CHARS && !PARTICLES.has(t)) // "al" alone would list most records
     .map((term) => {
       const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
       return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
