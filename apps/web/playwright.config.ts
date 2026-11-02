@@ -12,9 +12,17 @@ export default defineConfig({
     bypassCSP: true,
   },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
-  webServer: {
-    command: 'npx vite --port 4174 --strictPort',
-    port: 4174,
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: [
+    {
+      command: 'npx vite --port 4174 --strictPort',
+      port: 4174,
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      // the production build (built before the UI tests in CI): the service worker exists only there
+      command: 'npx vite preview --port 4175 --strictPort',
+      port: 4175,
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 });
