@@ -37,7 +37,7 @@ import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
-import { type ApiHarness, grantPermissions, makeSession, startApi } from '../support/api.ts';
+import { type ApiHarness, csrfOf, grantPermissions, makeSession, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
 
@@ -630,7 +630,8 @@ describe('A4.3 — restore, migration, import writes and replayed requests start
       fetch(`${api.base}/v1/test-cancel`, {
         method: 'POST',
         headers: {
-          cookie: `crm_session=${cookie}`,
+          cookie: `__Host-crm_session=${cookie}`,
+          'x-csrf-token': csrfOf(cookie),
           'content-type': 'application/json',
           'idempotency-key': 'a4-replay',
         },

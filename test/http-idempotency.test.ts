@@ -8,7 +8,7 @@ import {
   idempotencyExpireKind,
 } from '../src/platform/http/idempotency.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
-import { type ApiHarness, makeServiceClient, makeSession, startApi } from './support/api.ts';
+import { type ApiHarness, csrfOf, makeServiceClient, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 let t: TestDb;
@@ -69,7 +69,8 @@ const post = (cookie: string, key: string | undefined, body: unknown) =>
   fetch(`${api.base}/v1/test-writes`, {
     method: 'POST',
     headers: {
-      cookie: `crm_session=${cookie}`,
+      cookie: `__Host-crm_session=${cookie}`,
+      'x-csrf-token': csrfOf(cookie),
       'content-type': 'application/json',
       ...(key === undefined ? {} : { 'idempotency-key': key }),
     },
@@ -237,7 +238,7 @@ describe('rate limits', () => {
       const partner = () =>
         fetch(`${limited.base}/v1/locations`, { headers: { authorization: `Bearer ${token}` } });
       const ui = () =>
-        fetch(`${limited.base}/v1/locations`, { headers: { cookie: `crm_session=${cookie}` } });
+        fetch(`${limited.base}/v1/locations`, { headers: { cookie: `__Host-crm_session=${cookie}` } });
       expect((await partner()).status).toBe(200);
       expect((await partner()).status).toBe(429); // client share 1 of 2
       for (let i = 0; i < 3; i++) expect((await ui()).status).toBe(200);
@@ -258,7 +259,7 @@ describe('rate limits', () => {
       const unknown = '0190aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee';
       const garbage = (tenant: string) =>
         fetch(`${limited.base}/v1/locations`, {
-          headers: { cookie: `crm_session=s1.${tenant}.${'x'.repeat(43)}` },
+          headers: { cookie: `__Host-crm_session=s1.${tenant}.${'x'.repeat(43)}` },
         });
       // an existing and a non-existing tenant answer the same way: 401, 401, then 429
       for (const tenant of [T.tenantId, unknown]) {
@@ -310,7 +311,7 @@ describe('rate limiter internals', () => {
       const T = await makeTenant(rl.db, 'RL4', 'AE');
       const bad = () =>
         fetch(`${limited.base}/v1/locations`, {
-          headers: { cookie: `crm_session=s1.${T.tenantId}.${'x'.repeat(43)}` },
+          headers: { cookie: `__Host-crm_session=s1.${T.tenantId}.${'x'.repeat(43)}` },
         });
       await bad();
       await bad();

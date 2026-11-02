@@ -76,8 +76,8 @@ describe('authentication', () => {
   it('a missing, malformed or unknown credential answers the same 401', async () => {
     const bad = [
       {},
-      { headers: { cookie: 'crm_session=garbage' } },
-      { headers: { cookie: `crm_session=s1.${A.tenantId}.${'x'.repeat(43)}` } }, // right tenant, wrong secret
+      { headers: { cookie: '__Host-crm_session=garbage' } },
+      { headers: { cookie: `__Host-crm_session=s1.${A.tenantId}.${'x'.repeat(43)}` } }, // right tenant, wrong secret
       { headers: { authorization: 'Bearer not.a.jwt' } },
       { headers: { authorization: 'Basic abc' } },
     ];
@@ -204,7 +204,7 @@ describe('logging', () => {
     });
     const port = await server.listen();
     const res = await fetch(`http://127.0.0.1:${port}/v1/boom?name=JaneDoe`, {
-      headers: { cookie: 'crm_session=cookie-secret', authorization: 'Bearer token-secret' },
+      headers: { cookie: '__Host-crm_session=cookie-secret', authorization: 'Bearer token-secret' },
     });
     expect(res.status).toBe(500);
     const body = await res.text();
@@ -219,7 +219,7 @@ describe('logging', () => {
 
 describe('request rules', () => {
   it('credentials in the query string are a 400, with or without a valid header', async () => {
-    for (const q of ['access_token=abc', 'token=abc', 'crm_session=x', 'API_KEY=x']) {
+    for (const q of ['access_token=abc', 'token=abc', 'crm_session=x', '__Host-crm_session=x', 'API_KEY=x']) {
       const res = await get(`/v1/locations?${q}`, asA());
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ code: 'credentials_in_query' });
