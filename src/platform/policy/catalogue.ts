@@ -53,6 +53,7 @@ export function platformPermissions(): PermissionCatalogue {
   const c = new PermissionCatalogue();
   const p = (key: string, description: string) => c.register({ key, module: 'platform', description });
   p('roles.manage', 'Create roles, change what a role holds and assign roles');
+  p('members.manage', 'Invite staff and remove Memberships');
   p('locations.view', 'See Locations');
   p('locations.manage', 'Change Locations and their settings');
   p('sensitive_data.view', 'See fields classed as sensitive');

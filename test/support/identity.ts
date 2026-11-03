@@ -5,13 +5,17 @@ import {
   addStaffMember as addStaffMemberReal,
   type IdentityKeys,
 } from '../../src/platform/identity/index.ts';
-import type { LoginCodeMail, Mailer } from '../../src/platform/mail/index.ts';
+import type { InviteMail, LoginCodeMail, Mailer } from '../../src/platform/mail/index.ts';
 import { csrfOf, grantPermissions } from './api.ts';
 
 export class OutboxMailer implements Mailer {
   readonly sent: LoginCodeMail[] = [];
+  readonly invites: InviteMail[] = [];
   async sendLoginCode(mail: LoginCodeMail): Promise<void> {
     this.sent.push(mail);
+  }
+  async sendInvite(mail: InviteMail): Promise<void> {
+    this.invites.push(mail);
   }
   /** the newest code sent to an address */
   codeFor(to: string): string {

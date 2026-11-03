@@ -52,19 +52,27 @@ export function Component() {
   const [fieldError, setFieldError] = useState<{ email?: string; code?: string }>({});
   const [resent, setResent] = useState(false);
   const [waitS, setWaitS] = useState(0);
+  const [resendAt, setResendAt] = useState(0);
   const codeInput = useRef<HTMLInputElement>(null);
   const firstChoice = useRef<HTMLButtonElement>(null);
 
+  // Count down to a fixed time with one interval, so a delayed or throttled tick never stretches the wait.
   useEffect(() => {
-    if (waitS <= 0) return;
-    const timer = setTimeout(() => setWaitS((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [waitS]);
+    if (!resendAt) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      setWaitS(left);
+      if (left === 0) clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1000);
+    tick();
+    return () => clearInterval(timer);
+  }, [resendAt]);
 
   const sendCode = useMutation({
     mutationFn: () => requestCode(email.trim()),
     onSuccess: () => {
-      setWaitS(RESEND_WAIT_S);
+      setResendAt(Date.now() + RESEND_WAIT_S * 1000);
       if (step.kind === 'code') {
         verify.reset();
         setResent(true);

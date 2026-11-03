@@ -19,6 +19,10 @@ tags:
       Staff sign-in with an e-mailed one-time code (PADR-071), sign-out and tenant switch. These actions take no
       Idempotency-Key: their responses carry a session secret, which is never stored for replay, and a code
       works once.
+  - name: Memberships
+    description: >
+      Staff Memberships of the tenant. An invite is safe to repeat without an Idempotency-Key: the same address
+      gets the same Membership, and only the newest link works.
 paths:
   /v1/locations:
     get:
@@ -146,6 +150,66 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/invite:
+    post:
+      operationId: acceptInvite
+      tags: [Authentication]
+      summary: Sign in with a staff invite link
+      description: >
+        The staff client reads the token from the invite link's URL fragment and sends it here, so it never
+        appears in a URL the server sees. 201 sets the session cookie as for a code sign-in. A link works once,
+        for 7 days, and only while its Membership is active; a newer invite voids it. Every refusal (unknown,
+        used, voided or expired link, removed Membership) is the same 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteAcceptRequest' }
+      responses:
+        '201':
+          description: Signed in
+          headers:
+            Set-Cookie:
+              description: The session cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/memberships/invites:
+    post:
+      operationId: inviteStaff
+      tags: [Memberships]
+      summary: Invite a person by e-mail
+      description: >
+        Needs `members.manage`. Creates the Membership, or brings a removed one back with no roles, and mails a
+        single-use sign-in link; a newer invite voids the earlier link. The answer is the same whether or not the
+        address already has an identity in another tenant. An invite grants no role; roles are assigned
+        separately. A platform support Membership cannot be invited (403).
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteRequest' }
+      responses:
+        '202':
+          description: Invited; the mail is sent after the change is saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InviteAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -254,6 +318,24 @@ components:
       additionalProperties: false
       properties:
         email: { type: string, minLength: 3, maxLength: 254 }
+    InviteRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, minLength: 3, maxLength: 254 }
+    InviteAccepted:
+      type: object
+      required: [membership_id]
+      additionalProperties: false
+      properties:
+        membership_id: { type: string, format: uuid }
+    InviteAcceptRequest:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 1, maxLength: 200 }
     SignInRequest:
       type: object
       required: [email, code]
