@@ -40,9 +40,9 @@ export const RULES: Rule[] = [
   {
     id: 'no-process-env-in-client',
     appliesTo: /^apps\/web\/src\/.*\.tsx?$/,
-    allowIn: /^apps\/web\/src\/config\.ts$/,
     pattern: /process\.env\b/,
-    message: 'client code reads configuration through import.meta.env in apps/web/src/config.ts only',
+    message:
+      'client code reads build-time settings through import.meta.env (Vite); process.env is not available',
   },
   {
     id: 'no-console',
@@ -57,6 +57,17 @@ export const RULES: Rule[] = [
     allowIn: /^src\/platform\/log\//,
     pattern: /(from\s+['"]pino['"]|require\(\s*['"]pino['"]\s*\))/,
     message: 'pino is private to src/platform/log',
+  },
+  {
+    // A8, PADR-061, 05f §7.1 #19: the deadlock-free lock order holds only if every occupancy write takes the
+    // ordered resource lock first, so the one locking writer is the only code allowed to write the table.
+    id: 'occupancy-only-through-writer',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/booking\/occupancy\.ts$/,
+    pattern:
+      /((insert\s+into|update(\s+only)?|delete\s+from(\s+only)?|merge\s+into)\s+"?platform"?\."?resource_occupancy\b|(insertInto|updateTable|deleteFrom|mergeInto)\(\s*['"`]platform\.resource_occupancy\b)/i,
+    message:
+      'resource_occupancy is written only through src/platform/booking/occupancy.ts (it takes the resource lock)',
   },
   {
     id: 'migrations-never-weaken-rls',
