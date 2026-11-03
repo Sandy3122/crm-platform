@@ -14,7 +14,7 @@ const email = { type: 'string', minLength: 3, maxLength: 254 } as const;
 // Login CSRF guard for the two routes that take no session: a cross-site form can send only form or text
 // bodies, and a JSON body from another site needs a CORS preflight this API never grants. Checked before the
 // body is parsed against the schema, so a future form or text parser cannot reopen it.
-async function requireJson(req: FastifyRequest): Promise<void> {
+export async function requireJson(req: FastifyRequest): Promise<void> {
   const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
   if (type !== 'application/json')
     throw new ProblemError('bad_request', { errors: [{ field: 'content-type', code: 'json_required' }] });
