@@ -41,10 +41,15 @@ const rootUrl = root as string;
 const probe = new pg.Client({ connectionString: rootUrl, connectionTimeoutMillis: 5000 });
 try {
   await probe.connect();
-  const v =
-    (await probe.query<{ v: string }>("select current_setting('server_version') as v")).rows[0]?.v ?? '?';
-  if (!v.startsWith('18') && !v.startsWith('16'))
-    fail(`PostgreSQL ${v}`, 'this project needs PostgreSQL 18 (docker compose up -d starts it)');
+  const r = (
+    await probe.query<{ v: string; n: number }>(
+      "select current_setting('server_version') as v, current_setting('server_version_num')::int as n",
+    )
+  ).rows[0];
+  const v = r?.v ?? '?';
+  // PostgreSQL 18 only (05f §7.1 #16): uuidv7() and the rest of the schema rely on it.
+  if (!r || r.n < 180000)
+    fail(`PostgreSQL ${v}`, 'this project needs PostgreSQL 18 or later (docker compose up -d starts it)');
   ok(`PostgreSQL ${v} reachable`);
 } catch (e) {
   fail(
