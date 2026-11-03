@@ -6,7 +6,8 @@
 //  C5 a tenant switch re-checks the target Membership
 //  C6 session timeouts hold (24 h overall, 1 h inactivity)
 // The sign-in provider is the platform's own e-mail code (PADR-071); the Keycloak channel is not built.
-import { decodeJwt, jwtVerify, SignJWT } from 'jose';
+// C3 uses the real staff invite link (M1-16).
+import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { SESSION_IDLE_MS, SESSION_OVERALL_MS } from '../../src/platform/http/auth.ts';
@@ -16,6 +17,8 @@ import {
   isMembershipActive,
   removeMembership,
 } from '../../src/platform/identity/index.ts';
+import { createInviteService, type InviteService } from '../../src/platform/identity/invite.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
@@ -26,6 +29,7 @@ let api: ApiHarness;
 let clock: TestClock;
 let mail: OutboxMailer;
 let keys: IdentityKeys;
+let invites: InviteService;
 let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
 const registry = new WorkRegistry();
@@ -84,7 +88,14 @@ beforeAll(async () => {
     },
   });
   const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
-  api = await startApi(t.db, clock, { identity });
+  invites = createInviteService({
+    db: t.db,
+    clock,
+    mailer: mail,
+    keys,
+    appOrigin: 'https://app.example.invalid',
+  });
+  api = await startApi(t.db, clock, { identity, invites });
   A = await makeTenant(t.db, 'Tenant A', 'AE');
   B = await makeTenant(t.db, 'Tenant B', 'IN');
 });
@@ -265,28 +276,29 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
 });
 
 describe('A2 C3 an e-mailed link used after removal is refused', () => {
-  // The link points into the app; the app re-checks the Membership before it issues anything (PADR-039).
-  // The link carries a Membership id and an expiry, signed; redeeming it uses the same check as jobs.
-  const linkKey = new TextEncoder().encode('a2-test-link-key-a2-test-link-key-a2');
-  const issue = (tenantId: string, membershipId: string) =>
-    new SignJWT({ tenant_id: tenantId, membership_id: membershipId })
-      .setProtectedHeader({ alg: 'HS256' })
-      .setExpirationTime(Math.floor(clock.now().getTime() / 1000) + 3600)
-      .sign(linkKey);
-  const redeem = async (link: string): Promise<'ok' | 'refused'> => {
-    const { payload } = await jwtVerify(link, linkKey, { currentDate: clock.now() });
-    const ok = await t.db.withTenant(String(payload.tenant_id), (tx) =>
-      isMembershipActive(tx, String(payload.membership_id), clock.now()),
-    );
-    return ok ? 'ok' : 'refused';
+  // The real staff invite (M1-16): the link is mailed, single use, and redeeming it re-checks the Membership
+  // with the same check background jobs use before a session is made (PADR-039, 071).
+  const accept = (link: string) => post(api.base, '/v1/auth/invite', { token: new URL(link).hash.slice(1) });
+  const mailed = async (email: string) => {
+    const { membershipId } = await invites.invite({
+      tenantId: A.tenantId,
+      email,
+      invitedBy: A.adminMembershipId as string,
+      correlationId: uuidv7(),
+    });
+    const link = [...mail.invites].reverse().find((x) => x.to === email)?.link;
+    if (!link) throw new Error('no invite was mailed');
+    return { membershipId, link };
   };
 
   it('works for an active member and is refused once they are removed', async () => {
-    const m = await newMember(A.tenantId);
-    const link = await issue(A.tenantId, m.membershipId);
-    expect(await redeem(link)).toBe('ok');
-    await remove(A.tenantId, m.membershipId);
-    expect(await redeem(link)).toBe('refused');
+    const kept = await mailed(`a2-c3-kept-${++seq}@example.invalid`);
+    expect((await accept(kept.link)).status).toBe(201);
+    const gone = await mailed(`a2-c3-gone-${++seq}@example.invalid`);
+    await remove(A.tenantId, gone.membershipId);
+    const refused = await accept(gone.link);
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get('set-cookie')).toBeNull();
   });
 });
 
