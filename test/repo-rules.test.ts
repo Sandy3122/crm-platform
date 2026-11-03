@@ -15,10 +15,9 @@ describe('logging repository rules', () => {
     expect(problems.some((p) => p.startsWith('src/platform/log'))).toBe(false);
   });
 
-  it('client code may not read process.env except through its config file', () => {
+  it('client code may not read process.env; it uses import.meta.env', () => {
     const files = [
       { path: 'apps/web/src/pages/today.tsx', text: 'const x = process.env.NODE_ENV;' },
-      { path: 'apps/web/src/config.ts', text: 'const y = process.env.X;' },
       { path: 'apps/web/src/pages/ok.tsx', text: 'const z = import.meta.env.MODE;' },
     ];
     const problems = checkFiles(files);
@@ -27,7 +26,39 @@ describe('logging repository rules', () => {
         (p) => p.includes('[no-process-env-in-client]') && p.startsWith('apps/web/src/pages/today'),
       ),
     ).toBe(true);
-    expect(problems.some((p) => p.startsWith('apps/web/src/config.ts'))).toBe(false);
     expect(problems.some((p) => p.startsWith('apps/web/src/pages/ok'))).toBe(false);
+    // the message names no file that does not exist (05f §7.1 #20)
+    expect(problems.join('\n')).not.toContain('config.ts');
+  });
+
+  it('occupancy rows are written only through the one locking writer (A8)', () => {
+    const writes = [
+      'await sql`insert into platform.resource_occupancy (id) values (1)`.execute(tx.db);',
+      'await sql`UPDATE platform.resource_occupancy SET active = false`.execute(tx.db);',
+      'await sql`delete from "platform"."resource_occupancy" where id = 1`.execute(tx.db);',
+      "await tx.db.insertInto('platform.resource_occupancy').values(row).execute();",
+      "await tx.db.updateTable('platform.resource_occupancy').set({ active: false }).execute();",
+      "await tx.db.deleteFrom('platform.resource_occupancy').execute();",
+      'await sql`update only platform.resource_occupancy set active = false`.execute(tx.db);',
+    ];
+    for (const text of writes) {
+      const outside = checkFiles([{ path: 'src/platform/booking/commands.ts', text }]);
+      expect(
+        outside.some((p) => p.includes('[occupancy-only-through-writer]')),
+        text,
+      ).toBe(true);
+      expect(checkFiles([{ path: 'src/platform/booking/occupancy.ts', text }])).toEqual([]);
+    }
+    // reading the table elsewhere stays allowed
+    const read = "await tx.db.selectFrom('platform.resource_occupancy').selectAll().execute();";
+    expect(checkFiles([{ path: 'src/modules/reports/index.ts', text: read }])).toEqual([]);
+    // look-alikes are not flagged: another table, a locking read, a join from the table
+    for (const ok of [
+      'await sql`insert into platform.resource_occupancy_history (id) values (1)`.execute(tx.db);',
+      'await sql`select id from platform.resource_occupancy where id = 1 for update`.execute(tx.db);',
+      'await sql`update booking.slot set x = 1 from platform.resource_occupancy o where o.id = 1`.execute(tx.db);',
+    ]) {
+      expect(checkFiles([{ path: 'src/modules/reports/index.ts', text: ok }])).toEqual([]);
+    }
   });
 });
