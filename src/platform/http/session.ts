@@ -19,7 +19,7 @@ export interface NewSession {
  */
 export async function createSession(
   tx: TenantTx,
-  input: { identityId: string; now: Date; correlationId: string },
+  input: { identityId: string; now: Date; correlationId: string; method?: 'email_otp' | 'email_link' },
 ): Promise<NewSession | null> {
   const m = await tx.db
     .selectFrom('iam.membership')
@@ -50,7 +50,7 @@ export async function createSession(
     entityType: 'session',
     entityId: session.id,
     correlationId: input.correlationId,
-    data: { method: 'email_otp' },
+    data: { method: input.method ?? 'email_otp' },
   });
   return {
     cookie: `s1.${tx.tenantId}.${secret}`,

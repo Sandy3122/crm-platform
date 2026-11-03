@@ -281,59 +281,122 @@ export function createEmailCodeProvider(deps: EmailCodeProviderDeps): IdentityPr
   };
 }
 
+/** A staff invite was asked for an address whose Membership here is not a staff one (platform support). */
+export class NotStaffMembership extends Error {
+  constructor() {
+    super('the Membership is not a staff Membership');
+  }
+}
+
 /**
- * Adds a person to a tenant by e-mail address (the invite, minus the mail). Creates the global identity
- * once, whichever tenant adds them; the Membership itself is written under the tenant's row level security.
+ * The global half of adding a person: finds or creates the identity for the address and marks the tenant for
+ * sign-in. A leftover identity from a request that failed later does no harm (it has no Membership).
+ */
+export async function ensureIdentity(
+  db: Database,
+  keys: IdentityKeys,
+  input: { tenantId: string; email: string },
+): Promise<string> {
+  const email = normalizeEmail(input.email);
+  const emailH = emailHash(keys, email);
+  const once = () =>
+    db.withPlatform(async ({ db: tx }) => {
+      const found = await tx
+        .selectFrom('iam.identity_email')
+        .select('identity_id')
+        .where('email_hash', '=', emailH)
+        .executeTakeFirst();
+      const id = found?.identity_id ?? uuidv7();
+      if (!found) {
+        await tx.insertInto('iam.identity').values({ id, issuer: LOCAL_ISSUER, subject: uuidv7() }).execute();
+        await tx
+          .insertInto('iam.identity_email')
+          .values({ identity_id: id, email_hash: emailH, email_ciphertext: encryptAddress(keys, email) })
+          .execute();
+      }
+      await tx
+        .insertInto('iam.identity_tenant')
+        .values({ identity_id: id, sign_in_tenant: input.tenantId })
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+      return id;
+    });
+  try {
+    return await once();
+  } catch (e) {
+    // two first invites for one address at the same moment: the loser's transaction is gone, so read again
+    if ((e as { code?: string }).code === '23505') return once();
+    throw e;
+  }
+}
+
+export type JoinOutcome = 'created' | 'reactivated' | 'existing';
+
+/**
+ * The tenant half: gives the identity a staff Membership here, inside the caller's tenant transaction, and
+ * holds its row lock until commit. A removed Membership comes back with no roles and no end date: removal
+ * already dropped its role assignments, and they are dropped again here in case of older rows. A platform
+ * support (operator) Membership is never touched.
+ */
+export async function joinTenant(
+  tx: TenantTx,
+  identityId: string,
+): Promise<{ membershipId: string; outcome: JoinOutcome }> {
+  const find = () =>
+    tx.db
+      .selectFrom('iam.membership')
+      .select(['id', 'kind', 'status'])
+      .where('identity_id', '=', identityId)
+      .forUpdate()
+      .executeTakeFirst();
+  let m = await find();
+  if (!m) {
+    const made = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .onConflict((oc) => oc.columns(['tenant_id', 'identity_id']).doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (made) return { membershipId: made.id, outcome: 'created' };
+    m = await find(); // made at the same moment by another request
+    if (!m) throw new Error('membership vanished during insert');
+  }
+  if (m.kind !== 'staff') throw new NotStaffMembership();
+  if (m.status === 'active') return { membershipId: m.id, outcome: 'existing' };
+  await tx.db.deleteFrom('iam.role_assignment').where('membership_id', '=', m.id).execute();
+  await tx.db
+    .updateTable('iam.membership')
+    .set({ status: 'active', removed_at: null, expires_at: null })
+    .where('id', '=', m.id)
+    .execute();
+  return { membershipId: m.id, outcome: 'reactivated' };
+}
+
+/**
+ * Adds a person to a tenant by e-mail address (the invite, minus the mail and the link): the identity once,
+ * whichever tenant adds them, then the Membership under the tenant's row level security.
  */
 export async function addStaffMember(
   db: Database,
   keys: IdentityKeys,
   input: { tenantId: string; email: string },
 ): Promise<{ identityId: string; membershipId: string }> {
-  const email = normalizeEmail(input.email);
-  const emailH = emailHash(keys, email);
-  const identityId = await db.withPlatform(async ({ db: tx }) => {
-    const found = await tx
-      .selectFrom('iam.identity_email')
-      .select('identity_id')
-      .where('email_hash', '=', emailH)
-      .executeTakeFirst();
-    const id = found?.identity_id ?? uuidv7();
-    if (!found) {
-      await tx.insertInto('iam.identity').values({ id, issuer: LOCAL_ISSUER, subject: uuidv7() }).execute();
-      await tx
-        .insertInto('iam.identity_email')
-        .values({ identity_id: id, email_hash: emailH, email_ciphertext: encryptAddress(keys, email) })
-        .execute();
-    }
-    await tx
-      .insertInto('iam.identity_tenant')
-      .values({ identity_id: id, sign_in_tenant: input.tenantId })
-      .onConflict((oc) => oc.doNothing())
-      .execute();
-    return id;
-  });
-  const membershipId = await db.withTenant(input.tenantId, async ({ db: tx }) => {
-    const row = await tx
-      .insertInto('iam.membership')
-      .values({ identity_id: identityId })
-      .onConflict((oc) =>
-        oc.columns(['tenant_id', 'identity_id']).doUpdateSet({ status: 'active', removed_at: null }),
-      )
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    return row.id;
-  });
+  const identityId = await ensureIdentity(db, keys, input);
+  const { membershipId } = await db.withTenant(input.tenantId, (tx) => joinTenant(tx, identityId));
   return { identityId, membershipId };
 }
 
-/** Takes a Membership away and ends its sessions. Takes effect at the very next request (PADR-039). */
+/**
+ * Takes a Membership away, drops its role assignments and ends its sessions. Takes effect at the very next
+ * request (PADR-039); a later invite brings the person back with no roles.
+ */
 export async function removeMembership(tx: TenantTx, membershipId: string, now: Date): Promise<void> {
   await tx.db
     .updateTable('iam.membership')
     .set({ status: 'removed', removed_at: now })
     .where('id', '=', membershipId)
     .execute();
+  await tx.db.deleteFrom('iam.role_assignment').where('membership_id', '=', membershipId).execute();
   await tx.db
     .updateTable('iam.session')
     .set({ ended_at: now, end_reason: 'revoked' })

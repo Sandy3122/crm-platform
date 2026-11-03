@@ -6,6 +6,7 @@ import { type Clock, systemClock } from '../clock/index.ts';
 import type { Config } from '../config/index.ts';
 import type { Database } from '../db/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
+import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -16,6 +17,7 @@ import type { BearerVerifier } from './identity.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
@@ -39,6 +41,8 @@ export function buildServer(deps: {
   bearer?: BearerVerifier;
   /** person sign-in; the /v1/auth routes exist only when a provider is given */
   identity?: IdentityProvider;
+  /** staff invites; POST /v1/memberships/invites and /v1/auth/invite exist only when given */
+  invites?: InviteService;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
   /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given */
@@ -108,16 +112,18 @@ export function buildServer(deps: {
 
   // A registry given to the server must know the clean-up kind, or every write would fail at enqueue.
   deps.registry?.get(IDEMPOTENCY_EXPIRE_KIND);
+  const limiter = new RateLimiter(clock, config.rateLimit);
   const pipeline = createPipeline({
     db,
     clock,
     idempotencyLockTimeoutMs: config.idempotencyLockTimeoutMs,
-    limiter: new RateLimiter(clock, config.rateLimit),
+    limiter,
     ...(deps.bearer ? { bearer: deps.bearer } : {}),
     ...(deps.registry ? { registry: deps.registry } : {}),
   });
   registerLocationRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
+  if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     registerWebhookRoutes(app, {

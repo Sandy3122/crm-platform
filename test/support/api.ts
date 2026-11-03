@@ -8,6 +8,7 @@ import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/pl
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
 import type { IdentityProvider } from '../../src/platform/identity/index.ts';
+import type { InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
@@ -45,6 +46,8 @@ export interface StartOptions {
   idempotencyLockTimeoutMs?: number;
   /** person sign-in routes (/v1/auth/*) */
   identity?: IdentityProvider;
+  /** staff invite routes */
+  invites?: InviteService;
   trustProxyHops?: number;
   /** Meta webhook receiver (/webhooks/meta) */
   webhooks?: { appSecret: string };
@@ -93,6 +96,7 @@ export async function startApi(
     bearer,
     ...(opts.registry ? { registry: opts.registry } : {}),
     ...(opts.identity ? { identity: opts.identity } : {}),
+    ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
   });
   opts.configure?.(server);

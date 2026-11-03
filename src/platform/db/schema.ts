@@ -105,6 +105,18 @@ export interface SessionTable {
   end_reason: 'logout' | 'idle' | 'overall' | 'switched' | 'revoked' | null;
 }
 
+export interface MembershipInviteTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  membership_id: string;
+  token_hash: Buffer;
+  invited_by: string | null;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  used_at: Timestamp | null;
+  voided_at: Timestamp | null;
+}
+
 export interface ServiceClientTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -584,6 +596,7 @@ export interface DB {
   'iam.role_permission': RolePermissionTable;
   'iam.role_assignment': RoleAssignmentTable;
   'iam.session': SessionTable;
+  'iam.membership_invite': MembershipInviteTable;
   'iam.service_client': ServiceClientTable;
   'platform.work_item': WorkItemTable;
   'platform.business_event': BusinessEventTable;
