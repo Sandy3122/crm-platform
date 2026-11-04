@@ -76,6 +76,43 @@ export interface SearchEntryTable {
   updated_at: Timestamp;
 }
 
+export interface FieldDefinitionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  entity_type: string;
+  key: string;
+  label: string;
+  field_type: 'text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'reference';
+  required: Generated<boolean>;
+  options: Generated<unknown>;
+  validation: Generated<unknown>;
+  filterable: Generated<boolean>;
+  is_unique: Generated<boolean>;
+  searchable: Generated<boolean>;
+  classification: Generated<'normal' | 'sensitive' | 'health'>;
+  erasure_class: Generated<'delete' | 'keep_for_counts'>;
+  permission: string;
+  external_owner: string | null;
+  status: Generated<'active' | 'archived' | 'purged'>;
+  version: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface FieldValueIndexTable {
+  tenant_id: TenantId;
+  entity_type: string;
+  record_id: string;
+  field_id: string;
+  value_text: string | null;
+  value_number: string | null;
+  value_bool: boolean | null;
+  value_date: string | null;
+  value_ts: Timestamp | null;
+  unique_key: string | null;
+  updated_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -586,6 +623,8 @@ export interface DB {
   'platform.slot_reservation': SlotReservationTable;
   'platform.resource_occupancy': ResourceOccupancyTable;
   'platform.search_entry': SearchEntryTable;
+  'platform.field_definition': FieldDefinitionTable;
+  'platform.field_value_index': FieldValueIndexTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
