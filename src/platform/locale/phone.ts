@@ -16,8 +16,13 @@ export function reverseDigits(input: string): string {
 
 /** E.164 and the reversed digits, or null when the text is not a valid number for that country. */
 export function normalizePhone(raw: string, defaultCountry: string): NormalizedPhone | null {
-  if (!/^[A-Z]{2}$/.test(defaultCountry)) return null;
-  const parsed = parsePhoneNumberFromString(raw, defaultCountry as CountryCode);
+  // a number written with "+" and its country code needs no default country
+  const international = raw.trim().startsWith('+');
+  if (!international && !/^[A-Z]{2}$/.test(defaultCountry)) return null;
+  const parsed = parsePhoneNumberFromString(
+    raw,
+    /^[A-Z]{2}$/.test(defaultCountry) ? (defaultCountry as CountryCode) : undefined,
+  );
   if (!parsed?.isValid()) return null;
   return { e164: parsed.number, reversedDigits: reverseDigits(parsed.number) };
 }
@@ -26,4 +31,15 @@ export function normalizePhone(raw: string, defaultCountry: string): NormalizedP
 export function lastDigitsKey(digits: string): string | null {
   const reversed = reverseDigits(digits);
   return reversed.length >= MIN_LAST_DIGITS ? reversed : null;
+}
+
+/**
+ * A stored E.164 number shown the way people in that country write it (the pack's phone country decides:
+ * "050 123 4567" for a UAE number read in AE, "+971 50 123 4567" when it is shown in another country).
+ * Returns the E.164 text unchanged when it cannot be read.
+ */
+export function formatPhone(e164: string, displayCountry: string): string {
+  const parsed = parsePhoneNumberFromString(e164);
+  if (!parsed) return e164;
+  return parsed.country === displayCountry ? parsed.formatNational() : parsed.formatInternational();
 }

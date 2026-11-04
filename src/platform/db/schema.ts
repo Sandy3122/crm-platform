@@ -113,6 +113,51 @@ export interface FieldValueIndexTable {
   updated_at: Timestamp;
 }
 
+export interface ContactTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  date_of_birth: string | null;
+  preferred_language: string | null;
+  location_id: string | null;
+  custom_values: Generated<unknown>;
+  status: Generated<'active' | 'merged' | 'erased'>;
+  merged_into: string | null;
+  version: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ContactPointTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  kind: 'phone' | 'email';
+  value: string;
+  created_at: Timestamp;
+}
+
+export interface ContactPointLinkTable {
+  tenant_id: TenantId;
+  contact_id: string;
+  contact_point_id: string;
+  is_primary: Generated<boolean>;
+  created_at: Timestamp;
+}
+
+export interface ConsentTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_point_id: string;
+  contact_id: string | null;
+  channel: 'whatsapp' | 'sms' | 'email' | 'voice';
+  purpose: 'marketing' | 'transactional';
+  kind: 'opt_in' | 'opt_out';
+  source: string;
+  evidence_ref: string | null;
+  recorded_by: string | null;
+  recorded_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -625,6 +670,10 @@ export interface DB {
   'platform.search_entry': SearchEntryTable;
   'platform.field_definition': FieldDefinitionTable;
   'platform.field_value_index': FieldValueIndexTable;
+  'contact.contact': ContactTable;
+  'contact.contact_point': ContactPointTable;
+  'contact.contact_point_link': ContactPointLinkTable;
+  'contact.consent': ConsentTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;

@@ -12,6 +12,7 @@ export {
   type ReviewStatus,
 } from './packs.ts';
 export {
+  formatPhone,
   lastDigitsKey,
   MIN_LAST_DIGITS,
   type NormalizedPhone,
