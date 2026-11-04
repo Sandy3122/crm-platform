@@ -158,6 +158,28 @@ export interface ConsentTable {
   recorded_at: Timestamp;
 }
 
+export interface RelationshipTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  from_contact_id: string;
+  to_contact_id: string;
+  type: 'guardian_of' | 'authorized_representative_of' | 'spouse_of';
+  scope: Generated<string[]>;
+  authorization_source: string | null;
+  authorization_ref: string | null;
+  verified_at: Timestamp | null;
+  verified_by: string | null;
+  valid_from: Timestamp | null;
+  valid_until: Timestamp | null;
+  revoked_at: Timestamp | null;
+  revoked_by: string | null;
+  revoke_reason: string | null;
+  version: Generated<number>;
+  created_by: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -674,6 +696,7 @@ export interface DB {
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
+  'contact.relationship': RelationshipTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
