@@ -28,4 +28,21 @@ export {
   updateContact,
 } from './commands.ts';
 export { registerContactPermissions } from './permissions.ts';
+export {
+  type AccessRefusal,
+  accessIncludes,
+  ageOn,
+  type CreateRelationshipInput,
+  createRelationship,
+  getRelationship,
+  listRelationships,
+  type RelationshipAccess,
+  type RelationshipRecord,
+  type RelationshipScope,
+  type RelationshipType,
+  readWardContact,
+  relationshipAccess,
+  revokeRelationship,
+  verifyRelationship,
+} from './relationships.ts';
 export { registerContactRoutes } from './routes.ts';
