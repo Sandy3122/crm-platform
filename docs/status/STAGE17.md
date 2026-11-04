@@ -124,6 +124,7 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 | — | Observability | — | — | — | — |
 | 2026-10-22 | Liveness (readiness vs liveness when Unite is slow) | B (correct) | 3/4 | yes | Why the schema check is a range (old and new copies share one schema in a rolling deploy); that vendor slowness is handled by timeouts, retries and the work queue, not by health checks |
 | 2026-10-24 | UI component sourcing (UI0-01) | Other (deferred to recommendation) | 2/4 | yes | Did not articulate in own words: (1) why a second primitive library (Radix in a Base UI project) must be rewritten (checklist #3); (2) why framer-motion is removed on a daily screen (checklist #3 — no animation library on daily screens); correctly identified self-hosting fonts |
+| 2026-11-04 | Domain modeling, second scenario (erase a patient who also has a duplicate record) | none (owner: "you please tell me") | 0/4 | no | No letter and no reason; answer explained (merge, then anonymize the survivor, ledger blocks restore and import; no soft delete, no backup editing). Gate for M1-04, M1-07, M1-08, M1-14 still NOT met. |
 
 ## Findings so far (keep for the stage close)
 
