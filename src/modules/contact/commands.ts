@@ -1,0 +1,614 @@
+// Contact commands. Each runs inside the caller's tenant transaction and writes, in that same transaction, the
+// record, a change-feed entry (IDs and versions only) and an audit row (IDs and codes only). No name, phone or
+// e-mail ever goes to the feed, the audit data or an error.
+//
+// Rules stated here (and tested in test/contact.test.ts):
+//  * A phone is read in the Contact's Location country (or the country the caller passes) and stored as E.164; an
+//    invalid number is refused. An e-mail is stored trimmed and lower case.
+//  * One contact point row per value per tenant. "Shared" means more than one active Contact is linked to it; it
+//    is worked out from the links, never stored.
+//  * CONSENT IS PER CONTACT POINT, CHANNEL AND PURPOSE, and every Contact on a point counts on its own. For each
+//    Contact that uses the point, the newest record decides (a record with no Contact, such as a STOP reply from
+//    the number, is one more voice). The point is blocked for marketing while ANY of them is an opt-out: a family
+//    phone must not receive what one member refused, and a different member's opt-in cannot cancel it - only the
+//    same Contact's later opt-in (or a later number-level opt-in over a number-level opt-out) clears it. The point
+//    is open only when nobody has opted out and someone has opted in. Every record is kept (append-only). On equal
+//    times an opt-out wins. Marketing needs an effective opt-in; transactional messages are not blocked by this
+//    table. A merged or erased Contact gets no marketing. (Fills the gap left open at PADR-035; recorded as an
+//    owner-confirm item in TASKS-M1.)
+import { type AuditInput, audit } from '../../platform/audit/index.ts';
+import type { Clock } from '../../platform/clock/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
+import type { Origin } from '../../platform/db/schema.ts';
+import { recordChange } from '../../platform/feed/index.ts';
+import { applyFieldValues, catalogueId, listFieldDefinitions } from '../../platform/fields/index.ts';
+import { ProblemError } from '../../platform/http/problems.ts';
+import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { formatPhone, normalizePhone } from '../../platform/locale/index.ts';
+import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+
+/** Who is acting (the audit row's actor and correlation id). */
+export type Actor = Pick<AuditInput, 'actorType' | 'actorId' | 'correlationId'>;
+
+export interface ContactCtx {
+  tx: TenantTx;
+  clock: Clock;
+  registry: WorkRegistry;
+  /** who is acting; the correlation id ties the feed entry and the audit row together */
+  actor: Actor;
+  origin: Origin;
+}
+
+export interface ContactRecord {
+  id: string;
+  name: string;
+  dateOfBirth: string | null;
+  preferredLanguage: string | null;
+  locationId: string | null;
+  customValues: Record<string, unknown>;
+  status: 'active' | 'merged' | 'erased';
+  mergedInto: string | null;
+  version: number;
+}
+
+export interface ContactPointView {
+  id: string;
+  kind: 'phone' | 'email';
+  /** E.164 for a phone, lower case for an e-mail */
+  value: string;
+  /** a phone in the form people write it in the display country; the value itself for an e-mail */
+  display: string;
+  isPrimary: boolean;
+  /** more than one active Contact uses this point (derived) */
+  shared: boolean;
+}
+
+export interface CustomFieldWrite {
+  /** definition id -> value; null clears */
+  changes: Record<string, unknown>;
+  grants: Grants;
+  catalogue: FieldCatalogue;
+}
+
+export interface CreateContactInput {
+  name: string;
+  dateOfBirth?: string;
+  preferredLanguage?: string;
+  locationId?: string;
+  custom?: CustomFieldWrite;
+}
+
+export interface UpdateContactInput {
+  name?: string;
+  dateOfBirth?: string | null;
+  preferredLanguage?: string | null;
+  locationId?: string | null;
+  custom?: CustomFieldWrite;
+  /** refuse the change when the stored version is different (a lost update) */
+  expectedVersion?: number;
+}
+
+const bad = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+interface Row {
+  id: string;
+  name: string;
+  date_of_birth: string | Date | null;
+  preferred_language: string | null;
+  location_id: string | null;
+  custom_values: unknown;
+  status: 'active' | 'merged' | 'erased';
+  merged_into: string | null;
+  version: number;
+}
+
+const dateText = (d: string | Date | null): string | null =>
+  d === null ? null : typeof d === 'string' ? d : d.toISOString().slice(0, 10);
+
+const toRecord = (r: Row): ContactRecord => ({
+  id: r.id,
+  name: r.name,
+  dateOfBirth: dateText(r.date_of_birth),
+  preferredLanguage: r.preferred_language,
+  locationId: r.location_id,
+  customValues: r.custom_values as Record<string, unknown>,
+  status: r.status,
+  mergedInto: r.merged_into,
+  version: r.version,
+});
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function checkFields(i: {
+  name?: string;
+  dateOfBirth?: string | null;
+  preferredLanguage?: string | null;
+}): void {
+  if (i.name !== undefined && (i.name.trim().length < 1 || i.name.length > 200)) bad('name', 'invalid');
+  if (i.dateOfBirth) {
+    const d = new Date(`${i.dateOfBirth}T00:00:00Z`);
+    if (
+      !DATE.test(i.dateOfBirth) ||
+      Number.isNaN(d.getTime()) ||
+      d.toISOString().slice(0, 10) !== i.dateOfBirth
+    )
+      bad('date_of_birth', 'invalid');
+  }
+  if (i.preferredLanguage && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(i.preferredLanguage))
+    bad('preferred_language', 'invalid');
+}
+
+async function assertLocation(tx: TenantTx, locationId: string | null | undefined): Promise<void> {
+  if (!locationId) return;
+  const ok = isUuid(locationId)
+    ? await tx.db.selectFrom('platform.location').select('id').where('id', '=', locationId).executeTakeFirst()
+    : undefined;
+  // another tenant's Location and an unknown one are refused the same way
+  if (!ok) bad('location_id', 'unknown');
+}
+
+async function logWrite(
+  c: ContactCtx,
+  action: string,
+  entityType: 'contact' | 'consent',
+  entityId: string,
+  version: number,
+  op: 'created' | 'updated',
+): Promise<void> {
+  await recordChange(c.tx, c.registry, c.clock, {
+    entityType,
+    entityId,
+    entityVersion: version,
+    op,
+    origin: c.origin,
+    correlationId: c.actor.correlationId,
+  });
+  await audit(c.tx, { ...c.actor, action, entityType, entityId, data: { version } });
+}
+
+/** Another tenant's id and an unknown id answer the same (RLS hides the other tenant's row). */
+export async function getContact(tx: TenantTx, id: string): Promise<ContactRecord | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db.selectFrom('contact.contact').selectAll().where('id', '=', id).executeTakeFirst();
+  return r ? toRecord(r as Row) : undefined;
+}
+
+async function lockActive(tx: TenantTx, id: string): Promise<ContactRecord> {
+  const r = isUuid(id)
+    ? await tx.db
+        .selectFrom('contact.contact')
+        .selectAll()
+        .where('id', '=', id)
+        .forUpdate()
+        .executeTakeFirst()
+    : undefined;
+  // a merged or erased Contact accepts no change here; the API maps it to 409 or 410 (M1-05)
+  if (!r || r.status !== 'active') throw new ProblemError('not_found');
+  return toRecord(r as Row);
+}
+
+/**
+ * The Contact for a viewer: custom values are cut down to the fields the viewer may read (PADR-036), through the
+ * field catalogue. Use this, not getContact, for anything that leaves the system (API, export, search).
+ */
+export async function readContact(
+  tx: TenantTx,
+  id: string,
+  view: { grants: Grants; catalogue: FieldCatalogue },
+): Promise<ContactRecord | undefined> {
+  const rec = await getContact(tx, id);
+  if (!rec) return undefined;
+  const defs = new Map((await listFieldDefinitions(tx, 'contact')).map((d) => [catalogueId(d), d.id]));
+  const shown: Record<string, unknown> = {};
+  for (const [catId, defId] of defs) {
+    if (rec.customValues[defId] !== undefined && view.catalogue.canRead(view.grants, catId)) {
+      shown[defId] = rec.customValues[defId];
+    }
+  }
+  return { ...rec, customValues: shown };
+}
+
+export async function createContact(c: ContactCtx, input: CreateContactInput): Promise<ContactRecord> {
+  checkFields(input);
+  await assertLocation(c.tx, input.locationId);
+  const id = uuidv7();
+  const now = c.clock.now();
+  const custom = input.custom
+    ? await applyFieldValues(c.tx, c.clock, {
+        entityType: 'contact',
+        recordId: id,
+        current: {},
+        changes: input.custom.changes,
+        grants: input.custom.grants,
+        catalogue: input.custom.catalogue,
+        isCreate: true,
+      })
+    : {};
+  await c.tx.db
+    .insertInto('contact.contact')
+    .values({
+      id,
+      name: input.name.trim(),
+      date_of_birth: input.dateOfBirth ?? null,
+      preferred_language: input.preferredLanguage ?? null,
+      location_id: input.locationId ?? null,
+      custom_values: JSON.stringify(custom) as never,
+      created_at: now,
+      updated_at: now,
+    })
+    .execute();
+  await logWrite(c, 'contact.created', 'contact', id, 1, 'created');
+  return (await getContact(c.tx, id)) as ContactRecord;
+}
+
+export async function updateContact(
+  c: ContactCtx,
+  id: string,
+  input: UpdateContactInput,
+): Promise<ContactRecord> {
+  checkFields(input);
+  const cur = await lockActive(c.tx, id);
+  if (input.expectedVersion !== undefined && input.expectedVersion !== cur.version)
+    throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+  if (input.locationId !== undefined) await assertLocation(c.tx, input.locationId);
+  const custom = input.custom
+    ? await applyFieldValues(c.tx, c.clock, {
+        entityType: 'contact',
+        recordId: id,
+        current: cur.customValues,
+        changes: input.custom.changes,
+        grants: input.custom.grants,
+        catalogue: input.custom.catalogue,
+      })
+    : cur.customValues;
+  const version = cur.version + 1;
+  await c.tx.db
+    .updateTable('contact.contact')
+    .set({
+      name: input.name !== undefined ? input.name.trim() : cur.name,
+      date_of_birth: input.dateOfBirth !== undefined ? input.dateOfBirth : cur.dateOfBirth,
+      preferred_language:
+        input.preferredLanguage !== undefined ? input.preferredLanguage : cur.preferredLanguage,
+      location_id: input.locationId !== undefined ? input.locationId : cur.locationId,
+      custom_values: JSON.stringify(custom) as never,
+      version,
+      updated_at: c.clock.now(),
+    })
+    .where('id', '=', id)
+    .execute();
+  await logWrite(c, 'contact.updated', 'contact', id, version, 'updated');
+  return (await getContact(c.tx, id)) as ContactRecord;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Contact points
+
+export interface AddContactPointInput {
+  kind: 'phone' | 'email';
+  /** as typed; a phone may be local ("050 123 4567") when the country can be found */
+  value: string;
+  /** default country for a phone; otherwise the phone country of the Contact's Location */
+  phoneCountry?: string;
+  primary?: boolean;
+}
+
+async function countryFor(
+  tx: TenantTx,
+  contact: ContactRecord,
+  explicit?: string,
+): Promise<string | undefined> {
+  if (explicit) return explicit;
+  if (!contact.locationId) return undefined;
+  const loc = await tx.db
+    .selectFrom('platform.location')
+    .select('phone_country')
+    .where('id', '=', contact.locationId)
+    .executeTakeFirst();
+  return loc?.phone_country;
+}
+
+function normalizeEmail(raw: string): string | null {
+  const v = raw.trim().toLowerCase();
+  return v.length <= 320 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? v : null;
+}
+
+export async function addContactPoint(
+  c: ContactCtx,
+  contactId: string,
+  input: AddContactPointInput,
+): Promise<ContactPointView> {
+  const contact = await lockActive(c.tx, contactId);
+  let value: string | null;
+  if (input.kind === 'phone') {
+    const country = await countryFor(c.tx, contact, input.phoneCountry);
+    // a number with a "+" and a country code can be read without a default country
+    value =
+      normalizePhone(input.value, country ?? (input.value.trim().startsWith('+') ? 'AE' : ''))?.e164 ?? null;
+  } else {
+    value = normalizeEmail(input.value);
+  }
+  if (value === null) return bad('value', input.kind === 'phone' ? 'invalid_phone' : 'invalid_email');
+  const now = c.clock.now();
+  // one row per value per tenant; the second Contact to add the same number links to the same row
+  let point = await c.tx.db
+    .selectFrom('contact.contact_point')
+    .select('id')
+    .where('kind', '=', input.kind)
+    .where('value', '=', value)
+    .executeTakeFirst();
+  if (!point) {
+    point = await c.tx.db
+      .insertInto('contact.contact_point')
+      .values({ id: uuidv7(), kind: input.kind, value, created_at: now })
+      .onConflict((oc) => oc.columns(['tenant_id', 'kind', 'value']).doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    point ??= await c.tx.db
+      .selectFrom('contact.contact_point')
+      .select('id')
+      .where('kind', '=', input.kind)
+      .where('value', '=', value)
+      .executeTakeFirstOrThrow();
+  }
+  if (input.primary) {
+    await sql`update contact.contact_point_link set is_primary = false
+              where contact_id = ${contactId} and contact_point_id in
+                (select id from contact.contact_point where kind = ${input.kind})`.execute(c.tx.db);
+  }
+  await c.tx.db
+    .insertInto('contact.contact_point_link')
+    .values({
+      contact_id: contactId,
+      contact_point_id: point.id,
+      is_primary: input.primary ?? false,
+      created_at: now,
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'contact_id', 'contact_point_id']).doNothing())
+    .execute();
+  if (input.primary) {
+    await c.tx.db
+      .updateTable('contact.contact_point_link')
+      .set({ is_primary: true })
+      .where('contact_id', '=', contactId)
+      .where('contact_point_id', '=', point.id)
+      .execute();
+  }
+  const version = await bumpVersion(c, contactId, contact.version);
+  await logWrite(c, 'contact.contact_point_added', 'contact', contactId, version, 'updated');
+  const views = await listContactPoints(c.tx, contactId, input.phoneCountry);
+  return views.find((v) => v.id === point.id) as ContactPointView;
+}
+
+async function bumpVersion(c: ContactCtx, id: string, current: number): Promise<number> {
+  const version = current + 1;
+  await c.tx.db
+    .updateTable('contact.contact')
+    .set({ version, updated_at: c.clock.now() })
+    .where('id', '=', id)
+    .execute();
+  return version;
+}
+
+/** Unlinks the point from this Contact. The point row and its consent history stay (other Contacts may use it). */
+export async function removeContactPoint(
+  c: ContactCtx,
+  contactId: string,
+  contactPointId: string,
+): Promise<void> {
+  const contact = await lockActive(c.tx, contactId);
+  if (!isUuid(contactPointId)) throw new ProblemError('not_found');
+  const gone = await c.tx.db
+    .deleteFrom('contact.contact_point_link')
+    .where('contact_id', '=', contactId)
+    .where('contact_point_id', '=', contactPointId)
+    .returning('contact_point_id')
+    .executeTakeFirst();
+  if (!gone) throw new ProblemError('not_found');
+  const version = await bumpVersion(c, contactId, contact.version);
+  await logWrite(c, 'contact.contact_point_removed', 'contact', contactId, version, 'updated');
+}
+
+/** The Contact's points. `displayCountry` decides how a phone is written (default: the Location's phone country). */
+export async function listContactPoints(
+  tx: TenantTx,
+  contactId: string,
+  displayCountry?: string,
+): Promise<ContactPointView[]> {
+  const contact = await getContact(tx, contactId);
+  if (!contact) return [];
+  const country = await countryFor(tx, contact, displayCountry);
+  const rows = await tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .innerJoin('contact.contact_point as p', (j) =>
+      j.onRef('p.id', '=', 'l.contact_point_id').onRef('p.tenant_id', '=', 'l.tenant_id'),
+    )
+    .select([
+      'p.id',
+      'p.kind',
+      'p.value',
+      'l.is_primary',
+      sql<number>`(select count(*) from contact.contact_point_link o
+                    join contact.contact oc on oc.tenant_id = o.tenant_id and oc.id = o.contact_id
+                   where o.contact_point_id = p.id and oc.status = 'active')::int`.as('users'),
+    ])
+    .where('l.contact_id', '=', contactId)
+    .orderBy('p.id')
+    .execute();
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    value: r.value,
+    display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
+    isPrimary: r.is_primary,
+    shared: r.users > 1,
+  }));
+}
+
+/** Every active Contact that uses this phone or e-mail (a shared point resolves to all of them). */
+export async function findContactsByPoint(
+  tx: TenantTx,
+  q: { kind: 'phone' | 'email'; value: string; phoneCountry?: string },
+): Promise<string[]> {
+  const value =
+    q.kind === 'phone' ? normalizePhone(q.value, q.phoneCountry ?? '')?.e164 : normalizeEmail(q.value);
+  if (!value) return [];
+  const rows = await tx.db
+    .selectFrom('contact.contact_point as p')
+    .innerJoin('contact.contact_point_link as l', (j) =>
+      j.onRef('l.contact_point_id', '=', 'p.id').onRef('l.tenant_id', '=', 'p.tenant_id'),
+    )
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.id', '=', 'l.contact_id').onRef('c.tenant_id', '=', 'l.tenant_id'),
+    )
+    .select('c.id')
+    .where('p.kind', '=', q.kind)
+    .where('p.value', '=', value)
+    .where('c.status', '=', 'active')
+    .orderBy('c.id')
+    .execute();
+  return rows.map((r) => r.id);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Consent
+
+export type Channel = 'whatsapp' | 'sms' | 'email' | 'voice';
+export type Purpose = 'marketing' | 'transactional';
+export type ConsentState = 'opt_in' | 'opt_out' | 'none';
+
+const CHANNEL_KIND: Record<Channel, 'phone' | 'email'> = {
+  whatsapp: 'phone',
+  sms: 'phone',
+  voice: 'phone',
+  email: 'email',
+};
+
+export interface RecordConsentInput {
+  contactPointId: string;
+  /** the Contact who gave or withdrew it, when known */
+  contactId?: string;
+  channel: Channel;
+  purpose: Purpose;
+  kind: 'opt_in' | 'opt_out';
+  /** a short code: "form", "reply_stop", "staff", "import" */
+  source: string;
+  /** an id or code that proves it (a message id, a form submission id) */
+  evidenceRef?: string;
+  recordedBy?: string;
+}
+
+/** Appends a consent record. Never changes an earlier one. */
+export async function recordConsent(c: ContactCtx, i: RecordConsentInput): Promise<{ id: string }> {
+  if (!/^[a-z][a-z0-9_.:-]{0,63}$/.test(i.source)) bad('source', 'invalid');
+  if (i.evidenceRef !== undefined && !/^[A-Za-z0-9_.:-]{1,64}$/.test(i.evidenceRef))
+    bad('evidence_ref', 'invalid');
+  const point = isUuid(i.contactPointId)
+    ? await c.tx.db
+        .selectFrom('contact.contact_point')
+        .select(['id', 'kind'])
+        .where('id', '=', i.contactPointId)
+        .executeTakeFirst()
+    : undefined;
+  if (!point) throw new ProblemError('not_found');
+  // a phone cannot consent to e-mail and the other way round
+  if (point.kind !== CHANNEL_KIND[i.channel]) bad('channel', 'wrong_kind');
+  if (i.recordedBy !== undefined && !isUuid(i.recordedBy)) bad('recorded_by', 'invalid');
+  if (i.contactId !== undefined) {
+    // the Contact must be active and must use this very point (a consent cannot be put on just any Contact)
+    const linked = isUuid(i.contactId)
+      ? await c.tx.db
+          .selectFrom('contact.contact_point_link as l')
+          .innerJoin('contact.contact as k', (j) =>
+            j.onRef('k.id', '=', 'l.contact_id').onRef('k.tenant_id', '=', 'l.tenant_id'),
+          )
+          .select('k.id')
+          .where('l.contact_id', '=', i.contactId)
+          .where('l.contact_point_id', '=', i.contactPointId)
+          .where('k.status', '=', 'active')
+          .executeTakeFirst()
+      : undefined;
+    if (!linked) bad('contact_id', 'unknown');
+  }
+  const id = uuidv7();
+  await c.tx.db
+    .insertInto('contact.consent')
+    .values({
+      id,
+      contact_point_id: i.contactPointId,
+      contact_id: i.contactId ?? null,
+      channel: i.channel,
+      purpose: i.purpose,
+      kind: i.kind,
+      source: i.source,
+      evidence_ref: i.evidenceRef ?? null,
+      recorded_by: i.recordedBy ?? null,
+      recorded_at: c.clock.now(),
+    })
+    .execute();
+  await logWrite(c, `consent.${i.kind}`, 'consent', id, 1, 'created');
+  return { id };
+}
+
+/**
+ * The state of a point for a channel and purpose (rules at the top): `opt_out` while any voice on it is an opt-out,
+ * else `opt_in` when some voice opted in, else `none`. A voice is a Contact that still uses the point and is
+ * active, or the point itself (a record with no Contact).
+ */
+export async function effectiveConsent(
+  tx: TenantTx,
+  contactPointId: string,
+  channel: Channel,
+  purpose: Purpose,
+): Promise<ConsentState> {
+  if (!isUuid(contactPointId)) return 'none';
+  const r = await sql<{ kind: 'opt_in' | 'opt_out' }>`
+    select kind from (
+      select distinct on (coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid)) co.kind
+        from contact.consent co
+       where co.contact_point_id = ${contactPointId} and co.channel = ${channel} and co.purpose = ${purpose}
+         and (co.contact_id is null or exists (
+               select 1 from contact.contact_point_link l
+                 join contact.contact k on k.tenant_id = l.tenant_id and k.id = l.contact_id
+                where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id
+                  and k.status = 'active'))
+       order by coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                co.recorded_at desc, co.kind desc, co.id desc
+    ) newest`.execute(tx.db);
+  const kinds = r.rows.map((x) => x.kind);
+  return kinds.includes('opt_out') ? 'opt_out' : kinds.includes('opt_in') ? 'opt_in' : 'none';
+}
+
+export interface MarketingDecision {
+  allowed: boolean;
+  /** the points that may be used (effective opt-in) */
+  pointIds: string[];
+  /** why not, as a code */
+  reason?: 'no_contact_point' | 'no_consent' | 'opted_out' | 'not_active';
+}
+
+/**
+ * May marketing go to this Contact on this channel? Yes only through a point whose newest marketing record is an
+ * opt-in. An opt-out on a point blocks that point for every Contact sharing it (see the rules at the top).
+ */
+export async function canSendMarketing(
+  tx: TenantTx,
+  contactId: string,
+  channel: Channel,
+): Promise<MarketingDecision> {
+  const contact = await getContact(tx, contactId);
+  if (!contact || contact.status !== 'active') return { allowed: false, pointIds: [], reason: 'not_active' };
+  const points = (await listContactPoints(tx, contactId)).filter((p) => p.kind === CHANNEL_KIND[channel]);
+  if (points.length === 0) return { allowed: false, pointIds: [], reason: 'no_contact_point' };
+  const allowed: string[] = [];
+  let optedOut = false;
+  for (const p of points) {
+    const s = await effectiveConsent(tx, p.id, channel, 'marketing');
+    if (s === 'opt_in') allowed.push(p.id);
+    if (s === 'opt_out') optedOut = true;
+  }
+  if (allowed.length > 0) return { allowed: true, pointIds: allowed };
+  return { allowed: false, pointIds: [], reason: optedOut ? 'opted_out' : 'no_consent' };
+}
