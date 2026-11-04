@@ -6,6 +6,9 @@ do $$ begin
     raise exception 'this project needs PostgreSQL 18 or later (found %)', current_setting('server_version');
   end if;
 end $$;
+-- graphile-migrate runs this with search_path = pg_catalog, where pgcrypto's gen_random_uuid() collides with the
+-- PostgreSQL 18 built-in. Install the extensions with the default search path, as bootstrap.ts does.
+set search_path = public;
 create extension if not exists pg_trgm;
 create extension if not exists unaccent;
 create extension if not exists btree_gin;
