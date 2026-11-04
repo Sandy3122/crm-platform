@@ -92,9 +92,7 @@ describe('contacts', () => {
     const c1 = await inA((c) => createContact(c, { name: 'Version Test' }));
     await expect(
       inA((c) => updateContact(c, c1.id, { name: 'x', expectedVersion: 9 })),
-    ).rejects.toMatchObject({
-      extra: { errors: [{ field: 'version', code: 'stale' }] },
-    });
+    ).rejects.toMatchObject({ message: 'stale_version', current: 1 });
     await expect(
       inA((c) => createContact(c, { name: 'x', dateOfBirth: '2020-02-31' })),
     ).rejects.toBeInstanceOf(ProblemError);
