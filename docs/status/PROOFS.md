@@ -29,7 +29,7 @@ Every "now" gap from the S17-27 triage is closed (S17-28 to S17-40; S17-34 point
 | Proof | Open gap | Closes in |
 |---|---|---|
 | A1 | Coverage for each new table, route, kind, search path, feed consumer | Every milestone exit (M1: M1-20) |
-| A2 | C3 e-mailed link used after removal | M1-16 (staff invite) |
+| A2 | C3 e-mailed link used after removal | Closed 2026-11-03 (M1-16, real `/v1/auth/invite` route, `a2-identity.test.ts` 278) |
 | A2, A11 | Keycloak channel and Keycloak events | Not at launch (PADR-071); returns with a later identity provider |
 | A3 | Unite operations; outbound webhook endpoint marked failing | M3; outbound-webhook milestone |
 | A4 | (a) guard catalogue: consent, retention hold, merge, erasure | M1-07, M1-08, M1-12; sync state M3; M6 |
@@ -41,12 +41,28 @@ Every "now" gap from the S17-27 triage is closed (S17-28 to S17-40; S17-34 point
 | A7 | (c) erased people after restore plus rebuild | M1-09; M8 |
 | A7 | (f)(g)(h) telemetry, routes, language packs; counts, snippets, suggestions | M8 |
 | A8 | End-to-end booking routes, availability, funnel; real Location binding | M2; M3 |
-| A8 | Lock order enforced by a repo rule | M1-02b |
+| A8 | Lock order enforced by a repo rule | Closed 2026-11-03 (M1-02b, `test/repo-rules.test.ts` 34) |
 | A9 | Persistence; live Unite proofs | M3; owner action before M3 exit (05f §7.3) |
 | A10 | Deadline tasks and admin alert for re-categorized templates | M1-12; M4 |
 | A10 | Meta body maximum and wamid fact; real lister, sweep caller, WhatsApp alert | Before M4; M4, M5 |
 | A10 | Hosted form, public key lookup, narrow route-write role | M5 (05f §7.1 #15, #17) |
 | A11 | Load-balancer and WAF logs | List (b), AWS accounts |
+
+### M1-02 independent check of the labels (2026-11-04)
+
+`independent-reviewer`, with one run of 22 proof files (512 tests, all passed). The label "PARTIAL – criteria met except
+milestone-bound gaps" is applied only to the proofs the reviewer agreed with. The other five keep plain PARTIAL until the
+listed fix is made (M1-20 closes them).
+
+| Proof | Label | Reviewer note |
+|---|---|---|
+| A1, A7, A8, A9, A10 | PARTIAL – criteria met except milestone-bound gaps | No "now" gap; every open gap has a task. A10: check Meta's documentation now (05f §7.3), it needs no wait. |
+| A2 | PARTIAL – criteria met except milestone-bound gaps (may qualify for PASS) | C3 closed. Keycloak is not an A2 criterion. Record which reading of "a job started before removal delivers nothing" applies (S17-24: a running handler finishes). |
+| A3 | PARTIAL (fix) | Gap "outbound webhook endpoint marked failing" says "outbound-webhook milestone"; tie it to a named M11 exit item. |
+| A4 | PARTIAL (fix) | Erasure guard has no step in M1-08 or M1-09; publish escalation check and PADR-022 quota never triaged (M6). |
+| A5 | PARTIAL (fix) | No task builds real restore-origin and migration-origin feed writers; name one or record why the platform-level proof is enough. |
+| A6 | PARTIAL (fix) | Add gaps (b), (c), (j) to the table; triage (g) closed-month rollup recompute. |
+| A11 | PARTIAL (owner decision) | Criterion includes "Keycloak events"; no recorded amendment removes it. Owner records an amendment (while Keycloak is unused) or binds it to a task. |
 
 Other gates run locally on 2026-10-16: catalog check OK; repo rules OK; boundaries (5 rules, each shown to catch a
 deliberate violation); AI region guard offline tests (policy logic OK, self-test OK, SCP 1,485 characters).

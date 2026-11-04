@@ -48,17 +48,17 @@ Acceptance:
 Reviewers: none.
 
 ## M1-02 Independent check of the proof labels
-Status: todo · Depends on: — · Context: PADR-073 (05f §6, §7), `docs/status/PROOFS.md` "Open gaps and where they close", `docs/build/TASKS-S17.md` S17-27 triage
+Status: done 2026-11-04 (labels applied to 6 of 11 proofs; five fixes listed in PROOFS.md) · Depends on: — · Context: PADR-073 (05f §6, §7), `docs/status/PROOFS.md` "Open gaps and where they close", `docs/build/TASKS-S17.md` S17-27 triage
 Done already (2026-11-03, planning session): decisions recorded in 05f §7; STAGE17 and the skill and prompt wording updated; every open gap tied to a task in `PROOFS.md`.
 Steps:
 1. `independent-reviewer`: for each of A1-A11, check that no "now" gap is left and that each open gap has a task.
 2. Apply the label "PARTIAL – criteria met except milestone-bound gaps" only where the reviewer agrees.
 Acceptance:
-- [ ] Reviewer verdict recorded per proof in `PROOFS.md`; `npm run check:repo` passes.
+- [x] Reviewer verdict recorded per proof in `PROOFS.md`; `npm run check:repo` passes.
 Reviewers: `independent-reviewer`.
 
 ## M1-02b Platform clean-ups the owner approved
-Status: todo · Depends on: — · Context: 05f §7.1 #16, #19, #20; `tools/dev-setup.ts`, `tools/db/`, `tools/checks/repo-rules.ts`, `src/platform/booking/commands.ts`
+Status: done (merged to main 2026-11-03) · Depends on: — · Context: 05f §7.1 #16, #19, #20; `tools/dev-setup.ts`, `tools/db/`, `tools/checks/repo-rules.ts`, `src/platform/booking/commands.ts`
 Steps:
 1. Remove the PostgreSQL 16 allowance and the `uuidv7` stand-in; setup refuses anything older than PostgreSQL 18.
 2. Add a repo rule: occupancy rows are written only through the one locking writer; show it catches a deliberate violation.
@@ -222,7 +222,7 @@ Isolation cases: saved views per tenant and user.
 Reviewers: `isolation-auditor`.
 
 ## M1-16 Staff invite e-mail (closes A2 C3)
-Status: todo · Depends on: — · Context: PADR-071, 039, `src/platform/identity`, `src/platform/mail`, PROOFS A2
+Status: done (merged to main 2026-11-03) · Depends on: — · Context: PADR-071, 039, `src/platform/identity`, `src/platform/mail`, PROOFS A2
 Steps: staff invite creates a Membership and sends a one-time link through the mail component; the link is single-use and expires.
 Acceptance:
 - [ ] A link used after the Membership is removed is refused (real link, not test-local).
