@@ -70,16 +70,18 @@ Acceptance:
 Reviewers: `isolation-auditor`.
 
 ## M1-03 Custom fields: definitions, JSONB values, typed index (PADR-004)
-Status: todo · Depends on: M1-01 · Context: PADR-004 (05a 140-187), 017, 026, 036 (05c 31-59), 05e §2.3
+Status: done 2026-11-04 (Claude Code) · Depends on: M1-01 · Context: PADR-004 (05a 140-187), 017, 026, 036 (05c 31-59), 05e §2.3
 Steps:
 1. Field definition table (platform-owned), types, `searchable` flag, health classification for free text (05b 182).
 2. Typed index table for range filters and sorting, per-tenant unique values; a helper that writes values and index in one transaction.
 3. Field visibility goes through the one policy enforcement point (`src/platform/policy`). External-owned fields are read-only.
 Acceptance:
-- [ ] A range filter, a sort and a per-tenant unique value work on the typed index; the same value is allowed in two tenants.
-- [ ] Hidden fields never appear in values, index results, sort order or errors for a viewer without permission.
-- [ ] A1 lists the new tables; a table without the standard policy fails the catalog check.
+- [x] A range filter, a sort and a per-tenant unique value work on the typed index; the same value is allowed in two tenants. (`test/custom-fields.test.ts`, 22 tests)
+- [x] Hidden fields never appear in values, index results, sort order or errors for a viewer without permission.
+- [x] A1 lists the new tables (generic catalog check over the migrated database, plus an explicit FORCE and policy test); a table without the standard policy fails the catalog check.
 Isolation cases: another tenant's definition id answers 404; index query never crosses tenants; unique check does not leak existence across tenants.
+Built: migration 000014 (schema 14), `src/platform/fields` (definitions, `applyFieldValues`, `queryFieldIndex`, `catalogueFor`), `FieldCatalogue.assertSortable`.
+Findings: (1) `queryFieldIndex` checks the field only; the owning module (M1-04/M1-15) must intersect ids with its own record access (Location scope, holds) before returning them. (2) Visibility checks run without a Location, so a user with only Location-scoped grants is refused (safe failure). (3) Classification, permission, uniqueness, erasure class and external owner are fixed at creation (no UPDATE grant). (4) Unique values are stored as a sha256 hash. (5) Purge and erasure of values are not built here (M1-09). (6) `tools/db/after-reset.sql` from M1-02b broke `db:commit` on PostgreSQL 18 (pgcrypto vs the built-in `gen_random_uuid` under `search_path = pg_catalog`); fixed with `set search_path = public`.
 Reviewers: `isolation-auditor`, `migration-reviewer` before `db:commit`.
 
 ## M1-04 Contact and contact points, shared contact points, consent
