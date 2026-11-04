@@ -41,6 +41,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Contacts
+         * @description Active Contacts inside the caller's Locations, in id order. Fields the caller may not read are left out.
+         */
+        get: operations["listContacts"];
+        put?: never;
+        /**
+         * Create a Contact
+         * @description Needs `contacts.manage` (for the Location, if one is given). Phones are read in the Location's phone country (or with a +country code) and stored as E.164; an invalid number is 400. A phone or e-mail already used by another Contact is linked, not duplicated (it then shows as `shared`).
+         */
+        post: operations["createContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one Contact */
+        get: operations["getContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a Contact
+         * @description Needs `contacts.manage`. Send only what changes; `null` clears a nullable field. `If-Match` (the ETag from GET) is required: 428 when missing, 412 with the current ETag when the Contact changed since. A merged Contact is 409 `record_merged`; an erased one 410.
+         */
+        patch: operations["updateContact"];
+        trace?: never;
+    };
     "/v1/auth/code": {
         parameters: {
             query?: never;
@@ -223,13 +268,84 @@ export interface components {
              * @description Stable snake_case code. Codes are never renamed or reused; new codes are additive.
              * @enum {string}
              */
-            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "csrf_token_invalid" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "slot_conflict" | "capacity_full" | "booking_cancelled" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
+            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "csrf_token_invalid" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "record_merged" | "record_erased" | "precondition_failed" | "precondition_required" | "slot_conflict" | "capacity_full" | "booking_cancelled" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
             detail?: string;
+            /**
+             * Format: uuid
+             * @description record_merged only: the surviving record.
+             */
+            merged_into?: string;
             /** @description Field errors, by field name only (never values). */
             errors?: {
                 field: string;
                 code: string;
             }[];
+        };
+        ContactPoint: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "phone" | "email";
+            /** @description E.164 for a phone; lower case for an e-mail. */
+            value: string;
+            /** @description A phone written the way people write it in the Contact's Location country. */
+            display: string;
+            primary: boolean;
+            /** @description More than one active Contact uses this point (worked out, never stored). */
+            shared: boolean;
+        };
+        Contact: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            date_of_birth: string | null;
+            preferred_language: string | null;
+            /** Format: uuid */
+            location_id: string | null;
+            contact_points: components["schemas"]["ContactPoint"][];
+            /** @description Values by field key. Fields the caller may not read are left out (never null or masked). */
+            custom_fields: {
+                [key: string]: unknown;
+            };
+            version: number;
+        };
+        ContactWritten: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+        };
+        ContactPage: {
+            data: components["schemas"]["Contact"][];
+            next_cursor: string | null;
+        };
+        ContactCreate: {
+            name: string;
+            /** Format: date */
+            date_of_birth?: string | null;
+            preferred_language?: string | null;
+            /** Format: uuid */
+            location_id?: string | null;
+            custom_fields?: {
+                [key: string]: unknown;
+            };
+            contact_points?: {
+                /** @enum {string} */
+                kind: "phone" | "email";
+                value: string;
+                primary?: boolean;
+            }[];
+        };
+        ContactUpdate: {
+            name?: string;
+            /** Format: date */
+            date_of_birth?: string | null;
+            preferred_language?: string | null;
+            /** Format: uuid */
+            location_id?: string | null;
+            custom_fields?: {
+                [key: string]: unknown;
+            };
         };
         Location: {
             /** Format: uuid */
@@ -338,6 +454,165 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listContacts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Opaque cursor from a previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Contacts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactCreate"];
+            };
+        };
+        responses: {
+            /** @description The new Contact's id and version. Writes return identifiers only (the stored replay never holds data shaped by a viewer's fields); read the Contact with GET. */
+            201: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Contact. The `ETag` header is its version; send it back as `If-Match` on a change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the surviving Contact. */
+            301: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Contact version as a strong ETag, for example "3". */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactUpdate"];
+            };
+        };
+        responses: {
+            /** @description The id and the new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            /** @description The Contact changed since you read it; the ETag header holds the current version. */
+            412: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

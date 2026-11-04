@@ -12,6 +12,10 @@ security:
   - sessionCookie: []
   - bearerToken: []
 tags:
+  - name: Contacts
+    description: >
+      People the tenant deals with. Another tenant's id, an unknown id and a malformed id answer the same 404.
+      A merged Contact answers 301 (read) or 409 `record_merged` (change); an erased one answers 410.
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
@@ -71,6 +75,144 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts:
+    get:
+      operationId: listContacts
+      tags: [Contacts]
+      summary: List Contacts
+      description: Active Contacts inside the caller's Locations, in id order. Fields the caller may not read are left out.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: A page of Contacts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createContact
+      tags: [Contacts]
+      summary: Create a Contact
+      description: >
+        Needs `contacts.manage` (for the Location, if one is given). Phones are read in the Location's phone
+        country (or with a +country code) and stored as E.164; an invalid number is 400. A phone or e-mail
+        already used by another Contact is linked, not duplicated (it then shows as `shared`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactCreate' }
+      responses:
+        '201':
+          description: >
+            The new Contact's id and version. Writes return identifiers only (the stored replay never holds data
+            shaped by a viewer's fields); read the Contact with GET.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}:
+    get:
+      operationId: getContact
+      tags: [Contacts]
+      summary: Read one Contact
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Contact. The `ETag` header is its version; send it back as `If-Match` on a change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '301':
+          description: The Contact was merged; the Location header points to the surviving Contact.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateContact
+      tags: [Contacts]
+      summary: Change a Contact
+      description: >
+        Needs `contacts.manage`. Send only what changes; `null` clears a nullable field. `If-Match` (the ETag
+        from GET) is required: 428 when missing, 412 with the current ETag when the Contact changed since. A
+        merged Contact is 409 `record_merged`; an erased one 410.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: 'The Contact version as a strong ETag, for example "3".'
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactUpdate' }
+      responses:
+        '200':
+          description: The id and the new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '412':
+          description: The Contact changed since you read it; the ETag header holds the current version.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
@@ -401,6 +543,10 @@ components:
             - field_not_permitted
             - filter_not_permitted
             - not_found
+            - record_merged
+            - record_erased
+            - precondition_failed
+            - precondition_required
             - slot_conflict
             - capacity_full
             - booking_cancelled
@@ -413,6 +559,7 @@ components:
             - schema_out_of_range
             - shutting_down
         detail: { type: string }
+        merged_into: { type: string, format: uuid, description: 'record_merged only: the surviving record.' }
         errors:
           type: array
           description: Field errors, by field name only (never values).
@@ -423,6 +570,82 @@ components:
             properties:
               field: { type: string }
               code: { type: string }
+    ContactPoint:
+      type: object
+      required: [id, kind, value, display, primary, shared]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [phone, email] }
+        value: { type: string, description: 'E.164 for a phone; lower case for an e-mail.' }
+        display: { type: string, description: "A phone written the way people write it in the Contact's Location country." }
+        primary: { type: boolean }
+        shared: { type: boolean, description: 'More than one active Contact uses this point (worked out, never stored).' }
+    Contact:
+      type: object
+      required: [id, name, date_of_birth, preferred_language, location_id, contact_points, custom_fields, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        date_of_birth: { type: [string, 'null'], format: date }
+        preferred_language: { type: [string, 'null'] }
+        location_id: { type: [string, 'null'], format: uuid }
+        contact_points:
+          type: array
+          items: { $ref: '#/components/schemas/ContactPoint' }
+        custom_fields:
+          type: object
+          description: Values by field key. Fields the caller may not read are left out (never null or masked).
+          additionalProperties: true
+        version: { type: integer }
+    ContactWritten:
+      type: object
+      required: [id, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+    ContactPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Contact' }
+        next_cursor: { type: [string, 'null'] }
+    ContactCreate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        date_of_birth: { type: [string, 'null'], format: date }
+        preferred_language: { type: [string, 'null'] }
+        location_id: { type: [string, 'null'], format: uuid }
+        custom_fields: { type: object, additionalProperties: true }
+        contact_points:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [kind, value]
+            additionalProperties: false
+            properties:
+              kind: { type: string, enum: [phone, email] }
+              value: { type: string, minLength: 1, maxLength: 320 }
+              primary: { type: boolean }
+    ContactUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        date_of_birth: { type: [string, 'null'], format: date }
+        preferred_language: { type: [string, 'null'] }
+        location_id: { type: [string, 'null'], format: uuid }
+        custom_fields: { type: object, additionalProperties: true }
     Location:
       type: object
       required: [id, name, country_code, time_zone, phone_country, created_at]

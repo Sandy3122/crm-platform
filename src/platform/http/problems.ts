@@ -18,9 +18,13 @@ export const PROBLEMS = {
   field_not_permitted: { status: 403, title: 'Field not permitted' },
   filter_not_permitted: { status: 403, title: 'Filter not permitted' },
   not_found: { status: 404, title: 'Not found' },
+  record_merged: { status: 409, title: 'The record was merged into another' },
+  record_erased: { status: 410, title: 'The record was erased' },
   slot_conflict: { status: 409, title: 'The resource is already booked or held for that time' },
   capacity_full: { status: 409, title: 'The session is full' },
   booking_cancelled: { status: 409, title: 'The booking is cancelled' },
+  precondition_failed: { status: 412, title: 'The record changed since you read it' },
+  precondition_required: { status: 428, title: 'If-Match header required' },
   request_in_progress: { status: 409, title: 'A request with this Idempotency-Key is still running' },
   cursor_expired: { status: 410, title: 'Cursor expired' },
   idempotency_key_reused: { status: 422, title: 'Idempotency-Key was used with a different request' },
@@ -40,11 +44,16 @@ export interface ProblemBody {
   code: ProblemCode;
   detail?: string;
   errors?: { field: string; code: string }[];
+  /** record_merged only: the surviving record's id */
+  merged_into?: string;
 }
 
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
-export function problemBody(code: ProblemCode, extra?: Pick<ProblemBody, 'detail' | 'errors'>): ProblemBody {
+export function problemBody(
+  code: ProblemCode,
+  extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'>,
+): ProblemBody {
   const { status, title } = PROBLEMS[code];
   return { type: 'about:blank', title, status, code, ...extra };
 }
@@ -52,10 +61,14 @@ export function problemBody(code: ProblemCode, extra?: Pick<ProblemBody, 'detail
 /** Thrown inside a handler or the pipeline; the one error handler turns it into a response. */
 export class ProblemError extends Error {
   readonly code: ProblemCode;
-  readonly extra: Pick<ProblemBody, 'detail' | 'errors'> | undefined;
+  readonly extra: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'> | undefined;
   /** seconds for the Retry-After header (429 and 409 request_in_progress) */
   readonly retryAfterSeconds: number | undefined;
-  constructor(code: ProblemCode, extra?: Pick<ProblemBody, 'detail' | 'errors'>, retryAfterSeconds?: number) {
+  constructor(
+    code: ProblemCode,
+    extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'>,
+    retryAfterSeconds?: number,
+  ) {
     super(code);
     this.code = code;
     this.extra = extra;
