@@ -39,7 +39,7 @@ Facts the owner must supply: none for M1. Owner actions for later milestones are
 ---
 
 ## M1-01 Own-words check: domain modeling
-Status: todo · Depends on: — · gate: own-words Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure) · Context: `.claude/skills/own-words-check/SKILL.md`, PADR-014, 028, 029
+Status: waived by the owner 2026-11-04 ("no need to score anything, start implementing"); two checks recorded in STAGE17 as not counted · Depends on: — · gate: own-words Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure) · Context: `.claude/skills/own-words-check/SKILL.md`, PADR-014, 028, 029
 Steps:
 1. Run `/own-words-check` with the topic above. One scenario, options A-D, wait for the owner's letter and one line.
 2. Score 0-4 on the owner's own words only, explain, record in the `docs/status/STAGE17.md` checks table.
