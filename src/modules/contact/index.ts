@@ -15,11 +15,17 @@ export {
   findContactsByPoint,
   getContact,
   listContactPoints,
+  listContactPointsFor,
+  listContacts,
   type MarketingDecision,
+  projectCustomValues,
   type RecordConsentInput,
   readContact,
   recordConsent,
   removeContactPoint,
+  StaleVersion,
   type UpdateContactInput,
   updateContact,
 } from './commands.ts';
+export { registerContactPermissions } from './permissions.ts';
+export { registerContactRoutes } from './routes.ts';

@@ -21,7 +21,12 @@ import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin } from '../../platform/db/schema.ts';
 import { recordChange } from '../../platform/feed/index.ts';
-import { applyFieldValues, catalogueId, listFieldDefinitions } from '../../platform/fields/index.ts';
+import {
+  applyFieldValues,
+  catalogueId,
+  type FieldDefinition,
+  listFieldDefinitions,
+} from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { formatPhone, normalizePhone } from '../../platform/locale/index.ts';
@@ -87,6 +92,15 @@ export interface UpdateContactInput {
   custom?: CustomFieldWrite;
   /** refuse the change when the stored version is different (a lost update) */
   expectedVersion?: number;
+}
+
+/** The stored version is not the one the caller read (a lost update); `current` is the stored version. */
+export class StaleVersion extends Error {
+  readonly current: number;
+  constructor(current: number) {
+    super('stale_version');
+    this.current = current;
+  }
 }
 
 const bad = (field: string, code: string): never => {
@@ -201,14 +215,22 @@ export async function readContact(
 ): Promise<ContactRecord | undefined> {
   const rec = await getContact(tx, id);
   if (!rec) return undefined;
-  const defs = new Map((await listFieldDefinitions(tx, 'contact')).map((d) => [catalogueId(d), d.id]));
+  const defs = await listFieldDefinitions(tx, 'contact');
+  return { ...rec, customValues: projectCustomValues(defs, view, rec.customValues) };
+}
+
+/** Keeps only the custom values whose field the viewer may read (definition id -> value). */
+export function projectCustomValues(
+  defs: FieldDefinition[],
+  view: { grants: Grants; catalogue: FieldCatalogue },
+  values: Record<string, unknown>,
+): Record<string, unknown> {
   const shown: Record<string, unknown> = {};
-  for (const [catId, defId] of defs) {
-    if (rec.customValues[defId] !== undefined && view.catalogue.canRead(view.grants, catId)) {
-      shown[defId] = rec.customValues[defId];
-    }
+  for (const d of defs) {
+    if (values[d.id] !== undefined && view.catalogue.canRead(view.grants, catalogueId(d)))
+      shown[d.id] = values[d.id];
   }
-  return { ...rec, customValues: shown };
+  return shown;
 }
 
 export async function createContact(c: ContactCtx, input: CreateContactInput): Promise<ContactRecord> {
@@ -252,7 +274,7 @@ export async function updateContact(
   checkFields(input);
   const cur = await lockActive(c.tx, id);
   if (input.expectedVersion !== undefined && input.expectedVersion !== cur.version)
-    throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+    throw new StaleVersion(cur.version);
   if (input.locationId !== undefined) await assertLocation(c.tx, input.locationId);
   const custom = input.custom
     ? await applyFieldValues(c.tx, c.clock, {
@@ -611,4 +633,72 @@ export async function canSendMarketing(
   }
   if (allowed.length > 0) return { allowed: true, pointIds: allowed };
   return { allowed: false, pointIds: [], reason: optedOut ? 'opted_out' : 'no_consent' };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Lists (the API's page of Contacts)
+
+/** Active Contacts in id order after `after`, inside the Locations the viewer may see (`'all'` = tenant-wide). */
+export async function listContacts(
+  tx: TenantTx,
+  q: { after?: string; limit: number; locations: 'all' | string[] },
+): Promise<ContactRecord[]> {
+  if (q.locations !== 'all' && q.locations.length === 0) return [];
+  let query = tx.db
+    .selectFrom('contact.contact')
+    .selectAll()
+    .where('status', '=', 'active')
+    .orderBy('id')
+    .limit(q.limit);
+  if (q.after) query = query.where('id', '>', q.after);
+  if (q.locations !== 'all') query = query.where('location_id', 'in', q.locations);
+  return (await query.execute()).map((r) => toRecord(r as Row));
+}
+
+/** The points of several Contacts at once, with each Contact's own Location country deciding the phone display. */
+export async function listContactPointsFor(
+  tx: TenantTx,
+  contacts: ContactRecord[],
+): Promise<Map<string, ContactPointView[]>> {
+  const out = new Map<string, ContactPointView[]>(contacts.map((c) => [c.id, []]));
+  if (contacts.length === 0) return out;
+  const ids = contacts.map((c) => c.id);
+  const countries = new Map(
+    (await tx.db.selectFrom('platform.location').select(['id', 'phone_country']).execute()).map((l) => [
+      l.id,
+      l.phone_country,
+    ]),
+  );
+  const rows = await tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .innerJoin('contact.contact_point as p', (j) =>
+      j.onRef('p.id', '=', 'l.contact_point_id').onRef('p.tenant_id', '=', 'l.tenant_id'),
+    )
+    .select([
+      'l.contact_id',
+      'p.id',
+      'p.kind',
+      'p.value',
+      'l.is_primary',
+      sql<number>`(select count(*) from contact.contact_point_link o
+                    join contact.contact oc on oc.tenant_id = o.tenant_id and oc.id = o.contact_id
+                   where o.contact_point_id = p.id and oc.status = 'active')::int`.as('users'),
+    ])
+    .where('l.contact_id', 'in', ids)
+    .orderBy('p.id')
+    .execute();
+  const byId = new Map(contacts.map((c) => [c.id, c]));
+  for (const r of rows) {
+    const loc = byId.get(r.contact_id)?.locationId;
+    const country = loc ? countries.get(loc) : undefined;
+    out.get(r.contact_id)?.push({
+      id: r.id,
+      kind: r.kind,
+      value: r.value,
+      display: r.kind === 'phone' && country ? formatPhone(r.value, country) : r.value,
+      isPrimary: r.is_primary,
+      shared: r.users > 1,
+    });
+  }
+  return out;
 }

@@ -1,0 +1,425 @@
+// Contact API (M1-05; PADR-013, 036, 040): list, get, create, update. snake_case names, problem+json errors,
+// Idempotency-Key on every create and update, field visibility through the one field catalogue, Location scope
+// from the one permission point. Another tenant's id, an unknown id and a malformed id answer the same 404. A merged
+// Contact answers 301 (read) or 409 `record_merged` (write); an erased one 410 `record_erased`.
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Clock } from '../../platform/clock/index.ts';
+import {
+  catalogueFor,
+  type FieldDefinition,
+  FieldRejected,
+  listFieldDefinitions,
+} from '../../platform/fields/index.ts';
+import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
+import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
+import { isUuid } from '../../platform/ids.ts';
+import type { PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import {
+  addContactPoint,
+  type ContactCtx,
+  type ContactPointView,
+  type ContactRecord,
+  createContact,
+  getContact,
+  listContactPointsFor,
+  listContacts,
+  projectCustomValues,
+  StaleVersion,
+  updateContact,
+} from './commands.ts';
+
+const DEFAULT_LIMIT = 50;
+
+const pointSchema = {
+  type: 'object',
+  required: ['id', 'kind', 'value', 'display', 'primary', 'shared'],
+  properties: {
+    id: { type: 'string' },
+    kind: { type: 'string' },
+    value: { type: 'string' },
+    display: { type: 'string' },
+    primary: { type: 'boolean' },
+    shared: { type: 'boolean' },
+  },
+} as const;
+
+const contactSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'name',
+    'date_of_birth',
+    'preferred_language',
+    'location_id',
+    'contact_points',
+    'custom_fields',
+    'version',
+  ],
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    date_of_birth: { type: ['string', 'null'] },
+    preferred_language: { type: ['string', 'null'] },
+    location_id: { type: ['string', 'null'] },
+    contact_points: { type: 'array', items: pointSchema },
+    custom_fields: { type: 'object', additionalProperties: true },
+    version: { type: 'integer' },
+  },
+} as const;
+
+/** What a write returns and the idempotency store keeps: identifiers only, never data shaped by a viewer's fields. */
+const writtenSchema = {
+  type: 'object',
+  required: ['id', 'version'],
+  properties: { id: { type: 'string' }, version: { type: 'integer' } },
+} as const;
+
+const fieldBody = {
+  name: { type: 'string', minLength: 1, maxLength: 200 },
+  date_of_birth: { type: ['string', 'null'], maxLength: 10 },
+  preferred_language: { type: ['string', 'null'], maxLength: 20 },
+  location_id: { type: ['string', 'null'], maxLength: 36 },
+  custom_fields: { type: 'object', maxProperties: 100, additionalProperties: true },
+} as const;
+
+interface CreateBody {
+  name: string;
+  date_of_birth?: string | null;
+  preferred_language?: string | null;
+  location_id?: string | null;
+  custom_fields?: Record<string, unknown>;
+  contact_points?: { kind: 'phone' | 'email'; value: string; primary?: boolean }[];
+}
+
+interface UpdateBody {
+  name?: string;
+  date_of_birth?: string | null;
+  preferred_language?: string | null;
+  location_id?: string | null;
+  custom_fields?: Record<string, unknown>;
+}
+
+const bad = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+function decodeCursor(cursor: string): string {
+  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  if (!isUuid(id)) return bad('cursor', 'invalid');
+  return id;
+}
+
+export interface ContactRouteDeps {
+  clock: Clock;
+  registry: WorkRegistry;
+  permissions: PermissionCatalogue;
+}
+
+export function registerContactRoutes(
+  app: FastifyInstance,
+  pipeline: Pipeline,
+  deps: ContactRouteDeps,
+): void {
+  const { clock, registry, permissions } = deps;
+
+  const ctxOf = (req: FastifyRequest, p: PipelineContext): ContactCtx => ({
+    tx: p.tx,
+    clock,
+    registry,
+    actor: {
+      actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
+      actorId: p.principal.id,
+      correlationId: req.id,
+    },
+    origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+  });
+
+  async function present(
+    p: PipelineContext,
+    defs: FieldDefinition[],
+    records: ContactRecord[],
+  ): Promise<ReturnType<typeof one>[]> {
+    const grants = await p.access.grants();
+    const catalogue = await catalogueFor(p.tx, permissions, 'contact');
+    const points = await listContactPointsFor(p.tx, records);
+    return records.map((r) =>
+      one(r, points.get(r.id) ?? [], defs, projectCustomValues(defs, { grants, catalogue }, r.customValues)),
+    );
+  }
+
+  function one(
+    r: ContactRecord,
+    points: ContactPointView[],
+    defs: FieldDefinition[],
+    custom: Record<string, unknown>,
+  ) {
+    const byId = new Map(defs.map((d) => [d.id, d.key]));
+    return {
+      id: r.id,
+      name: r.name,
+      date_of_birth: r.dateOfBirth,
+      preferred_language: r.preferredLanguage,
+      location_id: r.locationId,
+      contact_points: points.map((x) => ({
+        id: x.id,
+        kind: x.kind,
+        value: x.value,
+        display: x.display,
+        primary: x.isPrimary,
+        shared: x.shared,
+      })),
+      custom_fields: Object.fromEntries(Object.entries(custom).map(([id, v]) => [byId.get(id) ?? id, v])),
+      version: r.version,
+    };
+  }
+
+  /** The caller's custom values by field key -> by definition id; an unknown key is refused without echoing it. */
+  function customByDefinition(defs: FieldDefinition[], given: Record<string, unknown> | undefined) {
+    const byKey = new Map(defs.map((d) => [d.key, d.id]));
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(given ?? {})) {
+      const id = byKey.get(k);
+      if (!id) return bad('custom_fields', 'unknown_key');
+      out[id] = v;
+    }
+    return out;
+  }
+
+  const mapField = (e: unknown): never => {
+    if (e instanceof FieldRejected) return bad('custom_fields', e.code);
+    throw e;
+  };
+
+  /** What the caller may do with this Contact; a Contact outside their scope answers like an unknown one. */
+  async function visible(p: PipelineContext, id: string): Promise<ContactRecord> {
+    const grants = await p.access.grants();
+    if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
+    if (!isUuid(id)) throw new ProblemError('not_found');
+    const rec = await getContact(p.tx, id);
+    if (!rec || !grants.has('contacts.view', rec.locationId ?? undefined))
+      throw new ProblemError('not_found');
+    return rec;
+  }
+
+  /** The survivor's id is only shown when the caller may see the survivor too. */
+  async function survivorFor(p: PipelineContext, rec: ContactRecord): Promise<string | undefined> {
+    if (!rec.mergedInto) return undefined;
+    const survivor = await getContact(p.tx, rec.mergedInto);
+    const grants = await p.access.grants();
+    return survivor && grants.has('contacts.view', survivor.locationId ?? undefined)
+      ? survivor.id
+      : undefined;
+  }
+
+  async function assertActive(p: PipelineContext, rec: ContactRecord): Promise<void> {
+    if (rec.status === 'merged') {
+      const mergedInto = await survivorFor(p, rec);
+      throw new ProblemError('record_merged', mergedInto ? { merged_into: mergedInto } : undefined);
+    }
+    if (rec.status === 'erased') throw new ProblemError('record_erased');
+  }
+
+  app.get<{ Querystring: { limit?: number; cursor?: string } }>(
+    '/v1/contacts',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
+            cursor: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data', 'next_cursor'],
+            properties: {
+              data: { type: 'array', items: contactSchema },
+              next_cursor: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req) => {
+      const limit = req.query.limit ?? DEFAULT_LIMIT;
+      return pipeline.run(req, async (p) => {
+        const scope = (await p.access.grants()).locations('contacts.view');
+        if (scope === 'none') throw new ProblemError('forbidden');
+        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
+        const rows = await listContacts(p.tx, {
+          ...(after ? { after } : {}),
+          limit: limit + 1,
+          locations: scope === 'all' ? 'all' : scope.locationIds,
+        });
+        const page = rows.slice(0, limit);
+        const defs = await listFieldDefinitions(p.tx, 'contact');
+        const last = page.at(-1);
+        return {
+          data: await present(p, defs, page),
+          next_cursor: rows.length > limit && last ? Buffer.from(last.id).toString('base64url') : null,
+        };
+      });
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/contacts/:id',
+    { schema: { response: { 200: contactSchema } } },
+    async (req, reply) => {
+      const result = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req.params.id);
+        if (rec.status === 'erased') throw new ProblemError('record_erased');
+        if (rec.status === 'merged') {
+          const mergedInto = await survivorFor(p, rec);
+          // a survivor the caller cannot see is not shown: the record answers like one outside their scope
+          if (!mergedInto) throw new ProblemError('not_found');
+          return { mergedInto };
+        }
+        const defs = await listFieldDefinitions(p.tx, 'contact');
+        return { body: (await present(p, defs, [rec]))[0], version: rec.version };
+      });
+      if ('mergedInto' in result) {
+        // a redirect to the survivor; the body says why (the code is stable, the Location header is the way on)
+        return reply
+          .code(301)
+          .header('location', `/v1/contacts/${result.mergedInto}`)
+          .header('cache-control', 'no-store')
+          .type(PROBLEM_CONTENT_TYPE)
+          .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
+      }
+      // the version is the strong ETag; send it back as If-Match on PATCH
+      reply.header('etag', `"${result.version}"`);
+      return result.body;
+    },
+  );
+
+  app.post<{ Body: CreateBody }>(
+    '/v1/contacts',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name'],
+          additionalProperties: false,
+          properties: {
+            ...fieldBody,
+            contact_points: {
+              type: 'array',
+              maxItems: 20,
+              items: {
+                type: 'object',
+                required: ['kind', 'value'],
+                additionalProperties: false,
+                properties: {
+                  kind: { type: 'string', enum: ['phone', 'email'] },
+                  value: { type: 'string', minLength: 1, maxLength: 320 },
+                  primary: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        response: { 201: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const b = req.body;
+        await p.access.require('contacts.manage', b.location_id ?? undefined);
+        const defs = await listFieldDefinitions(p.tx, 'contact');
+        const c = ctxOf(req, p);
+        const grants = await p.access.grants();
+        const catalogue = await catalogueFor(p.tx, permissions, 'contact');
+        const changes = customByDefinition(defs, b.custom_fields);
+        try {
+          const rec = await createContact(c, {
+            name: b.name,
+            ...(b.date_of_birth ? { dateOfBirth: b.date_of_birth } : {}),
+            ...(b.preferred_language ? { preferredLanguage: b.preferred_language } : {}),
+            ...(b.location_id ? { locationId: b.location_id } : {}),
+            ...(Object.keys(changes).length > 0 ? { custom: { changes, grants, catalogue } } : {}),
+          });
+          for (const pt of b.contact_points ?? []) {
+            await addContactPoint(c, rec.id, {
+              kind: pt.kind,
+              value: pt.value,
+              ...(pt.primary ? { primary: true } : {}),
+            });
+          }
+          const fresh = (await getContact(p.tx, rec.id)) as ContactRecord;
+          return { status: 201, body: { id: fresh.id, version: fresh.version } };
+        } catch (e) {
+          return mapField(e);
+        }
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('location', `/v1/contacts/${r.body.id}`).send(r.body);
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: UpdateBody }>(
+    '/v1/contacts/:id',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          minProperties: 1,
+          properties: { ...fieldBody },
+        },
+        response: { 200: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      let r: Awaited<ReturnType<typeof pipeline.runWrite<{ id: string; version: number }>>>;
+      try {
+        r = await pipeline.runWrite(req, async (p) => {
+          const cur = await visible(p, req.params.id);
+          await p.access.require('contacts.manage', cur.locationId ?? undefined);
+          await assertActive(p, cur);
+          // PADR-013: the version is a strong ETag and If-Match is required (428 when missing, 412 when stale)
+          const match = /^"(\d{1,9})"$/.exec(String(req.headers['if-match'] ?? ''));
+          if (!req.headers['if-match']) throw new ProblemError('precondition_required');
+          if (!match) return bad('if-match', 'invalid');
+          const b = req.body;
+          if (b.location_id !== undefined)
+            await p.access.require('contacts.manage', b.location_id ?? undefined);
+          const defs = await listFieldDefinitions(p.tx, 'contact');
+          const grants = await p.access.grants();
+          const catalogue = await catalogueFor(p.tx, permissions, 'contact');
+          const changes = customByDefinition(defs, b.custom_fields);
+          try {
+            await updateContact(ctxOf(req, p), cur.id, {
+              ...(b.name !== undefined ? { name: b.name } : {}),
+              ...(b.date_of_birth !== undefined ? { dateOfBirth: b.date_of_birth } : {}),
+              ...(b.preferred_language !== undefined ? { preferredLanguage: b.preferred_language } : {}),
+              ...(b.location_id !== undefined ? { locationId: b.location_id } : {}),
+              ...(b.custom_fields ? { custom: { changes, grants, catalogue } } : {}),
+              expectedVersion: Number(match[1]),
+            });
+            const fresh = (await getContact(p.tx, cur.id)) as ContactRecord;
+            return { status: 200, body: { id: fresh.id, version: fresh.version } };
+          } catch (e) {
+            return mapField(e);
+          }
+        });
+      } catch (e) {
+        if (e instanceof StaleVersion) {
+          return reply
+            .code(412)
+            .header('etag', `"${e.current}"`)
+            .header('cache-control', 'no-store')
+            .type(PROBLEM_CONTENT_TYPE)
+            .send(problemBody('precondition_failed'));
+        }
+        throw e;
+      }
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).send(r.body);
+    },
+  );
+}
