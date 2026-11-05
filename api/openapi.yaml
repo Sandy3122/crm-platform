@@ -528,8 +528,10 @@ components:
         status: { type: integer }
         code:
           type: string
-          description: Stable snake_case code. Codes are never renamed or reused; new codes are additive.
-          enum:
+          description: >
+            Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must
+            handle a code they do not know (the list below is the set known to this version).
+          x-extensible-enum:
             - bad_request
             - idempotency_key_required
             - credentials_in_query

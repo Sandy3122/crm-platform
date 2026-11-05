@@ -264,11 +264,8 @@ export interface components {
             type: "about:blank";
             title: string;
             status: number;
-            /**
-             * @description Stable snake_case code. Codes are never renamed or reused; new codes are additive.
-             * @enum {string}
-             */
-            code: "bad_request" | "idempotency_key_required" | "credentials_in_query" | "tenant_mismatch" | "unauthenticated" | "forbidden" | "tenant_suspended" | "csrf_token_invalid" | "field_owned_by_external_system" | "plan_limit_reached" | "field_not_permitted" | "filter_not_permitted" | "not_found" | "record_merged" | "record_erased" | "precondition_failed" | "precondition_required" | "slot_conflict" | "capacity_full" | "booking_cancelled" | "request_in_progress" | "cursor_expired" | "idempotency_key_reused" | "rate_limited" | "internal_error" | "database_unavailable" | "schema_out_of_range" | "shutting_down";
+            /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). */
+            code: string;
             detail?: string;
             /**
              * Format: uuid
