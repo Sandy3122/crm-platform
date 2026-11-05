@@ -104,4 +104,9 @@ export class FieldCatalogue {
       });
     }
   }
+
+  /** A sort on an unreadable field is refused like a filter on it (PADR-036). */
+  assertSortable(grants: Grants, fieldIds: string[], locationId?: string): void {
+    this.assertFilterable(grants, fieldIds, locationId);
+  }
 }
