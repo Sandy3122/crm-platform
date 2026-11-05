@@ -39,7 +39,7 @@ Facts the owner must supply: none for M1. Owner actions for later milestones are
 ---
 
 ## M1-01 Own-words check: domain modeling
-Status: todo · Depends on: — · gate: own-words Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure) · Context: `.claude/skills/own-words-check/SKILL.md`, PADR-014, 028, 029
+Status: waived by the owner 2026-11-04 ("no need to score anything, start implementing"); two checks recorded in STAGE17 as not counted · Depends on: — · gate: own-words Domain modeling (Contact vs Inquiry vs Deal, shared contact points, merge and erasure) · Context: `.claude/skills/own-words-check/SKILL.md`, PADR-014, 028, 029
 Steps:
 1. Run `/own-words-check` with the topic above. One scenario, options A-D, wait for the owner's letter and one line.
 2. Score 0-4 on the owner's own words only, explain, record in the `docs/status/STAGE17.md` checks table.
@@ -85,17 +85,20 @@ Findings: (1) `queryFieldIndex` checks the field only; the owning module (M1-04/
 Reviewers: `isolation-auditor`, `migration-reviewer` before `db:commit`.
 
 ## M1-04 Contact and contact points, shared contact points, consent
-Status: todo · Depends on: M1-01, M1-03 · gate: own-words Domain modeling · Context: PADR-014 (05a 395-432), 028 (05b 277-299), 05e 108, 09 blueprint 208-218
+Status: done 2026-11-04 (Claude Code); gate waived by the owner · Depends on: M1-01, M1-03 · gate: own-words Domain modeling · Context: PADR-014 (05a 395-432), 028 (05b 277-299), 05e 108, 09 blueprint 208-218
 Steps:
 1. Contact table and contact points (E.164 through the locale phone component, e-mail). A contact point can belong to several Contacts (shared phone, e.g. a family).
 2. Consent and opt-out records per channel, with source and time from the platform clock. Append-only for `crm_app`
    (no UPDATE or DELETE grant; 05f §7.1 #18): a new consent is a new record, never an undone opt-out.
 3. Commands (create, update, add and remove contact point) in the Contact module's public `index.ts`.
 Acceptance:
-- [ ] A UAE and an India phone are stored as E.164 and shown in each pack's format; an invalid number is refused.
-- [ ] A shared phone resolves to all its Contacts; opt-out on a channel stops sends on every Contact sharing it only if the rule says so (test states the rule).
-- [ ] Each write adds a feed entry (IDs and versions only) and an audit row.
+- [x] A UAE and an India phone are stored as E.164 and shown in each pack's format; an invalid number is refused.
+- [x] A shared phone resolves to all its Contacts; opt-out on a channel stops sends on every Contact sharing it only if the rule says so (test states the rule).
+- [x] Each write adds a feed entry (IDs and versions only) and an audit row.
 Isolation cases: both tables, every command, feed entries.
+Built: migration 000015 (schema 15, schema `contact`), `src/modules/contact` (`index.ts` public interface), `formatPhone` in the locale component, `normalizePhone` reads a `+` number without a default country. 27 tests in `test/contact.test.ts`.
+OWNER TO CONFIRM (fills the gap at PADR-035, no document had a rule): consent is per contact point, channel and purpose; each Contact on the point counts on its own (newest record each); ANY opt-out blocks the point for every Contact sharing it; another Contact's opt-in cannot cancel it, only that Contact's own later opt-in; a number-level record (STOP reply, no Contact) is one more voice; a tie goes to opt-out; merged or erased Contacts get no marketing. If you want another rule, it becomes PADR-074.
+Findings: (1) use `readContact` (not `getContact`) for anything leaving the system, it cuts custom values by field visibility; M1-05 must use it. (2) A merged or erased Contact answers not found in commands; M1-05 maps it to 301/409/410. (3) crm_app cannot edit a contact point value or delete consent: erasure (M1-08/09) needs its own path. (4) Adding several new points in opposite order in two transactions can deadlock (bulk import must sort `(kind, value)`). (5) Composition root: platform code may not import modules, so Contact routes (M1-05) need a registration point outside `src/platform`.
 Reviewers: `isolation-auditor`, `migration-reviewer`.
 
 ## M1-05 Contact API and contract tests
