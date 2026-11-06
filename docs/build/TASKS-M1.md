@@ -117,16 +117,19 @@ OPEN (for M1-15 or the owner): the core fields (name, date of birth, phone, e-ma
 Reviewers: `isolation-auditor`.
 
 ## M1-06 Relationships: guardian_of and authorized_representative_of
-Status: todo · Depends on: M1-04 · Context: PADR-028, 040 (05e 118), Q-028, Q-034
+Status: done 2026-11-04 (Claude Code) · Depends on: M1-04 · Context: PADR-028, 040 (05e 118), Q-028, Q-034
 Steps:
 1. Relationship table with recorded authorization, verification, limited scope, revocation.
 2. Age of majority read from the locale component (never a literal).
 3. Guardian or representative access goes through the one permission point.
 Acceptance:
-- [ ] A revoked relationship stops access at the next request.
-- [ ] Age of majority differs between the UAE and India packs in a test; a Contact who turns of age loses guardian access by rule.
-- [ ] Scope limits are enforced (a limited representative cannot read health-only fields).
+- [x] A revoked relationship stops access at the next request.
+- [x] Age of majority differs between the UAE and India packs in a test; a Contact who turns of age loses guardian access by rule.
+- [x] Scope limits are enforced (a limited representative cannot read health-only fields).
 Isolation cases: relationships between Contacts of two tenants cannot be created.
+Built: migration 000016 (schema 16): `contact.relationship` with a guard trigger (a revocation is never undone, a verification never rewritten, the validity end never moves later); `src/modules/contact/relationships.ts`: create, verify, revoke, list, `relationshipAccess` (worked out on every call), `readWardContact` (the only way to read through a relationship; it takes the ward id itself and gives no Grants out). 18 tests in `test/contact-relationships.test.ts`.
+Rules: access needs verification (not by the person who recorded it), no revocation, inside the validity window, and for guardian_of a ward under the age of majority from the ward's Location locale (a missing or non-numeric setting, a missing date of birth or Location means no guardian). One live relationship per (from, to, type); widening scope = revoke and create new. spouse_of opens nothing.
+Found: PostgreSQL `date` values were read in UTC and showed the day before in time zones ahead of UTC (date of birth since M1-04); fixed in the Contact module with a regression test. `authorization_ref` can hold an ID-document number: keep it behind field visibility when routes exist. `verifyRelationship` and `relationshipAccess` have no permission check: the M1-07 or later routes must add `contacts.manage`.
 Reviewers: `isolation-auditor`, `migration-reviewer`.
 
 ## M1-07 Staff-confirmed merge

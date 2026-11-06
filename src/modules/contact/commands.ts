@@ -119,8 +119,13 @@ interface Row {
   version: number;
 }
 
-const dateText = (d: string | Date | null): string | null =>
-  d === null ? null : typeof d === 'string' ? d : d.toISOString().slice(0, 10);
+/** A PostgreSQL `date` arrives as a Date at LOCAL midnight, so its local parts (not UTC) are the stored day. */
+const dateText = (d: string | Date | null): string | null => {
+  if (d === null || typeof d === 'string') return d;
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+};
 
 const toRecord = (r: Row): ContactRecord => ({
   id: r.id,
@@ -164,10 +169,10 @@ async function assertLocation(tx: TenantTx, locationId: string | null | undefine
   if (!ok) bad('location_id', 'unknown');
 }
 
-async function logWrite(
+export async function logWrite(
   c: ContactCtx,
   action: string,
-  entityType: 'contact' | 'consent',
+  entityType: 'contact' | 'consent' | 'relationship',
   entityId: string,
   version: number,
   op: 'created' | 'updated',

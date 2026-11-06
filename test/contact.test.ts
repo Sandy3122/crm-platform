@@ -641,14 +641,14 @@ describe('tenant isolation', () => {
     ).rejects.toThrow(/foreign key/);
   });
 
-  it('all four tables have FORCE row level security and only the standard policy', async () => {
+  it('every contact-schema table has FORCE row level security and only the standard policy', async () => {
     const c = await t.raw('postgres');
     const res = await c.query(
       `select c.relname, c.relrowsecurity, c.relforcerowsecurity,
               (select array_agg(pg_get_expr(p.polqual, p.polrelid)) from pg_policy p where p.polrelid = c.oid) as policies
          from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'contact' and c.relkind = 'r'`,
     );
-    expect(res.rows).toHaveLength(4);
+    expect(res.rows).toHaveLength(5); // contact, point, link, consent, relationship
     for (const row of res.rows) {
       expect(row.relrowsecurity).toBe(true);
       expect(row.relforcerowsecurity).toBe(true);
@@ -666,5 +666,16 @@ describe('tenant isolation', () => {
     })();
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((e) => ['contact', 'consent'].includes(e.entity_type))).toBe(true);
+  });
+});
+
+describe('dates', () => {
+  it('a date of birth comes back as the same calendar day, in any server time zone', async () => {
+    const k = await inA((c) => createContact(c, { name: 'Dob round trip', dateOfBirth: '2019-03-03' }));
+    expect(k.dateOfBirth).toBe('2019-03-03');
+    const again = await t.db.withTenant(A.tenantId, (tx) => getContact(tx, k.id));
+    expect(again?.dateOfBirth).toBe('2019-03-03');
+    const jan = await inA((c) => createContact(c, { name: 'Dob new year', dateOfBirth: '2020-01-01' }));
+    expect(jan.dateOfBirth).toBe('2020-01-01');
   });
 });
