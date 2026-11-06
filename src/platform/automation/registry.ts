@@ -3,6 +3,8 @@
 // every trigger and action declares a guard, an expiry and an idempotency key, that triggers come only from
 // business events (never restore, migration, import or parameter_change), and that there is NO export action
 // and NO HTTP action.
+import type { TenantTx } from '../db/index.ts';
+
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
 /** Actions the engine may run. Anything else is not in the catalogue (no `export`, no `http`). */
@@ -46,9 +48,33 @@ export interface ActionDef {
   writesVia: string;
 }
 
+/**
+ * A guard a module adds to the catalogue (A4 (a)): checked again just before a step's action runs, inside the run's
+ * transaction. `true` lets the step run; `false` exits the run with reason `guard_failed`. The engine passes the
+ * run's own record (for example a booking); the guard reads what it needs through its module.
+ */
+export interface GuardDef {
+  name: string;
+  module: string;
+  check(tx: TenantTx, entity: { type: string; id: string }): Promise<boolean>;
+}
+
 export class AutomationRegistry {
   readonly #triggers = new Map<string, TriggerDef>();
   readonly #actions = new Map<string, ActionDef>();
+  readonly #guards = new Map<string, GuardDef>();
+
+  registerGuard(def: GuardDef): this {
+    if (!/^[a-z][a-z0-9_.]*$/.test(def.name)) throw new Error(`guard name "${def.name}" must be a code`);
+    if (!def.module) throw new Error(`guard "${def.name}" needs an owning module`);
+    if (this.#guards.has(def.name)) throw new Error(`guard "${def.name}" is already registered`);
+    this.#guards.set(def.name, def);
+    return this;
+  }
+
+  guard(name: string): GuardDef | undefined {
+    return this.#guards.get(name);
+  }
 
   registerTrigger(def: TriggerDef): this {
     validateTrigger(def);

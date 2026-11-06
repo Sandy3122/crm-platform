@@ -30,10 +30,11 @@ export const WORKFLOW_TIMER_KIND = 'workflow.timer';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
+/** The engine's own guards; modules add more through `AutomationRegistry.registerGuard` (A4 (a)). */
 export type Guard = 'booking_active' | 'not_rebooked';
 export type Step =
   | { id: string; type: 'wait_anchor'; anchor: 'booking.starts_at'; offsetMs: number }
-  | { id: string; type: 'action'; action: ActionKind; guards?: Guard[]; params?: Record<string, string> };
+  | { id: string; type: 'action'; action: ActionKind; guards?: string[]; params?: Record<string, string> };
 
 export interface WorkflowDefinition {
   /** sync-origin triggers wait this long, then exit if the record was rebooked (PADR-046) */
@@ -158,7 +159,8 @@ export function validateDefinition(
       if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
       // the catalogue is the registry: an action no module has registered cannot be used
       if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
-      if ((s.guards ?? []).some((g) => !GUARDS.includes(g))) bad('steps.guards', 'unknown');
+      if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
+        bad('steps.guards', 'unknown');
       for (const [k, v] of Object.entries(s.params ?? {}))
         if (!CODE.test(k) || typeof v !== 'string' || !CODE.test(v)) bad('steps.params', 'invalid');
     } else bad('steps.type', 'unknown');
@@ -489,7 +491,16 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           }
           const b = await bookingOf(tx, run.entity_id);
           for (const g of step.guards ?? []) {
-            const ok = g === 'booking_active' ? b.status === 'booked' : !b.rebooked;
+            // a module guard missing at run time (not registered in this process) fails closed
+            const mod = GUARDS.includes(g) ? undefined : automation.guard(g);
+            const ok =
+              g === 'booking_active'
+                ? b.status === 'booked'
+                : g === 'not_rebooked'
+                  ? !b.rebooked
+                  : mod
+                    ? await mod.check(tx, { type: run.entity_type, id: run.entity_id })
+                    : false;
             if (!ok) {
               await finish(tx, run.id, 'exited', g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
               return done();
