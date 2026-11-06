@@ -87,10 +87,17 @@ requests; the service worker never caches API responses; caches cleared on lock-
 - Commit author: Seeram Sandeep <seeram87@gmail.com> (`git -c user.name=... -c user.email=...`). Small commits, 2-3 files each.
 - One branch per task, from the latest `main`. When the task is done and the gates are green, merge into `main` with
   `--no-ff` (locally, or by pull request when working in the cloud).
-- Branch retention: keep `main` plus the 3 most recent branches, locally and on GitHub. Before removing an older branch,
-  tag its last commit `archive/<branch>` (annotated, with the restore command `git switch -c <branch> archive/<branch>`),
-  push the tag, then delete the branch in both places. Never delete a branch with work not in `main` without the
-  owner's decision. The archive tags are never deleted.
+- STRICT order, no exceptions: (1) task done and gates green → (2) merged into `main` (pull request, checks passed) →
+  (3) `git pull` on `main` → (4) `npm run branches:ready` must pass → only then start the next task branch. Never
+  start a new task while the previous branch has work that is not in `main`. Commits made after the merge (late fixes)
+  need their own merge before the branch can be retired.
+- Branch retention: keep `main` plus the 5 most recent branches, locally and on GitHub. Retire an older branch ONLY
+  with `npm run branches:retire -- <branch>`: it refuses unless every change on the branch (local and GitHub copy) is
+  already in `origin/main`, then tags `archive/<branch>` (annotated, with the restore command), pushes the tag,
+  confirms it on GitHub and deletes the branch in both places. Never tag and delete by hand. A branch with work not in
+  `main` is never deleted without the owner's decision. The archive tags are never deleted.
+- `npm run branches:check` lists every branch and archive tag with any work missing from `main`; run it at the start of
+  a session and before retiring branches. It must end with "all work is in main".
 - Status files must match git. Before saying what is pending, done or next, check `git log` and `git status`; update the
   task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` in the same change as the work. Never report state from a
   status file alone.
