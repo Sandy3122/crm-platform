@@ -464,3 +464,28 @@ export async function releaseReservation(tx: TenantTx, reservationId: string): P
   }
   await freeReservation(tx, reservationId);
 }
+
+/**
+ * Contact merge (M1-07, PADR-029): the loser's attendee rows move to the survivor, so the survivor's visit history
+ * (and the Inquiries linked through those attendees) is whole. Where both were on the same booking, the loser's
+ * row stays (the unique key allows one row per Contact per booking) and still answers through the tombstone.
+ * Called inside the merge transaction; both Contacts are already locked by the caller.
+ */
+export async function reassignAttendees(
+  tx: TenantTx,
+  clock: Clock,
+  fromContactId: string,
+  toContactId: string,
+): Promise<{ moved: number; kept: number }> {
+  const moved = await sql<{ id: string }>`
+    update platform.booking_attendee a set contact_id = ${toContactId}, updated_at = ${clock.now()}
+     where a.contact_id = ${fromContactId}
+       and not exists (select 1 from platform.booking_attendee s
+                        where s.booking_id = a.booking_id and s.contact_id = ${toContactId})
+    returning a.id`.execute(tx.db);
+  const kept = await sql<{ n: number }>`
+    select count(*)::int as n from platform.booking_attendee where contact_id = ${fromContactId}`.execute(
+    tx.db,
+  );
+  return { moved: moved.rows.length, kept: kept.rows[0]?.n ?? 0 };
+}
