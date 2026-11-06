@@ -31,6 +31,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { formatPhone, normalizePhone } from '../../platform/locale/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
+import { activeHold, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 
 /** Who is acting (the audit row's actor and correlation id). */
@@ -613,7 +614,7 @@ export interface MarketingDecision {
   /** the points that may be used (effective opt-in) */
   pointIds: string[];
   /** why not, as a code */
-  reason?: 'no_contact_point' | 'no_consent' | 'opted_out' | 'not_active';
+  reason?: 'no_contact_point' | 'no_consent' | 'opted_out' | 'not_active' | 'held';
 }
 
 /**
@@ -627,6 +628,8 @@ export async function canSendMarketing(
 ): Promise<MarketingDecision> {
   const contact = await getContact(tx, contactId);
   if (!contact || contact.status !== 'active') return { allowed: false, pointIds: [], reason: 'not_active' };
+  // a retention hold stops marketing at once (PADR-042)
+  if (await activeHold(tx, 'contact', contactId)) return { allowed: false, pointIds: [], reason: 'held' };
   const points = (await listContactPoints(tx, contactId)).filter((p) => p.kind === CHANNEL_KIND[channel]);
   if (points.length === 0) return { allowed: false, pointIds: [], reason: 'no_contact_point' };
   const allowed: string[] = [];
@@ -643,7 +646,10 @@ export async function canSendMarketing(
 // ---------------------------------------------------------------------------------------------------------
 // Lists (the API's page of Contacts)
 
-/** Active Contacts in id order after `after`, inside the Locations the viewer may see (`'all'` = tenant-wide). */
+/**
+ * Active Contacts in id order after `after`, inside the Locations the viewer may see (`'all'` = tenant-wide).
+ * Held Contacts are never in a normal list (PADR-029); retention_hold.view holders use the held-records search.
+ */
 export async function listContacts(
   tx: TenantTx,
   q: { after?: string; limit: number; locations: 'all' | string[] },
@@ -653,6 +659,7 @@ export async function listContacts(
     .selectFrom('contact.contact')
     .selectAll()
     .where('status', '=', 'active')
+    .where(notHeld('contact', 'contact.contact.id'))
     .orderBy('id')
     .limit(q.limit);
   if (q.after) query = query.where('id', '>', q.after);

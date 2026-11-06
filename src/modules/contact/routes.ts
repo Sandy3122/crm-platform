@@ -28,6 +28,7 @@ import {
   StaleVersion,
   updateContact,
 } from './commands.ts';
+import { assertHeldVisible, heldVisibleTo } from './retention.ts';
 
 const DEFAULT_LIMIT = 50;
 
@@ -192,13 +193,18 @@ export function registerContactRoutes(
   };
 
   /** What the caller may do with this Contact; a Contact outside their scope answers like an unknown one. */
-  async function visible(p: PipelineContext, id: string): Promise<ContactRecord> {
+  async function visible(p: PipelineContext, id: string, correlationId: string): Promise<ContactRecord> {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
     if (!rec || !grants.has('contacts.view', rec.locationId ?? undefined))
       throw new ProblemError('not_found');
+    await assertHeldVisible(p.tx, grants, rec, {
+      actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
+      actorId: p.principal.id,
+      correlationId,
+    });
     return rec;
   }
 
@@ -207,9 +213,10 @@ export function registerContactRoutes(
     if (!rec.mergedInto) return undefined;
     const survivor = await getContact(p.tx, rec.mergedInto);
     const grants = await p.access.grants();
-    return survivor && grants.has('contacts.view', survivor.locationId ?? undefined)
-      ? survivor.id
-      : undefined;
+    if (!survivor || !grants.has('contacts.view', survivor.locationId ?? undefined)) return undefined;
+    // a held survivor is unknown to a caller without retention_hold.view: no redirect, no merged_into
+    if (!(await heldVisibleTo(p.tx, grants, survivor))) return undefined;
+    return survivor.id;
   }
 
   async function assertActive(p: PipelineContext, rec: ContactRecord): Promise<void> {
@@ -271,7 +278,7 @@ export function registerContactRoutes(
     { schema: { response: { 200: contactSchema } } },
     async (req, reply) => {
       const result = await pipeline.run(req, async (p) => {
-        const rec = await visible(p, req.params.id);
+        const rec = await visible(p, req.params.id, req.id);
         if (rec.status === 'erased') throw new ProblemError('record_erased');
         if (rec.status === 'merged') {
           const mergedInto = await survivorFor(p, rec);
@@ -378,7 +385,7 @@ export function registerContactRoutes(
       let r: Awaited<ReturnType<typeof pipeline.runWrite<{ id: string; version: number }>>>;
       try {
         r = await pipeline.runWrite(req, async (p) => {
-          const cur = await visible(p, req.params.id);
+          const cur = await visible(p, req.params.id, req.id);
           await p.access.require('contacts.manage', cur.locationId ?? undefined);
           await assertActive(p, cur);
           // PADR-013: the version is a strong ETag and If-Match is required (428 when missing, 412 when stale)

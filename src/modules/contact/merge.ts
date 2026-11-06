@@ -33,6 +33,7 @@ import { recordChange } from '../../platform/feed/index.ts';
 import { deleteFieldIndexRows } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { type ContactCtx, type ContactRecord, getContact, logWrite } from './commands.ts';
 
@@ -146,6 +147,9 @@ export async function proposeMerge(
     const rec = await getContact(c.tx, id);
     if (!rec || rec.status !== 'active') throw new ProblemError('not_found');
   }
+  // a held record is kept as it is (PADR-029): no merge while either Contact is under a retention hold
+  if ((await heldAmong(c.tx, 'contact', [input.loserId, input.survivorId])).size > 0)
+    throw new ProblemError('record_held');
   const id = uuidv7();
   const inserted = await c.tx.db
     .insertInto('contact.merge_request')
@@ -234,6 +238,9 @@ export async function confirmMerge(
   const loser = pair.get(req.loserId) as ContactRecord;
   const survivor = pair.get(req.survivorId) as ContactRecord;
   for (const x of [loser, survivor]) if (x.status !== 'active') throw new MergeTargetInactive(x);
+  // both Contact rows are locked, and placing a hold locks the Contact row too: the two cannot cross
+  if ((await heldAmong(c.tx, 'contact', [loser.id, survivor.id])).size > 0)
+    throw new ProblemError('record_held');
 
   const now = c.clock.now();
   const moved: Record<string, number> = {};
