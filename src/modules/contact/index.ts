@@ -58,4 +58,12 @@ export {
   revokeRelationship,
   verifyRelationship,
 } from './relationships.ts';
+export {
+  assertHeldVisible,
+  erasureFingerprintValues,
+  placeContactHold,
+  type RetentionRouteDeps,
+  registerRetentionRoutes,
+  releaseContactHold,
+} from './retention.ts';
 export { registerContactRoutes } from './routes.ts';

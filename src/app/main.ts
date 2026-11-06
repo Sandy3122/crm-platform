@@ -6,6 +6,7 @@ import {
   registerContactPermissions,
   registerContactRoutes,
   registerMergeRoutes,
+  registerRetentionRoutes,
 } from '../modules/contact/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
@@ -25,6 +26,7 @@ const server = buildServer({ db: new Database(config.db), config: config.http, l
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 // later modules (Inquiry, notes, Deal) add their merge movers here
 registerMergeRoutes(server.app, server.pipeline, { clock: systemClock, registry, mergeMovers: [] });
+registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
