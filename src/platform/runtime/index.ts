@@ -26,6 +26,8 @@ export interface Runtime {
   registry: WorkRegistry;
   bus: EventBus;
   reporting: Reporting;
+  /** the trigger, action and guard catalogue; modules add theirs at the composition root (looked up at run time) */
+  automation: AutomationRegistry;
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -43,18 +45,19 @@ export function buildRuntime(clock: Clock): Runtime {
     rollups: createReportingRegistry(),
     impls: reportingImpls,
   });
+  const automation = new AutomationRegistry();
   createWorkflowEngine({
     clock,
     registry,
     bus,
-    automation: new AutomationRegistry(),
+    automation,
     // No action is implemented yet (tasks, messages and the rest arrive with their modules). A step that
     // reaches this fails loudly and goes to the dead letters; nothing is silently skipped.
     executor: async (_tx, req) => {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting };
+  return { registry, bus, reporting, automation };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };

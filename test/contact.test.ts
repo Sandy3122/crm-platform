@@ -648,7 +648,7 @@ describe('tenant isolation', () => {
               (select array_agg(pg_get_expr(p.polqual, p.polrelid)) from pg_policy p where p.polrelid = c.oid) as policies
          from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'contact' and c.relkind = 'r'`,
     );
-    expect(res.rows).toHaveLength(5); // contact, point, link, consent, relationship
+    expect(res.rows).toHaveLength(6); // contact, point, link, consent, relationship, merge_request
     for (const row of res.rows) {
       expect(row.relrowsecurity).toBe(true);
       expect(row.relforcerowsecurity).toBe(true);

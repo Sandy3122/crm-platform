@@ -20,6 +20,8 @@ export const PROBLEMS = {
   not_found: { status: 404, title: 'Not found' },
   record_merged: { status: 409, title: 'The record was merged into another' },
   record_erased: { status: 410, title: 'The record was erased' },
+  merge_already_proposed: { status: 409, title: 'A merge of this record is already proposed' },
+  merge_not_open: { status: 409, title: 'The merge request is no longer open' },
   slot_conflict: { status: 409, title: 'The resource is already booked or held for that time' },
   capacity_full: { status: 409, title: 'The session is full' },
   booking_cancelled: { status: 409, title: 'The booking is cancelled' },

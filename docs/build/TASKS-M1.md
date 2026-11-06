@@ -133,16 +133,20 @@ Found: PostgreSQL `date` values were read in UTC and showed the day before in ti
 Reviewers: `isolation-auditor`, `migration-reviewer`.
 
 ## M1-07 Staff-confirmed merge
-Status: todo · Depends on: M1-05, M1-06 · gate: own-words Domain modeling · Context: PADR-014, 029 (05b 300-335), 05e §2.3, 013
+Status: done 2026-11-06 (Claude Code); gate waived by the owner · Depends on: M1-05, M1-06 · gate: own-words Domain modeling · Context: PADR-014, 029 (05b 300-335), 05e §2.3, 013
 Steps:
 1. Merge command: staff proposes, a second step confirms; moves contact points, relationships, inquiries and notes; keeps a merge record.
 2. Old id answers 301/409 per the contract. A4 guard catalogue gets a "merge in progress" guard (`TASKS-S17` 430).
 Acceptance:
-- [ ] A merge never runs without confirmation; two concurrent merges of the same Contact leave one winner.
-- [ ] Old id returns the contract response; search and the feed show the winner only.
-- [ ] A merged-away person's data is not left on the loser in search or the typed index.
-Isolation cases: cross-tenant merge refused as 404.
-Reviewers: `isolation-auditor`.
+- [x] A merge never runs without confirmation; two concurrent merges of the same Contact leave one winner. (`test/contact-merge.test.ts` "propose and confirm", "concurrency": A-into-B against B-into-A raced 5 rounds, exactly one wins; one request confirmed twice at once merges once; run 5 times green.)
+- [x] Old id returns the contract response; search and the feed show the winner only. (`test/contact-merge-api.test.ts`: GET 301 to the survivor, PATCH 409 `record_merged`, gone from the list; feed `merged` for the loser, `updated` for the survivor, ids only.)
+- [x] A merged-away person's data is not left on the loser in search or the typed index. (search and typed-index rows deleted in the merge transaction; a unique custom value is free again.)
+Isolation cases: cross-tenant merge refused as 404 (foreign, unknown and malformed ids byte-identical on propose, read, confirm, cancel; foreign Contact as loser or survivor).
+Built: migration 000017 (schema 17): `contact.merge_request` (one open proposal per loser; a trigger keeps a request starting open, a closed one closed, and the version rising by one). `src/modules/contact/merge.ts` (propose, confirm, cancel, read, merge movers, guard `contact_not_merging`), `merge-routes.ts` (`POST /v1/contact-merges`, `GET /v1/contact-merges/{id}`, `POST .../confirm`, `POST .../cancel`), problem codes `merge_already_proposed` and `merge_not_open` (409), `reassignAttendees` in the booking component (Inquiries follow their attendees), module guards in the automation registry (looked up at run time; unknown or missing fails closed), the worker entry moved to `src/app/worker.ts` so both processes register module guards. 23 + 4 tests.
+Rules: contact-point links move (a point both used stays once); CONSENT merges conservatively (PADR-029): the loser's newest opt-out per point, channel and purpose is appended for the survivor (never stamped before the survivor's newest record), an opt-in only where the survivor has none; number-level records untouched. Relationships are re-created on the survivor and the old ones revoked (`merged`); guardian_of and authorized_representative_of come over UNVERIFIED and need a second person's verification again. No field is filled from the loser (date of birth or Location would change access); custom values stay only on the tombstone. Booking attendees move; on a booking both attended, the loser row stays and the guard treats it as the same person. Other modules add merge movers at the composition root (`src/app/main.ts`, empty today: Inquiry M1-11, notes M1-13, Deal M1-14).
+OWNER TO CONFIRM: (1) the same staff member may propose and confirm (no second person needed, because guardian links now need fresh verification anyway); say if you want a second person. (2) an abandoned open proposal blocks guarded automation for that Contact until someone confirms or cancels it; no expiry yet. (3) consent stays per contact point: after a merge the survivor's opt-out on one number does not stop marketing on another number that has an opt-in.
+Follow-ups: attendee moves write no change entry per booking and `booking_attendee` still has no foreign key to `contact.contact` (low; add with the booking module work); Location-scope route cases (caller sees one Contact but not the other) are covered by the shared `visible` check but have no own test.
+Reviewers: `isolation-auditor` (no cross-tenant leak; high finding on copied relationship verification fixed, plus the guard wiring, route check order, error payload, consent timestamp, `moved` counts only for managers), `migration-reviewer` (commit; trigger hardened on insert and version).
 
 ## M1-08 Retention hold and erasure ledger
 Status: todo · Depends on: M1-05 · gate: own-words Domain modeling · Context: PADR-029 (05b 300-335), 042 (05c 192-215), 05e §2.3 (29-37), Q-025, Q-029 (08b 33)

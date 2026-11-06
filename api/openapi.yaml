@@ -215,6 +215,120 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-merges:
+    post:
+      operationId: proposeContactMerge
+      tags: [Contacts]
+      summary: Propose that one Contact is a duplicate of another
+      description: >
+        Needs `contacts.manage` for both Contacts. Nothing moves yet: a second step (`confirm`) runs the merge.
+        One open proposal per losing Contact (409 `merge_already_proposed`). A Contact the caller cannot see is
+        404; a merged one 409 `record_merged`; an erased one 410.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactMergeProposal' }
+      responses:
+        '201':
+          description: The merge request's id and version.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-merges/{id}:
+    get:
+      operationId: getContactMerge
+      tags: [Contacts]
+      summary: Read a merge request
+      description: Visible when the caller may see both Contacts; otherwise 404, the same as an unknown id.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The merge request (the merge record once confirmed).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactMerge' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-merges/{id}/confirm:
+    post:
+      operationId: confirmContactMerge
+      tags: [Contacts]
+      summary: Confirm a proposed merge and run it
+      description: >
+        Needs `contacts.manage` for both Contacts. Moves contact points, relationships, bookings and consent (a withdrawal on either Contact wins) to the survivor; the loser then answers 301 (read) and 409 (write). 409 `merge_not_open` when the request is already closed; 409 `record_merged` or 410 when a Contact changed state since the proposal.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The merge request's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-merges/{id}/cancel:
+    post:
+      operationId: cancelContactMerge
+      tags: [Contacts]
+      summary: Cancel a proposed merge
+      description: >
+        Needs `contacts.manage` for both Contacts. 409 `merge_not_open` when the request is already closed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The merge request's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
     post:
       operationId: requestSignInCode
@@ -547,6 +661,8 @@ components:
             - not_found
             - record_merged
             - record_erased
+            - merge_already_proposed
+            - merge_not_open
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -600,6 +716,28 @@ components:
           type: object
           description: Values by field key. Fields the caller may not read are left out (never null or masked).
           additionalProperties: true
+        version: { type: integer }
+    ContactMergeProposal:
+      type: object
+      additionalProperties: false
+      required: [loser_id, survivor_id]
+      properties:
+        loser_id: { type: string, description: The duplicate that goes away. }
+        survivor_id: { type: string, description: The Contact that stays. }
+    ContactMerge:
+      type: object
+      required: [id, loser_id, survivor_id, status, proposed_at, decided_at, moved, version]
+      properties:
+        id: { type: string }
+        loser_id: { type: string }
+        survivor_id: { type: string }
+        status: { type: string, enum: [proposed, confirmed, cancelled, superseded] }
+        proposed_at: { type: string, format: date-time }
+        decided_at: { type: [string, 'null'], format: date-time }
+        moved:
+          type: [object, 'null']
+          description: What the confirmed merge moved, as counts by kind.
+          additionalProperties: { type: integer }
         version: { type: integer }
     ContactWritten:
       type: object
