@@ -16,6 +16,10 @@ tags:
     description: >
       People the tenant deals with. Another tenant's id, an unknown id and a malformed id answer the same 404.
       A merged Contact answers 301 (read) or 409 `record_merged` (change); an erased one answers 410.
+  - name: Retention
+    description: >
+      Retention holds (PADR-029, 042): the tenant keeps a record as it is for a reason it names (a dispute, a legal
+      request). Holds and erasure decisions need `retention.manage`; seeing held records needs `retention_hold.view`.
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
@@ -327,6 +331,119 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/retention-hold:
+    post:
+      operationId: placeContactRetentionHold
+      tags: [Retention]
+      summary: Place a retention hold on a Contact
+      description: >
+        Needs `retention.manage` in the Contact's Location. The reason is a code and the review date a day, never
+        free text. A held Contact is kept as it is: left out of normal lists and search, no marketing, no merge, no
+        erasure; it answers 404 to callers without `retention_hold.view`, and every read by a holder is audited.
+        The change feed carries `removed_from_scope`. 409 `retention_hold_exists` when a hold is already open;
+        409 `record_merged` or 410 `record_erased` for a merged or erased Contact.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, review_on]
+              additionalProperties: false
+              properties:
+                reason: { type: string, enum: [dispute, legal_request, crm_duty, other] }
+                review_on: { type: string, format: date }
+      responses:
+        '201':
+          description: The hold's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/retention-hold/release:
+    post:
+      operationId: releaseContactRetentionHold
+      tags: [Retention]
+      summary: Release the open retention hold on a Contact
+      description: >
+        Needs `retention.manage` in the Contact's Location and a release reason code. The release is audited and
+        the Contact returns to lists and search (feed `updated`). 409 `retention_hold_not_open` when no hold is open.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, enum: [resolved, duty_ended, placed_in_error, other] }
+      responses:
+        '200':
+          description: The hold's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/retention-holds:
+    get:
+      operationId: listContactRetentionHolds
+      tags: [Retention]
+      summary: The retention holds of a Contact, newest first
+      description: Needs `retention.manage` in the Contact's Location. Codes and dates only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The holds, open and released.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/RetentionHold' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
@@ -663,6 +780,9 @@ components:
             - record_erased
             - merge_already_proposed
             - merge_not_open
+            - record_held
+            - retention_hold_exists
+            - retention_hold_not_open
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -738,6 +858,18 @@ components:
           type: [object, 'null']
           description: What the confirmed merge moved, as counts by kind.
           additionalProperties: { type: integer }
+        version: { type: integer }
+    RetentionHold:
+      type: object
+      required: [id, reason, review_on, placed_at, released_at, release_reason, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        reason: { type: string, enum: [dispute, legal_request, crm_duty, other] }
+        review_on: { type: string, format: date }
+        placed_at: { type: string, format: date-time }
+        released_at: { type: [string, 'null'], format: date-time }
+        release_reason: { type: [string, 'null'], enum: [resolved, duty_ended, placed_in_error, other, null] }
         version: { type: integer }
     ContactWritten:
       type: object

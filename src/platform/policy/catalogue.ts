@@ -62,6 +62,7 @@ export function platformPermissions(): PermissionCatalogue {
   p('export.run', 'Run exports');
   p('revenue.view', 'See revenue figures');
   p('retention_hold.view', 'See records under retention hold');
+  p('retention.manage', 'Place and release retention holds and decide erasure requests');
   p('integrations.manage', 'Manage integrations');
   p('mappings.manage', 'Manage field mappings');
   p('workflows.view', 'See workflows');

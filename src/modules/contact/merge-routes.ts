@@ -17,6 +17,7 @@ import {
   MergeTargetInactive,
   proposeMerge,
 } from './merge.ts';
+import { assertHeldVisible } from './retention.ts';
 
 const writtenSchema = {
   type: 'object',
@@ -62,12 +63,17 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
   });
 
   /** A Contact the caller may see; anything else answers like an unknown one. */
-  async function visible(p: PipelineContext, id: string): Promise<ContactRecord> {
+  async function visible(p: PipelineContext, id: string, correlationId: string): Promise<ContactRecord> {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
     const rec = isUuid(id) ? await getContact(p.tx, id) : undefined;
     if (!rec || !grants.has('contacts.view', rec.locationId ?? undefined))
       throw new ProblemError('not_found');
+    await assertHeldVisible(p.tx, grants, rec, {
+      actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
+      actorId: p.principal.id,
+      correlationId,
+    });
     return rec;
   }
 
@@ -86,12 +92,13 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
     p: PipelineContext,
     id: string,
     manage: boolean,
+    correlationId: string,
   ): Promise<{ m: MergeRequest; canManage: boolean }> {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
     const m = await getMergeRequest(p.tx, id);
     if (!m) throw new ProblemError('not_found');
-    const recs = [await visible(p, m.loserId), await visible(p, m.survivorId)];
+    const recs = [await visible(p, m.loserId, correlationId), await visible(p, m.survivorId, correlationId)];
     if (manage)
       for (const rec of recs) await p.access.require('contacts.manage', rec.locationId ?? undefined);
     const canManage = recs.every((rec) => grants.has('contacts.manage', rec.locationId ?? undefined));
@@ -128,8 +135,8 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
     },
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
-        const loser = await visible(p, req.body.loser_id);
-        const survivor = await visible(p, req.body.survivor_id);
+        const loser = await visible(p, req.body.loser_id, req.id);
+        const survivor = await visible(p, req.body.survivor_id, req.id);
         for (const rec of [loser, survivor])
           await p.access.require('contacts.manage', rec.locationId ?? undefined);
         for (const rec of [loser, survivor]) {
@@ -149,7 +156,7 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
     { schema: { response: { 200: mergeSchema } } },
     async (req) =>
       pipeline.run(req, async (p) => {
-        const { m, canManage } = await request(p, req.params.id, false);
+        const { m, canManage } = await request(p, req.params.id, false, req.id);
         return present(m, canManage);
       }),
   );
@@ -160,7 +167,7 @@ export function registerMergeRoutes(app: FastifyInstance, pipeline: Pipeline, de
       { schema: { response: { 200: writtenSchema } } },
       async (req, reply) => {
         const r = await pipeline.runWrite(req, async (p) => {
-          const { m } = await request(p, req.params.id, true);
+          const { m } = await request(p, req.params.id, true, req.id);
           const c = ctxOf(req, p);
           try {
             const done =
