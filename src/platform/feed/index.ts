@@ -7,7 +7,7 @@
 // transaction anywhere delays numbering (alert: oldest unsequenced entry > 60 s, PADR-059).
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
-import type { FeedOrigin } from '../db/schema.ts';
+import type { ChangeOp, FeedOrigin } from '../db/schema.ts';
 import { ProblemError } from '../http/problems.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
@@ -17,7 +17,7 @@ export interface ChangeInput {
   entityType: string;
   entityId: string;
   entityVersion: number | bigint;
-  op: 'created' | 'updated' | 'deleted' | 'merged' | 'erased';
+  op: ChangeOp;
   origin: FeedOrigin;
   correlationId: string;
 }

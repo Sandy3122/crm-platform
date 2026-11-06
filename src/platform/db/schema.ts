@@ -194,6 +194,44 @@ export interface MergeRequestTable {
   version: Generated<number>;
 }
 
+export interface RetentionHoldTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  entity_type: string;
+  record_id: string;
+  reason: HoldReason;
+  review_on: ColumnType<string | Date, string, string>;
+  placed_by: string | null;
+  placed_at: Timestamp;
+  released_by: string | null;
+  released_at: Timestamp | null;
+  release_reason: HoldReleaseReason | null;
+  version: Generated<number>;
+}
+
+export type HoldReason = 'dispute' | 'legal_request' | 'crm_duty' | 'other';
+export type HoldReleaseReason = 'resolved' | 'duty_ended' | 'placed_in_error' | 'other';
+
+export interface ErasureLedgerTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  entity_type: string;
+  record_id: string;
+  related_ids: ColumnType<string[], string[] | undefined, never>;
+  erased_by: string | null;
+  erased_at: Timestamp;
+  keep_until: Timestamp;
+}
+
+export interface ErasureFingerprintTable {
+  tenant_id: TenantId;
+  kind: 'phone' | 'email';
+  fingerprint: Buffer;
+  key_version: number;
+  ledger_id: string;
+  created_at: Timestamp;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -296,6 +334,8 @@ export interface ProcessedEventTable {
   processed_at: Generated<Date>;
 }
 
+export type ChangeOp = 'created' | 'updated' | 'deleted' | 'merged' | 'erased' | 'removed_from_scope';
+
 export interface ChangeEntryTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -304,7 +344,7 @@ export interface ChangeEntryTable {
   entity_type: string;
   entity_id: string;
   entity_version: ColumnType<string, number | string | bigint, never>;
-  op: 'created' | 'updated' | 'deleted' | 'merged' | 'erased';
+  op: ChangeOp;
   origin: FeedOrigin;
   created_at: Generated<Date>;
   sequenced_at: Timestamp | null;
@@ -728,6 +768,9 @@ export interface DB {
   'platform.business_event': BusinessEventTable;
   'platform.processed_event': ProcessedEventTable;
   'platform.change_entry': ChangeEntryTable;
+  'platform.retention_hold': RetentionHoldTable;
+  'platform.erasure_ledger': ErasureLedgerTable;
+  'platform.erasure_fingerprint': ErasureFingerprintTable;
   'platform.feed_state': FeedStateTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
