@@ -102,15 +102,18 @@ Findings: (1) use `readContact` (not `getContact`) for anything leaving the syst
 Reviewers: `isolation-auditor`, `migration-reviewer`.
 
 ## M1-05 Contact API and contract tests
-Status: todo · Depends on: M1-04 · Context: PADR-013 (05a 353-394, 05e §7), 040, 036, `src/platform/http`
+Status: done 2026-11-04 (Claude Code) · Depends on: M1-04 · Context: PADR-013 (05a 353-394, 05e §7), 040, 036, `src/platform/http`
 Steps:
 1. Routes for list, get, create, update with idempotency keys, problem+json errors, snake_case names, field visibility and Location scope.
 2. Contract tests including unknown, other-tenant and malformed ids (byte-identical 404), merged (301/409) and erased (410) responses.
 Acceptance:
-- [ ] The A1 API test pattern (`a1-api.test.ts`) is repeated for Contact and passes.
-- [ ] OpenAPI types regenerate (`api-types.gen.ts`) with no diff left uncommitted.
-- [ ] Median timing of the 404 cases stays within 5 ms of each other.
+- [x] The A1 API test pattern (`a1-api.test.ts`) is repeated for Contact and passes.
+- [x] OpenAPI types regenerate (`api-types.gen.ts`) with no diff left uncommitted.
+- [x] Median timing of the 404 cases stays within 5 ms of each other.
 Isolation cases: list never holds another tenant's rows; write by the wrong tenant is refused.
+Built: `src/modules/contact/routes.ts` (list, get, create, update), permissions `contacts.view` and `contacts.manage`, composition root `src/app/main.ts` (`npm run start:api` now starts it; platform code cannot import modules), problem codes `record_merged` 409, `record_erased` 410, `precondition_failed` 412, `precondition_required` 428, OpenAPI Contacts section (types regenerated), 17 tests in `test/contact-api.test.ts`. Evidence: 404 for foreign, unknown, malformed ids byte-identical on GET and PATCH; median timing within 5 ms; 301 to the survivor, 409, 410; If-Match 428/412; replay after a revoked grant shows nothing more.
+Decisions taken from the audit: writes return only `{id, version}` (the idempotency store replays bodies verbatim for 24 h; PADR-013 rule), If-Match required on PATCH (PADR-013), the survivor id is shown only when the caller can see the survivor, permission is checked before the merged/erased status.
+OPEN (for M1-15 or the owner): the core fields (name, date of birth, phone, e-mail) go to every holder of `contacts.view`; only custom fields pass the field catalogue. Confirm against PADR-040 whether the core fields need a classification before real patient data. Not built (not listed): routes to add or remove a contact point after creation, and to record consent.
 Reviewers: `isolation-auditor`.
 
 ## M1-06 Relationships: guardian_of and authorized_representative_of

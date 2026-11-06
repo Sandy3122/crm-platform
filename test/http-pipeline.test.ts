@@ -65,9 +65,10 @@ describe('contract', () => {
     expect(validate('Problem', problem)).toBe(true);
   });
 
-  it('the registry and the Problem.code enum list the same codes', () => {
-    const enumCodes = (spec.components.schemas.Problem as { properties: { code: { enum: string[] } } })
-      .properties.code.enum;
+  it('the registry and the Problem.code x-extensible-enum list the same codes', () => {
+    const enumCodes = (
+      spec.components.schemas.Problem as { properties: { code: { 'x-extensible-enum': string[] } } }
+    ).properties.code['x-extensible-enum'];
     expect([...enumCodes].sort()).toEqual(Object.keys(PROBLEMS).sort());
   });
 });

@@ -9,6 +9,7 @@ import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
+import type { PermissionCatalogue } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
@@ -43,6 +44,8 @@ export function buildServer(deps: {
   identity?: IdentityProvider;
   /** staff invites; POST /v1/memberships/invites and /v1/auth/invite exist only when given */
   invites?: InviteService;
+  /** the permission catalogue: the platform's plus the modules' (default: the platform's) */
+  permissions?: PermissionCatalogue;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
   /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given */
@@ -120,6 +123,7 @@ export function buildServer(deps: {
     limiter,
     ...(deps.bearer ? { bearer: deps.bearer } : {}),
     ...(deps.registry ? { registry: deps.registry } : {}),
+    ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   registerLocationRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });

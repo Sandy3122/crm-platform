@@ -148,6 +148,8 @@ jobs:
           base: 'origin/${{ github.base_ref }}:api/openapi.yaml'
           revision: 'HEAD:api/openapi.yaml'
           fail-on: ERR
+          # one-time: Problem.code became an x-extensible-enum (new codes are additive); owner-approved 2026-11-05
+          err-ignore: 'api/oasdiff-ignore.txt'
 
   security:
     name: secret scan and static analysis

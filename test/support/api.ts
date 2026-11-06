@@ -11,6 +11,7 @@ import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import type { InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import type { PermissionCatalogue } from '../../src/platform/policy/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
 import { recordLog } from './telemetry-capture.ts';
 
@@ -53,6 +54,8 @@ export interface StartOptions {
   webhooks?: { appSecret: string };
   /** receives every log line (JSON text); default discards */
   logSink?: (line: string) => void;
+  /** permission catalogue including module permissions */
+  permissions?: PermissionCatalogue;
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
 }
@@ -98,6 +101,7 @@ export async function startApi(
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
+    ...(opts.permissions ? { permissions: opts.permissions } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();
