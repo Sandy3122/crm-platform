@@ -7,6 +7,10 @@ export interface DbRoleConfig {
 }
 
 export interface Config {
+  retention: {
+    /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
+    fingerprintRootKey: Buffer | undefined;
+  };
   http: {
     host: string;
     port: number;
@@ -46,9 +50,17 @@ function int(value: string | undefined, fallback: number): number {
   return n;
 }
 
+function key(value: string | undefined, name: string): Buffer | undefined {
+  if (value === undefined || value === '') return undefined;
+  const b = Buffer.from(value, 'base64');
+  if (b.length < 32) throw new Error(`${name} must be at least 32 bytes, base64`);
+  return b;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
+    retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
       port: int(env.CRM_HTTP_PORT, 3000),
