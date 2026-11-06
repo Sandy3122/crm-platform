@@ -91,7 +91,7 @@ requests; the service worker never caches API responses; caches cleared on lock-
   (3) `git pull` on `main` → (4) `npm run branches:ready` must pass → only then start the next task branch. Never
   start a new task while the previous branch has work that is not in `main`. Commits made after the merge (late fixes)
   need their own merge before the branch can be retired.
-- Branch retention: keep `main` plus the 3 most recent branches, locally and on GitHub. Retire an older branch ONLY
+- Branch retention: keep `main` plus the 5 most recent branches, locally and on GitHub. Retire an older branch ONLY
   with `npm run branches:retire -- <branch>`: it refuses unless every change on the branch (local and GitHub copy) is
   already in `origin/main`, then tags `archive/<branch>` (annotated, with the restore command), pushes the tag,
   confirms it on GitHub and deletes the branch in both places. Never tag and delete by hand. A branch with work not in

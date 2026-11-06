@@ -42,8 +42,8 @@ cmd_check() {
   done
   local n
   n=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin | grep -vcE '^(origin/main|origin/HEAD|origin)$' || true)
-  echo "Branches on GitHub besides main: $n (rule: at most 3)"
-  [ "$n" -le 3 ] || bad=1
+  echo "Branches on GitHub besides main: $n (rule: at most 5)"
+  [ "$n" -le 5 ] || bad=1
   [ "$bad" -eq 0 ] && echo "RESULT: all work is in main." || echo "RESULT: problems above — merge or get the owner's decision."
   return "$bad"
 }
