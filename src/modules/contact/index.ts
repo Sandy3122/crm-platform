@@ -27,6 +27,19 @@ export {
   type UpdateContactInput,
   updateContact,
 } from './commands.ts';
+export {
+  cancelMerge,
+  confirmMerge,
+  getMergeRequest,
+  type MergeMover,
+  type MergeRequest,
+  type MergeStatus,
+  MergeTargetInactive,
+  openMergesFor,
+  proposeMerge,
+  registerContactGuards,
+} from './merge.ts';
+export { type MergeRouteDeps, registerMergeRoutes } from './merge-routes.ts';
 export { registerContactPermissions } from './permissions.ts';
 export {
   type AccessRefusal,
