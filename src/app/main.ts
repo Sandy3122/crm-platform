@@ -1,7 +1,12 @@
 // Composition root for the API process: the one place that joins the platform and the feature modules (the
 // platform never imports a module). Start, then stop cleanly on SIGTERM or SIGINT (rolling deploys send SIGTERM).
 
-import { registerContactPermissions, registerContactRoutes } from '../modules/contact/index.ts';
+import {
+  registerContactGuards,
+  registerContactPermissions,
+  registerContactRoutes,
+  registerMergeRoutes,
+} from '../modules/contact/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
@@ -12,10 +17,14 @@ import { buildRuntime } from '../platform/runtime/index.ts';
 
 const config = loadConfig();
 const log = createLogger({ clock: systemClock }).with({ tenantId: 'platform', correlationId: 'api-process' });
-const { registry } = buildRuntime(systemClock);
+const { registry, automation } = buildRuntime(systemClock);
+// module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
+registerContactGuards(automation);
 const permissions = registerContactPermissions(platformPermissions());
 const server = buildServer({ db: new Database(config.db), config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
+// later modules (Inquiry, notes, Deal) add their merge movers here
+registerMergeRoutes(server.app, server.pipeline, { clock: systemClock, registry, mergeMovers: [] });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

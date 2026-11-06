@@ -19,7 +19,7 @@
     "db:watch": "node tools/db/migrate.ts watch --once",
     "db:commit": "node tools/db/migrate.ts commit",
     "start:api": "node src/app/main.ts",
-    "start:worker": "node src/platform/runtime/worker.ts",
+    "start:worker": "node src/app/worker.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
