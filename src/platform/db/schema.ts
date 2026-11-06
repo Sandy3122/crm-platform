@@ -180,6 +180,20 @@ export interface RelationshipTable {
   updated_at: Timestamp;
 }
 
+export interface MergeRequestTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  loser_id: string;
+  survivor_id: string;
+  status: Generated<'proposed' | 'confirmed' | 'cancelled' | 'superseded'>;
+  proposed_by: string | null;
+  proposed_at: Timestamp;
+  decided_by: string | null;
+  decided_at: Timestamp | null;
+  moved: unknown | null;
+  version: Generated<number>;
+}
+
 export interface IdentityTable {
   id: Generated<string>;
   issuer: string;
@@ -697,6 +711,7 @@ export interface DB {
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
   'contact.relationship': RelationshipTable;
+  'contact.merge_request': MergeRequestTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
