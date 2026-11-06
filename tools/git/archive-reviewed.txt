@@ -1,0 +1,3 @@
+# Archive tags whose missing commits were reviewed by hand and whose content is now in main in another form.
+# One line: <tag> <short sha of the reviewed tip> <reason>. Add a line only after checking the change yourself.
+archive/s17-17b-inbound-migration f7e97df A10 test-count fix: TASKS-S17 part already in main; PROOFS.md part re-applied (55 -> 54) in repo-branch-retire-guard
