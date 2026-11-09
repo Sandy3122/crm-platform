@@ -10,7 +10,20 @@
 //   7. a closed referral month never changes
 //   8. every rollup kind declares the events that dirty it (CI); published views compile
 // Plus isolation: another tenant's rollups, dirty rows, sources and closes answer like unknown ones.
+//
+// Sources: Inquiries, Referrers and attendee links come from the Inquiry module (M1-11b "switch" step; the proof stubs
+// in src/platform/reporting/sources.ts are gone). Only the setup moved onto the module; every criterion's assertions
+// are unchanged. A journey creates a synthetic Contact, then the Inquiry with an explicit patient kind (a trusted
+// input), dated by a clock fixed at the journey's dates (the module takes its times from the platform clock).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type ContactCtx, createContact } from '../../src/modules/contact/index.ts';
+import {
+  createInquiry,
+  createReferrer,
+  type InquiryCtx,
+  linkAttendee,
+  setReferrer,
+} from '../../src/modules/inquiry/index.ts';
 import {
   type BookingEvents,
   bookingSourceFor,
@@ -23,20 +36,18 @@ import {
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../../src/platform/db/index.ts';
 import { EventBus } from '../../src/platform/events/index.ts';
+import { feedSequencerKind } from '../../src/platform/feed/index.ts';
 import type { ProblemError } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
 import {
   closeReferralMonth,
-  createInquiry,
-  createReferrer,
   createReporting,
   createReportingRegistry,
   drillDownFunnel,
   funnelActivityImpl,
   IGNORED_EVENTS,
-  linkInquiry,
   type ProbeEvent,
   PUBLISHED_VIEWS,
   RECOMPUTE_STATEMENT_TIMEOUT,
@@ -68,6 +79,8 @@ const clock = new TestClock('2026-06-15T09:00:00Z');
 const catalogue = platformPermissions();
 const keys = testKeys();
 const registry = new WorkRegistry();
+// the Inquiry and Contact commands write change-feed entries (numbered by the sequencer in pool b)
+registry.register(feedSequencerKind(clock, () => registry));
 const bus = new EventBus(registry, clock);
 const rollups = createReportingRegistry();
 const probes: ProbeEvent[] = [];
@@ -138,6 +151,25 @@ const accessFor = (tx: TenantTx, actor: Actor) => createAccess({ tx, catalogue, 
 const ev = (): BookingEvents => ({ bus, origin: 'user', correlationId: uuidv7() });
 const src = () => ({ clock, bus, origin: 'user' as const, correlationId: uuidv7() });
 const noon = (iso: string) => new Date(`${iso}T08:00:00Z`);
+/** The Inquiry module's context; `at` fixes the time the command records (a journey's past dates). */
+const mod = (tx: TenantTx, at?: Date): InquiryCtx =>
+  ({
+    tx,
+    clock: at ? new TestClock(at) : clock,
+    registry,
+    bus,
+    reporting,
+    actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+    origin: 'user',
+  }) as ContactCtx as InquiryCtx;
+
+/** A synthetic Contact made a Referrer through the Inquiry module. */
+async function referrer(w: World, name: string): Promise<string> {
+  return inTenant(w, async (tx) => {
+    const p = await createContact(mod(tx) as ContactCtx, { name, locationId: w.location });
+    return (await createReferrer(mod(tx), { contactId: p.id })).id;
+  });
+}
 
 async function staffIn(w: World, perms: string[], locationId?: string): Promise<Actor> {
   const m = await addStaffMember(t.db, keys, {
@@ -149,7 +181,7 @@ async function staffIn(w: World, perms: string[], locationId?: string): Promise<
   return actor;
 }
 
-async function newBooking(w: World, startsAt: Date, locationId = w.location) {
+async function newBooking(w: World, startsAt: Date, locationId = w.location, contactId = uuidv7()) {
   const res = await inTenant(w, async ({ db }) => {
     const r = await db
       .insertInto('platform.bookable_resource')
@@ -167,7 +199,7 @@ async function newBooking(w: World, startsAt: Date, locationId = w.location) {
         serviceId: w.service,
         startsAt,
         resourceIds: [res],
-        contactIds: [uuidv7()],
+        contactIds: [contactId],
       },
     );
     const a = await tx.db
@@ -190,24 +222,28 @@ async function journey(
     kind?: 'new' | 'existing';
     locationId?: string;
   },
-): Promise<{ inquiryId: string; bookingId?: string; attendeeId?: string }> {
+): Promise<{ inquiryId: string; contactId: string; bookingId?: string; attendeeId?: string }> {
   const locationId = o.locationId ?? w.location;
-  const inquiryId = await inTenant(w, (tx) =>
-    createInquiry(tx, src(), {
+  const created = noon(o.createdIso);
+  const { inquiryId, contactId } = await inTenant(w, async (tx) => {
+    const p = await createContact(mod(tx, created) as ContactCtx, { name: `A6 Lead ${++seq}`, locationId });
+    const i = await createInquiry(mod(tx, created), {
+      contactId: p.id,
       locationId,
-      ...(o.referrerId ? { referrerId: o.referrerId } : {}),
       patientKind: o.kind ?? 'new',
-      createdAt: noon(o.createdIso),
-    }),
-  );
-  if (!o.visitIso) return { inquiryId };
-  const b = await newBooking(w, noon(o.visitIso), locationId);
+    });
+    // created WITH its Referrer: both in one transaction, so the state without one never commits and there are no
+    // "old keys" to mark (without `reporting` the command marks none); inquiry.created dirties the keys after commit
+    if (o.referrerId)
+      await setReferrer({ ...mod(tx, created), reporting: undefined }, i.id, { referrerId: o.referrerId });
+    return { inquiryId: i.id, contactId: p.id };
+  });
+  if (!o.visitIso) return { inquiryId, contactId };
+  const b = await newBooking(w, noon(o.visitIso), locationId, contactId);
   await inTenant(w, (tx) =>
-    linkInquiry(tx, src(), {
-      inquiryId,
-      attendeeId: b.attendeeId,
+    linkAttendee(mod(tx, noon(o.visitIso as string)), inquiryId, {
+      bookingAttendeeId: b.attendeeId,
       method: 'exact',
-      linkedAt: noon(o.visitIso as string),
     }),
   );
   if (o.attend)
@@ -225,7 +261,7 @@ async function journey(
         db,
       ),
     );
-  return { inquiryId, ...b };
+  return { inquiryId, contactId, ...b };
 }
 
 const poolB = () => new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'a6b', concurrency: 4 });
@@ -582,7 +618,7 @@ describe('A6.3 — an unchanged re-read dirties nothing', () => {
 describe('A6.4 — restore + rebuild reproduces the funnel without events', () => {
   it('rebuilds the same numbers from state, emits no events, and picks up rows that arrived without one', async () => {
     const w = await world('restore');
-    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    const ref = await referrer(w, 'Dr Example');
     await journey(w, { createdIso: '2026-05-04', visitIso: '2026-05-06', attend: true, referrerId: ref });
     await journey(w, {
       createdIso: '2026-05-20',
@@ -591,7 +627,7 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
       referrerId: ref,
       kind: 'existing',
     });
-    await journey(w, { createdIso: '2026-06-03' });
+    const third = await journey(w, { createdIso: '2026-06-03' });
     const b = await newBooking(w, noon('2026-06-09'));
     await inTenant(w, (tx) =>
       upsertInvoice(tx, src(), {
@@ -612,12 +648,37 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
       await sql`delete from platform.rollup_dirty`.execute(db);
     });
     // a row that arrived with the restore, with no event (restore, migration and import emit none)
-    await inTenant(w, ({ db }) =>
-      db
-        .insertInto('platform.inquiry')
-        .values({ location_id: w.location, patient_kind: 'new', created_at: noon('2026-06-11') })
-        .execute(),
-    );
+    await inTenant(w, async ({ db }) => {
+      const initial = await db
+        .selectFrom('inquiry.stage')
+        .select('id')
+        .where('is_initial', '=', true)
+        .executeTakeFirstOrThrow();
+      const restored = await db
+        .insertInto('inquiry.inquiry')
+        .values({
+          contact_id: third.contactId,
+          location_id: w.location,
+          stage_id: initial.id,
+          outcome: 'open',
+          patient_kind: 'new',
+          last_activity_at: noon('2026-06-11'),
+          created_at: noon('2026-06-11'),
+          updated_at: noon('2026-06-11'),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto('inquiry.first_touch')
+        .values({
+          inquiry_id: restored.id,
+          provenance: 'captured',
+          source_category: 'unknown',
+          first_touch_at: noon('2026-06-11'),
+          captured_at: noon('2026-06-11'),
+        })
+        .execute();
+    });
     const eventsBefore = await count(w, 'platform.business_event');
     probes.length = 0;
     await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
@@ -636,6 +697,11 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
       rows.map((r) => {
         const v = JSON.parse(JSON.stringify(r.values)) as Vals;
         if (r.kind === 'funnel_activity' && r.period === '2026-06-01') (v.inquiries as number) -= 1;
+        // M1-11b: the restored row is a real Inquiry now, so June's inquiry_outcome counts it too (open)
+        if (r.kind === 'inquiry_outcome' && r.period === '2026-06-01') {
+          (v as { total: number }).total -= 1;
+          (v as { open: number }).open -= 1;
+        }
         if (r.kind === 'referral_counts' && r.period === '2026-06-01' && r.dimension === '') {
           (v.enquiries as { new: number }).new -= 1;
           v.ids = undefined;
@@ -891,7 +957,7 @@ describe('A6.5b — a reschedule across a month boundary moves revenue', () => {
 describe('A6.7 — a closed referral month never changes', () => {
   it('late changes become adjustment lines in the next open month; closed months stay as they were', async () => {
     const w = await world('referral');
-    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    const ref = await referrer(w, 'Dr Example');
     const a = await journey(w, {
       createdIso: '2026-05-04',
       visitIso: '2026-05-06',
@@ -934,13 +1000,11 @@ describe('A6.7 — a closed referral month never changes', () => {
     // late changes to May: another enquiry, and an existing one is attended
     clock.advance(30 * 24 * HOUR);
     const late = await journey(w, { createdIso: '2026-05-28', referrerId: ref });
-    const lateVisit = await newBooking(w, noon('2026-05-29'));
+    const lateVisit = await newBooking(w, noon('2026-05-29'), w.location, late.contactId);
     await inTenant(w, (tx) =>
-      linkInquiry(tx, src(), {
-        inquiryId: late.inquiryId,
-        attendeeId: lateVisit.attendeeId,
+      linkAttendee(mod(tx, noon('2026-05-29')), late.inquiryId, {
+        bookingAttendeeId: lateVisit.attendeeId,
         method: 'staff_confirmed',
-        linkedAt: noon('2026-05-29'),
       }),
     );
     await drain();
@@ -981,7 +1045,7 @@ describe('A6.7 — a closed referral month never changes', () => {
 
   it('a restore that removes a counted row becomes -1 lines, and the closed month still does not move', async () => {
     const w = await world('referral-minus');
-    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    const ref = await referrer(w, 'Dr Example');
     await journey(w, { createdIso: '2026-04-04', visitIso: '2026-04-06', attend: true, referrerId: ref });
     await drain();
     await inTenant(w, (tx) =>
@@ -993,7 +1057,7 @@ describe('A6.7 — a closed referral month never changes', () => {
     expect(frozen.byReferrer[ref]).toMatchObject({ booked: { new: 1 }, attended: { new: 1 } });
     // a restore from an older backup: the link is gone (no events), then the nightly or post-restore rebuild runs
     const pg = await t.raw('postgres');
-    await pg.query('delete from platform.inquiry_link where tenant_id = $1', [w.tenant.tenantId]);
+    await pg.query('delete from inquiry.attendee_link where tenant_id = $1', [w.tenant.tenantId]);
     await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
     await drain();
     expect(await asAdmin('2026-04-01')).toEqual(frozen); // April did not move
@@ -1025,7 +1089,7 @@ describe('A6.7 — a closed referral month never changes', () => {
 
   it('shows nothing, not zeros, to a viewer without referral_report.view', async () => {
     const w = await world('referral-none');
-    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    const ref = await referrer(w, 'Dr Example');
     await journey(w, { createdIso: '2026-05-04', referrerId: ref });
     await drain();
     const nobody = await staffIn(w, ['reports.view']);
@@ -1082,7 +1146,7 @@ describe('A6 gap (f) — the 30 s limit cancels a slow statement, not just sets 
 describe('A6 gap (g) — a closed referral month rollup row is still recomputed (not frozen)', () => {
   it('recomputing a rollup for a closed month overwrites the row (only referral_close is frozen)', async () => {
     const w = await world('closed-recompute');
-    const ref = await inTenant(w, (tx) => createReferrer(tx, src(), { name: 'Dr Test' }));
+    const ref = await referrer(w, 'Dr Test');
     await journey(w, { createdIso: '2026-05-04', visitIso: '2026-05-06', attend: true, referrerId: ref });
     await drain();
     // close May's referral month
@@ -1126,7 +1190,7 @@ describe('A6 isolation — another tenant sees none of it', () => {
   it("tenant B sees no rollup, dirty row, source row, view row or close of tenant A, and A's events dirty nothing in B", async () => {
     const A = await world('iso-a');
     const B = await world('iso-b');
-    const refA = await inTenant(A, (tx) => createReferrer(tx, src(), { name: 'Dr Example' }));
+    const refA = await referrer(A, 'Dr Example');
     await journey(A, { createdIso: '2026-05-04', visitIso: '2026-05-06', attend: true, referrerId: refA });
     await drain();
     await inTenant(A, (tx) =>
@@ -1136,9 +1200,9 @@ describe('A6 isolation — another tenant sees none of it', () => {
     expect(await count(B, 'platform.rollup')).toBe(0);
     expect(await count(B, 'platform.rollup_dirty')).toBe(0);
     const seen = await inTenant(B, async ({ db }) => ({
-      inquiry: await db.selectFrom('platform.inquiry').select('id').execute(),
-      link: await db.selectFrom('platform.inquiry_link').select('id').execute(),
-      referrer: await db.selectFrom('platform.referrer').select('id').execute(),
+      inquiry: await db.selectFrom('inquiry.inquiry').select('id').execute(),
+      link: await db.selectFrom('inquiry.attendee_link').select('id').execute(),
+      referrer: await db.selectFrom('inquiry.referrer').select('id').execute(),
       invoice: await db.selectFrom('platform.invoice').select('id').execute(),
       close: await db.selectFrom('platform.referral_close').select('month').execute(),
       adjustment: await db.selectFrom('platform.referral_adjustment').select('id').execute(),
