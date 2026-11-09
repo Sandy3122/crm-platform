@@ -13,6 +13,7 @@ export {
   listCompanies,
   listCompaniesOfContact,
   listCompanyLinks,
+  lockCompanyShared,
   StaleCompanyVersion,
   type UpdateCompanyInput,
   unlinkContact,

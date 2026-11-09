@@ -12,6 +12,8 @@ import { ProblemError } from '../http/problems.ts';
 export const SOURCE_EVENTS = [
   'inquiry.created',
   'inquiry.linked',
+  'inquiry.stage_changed',
+  'inquiry.referrer_changed',
   'attendance.changed',
   'invoice.changed',
   'booking.created',
@@ -20,8 +22,12 @@ export const SOURCE_EVENTS = [
   'booking.cancelled',
 ] as const;
 
-/** Events that change nothing a rollup shows (a Booking's own status does not move a funnel step or an invoice month). */
-export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled'] as const;
+/**
+ * Events no rollup kind declares. A Booking's own status does not move a funnel step or an invoice month. A Referrer
+ * change moves an Inquiry between referral keys: the Inquiry command marks the old keys (before) and the new keys
+ * (after) itself with `Reporting.markDirtyFor`, in its own transaction, so the event is not needed for freshness.
+ */
+export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled', 'inquiry.referrer_changed'] as const;
 
 export interface SourceDeps {
   clock: Clock;
@@ -95,6 +101,12 @@ export async function linkInquiry(
     .forUpdate()
     .executeTakeFirst();
   if (!inquiry) throw new ProblemError('not_found');
+  // one attendee, one Inquiry, across the old stub link table and the module's (read through the published view): never link it in both
+  const taken =
+    await sql`select 1 from platform.rv_inquiry_attendee where booking_attendee_id = ${input.attendeeId}`.execute(
+      tx.db,
+    );
+  if (taken.rows.length > 0) return { changed: false };
   const ins = await sql<{ id: string }>`
     insert into platform.inquiry_link (inquiry_id, booking_attendee_id, method, linked_at)
     values (${input.inquiryId}, ${input.attendeeId}, ${input.method}, ${input.linkedAt ?? d.clock.now()})
