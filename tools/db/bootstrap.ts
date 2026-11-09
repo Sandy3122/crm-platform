@@ -18,6 +18,9 @@ const ROLES = [
   { name: 'crm_router', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
   // provisioning: creates tenants, cannot read tenant data (PADR-021)
   { name: 'crm_provisioner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  // erasure (PADR-029, M1-09, owner-approved 2026-11-06): deletes the consent records and contact points of an
+  // erased person, which crm_app may never delete; under RLS, only the columns the catalog check allows
+  { name: 'crm_eraser', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
 ] as const;
 
 export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
@@ -66,7 +69,9 @@ export async function prepareDatabase(rootUrl: string, name: string): Promise<vo
     }
     const db = pg.escapeIdentifier(name);
     await c.query(`revoke all on database ${db} from public`);
-    await c.query(`grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner`);
+    await c.query(
+      `grant connect on database ${db} to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_eraser`,
+    );
     await c.query('revoke all on schema public from public');
   } finally {
     await c.end();
