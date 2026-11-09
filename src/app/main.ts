@@ -23,6 +23,12 @@ import {
   registerConversationRoutes,
 } from '../modules/conversation/index.ts';
 import {
+  dealErasureHook,
+  dealMergeMover,
+  registerDealPermissions,
+  registerDealRoutes,
+} from '../modules/deal/index.ts';
+import {
   inquiryErasureHook,
   makeInquiryMergeMover,
   registerInquiryKinds,
@@ -59,14 +65,18 @@ registerContactGuards(automation);
 // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
 // guards contact_not_held and contact_marketing_allowed; the worker does the same
 registerTaskAutomation(automation, { clock: systemClock, registry });
-const permissions = registerConversationPermissions(
-  registerTaskPermissions(
-    registerInquiryPermissions(registerCompanyPermissions(registerContactPermissions(platformPermissions()))),
+const permissions = registerDealPermissions(
+  registerConversationPermissions(
+    registerTaskPermissions(
+      registerInquiryPermissions(
+        registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+      ),
+    ),
   ),
 );
 const server = buildServer({ db, config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
-// later modules (notes, Deal) add their merge movers here
+// later modules (notes) add their merge movers here
 registerCompanyRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
 registerInquiryRoutes(server.app, server.pipeline, {
@@ -80,12 +90,18 @@ registerInquiryRoutes(server.app, server.pipeline, {
 registerTaskRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 // Conversations: no business events in M1 (no consumer yet); M4 wires the bus here with the channel logic
 registerConversationRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
+// Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
+// type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
+registerDealRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 registerMergeRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   // the Inquiry mover marks the referral report's old and new keys when credit moves, and emits the event
+  // the Deal mover runs BEFORE the Inquiry mover: the Inquiry's move re-points each Deal's primary Contact through
+  // the ON UPDATE CASCADE key, and the Deal mover bumps those Deals' versions (ETag, feed) while it can still find them
   mergeMovers: [
     companyMergeMover,
+    dealMergeMover,
     makeInquiryMergeMover({ reporting, bus }),
     taskMergeMover,
     conversationMergeMover,
@@ -99,7 +115,7 @@ registerErasureRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   keys,
-  hooks: [companyErasureHook, inquiryErasureHook, taskErasureHook, conversationErasureHook],
+  hooks: [companyErasureHook, inquiryErasureHook, taskErasureHook, conversationErasureHook, dealErasureHook],
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

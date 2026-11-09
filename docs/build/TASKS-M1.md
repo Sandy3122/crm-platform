@@ -238,15 +238,96 @@ Follow-ups: `next_cursor` is built before held threads are filtered out of a lis
 Reviewers: `isolation-auditor` (MERGE AFTER FIXES; fixed: the erasure hook left `inquiry_id` pointing at the erased Contact's Inquiry, so relinking a detached thread could attach that Inquiry's anonymised attribution to an unrelated new Contact — now cleared alongside `contact_id`; `listConversationsOfContact` had a silent tenant-wide default with no route reaching it today — the default is removed, scope is now a required, visible argument; linking a thread could deadlock against a concurrent merge by locking the new Contact then the old one in the wrong order — the link path now locks the thread directly and never the old Contact; a duplicate `provider_message_id` (a retried webhook) raised an uncaught database error instead of a clean refusal — now mapped to `bad_request`; `provider_message_id` was returned to every caller regardless of `health_data.view` even though erasure treats it as personal data — now hidden with the body), `migration-reviewer` (COMMIT AFTER FIXES; fixed: the body/provider-id update grant had no database-level limit — added the clear-only guard trigger; `body` and `provider_message_id` allowed the empty string, which the partial unique index would have treated as one shared value — both now require at least one character; `first_touch` jsonb had no size limit — capped at 4000 bytes).
 
 ## M1-14 Deal, Deal Parties and subject links
-Status: todo · Depends on: M1-10, M1-11 · gate: own-words Domain modeling · Context: PADR-014 amendment A (05a 423) and 256, R-004
+Status: done (Claude Code) · Depends on: M1-10, M1-11 · own-words gate waived by the owner 2026-11-04 (see STAGE17.md)
+Context: PADR-014 amendments A and B (05a 423/424), PADR-017 Stage 04 (05a 536), R-004.
+
 Steps:
 1. First, check mainstream multi-party deal models (R-004) from authoritative sources; write a one-page note with a recommendation.
 2. Deal keeps one primary Contact; Deal Parties with their own visibility rules; subject links.
+
 Acceptance:
-- [ ] The note is saved and reviewed before tables are built.
-- [ ] A Deal Party sees only what its visibility rule allows; the primary Contact is exactly one.
-Isolation cases: table, parties, routes.
-Reviewers: `isolation-auditor`, `migration-reviewer`, `independent-reviewer` on the note.
+- [x] The note is saved and reviewed before tables are built. (`docs/decisions/R-004-followup_deal_party_models.md`: Salesforce OpportunityContactRole/Team/Split, HubSpot association labels, Dynamics 365 stakeholders, verified against official docs; reviewed by `independent-reviewer`, verdict PASS after one revision round for two blockers — a silent reclassification against accepted PADR-017 and a unique constraint that never fires — both fixed.)
+- [x] A Deal Party sees only what its visibility rule allows; the primary Contact is exactly one. (45 tests across `test/deal.test.ts`, `test/deal-isolation.test.ts`, `test/deal-api.test.ts`, all passing; see Evidence.)
+
+### What was built
+- `deal.deal`: one Deal per Inquiry, `primary_contact_id` is the Inquiry's own Contact, enforced by a composite
+  foreign key onto a new `inquiry.inquiry` unique constraint `(tenant_id, id, contact_id)` with `ON UPDATE CASCADE` —
+  a Contact merge re-points every Deal of the moved Inquiry inside the same statement, no mover code needed for
+  that column alone.
+- `deal.deal_party`: the other Contacts/Companies on a Deal, a tenant-managed plain role CODE (never T→P, per
+  PADR-017) and a platform visibility code (`none`, `own_data_only`); `UNIQUE NULLS NOT DISTINCT` so the constraint
+  actually fires with one of contact_id/company_id always null.
+- `deal.subject_link`: a generic vertical-owned subject seam (PADR-014 amendment B); no vertical registers a
+  validator yet, so every link is refused 404 `subject_type_unknown` by design.
+- `dealMergeMover` / `dealErasureHook` registered in `src/app/main.ts`, run **before** the Inquiry mover/hook (see
+  below).
+
+### Reviewer findings and how each was resolved
+- `independent-reviewer` on the R-004 follow-up note: 2 blockers (role miscategorised as PADR-017's T→P; a UNIQUE
+  that never fires on NULL columns) — both fixed, PASS on the second pass.
+- `isolation-auditor` on the Deal module: 2 MEDIUM findings, both fixed and proved with new tests:
+  1. A party add/remove or subject link/unlink that actually changed something did not always bump the Deal's
+     version or write a feed entry. Fixed: `bumpDealVersion` is now the one path for this, called only on a real
+     change; a true no-op (replaying the same party/role/visibility, or removing/unlinking something already
+     gone) bumps nothing. Proved in `test/deal.test.ts` ("a real party or subject change bumps the Deal's version
+     and feed; a true no-op bumps neither") and in the subject-link test.
+  2. `dealMergeMover`/`dealErasureHook` only bumped the Deal whose *primary* Contact matched; a Deal touched only
+     through a moved/collapsed/deleted *party* row was left with a stale version and no feed entry. Fixed: both
+     now collect every Deal id touched by any operation into one set and bump each exactly once. Proved by
+     extending the existing merge and erasure tests in `test/deal.test.ts` to assert the version/feed bump on a
+     Deal whose primary Contact is neither party being merged/erased.
+  - A fix-round regression this uncovered: the version/feed fix above initially still left `addDealParty` calling
+    `logDeal` unconditionally even on a true no-op, writing a duplicate feed row at the Deal's *unchanged* version
+    (violates PADR-043: one feed entry per version). Caught by the new proof test itself (`new Set(feedVersions).size`
+    mismatch), fixed by gating the whole `logDeal` call on `changed`.
+- `migration-reviewer` on `migrations/current.sql`: verdict COMMIT AFTER FIXES.
+  - Required, fixed: `DealPartyTable.role` in `src/platform/db/schema.ts` was a plain `string` (updatable), but the
+    grant only allows updating `visibility`; narrowed to `ColumnType<string, string, never>`.
+  - Recommended, fixed: added `comment on constraint inquiry_contact_uq ... is 'required by
+    deal.deal_inquiry_contact_fk (ON UPDATE CASCADE); never drop'` so a future `drop ... cascade` on it is not silent.
+  - Noted, not a blocker (production holds no data yet):
+    - Adding `inquiry_contact_uq` takes an ACCESS EXCLUSIVE lock while PostgreSQL builds its index (a UNIQUE
+      constraint cannot be `NOT VALID`). Negligible today (0 Inquiry rows). **If Inquiry rows exist in production
+      before this ships**, split it into `create unique index concurrently` + `add constraint ... using index`.
+    - `contact_id` is now a key column on `inquiry.inquiry`, so an UPDATE of it takes `FOR UPDATE` instead of
+      `FOR NO KEY UPDATE` and briefly conflicts with concurrent inserts of rows referencing that Inquiry during a
+      merge. More waiting under load, never wrong data; merge transactions are already short.
+    - Rolling-deploy gap: an **old** pod (before this release) running a merge or erasure while new pods create
+      Deals would re-point `primary_contact_id` correctly (the cascade is a database-level fix, not application
+      code) but would not move/delete `deal_party` rows or bump version/feed for party-only touches, since it has
+      no `dealMergeMover`/`dealErasureHook`. **Post-deploy verification query (run once after this rolls out, owner
+      action):**
+      ```sql
+      select count(*) from deal.deal_party p join contact.contact c
+        on c.tenant_id = p.tenant_id and c.id = p.contact_id where c.status in ('merged', 'erased');
+      select count(*) from deal.deal d join contact.contact c
+        on c.tenant_id = d.tenant_id and c.id = d.primary_contact_id where c.status = 'merged';
+      ```
+      Both must be 0; any rows found were missed by an old pod and can be re-run through the new movers/hooks.
+
+### Owner to confirm (not blockers; recorded for the owner's decision list)
+1. Booking's half of PADR-014 amendment B (subject links from a Deal to a Booking) is explicitly **out of scope**
+   for M1-14 — no vertical registers a subject validator yet, so every link answers 404 `subject_type_unknown`.
+2. The post-deploy verification query above (migration-reviewer finding 4) — run once, after this release reaches
+   production, by whoever deploys it.
+3. Deal Party role codes are tenant-managed plain T codes (per PADR-017, never T→P/category) — confirms the
+   independent-reviewer's fix to the R-004 follow-up note is the owner's intended reading of PADR-017 Stage 04.
+
+Isolation cases: table RLS/FORCE/policy, composite FK cross-tenant refusal (including the new `inquiry_contact_uq`),
+B's reads/commands on A's ids, a merge/erasure in A touching nothing in B, 5-round races (party add vs. erase,
+party add vs. merge, party add vs. primary merge, concurrent reads/creates during a merge cascade, two closes at
+once).
+
+### Evidence
+- `npx vitest run test/deal.test.ts test/deal-api.test.ts test/deal-isolation.test.ts` — 45/45 passed.
+- `npm run ci` — all gates PASS (lint, types, boundaries, repo rules, knowledge index, dependency audit,
+  migrations + catalog, isolation suite/proofs/tests, web build/bundle/a11y/contrast/keyboard/network/rtl,
+  telemetry privacy, OpenAPI lint).
+- `docker run --rm tufin/oasdiff breaking` against `main`'s `api/openapi.yaml`: "No breaking changes to report."
+- `node tools/checks/db-catalog.ts`: OK, after `npm run db:watch` applied the final `current.sql`.
+
+Reviewers: `independent-reviewer` (note, PASS after 1 revision), `isolation-auditor` (module, 2 MEDIUM findings
+fixed), `migration-reviewer` (migration, COMMIT AFTER FIXES, required fixes applied).
 
 ## M1-15 List filters and saved views
 Status: todo · Depends on: M1-03, M1-05 · Context: PADR-004, 036, 053, `TASKS-S17` 435

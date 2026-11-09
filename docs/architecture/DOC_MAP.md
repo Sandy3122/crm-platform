@@ -995,3 +995,10 @@
     - 557: 7.3 Owner actions and facts (not decisions; none blocks M1)
     - 570: 7.4 Knowledge snapshot follow-up
 
+## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
+- 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
+  - 8: 1. What the three mainstream CRMs do
+  - 45: 2. What maps well / badly onto this project
+  - 60: 3. Recommendation — Deal Party table shape
+  - 95: 4. Open business questions for the owner (with recommendations)
+
