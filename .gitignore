@@ -10,4 +10,5 @@ CLAUDE.local.md
 .claude/settings.local.json
 docs/knowledge-updates/
 test-output/
+.orchestration/
 *.tsbuildinfo
