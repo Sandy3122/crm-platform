@@ -238,12 +238,12 @@ Follow-ups: `next_cursor` is built before held threads are filtered out of a lis
 Reviewers: `isolation-auditor` (MERGE AFTER FIXES; fixed: the erasure hook left `inquiry_id` pointing at the erased Contact's Inquiry, so relinking a detached thread could attach that Inquiry's anonymised attribution to an unrelated new Contact — now cleared alongside `contact_id`; `listConversationsOfContact` had a silent tenant-wide default with no route reaching it today — the default is removed, scope is now a required, visible argument; linking a thread could deadlock against a concurrent merge by locking the new Contact then the old one in the wrong order — the link path now locks the thread directly and never the old Contact; a duplicate `provider_message_id` (a retried webhook) raised an uncaught database error instead of a clean refusal — now mapped to `bad_request`; `provider_message_id` was returned to every caller regardless of `health_data.view` even though erasure treats it as personal data — now hidden with the body), `migration-reviewer` (COMMIT AFTER FIXES; fixed: the body/provider-id update grant had no database-level limit — added the clear-only guard trigger; `body` and `provider_message_id` allowed the empty string, which the partial unique index would have treated as one shared value — both now require at least one character; `first_touch` jsonb had no size limit — capped at 4000 bytes).
 
 ## M1-14 Deal, Deal Parties and subject links
-Status: todo · Depends on: M1-10, M1-11 · gate: own-words Domain modeling · Context: PADR-014 amendment A (05a 423) and 256, R-004
+Status: in progress (Claude Code); own-words gate waived by the owner 2026-11-04 (see STAGE17.md) · Depends on: M1-10, M1-11 · gate: own-words Domain modeling · Context: PADR-014 amendment A (05a 423) and 256, R-004
 Steps:
 1. First, check mainstream multi-party deal models (R-004) from authoritative sources; write a one-page note with a recommendation.
 2. Deal keeps one primary Contact; Deal Parties with their own visibility rules; subject links.
 Acceptance:
-- [ ] The note is saved and reviewed before tables are built.
+- [x] The note is saved and reviewed before tables are built. (`docs/decisions/R-004-followup_deal_party_models.md`: Salesforce OpportunityContactRole/Team/Split, HubSpot association labels, Dynamics 365 stakeholders, verified against official docs; reviewed by `independent-reviewer`, verdict PASS after one revision round for two blockers — a silent reclassification against accepted PADR-017 and a unique constraint that never fires — both fixed.)
 - [ ] A Deal Party sees only what its visibility rule allows; the primary Contact is exactly one.
 Isolation cases: table, parties, routes.
 Reviewers: `isolation-auditor`, `migration-reviewer`, `independent-reviewer` on the note.
