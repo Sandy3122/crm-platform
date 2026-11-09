@@ -23,6 +23,13 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
+import {
+  registerTaskAutomation,
+  registerTaskPermissions,
+  registerTaskRoutes,
+  taskErasureHook,
+  taskMergeMover,
+} from '../modules/task/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
@@ -43,8 +50,11 @@ registerContactKinds(registry, db);
 registerInquiryKinds(registry, { clock: systemClock, reporting, bus, inactivity });
 // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
 registerContactGuards(automation);
-const permissions = registerInquiryPermissions(
-  registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+// module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
+// guards contact_not_held and contact_marketing_allowed; the worker does the same
+registerTaskAutomation(automation, { clock: systemClock, registry });
+const permissions = registerTaskPermissions(
+  registerInquiryPermissions(registerCompanyPermissions(registerContactPermissions(platformPermissions()))),
 );
 const server = buildServer({ db, config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
@@ -59,11 +69,12 @@ registerInquiryRoutes(server.app, server.pipeline, {
   reporting,
   inactivity,
 });
+registerTaskRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 registerMergeRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   // the Inquiry mover marks the referral report's old and new keys when credit moves, and emits the event
-  mergeMovers: [companyMergeMover, makeInquiryMergeMover({ reporting, bus })],
+  mergeMovers: [companyMergeMover, makeInquiryMergeMover({ reporting, bus }), taskMergeMover],
 });
 registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
 const keys = config.retention.fingerprintRootKey
@@ -73,7 +84,7 @@ registerErasureRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   keys,
-  hooks: [companyErasureHook, inquiryErasureHook],
+  hooks: [companyErasureHook, inquiryErasureHook, taskErasureHook],
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

@@ -57,7 +57,15 @@ export interface ActionRequest {
   key: string;
   action: ActionKind;
   params: Record<string, string>;
-  run: { id: string; workflowId: string; entityType: string; entityId: string; chainDepth: number };
+  run: {
+    id: string;
+    workflowId: string;
+    entityType: string;
+    entityId: string;
+    chainDepth: number;
+    /** the trigger's correlation id: the action's feed entry and audit row carry it */
+    correlationId: string;
+  };
   /** the way an action reports its change: origin `automation`, depth one deeper, caused by the trigger event */
   emit(
     tx: TenantTx,
@@ -71,6 +79,7 @@ export interface EngineDeps {
   registry: WorkRegistry;
   bus: EventBus;
   automation: AutomationRegistry;
+  /** runs an action kind no module has registered an implementation for (`registerActionImpl`) */
   executor: ActionExecutor;
   breaker?: Breaker;
   /** receives `automation.run_blocked` and `automation.breaker_tripped`; the audit entries are written either way */
@@ -117,6 +126,7 @@ const ISO = (d: Date) => d.toISOString();
 const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
 const ANCHORS: readonly string[] = ['booking.starts_at'];
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
+const NUMBER = /^[0-9]{1,6}$/;
 const MAX_STEPS = 20;
 
 /**
@@ -161,8 +171,10 @@ export function validateDefinition(
       if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
       if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
         bad('steps.guards', 'unknown');
+      // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
       for (const [k, v] of Object.entries(s.params ?? {}))
-        if (!CODE.test(k) || typeof v !== 'string' || !CODE.test(v)) bad('steps.params', 'invalid');
+        if (!CODE.test(k) || typeof v !== 'string' || !(CODE.test(v) || NUMBER.test(v)))
+          bad('steps.params', 'invalid');
     } else bad('steps.type', 'unknown');
   }
 }
@@ -489,15 +501,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
           }
-          const b = await bookingOf(tx, run.entity_id);
+          // B1: a booking run reads its booking before every action as before (a missing one is an error); any other
+          // run (a Contact, an Inquiry) reads one only when a guard of the step needs it, so it acts without one. A
+          // booking guard on a run without a booking fails loudly (booking_not_found).
+          const b =
+            run.entity_type === 'booking' ||
+            (step.guards ?? []).some((g) => g === 'booking_active' || g === 'not_rebooked')
+              ? await bookingOf(tx, run.entity_id)
+              : undefined;
           for (const g of step.guards ?? []) {
             // a module guard missing at run time (not registered in this process) fails closed
             const mod = GUARDS.includes(g) ? undefined : automation.guard(g);
             const ok =
               g === 'booking_active'
-                ? b.status === 'booked'
+                ? b?.status === 'booked'
                 : g === 'not_rebooked'
-                  ? !b.rebooked
+                  ? b !== undefined && !b.rebooked
                   : mod
                     ? await mod.check(tx, { type: run.entity_type, id: run.entity_id })
                     : false;
@@ -538,7 +557,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               await finish(tx, run.id, 'exited', 'circuit_breaker');
               return done();
             }
-            await deps.executor(tx, {
+            // the owning module's implementation of the kind, else the engine's executor (B2)
+            const act = automation.actionImpl(step.action) ?? deps.executor;
+            await act(tx, {
               key,
               action: step.action,
               params: step.params ?? {},
@@ -548,6 +569,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 entityType: run.entity_type,
                 entityId: run.entity_id,
                 chainDepth: run.chain_depth,
+                correlationId: run.correlation_id,
               },
               emit: (etx, e) =>
                 bus.emit(etx, {
@@ -578,6 +600,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   registry.register(timerKind);
   const types = new Set(automation.triggers().map((t) => t.eventType));
   types.add('booking.rescheduled'); // sleeping runs follow a moved anchor even when no workflow starts on it
-  bus.subscribe({ consumer: 'workflow', eventTypes: [...types], kind: WORKFLOW_EVENT_KIND });
+  const eventTypes = [...types];
+  bus.subscribe({ consumer: 'workflow', eventTypes, kind: WORKFLOW_EVENT_KIND });
+  // The runtime builds the engine before the composition root registers the modules' triggers: a trigger
+  // registered later joins the same subscription (the bus reads the list when an event is emitted).
+  automation.onTriggerRegistered((t) => {
+    if (!eventTypes.includes(t.eventType)) eventTypes.push(t.eventType);
+  });
   return { eventKind, timerKind };
 }

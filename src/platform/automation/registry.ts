@@ -59,10 +59,43 @@ export interface GuardDef {
   check(tx: TenantTx, entity: { type: string; id: string }): Promise<boolean>;
 }
 
+/**
+ * How an action kind is carried out (B2): the owning module registers it at the composition root, in the API and the
+ * worker alike. The engine looks it up when a step runs; a kind with no implementation goes to the engine's own
+ * executor (in production one that fails loudly, so nothing is silently skipped). The request is the engine's
+ * `ActionRequest` (engine.ts), typed loosely here so the registry does not import the engine.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: the request type lives in engine.ts, which imports this file
+export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<void>;
+
 export class AutomationRegistry {
   readonly #triggers = new Map<string, TriggerDef>();
   readonly #actions = new Map<string, ActionDef>();
   readonly #guards = new Map<string, GuardDef>();
+  readonly #impls = new Map<ActionKind, ActionImpl>();
+  readonly #triggerListeners: ((def: TriggerDef) => void)[] = [];
+
+  /**
+   * Called for every trigger registered from now on. The engine is built with the runtime, before the composition
+   * root registers the modules' triggers; it listens here so a later trigger's events still reach it.
+   */
+  onTriggerRegistered(fn: (def: TriggerDef) => void): this {
+    this.#triggerListeners.push(fn);
+    return this;
+  }
+
+  /** One implementation per action kind; a second registration is a wiring mistake and throws. */
+  registerActionImpl(kind: ActionKind, impl: ActionImpl): this {
+    if (!(ACTION_KINDS as readonly string[]).includes(kind))
+      throw new Error(`action kind "${kind}" is not in the catalogue`);
+    if (this.#impls.has(kind)) throw new Error(`action kind "${kind}" already has an implementation`);
+    this.#impls.set(kind, impl);
+    return this;
+  }
+
+  actionImpl(kind: ActionKind): ActionImpl | undefined {
+    return this.#impls.get(kind);
+  }
 
   registerGuard(def: GuardDef): this {
     if (!/^[a-z][a-z0-9_.]*$/.test(def.name)) throw new Error(`guard name "${def.name}" must be a code`);
@@ -80,6 +113,7 @@ export class AutomationRegistry {
     validateTrigger(def);
     if (this.#triggers.has(def.name)) throw new Error(`trigger "${def.name}" is already registered`);
     this.#triggers.set(def.name, def);
+    for (const fn of this.#triggerListeners) fn(def);
     return this;
   }
 
