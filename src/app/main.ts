@@ -16,6 +16,12 @@ import {
   registerMergeRoutes,
   registerRetentionRoutes,
 } from '../modules/contact/index.ts';
+import {
+  inquiryErasureHook,
+  makeInquiryMergeMover,
+  registerInquiryPermissions,
+  registerInquiryRoutes,
+} from '../modules/inquiry/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
@@ -27,21 +33,32 @@ import { buildRuntime } from '../platform/runtime/index.ts';
 
 const config = loadConfig();
 const log = createLogger({ clock: systemClock }).with({ tenantId: 'platform', correlationId: 'api-process' });
-const { registry, automation } = buildRuntime(systemClock);
+const { registry, automation, bus, reporting } = buildRuntime(systemClock);
 const db = new Database(config.db);
 // module work kinds: the API enqueues them, the worker runs them
 registerContactKinds(registry, db);
 // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
 registerContactGuards(automation);
-const permissions = registerCompanyPermissions(registerContactPermissions(platformPermissions()));
+const permissions = registerInquiryPermissions(
+  registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+);
 const server = buildServer({ db, config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
-// later modules (Inquiry, notes, Deal) add their merge movers here
+// later modules (notes, Deal) add their merge movers here
 registerCompanyRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
+// Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
+registerInquiryRoutes(server.app, server.pipeline, {
+  clock: systemClock,
+  registry,
+  permissions,
+  bus,
+  reporting,
+});
 registerMergeRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
-  mergeMovers: [companyMergeMover],
+  // the Inquiry mover marks the referral report's old and new keys when credit moves, and emits the event
+  mergeMovers: [companyMergeMover, makeInquiryMergeMover({ reporting, bus })],
 });
 registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
 const keys = config.retention.fingerprintRootKey
@@ -51,7 +68,7 @@ registerErasureRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   keys,
-  hooks: [companyErasureHook],
+  hooks: [companyErasureHook, inquiryErasureHook],
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

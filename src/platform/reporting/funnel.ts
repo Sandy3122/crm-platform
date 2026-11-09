@@ -35,7 +35,11 @@ export const REFERRAL_COUNTS: RollupKind = {
 };
 
 /** The published read views reporting reads; a test checks that each one compiles (PADR-034). */
-export const PUBLISHED_VIEWS = ['platform.rv_funnel_inquiry', 'platform.rv_invoice_visit'] as const;
+export const PUBLISHED_VIEWS = [
+  'platform.rv_funnel_inquiry',
+  'platform.rv_invoice_visit',
+  'platform.rv_inquiry_attendee',
+] as const;
 
 export const STEPS = ['enquiries', 'booked', 'attended'] as const;
 export type Step = (typeof STEPS)[number];
@@ -55,27 +59,34 @@ const uniqKeys = (keys: RollupKey[]): RollupKey[] => {
   return [...m.values()];
 };
 
-interface InquiryMonths {
+export interface InquiryMonths {
   location_id: string;
   inquiry_location: string;
   referrer_id: string | null;
   created_month: string;
   booked_month: string | null;
   attended_month: string | null;
+  /** an Inquiry of the Inquiry module (the proof stub's rows have no stage) */
+  has_stage: boolean;
 }
 
-/** The inquiry an event is about: the inquiry itself, or the one an attendee is linked to. */
-async function inquiryMonths(tx: TenantTx, entityType: string, entityId: string): Promise<InquiryMonths[]> {
+/**
+ * The inquiry an event is about: the inquiry itself, or the one an attendee is linked to. Reads the published views
+ * only (the stub Inquiries and the Inquiry module's are one union there).
+ */
+export async function inquiryMonths(
+  tx: TenantTx,
+  entityType: string,
+  entityId: string,
+): Promise<InquiryMonths[]> {
   const r = await sql<InquiryMonths>`
-    select f.location_id, i.location_id as inquiry_location, f.referrer_id,
+    select f.location_id, f.inquiry_location_id as inquiry_location, f.referrer_id,
            f.created_month::text as created_month, f.booked_month::text as booked_month,
-           f.attended_month::text as attended_month
+           f.attended_month::text as attended_month, f.stage_id is not null as has_stage
     from platform.rv_funnel_inquiry f
-    join platform.inquiry i on i.tenant_id = f.tenant_id and i.id = f.inquiry_id
     where f.inquiry_id = case when ${entityType} = 'inquiry' then ${entityId}::uuid
-      else (select inquiry_id from platform.inquiry_link where booking_attendee_id = ${entityId}::uuid) end`.execute(
-    tx.db,
-  );
+      else (select inquiry_id from platform.rv_inquiry_attendee where booking_attendee_id = ${entityId}::uuid
+         order by inquiry_id limit 1) end`.execute(tx.db);
   return r.rows;
 }
 

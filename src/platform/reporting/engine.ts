@@ -66,6 +66,13 @@ export interface ReportingDeps {
 export interface Reporting {
   /** Mark a key dirty and make sure one recompute item is pending for it. */
   markDirty(tx: TenantTx, kind: string, key: RollupKey, correlationId: string): Promise<void>;
+  /**
+   * Mark dirty, NOW, every key each rollup implementation maps this event to from the current state. A command calls
+   * it before a change that moves a record between rollup keys (the old keys, which the source no longer shows
+   * afterwards) and again after it (the new keys). Every implementation decides by the event type; one that does not
+   * use it returns no keys.
+   */
+  markDirtyFor(tx: TenantTx, ev: EventRef & { correlationId: string }): Promise<void>;
   /** Queue a rebuild of every key (`all`) or of the last three months (`recent`, the nightly safety net). */
   enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void>;
   /**
@@ -128,6 +135,13 @@ export function createReporting(deps: ReportingDeps): Reporting {
       refId: id,
       dedupeKey: `dirty:${id}`,
     });
+  }
+
+  async function markDirtyFor(tx: TenantTx, ev: EventRef & { correlationId: string }): Promise<void> {
+    const ref = { type: ev.type, entityType: ev.entityType, entityId: ev.entityId };
+    for (const impl of impls.values())
+      for (const key of await impl.keysFor(tx, ref))
+        await markDirty(tx, impl.kind.name, key, ev.correlationId);
   }
 
   async function enqueueRebuild(tx: TenantTx, scope: 'all' | 'recent', correlationId: string): Promise<void> {
@@ -329,5 +343,5 @@ export function createReporting(deps: ReportingDeps): Reporting {
   registry.register(nightlyKind);
   const types = new Set(rollups.list().flatMap((k) => k.dirtyingEvents));
   bus.subscribe({ consumer: 'reporting', eventTypes: [...types], kind: REPORTING_EVENT_KIND });
-  return { markDirty, enqueueRebuild, ensureNightlyRebuild };
+  return { markDirty, markDirtyFor, enqueueRebuild, ensureNightlyRebuild };
 }

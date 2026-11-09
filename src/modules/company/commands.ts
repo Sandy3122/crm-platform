@@ -99,6 +99,25 @@ export async function getCompany(tx: TenantTx, id: string): Promise<CompanyRecor
   return r ? toRecord(r as Row) : undefined;
 }
 
+/**
+ * Lock a Company row against a concurrent archive (FOR SHARE) and check it is still active. Other modules call this
+ * before they write a record that points at a Company (an Inquiry Referrer). Unknown: not_found; archived:
+ * company_archived.
+ */
+export async function lockCompanyShared(c: Pick<CompanyCtx, 'tx'>, id: string): Promise<CompanyRecord> {
+  const r = isUuid(id)
+    ? await c.tx.db
+        .selectFrom('company.company')
+        .selectAll()
+        .where('id', '=', id)
+        .forShare()
+        .executeTakeFirst()
+    : undefined;
+  if (!r) throw new ProblemError('not_found');
+  if (r.status !== 'active') throw new ProblemError('company_archived');
+  return toRecord(r as Row);
+}
+
 export async function createCompany(
   c: CompanyCtx,
   input: { name: string; custom?: CompanyCustomWrite },

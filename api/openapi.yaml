@@ -20,6 +20,12 @@ tags:
     description: >
       Organizations the tenant deals with and the Contacts that belong to them. A Contact can belong to several
       Companies. A Company is archived, never deleted.
+  - name: Inquiries
+    description: >
+      Enquiries of a Contact at a Location, their stage and stored outcome, attribution (written once) and Referrer
+      credit. Click ids, lead ids and raw source values are stored apart and never returned or filtered on.
+  - name: Inquiry settings
+    description: The tenant's Inquiry stages, lost reasons, sources and Referrers.
   - name: Retention
     description: >
       Retention holds (PADR-029, 042): the tenant keeps a record as it is for a reason it names (a dispute, a legal
@@ -756,6 +762,787 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries:
+    get:
+      operationId: listInquiries
+      tags: [Inquiries]
+      summary: List Inquiries
+      description: >
+        Needs `inquiries.view`; only Inquiries in the caller's Locations whose Contact the caller may see (a held
+        Contact's Inquiries are left out without `retention_hold.view`), so a page can hold fewer than `limit`
+        entries. Filters are ids and categories only; click ids and lead ids are never filters.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: contact_id
+          in: query
+          schema: { type: string }
+        - name: stage_id
+          in: query
+          schema: { type: string }
+        - name: outcome
+          in: query
+          schema: { type: string, enum: [open, won, lost] }
+        - name: source_category
+          in: query
+          schema: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown] }
+        - name: referrer_id
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of Inquiries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createInquiry
+      tags: [Inquiries]
+      summary: Create an Inquiry
+      description: >
+        Needs `inquiries.manage` in the Location and the Contact visible to the caller (409 `record_merged`, 410
+        `record_erased`). The Inquiry starts in the initial stage with an open outcome. Attribution (the first
+        touch) is written once here and never changes; without a source it is `unknown`. The patient kind is
+        `existing` when the Contact attended a visit before, else `new`, and is never recomputed.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id, location_id]
+              additionalProperties: false
+              properties:
+                contact_id: { type: string, maxLength: 200 }
+                location_id: { type: string, maxLength: 200 }
+                source_category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown] }
+                source_id: { type: string, maxLength: 200 }
+                campaign_id: { type: string, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9_.:-]+$' }
+                adset_id: { type: string, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9_.:-]+$' }
+                ad_id: { type: string, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9_.:-]+$' }
+                form_id: { type: string, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9_.:-]+$' }
+                organic: { type: boolean }
+                wa_source_type: { type: string, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9_.:-]+$' }
+                provenance: { type: string, pattern: '^(captured|imported:[a-z][a-z0-9_]{0,31})$' }
+                first_touch_at: { type: string, format: date-time }
+                patient_kind: { type: string, enum: [new, existing] }
+                assignee_membership_id: { type: string, maxLength: 200 }
+                custom_fields: { type: object, additionalProperties: true }
+      responses:
+        '201':
+          description: The new Inquiry's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}:
+    get:
+      operationId: getInquiry
+      tags: [Inquiries]
+      summary: Read an Inquiry
+      description: >
+        Needs `inquiries.view` in the Inquiry's Location. The version is the strong ETag. Another tenant's id, an
+        unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without
+        `retention_hold.view`) answer the same 404; a holder's read is audited.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Inquiry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Inquiry' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateInquiry
+      tags: [Inquiries]
+      summary: Change an Inquiry (JSON Merge Patch)
+      description: >
+        Needs `inquiries.manage` in the Inquiry's Location (and in the new one) and `If-Match` (428 without, 412
+        when stale). Only the Location, the assignee and custom fields can change; attribution, patient kind, stage
+        and Referrer are not writable here (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                location_id: { type: string, maxLength: 200 }
+                assignee_membership_id: { type: [string, 'null'], maxLength: 200 }
+                custom_fields: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: The Inquiry's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/stage:
+    post:
+      operationId: moveInquiryStage
+      tags: [Inquiries]
+      summary: Move an Inquiry to a stage
+      description: >
+        Needs `inquiries.manage`. The stage's category becomes the Inquiry's stored outcome. A lost stage needs a
+        lost reason (422 `lost_reason_required`); other stages refuse one (422 `lost_reason_not_allowed`); a
+        retired stage is 409 `inquiry_stage_retired`. Reopening (a move to an open stage) clears the outcome.
+        `expected_version` refuses a stale move (412).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage_id]
+              additionalProperties: false
+              properties:
+                stage_id: { type: string, maxLength: 200 }
+                lost_reason_id: { type: [string, 'null'], maxLength: 200 }
+                expected_version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The Inquiry's id and new version (read it again for the full record).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/referrer:
+    post:
+      operationId: setInquiryReferrer
+      tags: [Inquiries]
+      summary: Set, correct or clear the Referrer of an Inquiry
+      description: >
+        Needs `inquiries.manage`. The Inquiry's own Contact cannot be its Referrer (422 `referrer_is_self`); a
+        retired Referrer is 409 `referrer_retired`. The credit is a separate fact from the first-touch source.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [referrer_id]
+              additionalProperties: false
+              properties:
+                referrer_id: { type: [string, 'null'], maxLength: 200 }
+                expected_version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The Inquiry's id and new version (read it again for the full record).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/attendee-links:
+    post:
+      operationId: linkInquiryAttendee
+      tags: [Inquiries]
+      summary: Link a visit (Booking Attendee) to an Inquiry
+      description: >
+        Needs `inquiries.manage`. The attendee must be the Inquiry's own Contact (422 `attendee_contact_mismatch`)
+        and is linked to one Inquiry only (409 `attendee_already_linked`). Linking again is a no-op (200); a new
+        link is 201. Every link records its method.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [booking_attendee_id, method]
+              additionalProperties: false
+              properties:
+                booking_attendee_id: { type: string, maxLength: 200 }
+                method: { type: string, enum: [exact, auto_matched, staff_confirmed] }
+      responses:
+        '200':
+          description: Already linked to this Inquiry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryAttendeeLink' }
+        '201':
+          description: Linked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryAttendeeLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/stage-history:
+    get:
+      operationId: listInquiryStageHistory
+      tags: [Inquiries]
+      summary: The stage moves of an Inquiry
+      description: Needs `inquiries.view` in the Inquiry's Location. Oldest first; ids and codes only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The stage moves.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryStageHistory' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/inquiries:
+    get:
+      operationId: listContactInquiries
+      tags: [Inquiries]
+      summary: The Inquiries of a Contact
+      description: >
+        Needs `inquiries.view` and the Contact visible to the caller. A merged Contact answers 301 to the
+        survivor's list; an erased one 410 during the erasure lag, then 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of Inquiries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryPage' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's list.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-stages:
+    get:
+      operationId: listInquiryStages
+      tags: [Inquiry settings]
+      summary: List the stages
+      description: Needs `inquiries.view` or `inquiry_settings.manage`. Retired ones are included (with `retired_at`).
+      responses:
+        '200':
+          description: The stages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryStageList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createInquiryStage
+      tags: [Inquiry settings]
+      summary: Add a stage
+      description: Needs `inquiry_settings.manage`. Keys are codes and never reused. The category (open, won, lost) is fixed once created; one stage is initial (open) and one is the inactivity target (lost).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, label, category]
+              additionalProperties: false
+              properties:
+                key: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+                label: { type: string, minLength: 1, maxLength: 100 }
+                category: { type: string, enum: [open, won, lost] }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+                is_initial: { type: boolean }
+                is_inactivity_target: { type: boolean }
+      responses:
+        '201':
+          description: The new stage's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-stages/{id}:
+    patch:
+      operationId: updateInquiryStage
+      tags: [Inquiry settings]
+      summary: Change or retire a stage
+      description: Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                label: { type: string, minLength: 1, maxLength: 100 }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+                is_initial: { type: boolean }
+                is_inactivity_target: { type: boolean }
+                retired: { type: boolean }
+                category: { type: string, description: "Never changeable: 422 stage_category_immutable." }
+      responses:
+        '200':
+          description: The stage's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-lost-reasons:
+    get:
+      operationId: listInquiryLostReasons
+      tags: [Inquiry settings]
+      summary: List the lost reasons
+      description: Needs `inquiries.view` or `inquiry_settings.manage`. Retired ones are included (with `retired_at`).
+      responses:
+        '200':
+          description: The lost reasons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryLostReasonList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createInquiryLostReason
+      tags: [Inquiry settings]
+      summary: Add a lost reason
+      description: Needs `inquiry_settings.manage`. Keys are codes and never reused. `inactivity` is reserved for the automatic close.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, label]
+              additionalProperties: false
+              properties:
+                key: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+                label: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '201':
+          description: The new lost reason's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-lost-reasons/{id}:
+    patch:
+      operationId: updateInquiryLostReason
+      tags: [Inquiry settings]
+      summary: Change or retire a lost reason
+      description: Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                label: { type: string, minLength: 1, maxLength: 100 }
+                retired: { type: boolean }
+      responses:
+        '200':
+          description: The lost reason's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-sources:
+    get:
+      operationId: listInquirySources
+      tags: [Inquiry settings]
+      summary: List the sources
+      description: Needs `inquiries.view` or `inquiry_settings.manage`. Retired ones are included (with `retired_at`).
+      responses:
+        '200':
+          description: The sources.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquirySourceList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createInquirySource
+      tags: [Inquiry settings]
+      summary: Add a source
+      description: Needs `inquiry_settings.manage`. Keys are codes and never reused.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, label, category]
+              additionalProperties: false
+              properties:
+                key: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+                label: { type: string, minLength: 1, maxLength: 100 }
+                category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown] }
+      responses:
+        '201':
+          description: The new source's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-sources/{id}:
+    patch:
+      operationId: updateInquirySource
+      tags: [Inquiry settings]
+      summary: Change or retire a source
+      description: Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                label: { type: string, minLength: 1, maxLength: 100 }
+                retired: { type: boolean }
+      responses:
+        '200':
+          description: The source's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/referrers:
+    get:
+      operationId: listReferrers
+      tags: [Inquiry settings]
+      summary: List Referrers
+      description: Needs `inquiries.view` or `inquiry_settings.manage`. A Referrer is a Contact or a Company.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of Referrers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReferrerPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createReferrer
+      tags: [Inquiry settings]
+      summary: Make a Contact or a Company a Referrer
+      description: >
+        Needs `inquiry_settings.manage`. Exactly one of `contact_id` (visible to the caller) or `company_id`
+        (active: 409 `company_archived`). Making one that already is a Referrer returns its id.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                contact_id: { type: string, maxLength: 200 }
+                company_id: { type: string, maxLength: 200 }
+      responses:
+        '201':
+          description: The Referrer's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/referrers/{id}:
+    patch:
+      operationId: updateReferrer
+      tags: [Inquiry settings]
+      summary: Retire or reactivate a Referrer
+      description: Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). A retired Referrer gets no new credit.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: { type: string, enum: [active, retired] }
+      responses:
+        '200':
+          description: The Referrer's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
     post:
       operationId: requestSignInCode
@@ -1094,6 +1881,15 @@ components:
             - retention_hold_exists
             - retention_hold_not_open
             - company_archived
+            - inquiry_stage_retired
+            - lost_reason_required
+            - lost_reason_not_allowed
+            - referrer_is_self
+            - referrer_retired
+            - attendee_contact_mismatch
+            - attendee_already_linked
+            - stage_category_immutable
+            - retired_stage_not_initial
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -1230,6 +2026,160 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/CompanyLink' }
+        next_cursor: { type: [string, 'null'] }
+    InquiryFirstTouch:
+      type: object
+      description: Attribution, written once. Click ids, lead ids and raw source values are never returned.
+      required: [provenance, source_category, source_id, campaign_id, adset_id, ad_id, form_id, organic, wa_source_type, first_touch_at]
+      additionalProperties: false
+      properties:
+        provenance: { type: string }
+        source_category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown] }
+        source_id: { type: [string, 'null'], format: uuid }
+        campaign_id: { type: [string, 'null'] }
+        adset_id: { type: [string, 'null'] }
+        ad_id: { type: [string, 'null'] }
+        form_id: { type: [string, 'null'] }
+        organic: { type: boolean }
+        wa_source_type: { type: [string, 'null'] }
+        first_touch_at: { type: [string, 'null'], format: date-time }
+    Inquiry:
+      type: object
+      required: [id, contact_id, location_id, stage_id, outcome, closed_at, outcome_reason, lost_reason_id, assignee_membership_id, patient_kind, referrer_id, last_activity_at, custom_fields, version, created_at, first_touch]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        location_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        outcome: { type: string, enum: [open, won, lost] }
+        closed_at: { type: [string, 'null'], format: date-time }
+        outcome_reason: { type: [string, 'null'], enum: [explicit, inactivity, automation, null] }
+        lost_reason_id: { type: [string, 'null'], format: uuid }
+        assignee_membership_id: { type: [string, 'null'], format: uuid }
+        patient_kind: { type: string, enum: [new, existing] }
+        referrer_id: { type: [string, 'null'], format: uuid }
+        last_activity_at: { type: string, format: date-time }
+        custom_fields: { type: object, additionalProperties: true }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        first_touch: { $ref: '#/components/schemas/InquiryFirstTouch' }
+    InquiryPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Inquiry' }
+        next_cursor: { type: [string, 'null'] }
+    InquiryAttendeeLink:
+      type: object
+      required: [inquiry_id, booking_attendee_id, method, changed]
+      additionalProperties: false
+      properties:
+        inquiry_id: { type: string, format: uuid }
+        booking_attendee_id: { type: string, format: uuid }
+        method: { type: string, enum: [exact, auto_matched, staff_confirmed] }
+        changed: { type: boolean }
+    InquiryStageChange:
+      type: object
+      required: [id, from_stage_id, to_stage_id, outcome, outcome_reason, lost_reason_id, origin, changed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        from_stage_id: { type: [string, 'null'], format: uuid }
+        to_stage_id: { type: string, format: uuid }
+        outcome: { type: string, enum: [open, won, lost] }
+        outcome_reason: { type: [string, 'null'], enum: [explicit, inactivity, automation, null] }
+        lost_reason_id: { type: [string, 'null'], format: uuid }
+        origin: { type: string }
+        changed_at: { type: string, format: date-time }
+    InquiryStageHistory:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InquiryStageChange' }
+    InquiryStage:
+      type: object
+      required: [id, key, label, category, position, is_initial, is_inactivity_target, retired_at, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        label: { type: string }
+        category: { type: string, enum: [open, won, lost] }
+        position: { type: integer }
+        is_initial: { type: boolean }
+        is_inactivity_target: { type: boolean }
+        retired_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    InquiryStageList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InquiryStage' }
+    InquiryLostReason:
+      type: object
+      required: [id, key, label, retired_at, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        label: { type: string }
+        retired_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    InquiryLostReasonList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InquiryLostReason' }
+    InquirySource:
+      type: object
+      required: [id, key, label, category, retired_at, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        label: { type: string }
+        category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown] }
+        retired_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    InquirySourceList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InquirySource' }
+    Referrer:
+      type: object
+      required: [id, contact_id, company_id, status, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        contact_id: { type: [string, 'null'], format: uuid }
+        company_id: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [active, retired] }
+        version: { type: integer }
+    ReferrerPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Referrer' }
         next_cursor: { type: [string, 'null'] }
     RetentionHold:
       type: object

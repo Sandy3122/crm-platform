@@ -740,6 +740,158 @@ export interface HostedFormTable {
   created_at: Generated<Date>;
 }
 
+// M1-11a: the Inquiry module (schema "inquiry"). A stage's category, an Inquiry's patient_kind and first_touch are
+// never updated (no column grant): the types say so with `never` on update.
+export type InquiryOutcome = 'open' | 'won' | 'lost';
+export type InquiryOutcomeReason = 'explicit' | 'inactivity' | 'automation';
+export type SourceCategory =
+  | 'meta_ads'
+  | 'whatsapp_ad'
+  | 'google_ads'
+  | 'website'
+  | 'referral'
+  | 'walk_in'
+  | 'phone'
+  | 'organic_social'
+  | 'other'
+  | 'unknown';
+
+export interface InquiryStageTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  key: ColumnType<string, string, never>;
+  label: string;
+  category: ColumnType<InquiryOutcome, InquiryOutcome, never>;
+  position: Generated<number>;
+  is_initial: Generated<boolean>;
+  is_inactivity_target: Generated<boolean>;
+  retired_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface InquiryLostReasonTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  key: ColumnType<string, string, never>;
+  label: string;
+  retired_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquirySourceTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  key: ColumnType<string, string, never>;
+  label: string;
+  category: ColumnType<SourceCategory, SourceCategory, never>;
+  retired_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquiryReferrerTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  contact_id: string | null;
+  company_id: ColumnType<string | null, string | null, never>;
+  status: Generated<'active' | 'retired'>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquiryInquiryTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  contact_id: string;
+  location_id: string;
+  stage_id: string;
+  outcome: Generated<InquiryOutcome>;
+  closed_at: Timestamp | null;
+  outcome_reason: InquiryOutcomeReason | null;
+  lost_reason_id: string | null;
+  outcome_rule_version: number | null;
+  outcome_rule_value: number | null;
+  outcome_workflow_id: string | null;
+  outcome_workflow_version: number | null;
+  assignee_membership_id: string | null;
+  patient_kind: ColumnType<'new' | 'existing', 'new' | 'existing', never>;
+  referrer_id: string | null;
+  last_activity_at: Timestamp;
+  custom_values: Generated<unknown>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface InquiryFirstTouchTable {
+  tenant_id: TenantId;
+  inquiry_id: ColumnType<string, string, never>;
+  provenance: ColumnType<string, string, never>;
+  source_category: ColumnType<SourceCategory, SourceCategory, never>;
+  source_id: ColumnType<string | null, string | null, never>;
+  campaign_id: ColumnType<string | null, string | null, never>;
+  adset_id: ColumnType<string | null, string | null, never>;
+  ad_id: ColumnType<string | null, string | null, never>;
+  form_id: ColumnType<string | null, string | null, never>;
+  organic: ColumnType<boolean, boolean | undefined, never>;
+  wa_source_type: ColumnType<string | null, string | null, never>;
+  first_touch_at: ColumnType<Date | null, Date | string | null | undefined, never>;
+  captured_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquiryFirstTouchIdentifierTable {
+  tenant_id: TenantId;
+  inquiry_id: ColumnType<string, string, never>;
+  ctwa_clid: ColumnType<string | null, string | null, never>;
+  meta_lead_id: ColumnType<string | null, string | null, never>;
+  wa_source_url: ColumnType<string | null, string | null, never>;
+  wa_headline: ColumnType<string | null, string | null, never>;
+  raw_source_value: ColumnType<string | null, string | null, never>;
+}
+
+export interface InquiryStageChangeTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  inquiry_id: ColumnType<string, string, never>;
+  from_stage_id: ColumnType<string | null, string | null, never>;
+  to_stage_id: ColumnType<string, string, never>;
+  outcome: ColumnType<InquiryOutcome, InquiryOutcome, never>;
+  outcome_reason: ColumnType<InquiryOutcomeReason | null, InquiryOutcomeReason | null, never>;
+  lost_reason_id: ColumnType<string | null, string | null, never>;
+  rule_version: ColumnType<number | null, number | null, never>;
+  rule_value: ColumnType<number | null, number | null, never>;
+  origin: ColumnType<FeedOrigin, FeedOrigin, never>;
+  membership_id: ColumnType<string | null, string | null, never>;
+  changed_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquiryReferrerChangeTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  inquiry_id: ColumnType<string, string, never>;
+  from_referrer_id: ColumnType<string | null, string | null, never>;
+  to_referrer_id: ColumnType<string | null, string | null, never>;
+  origin: ColumnType<FeedOrigin, FeedOrigin, never>;
+  membership_id: ColumnType<string | null, string | null, never>;
+  changed_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InquiryAttendeeLinkTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  inquiry_id: ColumnType<string, string, never>;
+  booking_attendee_id: ColumnType<string, string, never>;
+  method: ColumnType<
+    'exact' | 'auto_matched' | 'staff_confirmed',
+    'exact' | 'auto_matched' | 'staff_confirmed',
+    never
+  >;
+  linked_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -773,6 +925,16 @@ export interface DB {
   'contact.merge_request': MergeRequestTable;
   'company.company': CompanyTable;
   'company.company_contact': CompanyContactTable;
+  'inquiry.stage': InquiryStageTable;
+  'inquiry.lost_reason': InquiryLostReasonTable;
+  'inquiry.source': InquirySourceTable;
+  'inquiry.referrer': InquiryReferrerTable;
+  'inquiry.inquiry': InquiryInquiryTable;
+  'inquiry.first_touch': InquiryFirstTouchTable;
+  'inquiry.first_touch_identifier': InquiryFirstTouchIdentifierTable;
+  'inquiry.stage_change': InquiryStageChangeTable;
+  'inquiry.referrer_change': InquiryReferrerChangeTable;
+  'inquiry.attendee_link': InquiryAttendeeLinkTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
