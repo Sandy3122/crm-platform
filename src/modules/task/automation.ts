@@ -1,0 +1,177 @@
+// The Task module's part of the automation catalogue (M1-12; PADR-051, 05d:103-104; TASKS-S17 430).
+//  * The `create_task` action: its declaration (so a workflow may name it at publish) and its implementation
+//    (`registerActionImpl`), registered by the composition root in the API and the worker alike. The task gets the
+//    step's execution key, so a retried step makes ONE task; origin `automation`; the type is a short code from the
+//    step's params (free text is refused at publish); `due_in_hours` sets the due time.
+//  * Two guards a step may name: `contact_not_held` (no open retention hold on the step's Contact) and
+//    `contact_marketing_allowed` (an effective marketing opt-in on at least one channel). Both fail closed for an
+//    unknown, merged or erased Contact and for a record type they do not know.
+import type { ActionRequest } from '../../platform/automation/engine.ts';
+import type { AutomationRegistry } from '../../platform/automation/registry.ts';
+import type { Clock } from '../../platform/clock/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
+import { isUuid } from '../../platform/ids.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import { canSendMarketing } from '../contact/index.ts';
+import { createTask, type TaskCtx, TYPE_CODE } from './commands.ts';
+
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const MAX_DUE_HOURS = 24 * 366;
+const CHANNELS = ['whatsapp', 'sms', 'email', 'voice'] as const;
+
+export interface TaskAutomationDeps {
+  clock: Clock;
+  registry: WorkRegistry;
+}
+
+/** The step's subject, from the run's record: a Contact, an Inquiry (and its Contact) or a visit. */
+async function subjectOf(
+  tx: TenantTx,
+  run: ActionRequest['run'],
+): Promise<{ contactId?: string; inquiryId?: string; bookingId?: string; locationId?: string }> {
+  if (run.entityType === 'contact') return { contactId: run.entityId };
+  if (run.entityType === 'inquiry') return { inquiryId: run.entityId };
+  if (run.entityType === 'booking') {
+    const b = await tx.db
+      .selectFrom('platform.booking')
+      .select(['id', 'location_id'])
+      .where('id', '=', run.entityId)
+      .executeTakeFirst();
+    // a missing record is an error, not "nothing to do" (PADR-019)
+    if (!b) throw new Error('booking_not_found');
+    return { bookingId: b.id, locationId: b.location_id };
+  }
+  throw new Error('create_task_unsupported_record');
+}
+
+/** The `create_task` implementation the engine calls (through the registry) inside the run's transaction. */
+export function createTaskAction(deps: TaskAutomationDeps) {
+  return async (tx: TenantTx, req: ActionRequest): Promise<void> => {
+    const typeCode = req.params.type_code ?? 'follow_up';
+    if (!TYPE_CODE.test(typeCode)) throw new Error('create_task_bad_type_code');
+    let dueAt: Date | undefined;
+    if (req.params.due_in_hours !== undefined) {
+      const h = Number(req.params.due_in_hours);
+      if (!Number.isInteger(h) || h < 0 || h > MAX_DUE_HOURS) throw new Error('create_task_bad_due_in_hours');
+      dueAt = new Date(deps.clock.now().getTime() + h * HOUR);
+    }
+    const c: TaskCtx = {
+      tx,
+      clock: deps.clock,
+      registry: deps.registry,
+      actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
+      origin: 'automation',
+    };
+    const subject = await subjectOf(tx, req.run);
+    await createTask(c, {
+      typeCode,
+      ...subject,
+      ...(dueAt ? { dueAt } : {}),
+      executionKey: req.key,
+      workflowRunId: req.run.id,
+    });
+  };
+}
+
+/** The Contacts a guard checks for the run's record; undefined when the record type is not known (fail closed). */
+async function contactsOf(tx: TenantTx, entity: { type: string; id: string }): Promise<string[] | undefined> {
+  if (!isUuid(entity.id)) return undefined;
+  if (entity.type === 'contact') return [entity.id];
+  if (entity.type === 'inquiry') {
+    const r = await tx.db
+      .selectFrom('inquiry.inquiry')
+      .select('contact_id')
+      .where('id', '=', entity.id)
+      .executeTakeFirst();
+    return r ? [r.contact_id] : undefined;
+  }
+  if (entity.type === 'booking') {
+    const r = await tx.db
+      .selectFrom('platform.booking_attendee')
+      .select('contact_id')
+      .where('booking_id', '=', entity.id)
+      .execute();
+    return [...new Set(r.map((x) => x.contact_id))];
+  }
+  if (entity.type === 'task') {
+    const r = await tx.db
+      .selectFrom('task.task')
+      .select('contact_id')
+      .where('id', '=', entity.id)
+      .executeTakeFirst();
+    return r?.contact_id ? [r.contact_id] : undefined;
+  }
+  return undefined;
+}
+
+/** Every one of these Contacts exists and is active (merged, erased and unknown fail closed). */
+async function allActive(tx: TenantTx, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const r = await sql<{ n: number }>`
+    select count(*)::int as n from contact.contact where id = any(${ids}::uuid[]) and status = 'active'`.execute(
+    tx.db,
+  );
+  return (r.rows[0]?.n ?? 0) === ids.length;
+}
+
+/** The guards `contact_not_held` and `contact_marketing_allowed` (TASKS-S17 430). */
+export function registerTaskGuards(automation: AutomationRegistry): AutomationRegistry {
+  automation.registerGuard({
+    name: 'contact_not_held',
+    module: 'tasks',
+    async check(tx, entity) {
+      const ids = await contactsOf(tx, entity);
+      if (!ids || !(await allActive(tx, ids))) return false;
+      return (await heldAmong(tx, 'contact', ids)).size === 0;
+    },
+  });
+  // OWNER-CONFIRM (M1-12 point 4): passes when at least one channel has an effective marketing opt-in for each
+  // Contact of the record (and no hold); customer-facing sends get their per-channel check with messaging (M4).
+  automation.registerGuard({
+    name: 'contact_marketing_allowed',
+    module: 'tasks',
+    async check(tx, entity) {
+      const ids = await contactsOf(tx, entity);
+      if (!ids || ids.length === 0 || !(await allActive(tx, ids))) return false;
+      for (const id of ids) {
+        let any = false;
+        for (const ch of CHANNELS) {
+          if ((await canSendMarketing(tx, id, ch)).allowed) {
+            any = true;
+            break;
+          }
+        }
+        if (!any) return false;
+      }
+      return true;
+    },
+  });
+  return automation;
+}
+
+/**
+ * The Task module's automation: the `create_task` action (declaration and implementation) and the guards
+ * `contact_not_held` and `contact_marketing_allowed`. The API needs the declarations to publish a workflow naming
+ * them; the worker needs the implementation and the guards to run it. Both call this once, next to
+ * `registerContactGuards`.
+ */
+export function registerTaskAutomation(
+  automation: AutomationRegistry,
+  deps: TaskAutomationDeps,
+): AutomationRegistry {
+  automation.registerAction({
+    name: 'create_task',
+    module: 'tasks',
+    kind: 'create_task',
+    guards: ['record_state'],
+    expiry: { dropAfterMs: DAY },
+    idempotencyKey: 'run_step_anchor',
+    writesVia: 'tasks',
+  });
+  automation.registerActionImpl('create_task', createTaskAction(deps));
+  // the guards a create_task step names; registered here so one call gives a process the whole task catalogue
+  registerTaskGuards(automation);
+  return automation;
+}
