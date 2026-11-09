@@ -29,6 +29,11 @@ tags:
       Work for staff: an assignee, a due time, an optional Contact, Inquiry or visit, and a state (open, done,
       cancelled). Titles and completion notes are free text: never in URLs, the change feed or the audit data, and
       deleted when the Contact is erased.
+  - name: Deals
+    description: >
+      Deals made from an Inquiry, with exactly one primary Contact (the Inquiry's), parties (Contacts or Companies
+      with a tenant role code that grants nothing) and links to vertical subjects. Parties never see each other's
+      data.
   - name: Conversations
     description: >
       Threads with a person on one channel, linked to a Contact or held for staff, with logged messages. No
@@ -1752,6 +1757,462 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals:
+    get:
+      operationId: listDeals
+      tags: [Deals]
+      summary: List Deals
+      description: >
+        Needs `deals.view`; only Deals in the caller's Locations whose primary Contact the caller may see (a held
+        Contact's Deals are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries.
+        Filters are ids and codes only.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: inquiry_id
+          in: query
+          schema: { type: string }
+        - name: contact_id
+          in: query
+          schema: { type: string }
+        - name: outcome
+          in: query
+          schema: { type: string, enum: [open, won, lost] }
+      responses:
+        '200':
+          description: A page of Deals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createDeal
+      tags: [Deals]
+      summary: Create a Deal from an Inquiry
+      description: >
+        Needs `deals.manage` in the Deal's Location (the given one, else the Inquiry's) and the Inquiry visible to
+        the caller. The primary Contact is always the Inquiry's Contact (merged 409 `record_merged`, erased 410
+        `record_erased`). The amount is in minor units of the ISO 4217 currency. The answer holds the id and
+        version only.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [inquiry_id, amount_minor, currency]
+              properties:
+                inquiry_id: { type: string, minLength: 1, maxLength: 200 }
+                location_id: { type: string, minLength: 1, maxLength: 200 }
+                amount_minor: { type: integer, minimum: 0, maximum: 9007199254740991 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                assignee_membership_id: { type: string, minLength: 1, maxLength: 200 }
+                custom_fields: { type: object, maxProperties: 100, additionalProperties: true }
+      responses:
+        '201':
+          description: The new Deal's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}:
+    get:
+      operationId: getDeal
+      tags: [Deals]
+      summary: Read a Deal
+      description: >
+        Needs `deals.view` in the Deal's Location. The version is the strong ETag. Another tenant's id, an unknown
+        id, a malformed id, a Deal outside the caller's Locations and a held primary Contact's Deal (without
+        `retention_hold.view`) answer the same 404; a holder's read is audited.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Deal.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateDeal
+      tags: [Deals]
+      summary: Change a Deal (JSON Merge Patch)
+      description: >
+        Needs `deals.manage` in the Deal's Location (and in the new one) and `If-Match` (428 without, 412 when
+        stale). The Inquiry and the primary Contact are never writable; the outcome changes only through close and
+        reopen.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                location_id: { type: string, minLength: 1, maxLength: 200 }
+                amount_minor: { type: integer, minimum: 0, maximum: 9007199254740991 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                assignee_membership_id: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+                custom_fields: { type: object, maxProperties: 100, additionalProperties: true }
+      responses:
+        '200':
+          description: The Deal's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/close:
+    post:
+      operationId: closeDeal
+      tags: [Deals]
+      summary: Close a Deal as won or lost
+      description: >
+        Needs `deals.manage` in the Deal's Location. `lost` needs a `lost_reason` code; `won` refuses one. A closed
+        Deal answers 409 `deal_closed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [won, lost] }
+                lost_reason: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$' }
+      responses:
+        '200':
+          description: The Deal's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/reopen:
+    post:
+      operationId: reopenDeal
+      tags: [Deals]
+      summary: Reopen a closed Deal
+      description: Needs `deals.manage` in the Deal's Location. Reopening a Deal that is already open is 400 (`outcome` `already_open`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The Deal's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/parties:
+    get:
+      operationId: listDealParties
+      tags: [Deals]
+      summary: The parties of a Deal
+      description: >
+        Needs `deals.view` in the Deal's Location. A Contact party the caller may not see (outside their Locations,
+        or held without `retention_hold.view`) is left out. A party's role is a label and grants nothing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The parties.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealPartyList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: addDealParty
+      tags: [Deals]
+      summary: Add a party to a Deal
+      description: >
+        Needs `deals.manage` in the Deal's Location. Exactly one of `contact_id` (visible and active: merged 409,
+        erased 410) or `company_id` (an archived one is 409 `company_archived`). The primary Contact is never a
+        party (422 `deal_party_is_primary`). The same party with the same role again changes its visibility only.
+        A closed Deal answers 409 `deal_closed`. The answer holds the party id and the Deal's current version only (parties are not part of the Deal's body, so its version and ETag do not change).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                contact_id: { type: string, minLength: 1, maxLength: 200 }
+                company_id: { type: string, minLength: 1, maxLength: 200 }
+                role: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$' }
+                visibility: { type: string, enum: [none, own_data_only] }
+      responses:
+        '201':
+          description: The party id and the Deal's current version (unchanged).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/parties/{partyId}:
+    delete:
+      operationId: removeDealParty
+      tags: [Deals]
+      summary: Remove a party from a Deal
+      description: Needs `deals.manage` in the Deal's Location. 404 when there is no such party; 409 `deal_closed` on a closed Deal.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: partyId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The removed party's id and the Deal's current version (unchanged).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/subjects:
+    get:
+      operationId: listDealSubjectLinks
+      tags: [Deals]
+      summary: The subject links of a Deal
+      description: Needs `deals.view` in the Deal's Location. A subject is a vertical's record (type code and id); the core never reads it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The subject links.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealSubjectLinkList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: addDealSubjectLink
+      tags: [Deals]
+      summary: Link a vertical subject to a Deal
+      description: >
+        Needs `deals.manage` in the Deal's Location. The subject type must be owned by a vertical (404
+        `subject_type_unknown` otherwise) and the subject must exist in the caller's tenant (404
+        `subject_not_found`, the same for another tenant's subject). A closed Deal answers 409 `deal_closed`. The
+        answer holds the link id and the Deal's current version only (links are not part of the Deal's body, so its version and ETag do not change).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject_type, subject_id, role]
+              properties:
+                subject_type: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$' }
+                subject_id: { type: string, minLength: 1, maxLength: 200 }
+                role: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$' }
+      responses:
+        '201':
+          description: The link id and the Deal's current version (unchanged).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/deals/{id}/subjects/{linkId}:
+    delete:
+      operationId: removeDealSubjectLink
+      tags: [Deals]
+      summary: Remove a subject link from a Deal
+      description: Needs `deals.manage` in the Deal's Location. 404 when there is no such link; 409 `deal_closed` on a closed Deal.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: linkId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The removed link's id and the Deal's current version (unchanged).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/deals:
+    get:
+      operationId: listContactDeals
+      tags: [Deals]
+      summary: The Deals of a Contact (as primary Contact)
+      description: >
+        Needs `deals.view` and the Contact visible to the caller. A merged Contact answers 301 to the survivor's
+        list; an erased one 410 during the erasure lag, then 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: outcome
+          in: query
+          schema: { type: string, enum: [open, won, lost] }
+      responses:
+        '200':
+          description: A page of Deals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealPage' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's list.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-stages:
     get:
       operationId: listInquiryStages
@@ -2633,6 +3094,10 @@ components:
             - conversation_subject_mismatch
             - conversation_closed
             - conversation_already_linked
+            - deal_party_is_primary
+            - deal_closed
+            - subject_type_unknown
+            - subject_not_found
             - attendee_already_linked
             - stage_category_immutable
             - retired_stage_not_initial
@@ -3081,6 +3546,75 @@ components:
           type: array
           items: { $ref: '#/components/schemas/MessageStub' }
         next_cursor: { type: [string, 'null'] }
+    Deal:
+      type: object
+      required: [id, inquiry_id, primary_contact_id, location_id, amount_minor, currency, outcome, closed_at, outcome_reason, lost_reason, assignee_membership_id, custom_fields, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        inquiry_id: { type: string, format: uuid }
+        primary_contact_id: { type: string, format: uuid }
+        location_id: { type: string, format: uuid }
+        amount_minor: { type: integer, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        outcome: { type: string, enum: [open, won, lost] }
+        closed_at: { type: [string, 'null'], format: date-time }
+        outcome_reason: { type: [string, 'null'], enum: [explicit, automation, null] }
+        lost_reason: { type: [string, 'null'] }
+        assignee_membership_id: { type: [string, 'null'], format: uuid }
+        custom_fields: { type: object, additionalProperties: true }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DealPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Deal' }
+        next_cursor: { type: [string, 'null'] }
+    DealParty:
+      type: object
+      description: A Contact or a Company on a Deal, with a tenant role code. The role grants nothing.
+      required: [id, deal_id, contact_id, company_id, role, visibility, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        contact_id: { type: [string, 'null'], format: uuid }
+        company_id: { type: [string, 'null'], format: uuid }
+        role: { type: string }
+        visibility: { type: string, enum: [none, own_data_only] }
+        created_at: { type: string, format: date-time }
+    DealPartyList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/DealParty' }
+    DealSubjectLink:
+      type: object
+      required: [id, deal_id, subject_type, subject_id, role, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        role: { type: string }
+        created_at: { type: string, format: date-time }
+    DealSubjectLinkList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/DealSubjectLink' }
     ContactWritten:
       type: object
       required: [id, version]
