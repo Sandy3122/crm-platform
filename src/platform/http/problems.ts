@@ -25,6 +25,7 @@ export const PROBLEMS = {
   record_held: { status: 409, title: 'The record is under a retention hold' },
   retention_hold_exists: { status: 409, title: 'The record already has an open retention hold' },
   retention_hold_not_open: { status: 409, title: 'The record has no open retention hold' },
+  company_archived: { status: 409, title: 'The Company is archived' },
   slot_conflict: { status: 409, title: 'The resource is already booked or held for that time' },
   capacity_full: { status: 409, title: 'The session is full' },
   booking_cancelled: { status: 409, title: 'The booking is cancelled' },

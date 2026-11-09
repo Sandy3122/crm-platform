@@ -2,6 +2,12 @@
 // platform never imports a module). Start, then stop cleanly on SIGTERM or SIGINT (rolling deploys send SIGTERM).
 
 import {
+  companyErasureHook,
+  companyMergeMover,
+  registerCompanyPermissions,
+  registerCompanyRoutes,
+} from '../modules/company/index.ts';
+import {
   registerContactGuards,
   registerContactKinds,
   registerContactPermissions,
@@ -27,16 +33,26 @@ const db = new Database(config.db);
 registerContactKinds(registry, db);
 // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
 registerContactGuards(automation);
-const permissions = registerContactPermissions(platformPermissions());
+const permissions = registerCompanyPermissions(registerContactPermissions(platformPermissions()));
 const server = buildServer({ db, config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 // later modules (Inquiry, notes, Deal) add their merge movers here
-registerMergeRoutes(server.app, server.pipeline, { clock: systemClock, registry, mergeMovers: [] });
+registerCompanyRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
+registerMergeRoutes(server.app, server.pipeline, {
+  clock: systemClock,
+  registry,
+  mergeMovers: [companyMergeMover],
+});
 registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
 const keys = config.retention.fingerprintRootKey
   ? fingerprintKeys(config.retention.fingerprintRootKey)
   : undefined;
-registerErasureRoutes(server.app, server.pipeline, { clock: systemClock, registry, keys });
+registerErasureRoutes(server.app, server.pipeline, {
+  clock: systemClock,
+  registry,
+  keys,
+  hooks: [companyErasureHook],
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
