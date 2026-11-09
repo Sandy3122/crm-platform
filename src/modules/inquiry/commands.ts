@@ -22,17 +22,29 @@ import { recordChange } from '../../platform/feed/index.ts';
 import { applyFieldValues, deleteFieldIndexRows, listFieldDefinitions } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { lockCompanyShared } from '../company/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
+import {
+  DENTAL_INACTIVITY_TEMPLATE,
+  ensureInactivityParameter,
+  type InactivityConfig,
+  inactivityConfig,
+} from './inactivity.ts';
 
 /**
  * The Contact module's context plus the two platform services the Inquiry commands reach: the event bus (reporting
  * and automations react to Inquiry events) and reporting (to mark the old rollup keys of a moved Inquiry). Both are
  * optional so a Contact-only caller (a merge, an erasure) can run the Inquiry mover and hook.
  */
-export type InquiryCtx = ContactCtx & { bus?: EventBus; reporting?: Reporting };
+export type InquiryCtx = ContactCtx & {
+  bus?: EventBus;
+  reporting?: Reporting;
+  /** the composition root's one inactivity config (seeding parameter version 1); default: the dental template */
+  inactivity?: InactivityConfig;
+};
 
 export type Outcome = 'open' | 'won' | 'lost';
 export type OutcomeReason = 'explicit' | 'inactivity' | 'automation';
@@ -121,6 +133,8 @@ export interface InquiryTemplate {
   }[];
   lostReasons: { key: string; label: string }[];
   sources: { key: string; label: string; category: SourceCategory }[];
+  /** the inactivity rule's starting value and the range the tenant may move it in (default: the dental choice) */
+  inactivityDays?: ParameterTemplate;
 }
 
 export const DEFAULT_INQUIRY_TEMPLATE: InquiryTemplate = {
@@ -151,6 +165,12 @@ export const DEFAULT_INQUIRY_TEMPLATE: InquiryTemplate = {
     { key: 'other', label: 'Other', category: 'other' },
     { key: 'unknown', label: 'Unknown', category: 'unknown' },
   ],
+};
+
+/** The dental vertical's template (injected at the composition root until src/verticals/dental exists). */
+export const dentalInquiryTemplate: InquiryTemplate = {
+  ...DEFAULT_INQUIRY_TEMPLATE,
+  inactivityDays: DENTAL_INACTIVITY_TEMPLATE,
 };
 
 const bad = (field: string, code: string): never => {
@@ -341,6 +361,8 @@ async function lockInquiry(c: InquiryCtx, id: string, expectedVersion?: number) 
 export async function ensureInquirySetup(
   c: InquiryCtx,
   template: InquiryTemplate = DEFAULT_INQUIRY_TEMPLATE,
+  /** the one inactivity config the composition root built (routes and work kinds get the same one) */
+  inactivity?: InactivityConfig,
 ): Promise<void> {
   await sql`select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, 1101))`.execute(
     c.tx.db,
@@ -377,6 +399,12 @@ export async function ensureInquirySetup(
       .values({ key: s.key, label: s.label, category: s.category, created_at: now })
       .onConflict((oc) => oc.columns(['tenant_id', 'key']).doNothing())
       .execute();
+  // the inactivity rule's version 1 (forward, effective now) when the tenant has none
+  await ensureInactivityParameter(
+    c.tx,
+    c.clock,
+    inactivity ?? c.inactivity ?? inactivityConfig(template.inactivityDays ?? DENTAL_INACTIVITY_TEMPLATE),
+  );
 }
 
 async function ensureSetupOnce(c: InquiryCtx): Promise<void> {

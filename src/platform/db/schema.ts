@@ -866,6 +866,8 @@ export interface InquiryStageChangeTable {
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
   membership_id: ColumnType<string | null, string | null, never>;
   changed_at: ColumnType<Date, Date | string, never>;
+  /** M1-11b: the inactivity change a backlog close belongs to */
+  inactivity_change_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface InquiryReferrerChangeTable {
@@ -890,6 +892,57 @@ export interface InquiryAttendeeLinkTable {
     never
   >;
   linked_at: ColumnType<Date, Date | string, never>;
+}
+
+// M1-11b: versioned tenant parameters (append-only) and the inactivity preview and change.
+export type ParameterMode = 'forward' | 'backlog';
+export type InactivityChangeState = 'running' | 'done' | 'cancelled' | 'failed';
+
+export interface ParameterVersionTable {
+  tenant_id: TenantId;
+  key: ColumnType<string, string, never>;
+  version: ColumnType<number, number, never>;
+  value: ColumnType<number, number, never>;
+  min_value: ColumnType<number, number, never>;
+  max_value: ColumnType<number, number, never>;
+  effective_from: ColumnType<Date, Date | string, never>;
+  mode: ColumnType<ParameterMode, ParameterMode, never>;
+  set_by_membership: ColumnType<string | null, string | null, never>;
+  set_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InactivityPreviewTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  days: ColumnType<number, number, never>;
+  base_version: ColumnType<number, number, never>;
+  as_of: ColumnType<Date, Date | string, never>;
+  cutoff: ColumnType<Date, Date | string, never>;
+  count: ColumnType<number, number, never>;
+  created_by: ColumnType<string | null, string | null, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface InactivityPreviewItemTable {
+  tenant_id: TenantId;
+  preview_id: ColumnType<string, string, never>;
+  inquiry_id: ColumnType<string, string, never>;
+}
+
+export interface InactivityChangeTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  preview_id: ColumnType<string, string, never>;
+  version: ColumnType<number, number, never>;
+  mode: ColumnType<ParameterMode, ParameterMode, never>;
+  planned: ColumnType<number, number, never>;
+  closed: ColumnType<number, number | undefined, number>;
+  skipped: ColumnType<number, number | undefined, number>;
+  cursor: string | null;
+  state: InactivityChangeState;
+  started_by: ColumnType<string | null, string | null, never>;
+  started_at: ColumnType<Date, Date | string, never>;
+  finished_at: Timestamp | null;
 }
 
 export interface DB {
@@ -935,6 +988,10 @@ export interface DB {
   'inquiry.stage_change': InquiryStageChangeTable;
   'inquiry.referrer_change': InquiryReferrerChangeTable;
   'inquiry.attendee_link': InquiryAttendeeLinkTable;
+  'inquiry.inactivity_preview': InactivityPreviewTable;
+  'inquiry.inactivity_preview_item': InactivityPreviewItemTable;
+  'inquiry.inactivity_change': InactivityChangeTable;
+  'platform.parameter_version': ParameterVersionTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;

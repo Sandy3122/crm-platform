@@ -19,6 +19,7 @@ import {
 import {
   inquiryErasureHook,
   makeInquiryMergeMover,
+  registerInquiryKinds,
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
@@ -30,6 +31,7 @@ import { createLogger } from '../platform/log/index.ts';
 import { platformPermissions } from '../platform/policy/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime } from '../platform/runtime/index.ts';
+import { inactivity } from './inquiry-config.ts';
 
 const config = loadConfig();
 const log = createLogger({ clock: systemClock }).with({ tenantId: 'platform', correlationId: 'api-process' });
@@ -37,6 +39,8 @@ const { registry, automation, bus, reporting } = buildRuntime(systemClock);
 const db = new Database(config.db);
 // module work kinds: the API enqueues them, the worker runs them
 registerContactKinds(registry, db);
+// ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
+registerInquiryKinds(registry, { clock: systemClock, reporting, bus, inactivity });
 // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
 registerContactGuards(automation);
 const permissions = registerInquiryPermissions(
@@ -53,6 +57,7 @@ registerInquiryRoutes(server.app, server.pipeline, {
   permissions,
   bus,
   reporting,
+  inactivity,
 });
 registerMergeRoutes(server.app, server.pipeline, {
   clock: systemClock,

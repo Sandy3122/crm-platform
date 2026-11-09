@@ -1543,6 +1543,126 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-settings/inactivity:
+    get:
+      operationId: getInquiryInactivity
+      tags: [Inquiry settings]
+      summary: The inactivity rule
+      description: >
+        Needs `inquiry_settings.manage`. An open Inquiry with no activity for `days` days is closed as lost (reason
+        `inactivity`) into the stage marked as the inactivity target. `min` and `max` are the range this tenant may
+        use (the template's, inside the platform's `platform_min` and `platform_max`).
+      responses:
+        '200':
+          description: The current value, its version and bounds.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryInactivitySetting' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: applyInquiryInactivity
+      tags: [Inquiry settings]
+      summary: Apply a previewed inactivity value
+      description: >
+        Needs `inquiry_settings.manage`. `forward` applies the value going forward only (nothing closes at once).
+        `backlog` also closes, in the background, the previewed Inquiries that still qualify; follow it with
+        `GET /v1/inquiry-settings/inactivity/changes/{id}`. 409 `preview_expired` (older than 24 hours),
+        `preview_stale` (the value changed after the preview), `parameter_change_in_progress` (a backlog close is
+        still running), `inactivity_target_missing` (no active stage is the inactivity target).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preview_id, mode]
+              additionalProperties: false
+              properties:
+                preview_id: { type: string, maxLength: 200 }
+                mode: { type: string, enum: [forward, backlog] }
+      responses:
+        '202':
+          description: The change's id and the new version of the setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-settings/inactivity/preview:
+    post:
+      operationId: previewInquiryInactivity
+      tags: [Inquiry settings]
+      summary: Preview what an inactivity value would close now
+      description: >
+        Needs `inquiry_settings.manage`. Counts the open Inquiries with no activity for `days` days and keeps their
+        ids for 24 hours, so a backlog apply closes exactly these (those that changed meanwhile are skipped).
+        422 `parameter_out_of_bounds` outside the tenant's range.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              additionalProperties: false
+              properties:
+                days: { type: integer }
+      responses:
+        '201':
+          description: The preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryInactivityPreview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-settings/inactivity/changes/{id}:
+    get:
+      operationId: getInquiryInactivityChange
+      tags: [Inquiry settings]
+      summary: The progress of an applied inactivity change
+      description: Needs `inquiry_settings.manage`. `closed` + `skipped` reaches `planned` when the state is `done`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryInactivityChange' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
     post:
       operationId: requestSignInCode
@@ -1890,6 +2010,11 @@ components:
             - attendee_already_linked
             - stage_category_immutable
             - retired_stage_not_initial
+            - parameter_out_of_bounds
+            - preview_expired
+            - preview_stale
+            - parameter_change_in_progress
+            - inactivity_target_missing
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -2193,6 +2318,41 @@ components:
         released_at: { type: [string, 'null'], format: date-time }
         release_reason: { type: [string, 'null'], enum: [resolved, duty_ended, placed_in_error, other, null] }
         version: { type: integer }
+    InquiryInactivitySetting:
+      type: object
+      required: [days, min, max, platform_min, platform_max, version, mode, effective_from]
+      additionalProperties: false
+      properties:
+        days: { type: integer }
+        min: { type: integer }
+        max: { type: integer }
+        platform_min: { type: integer }
+        platform_max: { type: integer }
+        version: { type: integer }
+        mode: { type: string, enum: [forward, backlog] }
+        effective_from: { type: string, format: date-time }
+    InquiryInactivityPreview:
+      type: object
+      required: [preview_id, would_close, as_of]
+      additionalProperties: false
+      properties:
+        preview_id: { type: string, format: uuid }
+        would_close: { type: integer }
+        as_of: { type: string, format: date-time }
+    InquiryInactivityChange:
+      type: object
+      required: [id, state, mode, version, planned, closed, skipped]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [running, done, cancelled, failed] }
+        mode: { type: string, enum: [forward, backlog] }
+        version: { type: integer }
+        planned: { type: integer }
+        closed: { type: integer }
+        skipped: { type: integer }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
     ContactWritten:
       type: object
       required: [id, version]
