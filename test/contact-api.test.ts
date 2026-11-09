@@ -13,6 +13,7 @@ import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
+import { recordErasure } from '../src/platform/retention/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,
@@ -362,6 +363,12 @@ describe('merged and erased', () => {
         .set({ status: 'erased' })
         .where('id', '=', erased.id)
         .execute();
+      // the live ledger keeps the id for the erasure lag, which is what makes it 410 (then 404; M1-09)
+      await recordErasure(
+        { tx, clock: api.clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        undefined,
+        { entityType: 'contact', recordId: erased.id },
+      );
     });
     const g = await fetch(url(`/v1/contacts/${gone.id}`), { ...withSession(cookieA), redirect: 'manual' });
     expect(g.status).toBe(301);

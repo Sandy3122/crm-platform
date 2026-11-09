@@ -279,6 +279,31 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /ref_id: crm_dispatcher SELECT=true/,
     ],
     [
+      'eraser table-level grant',
+      `grant select on contact.contact to crm_eraser`,
+      /contact\.contact: crm_eraser has table-level SELECT/,
+    ],
+    [
+      'eraser reads a name',
+      `grant select (name) on contact.contact to crm_eraser`,
+      /contact\.name: crm_eraser SELECT=true/,
+    ],
+    [
+      'eraser deletes outside its list',
+      `grant delete on platform.audit_log to crm_eraser`,
+      /audit_log: crm_eraser DELETE=true/,
+    ],
+    [
+      'eraser loses a delete it needs',
+      `revoke delete on contact.consent from crm_eraser`,
+      /consent: crm_eraser DELETE=false/,
+    ],
+    [
+      'app deletes from the erasure ledger',
+      `grant delete on platform.erasure_ledger to crm_app`,
+      /erasure_ledger: crm_app has DELETE on an append-only table/,
+    ],
+    [
       'dispatcher table-level grant',
       `grant select on platform.business_event to crm_dispatcher`,
       /crm_dispatcher has table-level SELECT/,
@@ -381,9 +406,16 @@ describe('A1 repository rules: plain SET of the tenant setting fails the build',
       'create function f() returns int language sql security definer as $$ select 1 $$;',
     ],
     ['env-only-in-config', 'src/modules/x/config.ts', 'const url = process.env.DATABASE_URL;'],
+    ['eraser-only-in-erasure', 'src/modules/contact/commands.ts', 'await db.withEraser(tenantId, fn);'],
+    ['eraser-only-in-erasure', 'src/platform/work/index.ts', 'db.withEraser (t, f)'],
   ];
   it.each(bad)('%s: %s', (rule, path, text) => {
     expect(checkFiles([{ path, text }]).some((p) => p.includes(`[${rule}]`))).toBe(true);
+  });
+  it('a module erasure file may open the erasure transaction', () => {
+    expect(
+      checkFiles([{ path: 'src/modules/contact/erasure.ts', text: 'await db.withEraser(tenantId, fn);' }]),
+    ).toEqual([]);
   });
   it('the helper itself is allowed to set the context locally', () => {
     expect(

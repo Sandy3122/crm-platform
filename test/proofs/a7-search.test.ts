@@ -304,7 +304,11 @@ describe('A7 erasure', () => {
     expect(await findH({ name: 'erasure target' }, holdViewer)).toEqual([]);
   });
 
-  it('a re-index after delete (restore + rebuild) still finds the re-indexed record', async () => {
+  // Search rows are derived data, so this low-level writer indexes whatever it is given. What keeps an erased person
+  // out after a restore is the rebuild that feeds it: rebuildContactSearch and copyBackContacts read the LIVE erasure
+  // ledger and skip erased ids (M1-09; criterion 4, "not found after restore plus rebuild", is proven in
+  // test/erasure.test.ts "restore and rebuild", with a mutation case that fails without the ledger check).
+  it('the low-level search writer indexes what it is given; the ledger check lives in the rebuild', async () => {
     await t.db.withTenant(AE.tenantId, (tx) =>
       writeSearchRow(tx, clock, {
         entityType: 'contact',
