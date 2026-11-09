@@ -105,6 +105,32 @@ requests; the service worker never caches API responses; caches cleared on lock-
 - End every task with two lines: "Current session: <title>" and "Next session: <title>", from the task file.
 - Cloud sessions: read `docs/build/CLOUD.md` first. Never start a task another session has in progress.
 
+## Release flow: tasks go to `main`, milestones go to `prod` (owner's standing instruction, 2026-11-09)
+
+Task flow. When a task is finished, the agent commits, pushes the task branch, raises the pull request, waits for the
+GitHub checks and merges it into `main` (`gh pr merge --merge`, so the merge commit stays: no-ff) **without asking**, but
+only when ALL of these hold:
+1. `npm run ci` is green (or only known reds named in `docs/status/STAGE17.md`) and every GitHub check on the PR passed.
+2. Every reviewer the changed files need has run, with no open high or medium finding
+   (`node tools/orchestrate/run.ts reviewers <ID>`), and `node tools/orchestrate/run.ts done <ID>` has no FAIL.
+3. The task file, `docs/status/STAGE17.md` and `docs/status/PROOFS.md` match the code; a criterion is not called closed
+   for more than its tests prove.
+4. Commits are small (2-3 files), authored by Seeram Sandeep, with no AI, Co-Authored-By or "Generated with" text.
+Then: `git pull` on `main`, `npm run branches:ready`, branch retention. Only then the next task branch.
+
+Still the owner's decision (stop and ask, never automatic): `npm run db:commit` / `graphile-migrate commit`; any change
+to `tools/checks/`, `.github/`, `infra/` or `.claude/` (the orchestration setup of 2026-11-09 was approved by the owner);
+AWS, money or secrets; a new or changed accepted decision; any red gate, failed or unfinished check, or open high or
+medium finding; a deployment.
+Never, under any rule: force-push, push to `main`, skip hooks, merge on red or pending checks, or weaken a gate.
+
+Milestone flow. When every task of a milestone is `done` and merged into `main`, the milestone's independent review
+passed and no critical gap is open (`node tools/orchestrate/run.ts milestone <M>`), `main` is released to `prod`:
+`prod` only ever moves forward by fast-forward from `main` (`git push origin origin/main:prod`, no force), and the commit
+gets an annotated tag `release/<milestone>` (for example `release/M1`). `prod` does not exist yet: the first completed
+milestone creates it from `main` the same way. `prod` is exempt from branch retention and is never retired. Merging to
+`prod` is a release marker; deploying to AWS stays the owner's action.
+
 ## Commands
 
 ```

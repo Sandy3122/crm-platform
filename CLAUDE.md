@@ -22,6 +22,9 @@ Subagents (`.claude/agents/`) — use them; they keep the main context small and
 - `proof-runner` — to run a proof and record its result with evidence.
 - `context-scout` — to find and summarise the decisions and sections a task needs, without loading whole documents.
 - `ui-reviewer` — after any change under `apps/web`, with screenshots (light, dark, right-to-left).
+- `/orchestrate` runs the whole loop with one agent per role (`task-checker`, `plan-approver`, `test-writer`,
+  `backend-builder` / `frontend-builder`, the reviewers above, `repo-steward` for commits and pull requests); the
+  checks come from `node tools/orchestrate/run.ts` at no token cost. See `docs/build/ORCHESTRATION.md`.
 
 Slash commands (`.claude/skills/`): `/next-task`, `/plan-milestone`, `/lookup`, `/own-words-check`,
 `/new-tenant-table`, `/new-work-kind`, `/add-ui-component`, `/ui-check`, `/run-proof`, `/record-decision`, `/gates`,

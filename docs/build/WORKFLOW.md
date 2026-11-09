@@ -7,7 +7,7 @@ approver and learner. This file is the operating model. Rules live in `AGENTS.md
 
 | Who | Does | Never does |
 |---|---|---|
-| Owner | Picks what is next, answers business questions, approves plans, decisions, commits and gate changes, answers own-words checks, uploads Project Knowledge updates | Writes real patient data into any tool; skips a red gate |
+| Owner | Picks what is next, answers business questions, approves plans, decisions and gate changes (commits, pull requests and merges of finished tasks follow the release rule in `AGENTS.md`), answers own-words checks, uploads Project Knowledge updates | Writes real patient data into any tool; skips a red gate |
 | Main Claude Code session | Architect and implementer for one task at a time: context, plan, code, tests, gates, records | Changes an accepted decision silently; weakens a gate without approval; marks unproven work done |
 | Subagents (`.claude/agents/`) | `context-scout` finds context; `isolation-auditor`, `migration-reviewer`, `independent-reviewer` review; `decision-recorder` drafts decisions; `proof-runner` runs proofs | Edit product code (reviewers only report) |
 | Other agentic tools (Codex, Cursor, Gemini CLI, Copilot agent…) | Same rules through `AGENTS.md`; useful for second opinions or parallel independent tasks | Work on a task or file another agent has claimed |
@@ -17,7 +17,7 @@ approver and learner. This file is the operating model. Rules live in `AGENTS.md
 1. Open a terminal in the repository, `claude`, then `/next-task`. Name the session after the task: `/rename S17-03`.
 2. The loop in `/next-task`: gates green → claim → `context-scout` brief → own-words gate if the task has one →
    plan (plan mode: Shift+Tab until "plan mode on", or start with `claude --permission-mode plan`) → owner approves →
-   implement with tests → `npm run ci` → reviewers → record evidence → commit (owner approves).
+   implement with tests → `npm run ci` → reviewers → record evidence → commit, pull request and merge into `main` (release rule in `AGENTS.md`).
 3. `/clear` before the next task. A clean context per task beats a long session; after two failed corrections on
    the same problem, `/clear` and restart the task with a sharper prompt.
 4. Resume an interrupted task with `claude --continue` (or `--resume` to pick a session).
@@ -25,6 +25,13 @@ approver and learner. This file is the operating model. Rules live in `AGENTS.md
 Deterministic guard rails run whatever the agent decides: permissions and hooks in `.claude/settings.json` block
 dangerous edits and commands, check every edited file against the repository rules, and stop a turn from ending while
 changed code fails the type check or the rules (Stop hook). CI repeats every gate on GitHub.
+
+## Multi-agent run (`/orchestrate`)
+
+For a full run with one agent per role (checker, approver, tests, builder, reviewers, commit and pull request) use
+`/orchestrate [task id]`. The main session is the orchestrator and the only voice to the owner; a zero-token script does
+the checks; models are chosen by risk tier to keep usage low. Design, roles, tools, connectors and cost rules:
+`docs/build/ORCHESTRATION.md`. `/next-task` stays as the lighter single-session loop.
 
 ## Planning work
 
@@ -77,8 +84,10 @@ changed code fails the type check or the rules (Stop hook). CI repeats every gat
 - Own-words checks gate the build items that need them (listed in the task files). The agent asks one question, waits,
   scores 0–4 only the owner's own words, explains, and records the result.
 - Decisions: the agent drafts with `/record-decision`; the owner accepts at the stage close (one decision list).
-- The owner approves: plans, commits, migration commits, any change to `tools/checks/`, CI, `infra/` or `.claude/`,
-  anything that costs money, anything touching AWS accounts or production.
+- The owner approves: plans, migration commits, any change to `tools/checks/`, CI, `infra/` or `.claude/`,
+  anything that costs money, anything touching AWS accounts or production. Commits, pull requests and merges of finished
+  tasks into `main`, and the release of a finished milestone to `prod`, run by themselves under the release rule in
+  `AGENTS.md` (standing instruction of 2026-11-09), stopping at the first failed condition.
 
 ## Keeping the claude.ai project in step
 

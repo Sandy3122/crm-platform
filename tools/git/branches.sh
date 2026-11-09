@@ -29,7 +29,7 @@ cmd_check() {
   git fetch -q --prune --tags origin
   local bad=0 ref
   echo "Branches (compared with $MAIN):"
-  for ref in $(git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin | grep -vE '^(main|origin/main|origin/HEAD|origin)$'); do
+  for ref in $(git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin | grep -vE '^(main|prod|origin/main|origin/prod|origin/HEAD|origin)$'); do
     if is_in_main "$ref"; then echo "  ok        $ref"; else echo "  NOT MERGED $ref"; show_missing "$ref"; bad=1; fi
   done
   echo "Archive tags:"
@@ -41,7 +41,7 @@ cmd_check() {
     echo "  NOT MERGED $ref"; show_missing "$ref"; bad=1
   done
   local n
-  n=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin | grep -vcE '^(origin/main|origin/HEAD|origin)$' || true)
+  n=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin | grep -vcE '^(origin/main|origin/prod|origin/HEAD|origin)$' || true)
   echo "Branches on GitHub besides main: $n (rule: at most 5)"
   [ "$n" -le 5 ] || bad=1
   [ "$bad" -eq 0 ] && echo "RESULT: all work is in main." || echo "RESULT: problems above — merge or get the owner's decision."
@@ -61,7 +61,7 @@ cmd_ready() {
 
 cmd_retire() {
   local b="${1:?usage: retire <branch>}"
-  [ "$b" != main ] || { echo "Never retire main."; exit 1; }
+  [ "$b" != main ] && [ "$b" != prod ] || { echo "Never retire main or prod."; exit 1; }
   git fetch -q --prune --tags origin
   local tip
   if git rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null; then tip="origin/$b"; else tip="$b"; fi
