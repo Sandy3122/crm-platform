@@ -973,6 +973,51 @@ export interface TaskTable {
   updated_at: Timestamp;
 }
 
+// M1-13: the Conversation module (schema "conversation"). channel, first_touch, id and created_at are set once (no
+// column grant). A message body and provider id are updated only by the erasure hook (to null).
+export type ConversationChannel = 'whatsapp' | 'sms' | 'email' | 'voice' | 'webchat' | 'other';
+export type ConversationIdentityState = 'resolved' | 'held_for_staff' | 'detached';
+export type ConversationStatus = 'open' | 'closed';
+export type MessageDirection = 'inbound' | 'outbound';
+
+export interface ConversationTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  channel: ColumnType<ConversationChannel, ConversationChannel, never>;
+  contact_id: string | null;
+  identity_state: ConversationIdentityState;
+  location_id: string;
+  inquiry_id: string | null;
+  first_touch: ColumnType<Record<string, unknown>, string | undefined, never>;
+  flagged_for_staff: Generated<boolean>;
+  status: Generated<ConversationStatus>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface ConversationIdentifierTable {
+  tenant_id: TenantId;
+  conversation_id: ColumnType<string, string, never>;
+  ctwa_clid: ColumnType<string | null, string | null, never>;
+  meta_lead_id: ColumnType<string | null, string | null, never>;
+  wa_source_url: ColumnType<string | null, string | null, never>;
+  wa_headline: ColumnType<string | null, string | null, never>;
+  raw_source_value: ColumnType<string | null, string | null, never>;
+}
+
+export interface MessageStubTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  conversation_id: ColumnType<string, string, never>;
+  direction: ColumnType<MessageDirection, MessageDirection, never>;
+  /** health-classed free text; updated only to null, by the erasure hook */
+  body: ColumnType<string | null, string | null | undefined, null>;
+  provider_message_id: ColumnType<string | null, string | null | undefined, null>;
+  sent_at: ColumnType<Date, Date | string, never>;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -1020,6 +1065,9 @@ export interface DB {
   'inquiry.inactivity_preview_item': InactivityPreviewItemTable;
   'inquiry.inactivity_change': InactivityChangeTable;
   'task.task': TaskTable;
+  'conversation.conversation': ConversationTable;
+  'conversation.conversation_identifier': ConversationIdentifierTable;
+  'conversation.message_stub': MessageStubTable;
   'platform.parameter_version': ParameterVersionTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;

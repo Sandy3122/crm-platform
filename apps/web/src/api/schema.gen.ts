@@ -634,6 +634,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List conversations
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter.
+         */
+        get: operations["listConversations"];
+        put?: never;
+        /**
+         * Create a conversation
+         * @description Needs `conversations.manage` in the thread's Location: the given one, else the Contact's. With a Contact the thread is `resolved` (the Contact must be visible and active: 409 `record_merged`, 410 `record_erased`); without one it is `held_for_staff` and `location_id` is required. An Inquiry must belong to the Contact (422 `conversation_subject_mismatch`). The first touch holds codes only and is written once; identifiers are stored apart, erasable and never returned. No message is sent. The answer holds the id and version only.
+         */
+        post: operations["createConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a conversation
+         * @description Needs `conversations.view` in the thread's Location. The version is the strong ETag. Another tenant's id, an unknown id, a malformed id, a thread outside the caller's Locations and a held Contact's thread (without `retention_hold.view`) answer the same 404; a holder's read is audited. A thread of an erased person stays readable, detached (no Contact).
+         */
+        get: operations["getConversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a conversation (JSON Merge Patch)
+         * @description Needs `conversations.manage` in the thread's Location (and in the new one) and `If-Match` (428 without, 412 when stale). Only `contact_id` (from none to a Contact: 409 `conversation_already_linked` when linked), `inquiry_id` (the Contact's: 422 `conversation_subject_mismatch`), `location_id`, `flagged_for_staff` and `status` can change; the channel and the first touch are never writable (400).
+         */
+        patch: operations["updateConversation"];
+        trace?: never;
+    };
+    "/v1/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The messages of a conversation
+         * @description Needs `conversations.view` in the thread's Location. A message body is health data: it is included only with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted; `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text).
+         */
+        get: operations["listConversationMessages"];
+        put?: never;
+        /**
+         * Log a message on a conversation
+         * @description Needs `conversations.manage` in the thread's Location. A manual log entry only: nothing is sent (sending and `messages.send` come later). A closed thread, or one detached by an erasure, answers 409 `conversation_closed`. The answer holds the message id and the thread's new version only, never the body.
+         */
+        post: operations["recordConversationMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The conversations of a Contact
+         * @description Needs `conversations.view` and the Contact visible to the caller. A merged Contact answers 301 to the survivor's list; an erased one 410 during the erasure lag, then 404.
+         */
+        get: operations["listContactConversations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inquiry-stages": {
         parameters: {
             query?: never;
@@ -1381,6 +1473,68 @@ export interface components {
         };
         TaskPage: {
             data: components["schemas"]["Task"][];
+            next_cursor: string | null;
+        };
+        /** @description First-touch attribution, codes only, written once. */
+        ConversationFirstTouch: {
+            /** @enum {string} */
+            source_category?: "meta_ads" | "whatsapp_ad" | "google_ads" | "website" | "referral" | "walk_in" | "phone" | "organic_social" | "other" | "unknown";
+            /** Format: uuid */
+            source_id?: string;
+            campaign_id?: string;
+            adset_id?: string;
+            ad_id?: string;
+            form_id?: string;
+            organic?: boolean;
+            wa_source_type?: string;
+            /** Format: date-time */
+            first_touch_at?: string;
+        };
+        Conversation: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            channel: "whatsapp" | "sms" | "email" | "voice" | "webchat" | "other";
+            /** Format: uuid */
+            contact_id: string | null;
+            /** @enum {string} */
+            identity_state: "resolved" | "held_for_staff" | "detached";
+            /** Format: uuid */
+            location_id: string;
+            /** Format: uuid */
+            inquiry_id: string | null;
+            first_touch: components["schemas"]["ConversationFirstTouch"];
+            flagged_for_staff: boolean;
+            /** @enum {string} */
+            status: "open" | "closed";
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ConversationPage: {
+            data: components["schemas"]["Conversation"][];
+            next_cursor: string | null;
+        };
+        /** @description A logged message. `body` and `provider_message_id` are health data: present only for a caller with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise omitted; `has_body` is always given. A provider message id (for example a WhatsApp wamid) can embed the recipient's number, and erasure clears it along with the body, so it gets the same visibility rule. */
+        MessageStub: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** @enum {string} */
+            direction: "inbound" | "outbound";
+            has_body: boolean;
+            body?: string | null;
+            provider_message_id?: string | null;
+            /** Format: date-time */
+            sent_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        MessageStubPage: {
+            data: components["schemas"]["MessageStub"][];
             next_cursor: string | null;
         };
         ContactWritten: {
@@ -2982,6 +3136,289 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskPage"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the survivor's list. */
+            301: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listConversations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                contact_id?: string;
+                status?: "open" | "closed";
+                identity_state?: "resolved" | "held_for_staff" | "detached";
+                channel?: "whatsapp" | "sms" | "email" | "voice" | "webchat" | "other";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of conversations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    channel: "whatsapp" | "sms" | "email" | "voice" | "webchat" | "other";
+                    contact_id?: string;
+                    location_id?: string;
+                    inquiry_id?: string;
+                    flagged_for_staff?: boolean;
+                    first_touch?: components["schemas"]["ConversationFirstTouch"];
+                    identifiers?: {
+                        ctwa_clid?: string;
+                        meta_lead_id?: string;
+                        wa_source_url?: string;
+                        wa_headline?: string;
+                        raw_source_value?: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The new conversation's id and version. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    contact_id?: string;
+                    inquiry_id?: string | null;
+                    location_id?: string;
+                    flagged_for_staff?: boolean;
+                    /** @enum {string} */
+                    status?: "open" | "closed";
+                };
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listConversationMessages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of messages in time order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageStubPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    recordConversationMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    direction: "inbound" | "outbound";
+                    body?: string;
+                    provider_message_id?: string;
+                    /** Format: date-time */
+                    sent_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The message id and the conversation's new version. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listContactConversations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                status?: "open" | "closed";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of conversations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationPage"];
                 };
             };
             /** @description The Contact was merged; the Location header points to the survivor's list. */

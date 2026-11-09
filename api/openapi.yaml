@@ -29,6 +29,12 @@ tags:
       Work for staff: an assignee, a due time, an optional Contact, Inquiry or visit, and a state (open, done,
       cancelled). Titles and completion notes are free text: never in URLs, the change feed or the audit data, and
       deleted when the Contact is erased.
+  - name: Conversations
+    description: >
+      Threads with a person on one channel, linked to a Contact or held for staff, with logged messages. No
+      sending here. Message bodies are health data: shown only with `health_data.view`, every body read audited,
+      never in URLs, the change feed, the audit data or the idempotency store, and deleted when the Contact is
+      erased (the thread stays, detached).
   - name: Inquiry settings
     description: The tenant's Inquiry stages, lost reasons, sources and Referrers.
   - name: Retention
@@ -1460,6 +1466,292 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations:
+    get:
+      operationId: listConversations
+      tags: [Conversations]
+      summary: List conversations
+      description: >
+        Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held
+        Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit`
+        entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes
+        only; a message body is never a filter.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: contact_id
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, closed] }
+        - name: identity_state
+          in: query
+          schema: { type: string, enum: [resolved, held_for_staff, detached] }
+        - name: channel
+          in: query
+          schema: { type: string, enum: [whatsapp, sms, email, voice, webchat, other] }
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createConversation
+      tags: [Conversations]
+      summary: Create a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location: the given one, else the Contact's. With a Contact
+        the thread is `resolved` (the Contact must be visible and active: 409 `record_merged`, 410
+        `record_erased`); without one it is `held_for_staff` and `location_id` is required. An Inquiry must belong
+        to the Contact (422 `conversation_subject_mismatch`). The first touch holds codes only and is written once;
+        identifiers are stored apart, erasable and never returned. No message is sent. The answer holds the id and
+        version only.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [channel]
+              properties:
+                channel: { type: string, enum: [whatsapp, sms, email, voice, webchat, other] }
+                contact_id: { type: string, minLength: 1, maxLength: 200 }
+                location_id: { type: string, minLength: 1, maxLength: 200 }
+                inquiry_id: { type: string, minLength: 1, maxLength: 200 }
+                flagged_for_staff: { type: boolean }
+                first_touch: { $ref: '#/components/schemas/ConversationFirstTouch' }
+                identifiers:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    ctwa_clid: { type: string, maxLength: 500 }
+                    meta_lead_id: { type: string, maxLength: 500 }
+                    wa_source_url: { type: string, maxLength: 500 }
+                    wa_headline: { type: string, maxLength: 500 }
+                    raw_source_value: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: The new conversation's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}:
+    get:
+      operationId: getConversation
+      tags: [Conversations]
+      summary: Read a conversation
+      description: >
+        Needs `conversations.view` in the thread's Location. The version is the strong ETag. Another tenant's id,
+        an unknown id, a malformed id, a thread outside the caller's Locations and a held Contact's thread (without
+        `retention_hold.view`) answer the same 404; a holder's read is audited. A thread of an erased person stays
+        readable, detached (no Contact).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The conversation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateConversation
+      tags: [Conversations]
+      summary: Change a conversation (JSON Merge Patch)
+      description: >
+        Needs `conversations.manage` in the thread's Location (and in the new one) and `If-Match` (428 without, 412
+        when stale). Only `contact_id` (from none to a Contact: 409 `conversation_already_linked` when linked),
+        `inquiry_id` (the Contact's: 422 `conversation_subject_mismatch`), `location_id`, `flagged_for_staff` and
+        `status` can change; the channel and the first touch are never writable (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                contact_id: { type: string, minLength: 1, maxLength: 200 }
+                inquiry_id: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+                location_id: { type: string, minLength: 1, maxLength: 200 }
+                flagged_for_staff: { type: boolean }
+                status: { type: string, enum: [open, closed] }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/messages:
+    get:
+      operationId: listConversationMessages
+      tags: [Conversations]
+      summary: The messages of a conversation
+      description: >
+        Needs `conversations.view` in the thread's Location. A message body is health data: it is included only
+        with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted;
+        `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of messages in time order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageStubPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: recordConversationMessage
+      tags: [Conversations]
+      summary: Log a message on a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location. A manual log entry only: nothing is sent (sending
+        and `messages.send` come later). A closed thread, or one detached by an erasure, answers 409
+        `conversation_closed`. The answer holds the message id and the thread's new version only, never the body.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [direction]
+              properties:
+                direction: { type: string, enum: [inbound, outbound] }
+                body: { type: string, maxLength: 10000 }
+                provider_message_id: { type: string, minLength: 1, maxLength: 200 }
+                sent_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: The message id and the conversation's new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/conversations:
+    get:
+      operationId: listContactConversations
+      tags: [Conversations]
+      summary: The conversations of a Contact
+      description: >
+        Needs `conversations.view` and the Contact visible to the caller. A merged Contact answers 301 to the
+        survivor's list; an erased one 410 during the erasure lag, then 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, closed] }
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationPage' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's list.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-stages:
     get:
       operationId: listInquiryStages
@@ -2338,6 +2630,9 @@ components:
             - referrer_retired
             - attendee_contact_mismatch
             - task_subject_mismatch
+            - conversation_subject_mismatch
+            - conversation_closed
+            - conversation_already_linked
             - attendee_already_linked
             - stage_category_immutable
             - retired_stage_not_initial
@@ -2716,6 +3011,75 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/Task' }
+        next_cursor: { type: [string, 'null'] }
+    ConversationFirstTouch:
+      type: object
+      description: First-touch attribution, codes only, written once.
+      additionalProperties: false
+      properties:
+        source_category:
+          type: string
+          enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other, unknown]
+        source_id: { type: string, format: uuid }
+        campaign_id: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,100}$' }
+        adset_id: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,100}$' }
+        ad_id: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,100}$' }
+        form_id: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,100}$' }
+        organic: { type: boolean }
+        wa_source_type: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,100}$' }
+        first_touch_at: { type: string, format: date-time }
+    Conversation:
+      type: object
+      required: [id, channel, contact_id, identity_state, location_id, inquiry_id, first_touch, flagged_for_staff, status, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        channel: { type: string, enum: [whatsapp, sms, email, voice, webchat, other] }
+        contact_id: { type: [string, 'null'], format: uuid }
+        identity_state: { type: string, enum: [resolved, held_for_staff, detached] }
+        location_id: { type: string, format: uuid }
+        inquiry_id: { type: [string, 'null'], format: uuid }
+        first_touch: { $ref: '#/components/schemas/ConversationFirstTouch' }
+        flagged_for_staff: { type: boolean }
+        status: { type: string, enum: [open, closed] }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConversationPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Conversation' }
+        next_cursor: { type: [string, 'null'] }
+    MessageStub:
+      type: object
+      description: >
+        A logged message. `body` and `provider_message_id` are health data: present only for a caller with
+        `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise omitted; `has_body` is
+        always given. A provider message id (for example a WhatsApp wamid) can embed the recipient's number, and
+        erasure clears it along with the body, so it gets the same visibility rule.
+      required: [id, conversation_id, direction, has_body, sent_at, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        direction: { type: string, enum: [inbound, outbound] }
+        has_body: { type: boolean }
+        body: { type: [string, 'null'], maxLength: 10000 }
+        provider_message_id: { type: [string, 'null'], maxLength: 200 }
+        sent_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    MessageStubPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/MessageStub' }
         next_cursor: { type: [string, 'null'] }
     ContactWritten:
       type: object

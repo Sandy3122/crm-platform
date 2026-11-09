@@ -1,0 +1,27 @@
+// Conversation module: the public interface (PADR-014 amendment E; 05a:401, 406; 09:211, 309, 310). Threads with a
+// person (linked to a Contact, held for staff, or detached by an erasure) and their logged message stubs. No channel
+// logic and no sending (M4). Other modules use these, never the tables.
+export {
+  type ConversationCtx,
+  type ConversationFirstTouch,
+  type ConversationIdentifiers,
+  type ConversationQuery,
+  type ConversationRecord,
+  type CreateConversationInput,
+  conversationErasureHook,
+  conversationMergeMover,
+  createConversation,
+  getConversation,
+  listConversations,
+  listConversationsOfContact,
+  listMessages,
+  type MessageQuery,
+  type MessageStubRecord,
+  type RecordMessageInput,
+  recordMessageStub,
+  StaleConversationVersion,
+  type UpdateConversationInput,
+  updateConversation,
+} from './commands.ts';
+export { registerConversationPermissions } from './permissions.ts';
+export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';

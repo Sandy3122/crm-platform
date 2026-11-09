@@ -17,6 +17,12 @@ import {
   registerRetentionRoutes,
 } from '../modules/contact/index.ts';
 import {
+  conversationErasureHook,
+  conversationMergeMover,
+  registerConversationPermissions,
+  registerConversationRoutes,
+} from '../modules/conversation/index.ts';
+import {
   inquiryErasureHook,
   makeInquiryMergeMover,
   registerInquiryKinds,
@@ -53,8 +59,10 @@ registerContactGuards(automation);
 // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
 // guards contact_not_held and contact_marketing_allowed; the worker does the same
 registerTaskAutomation(automation, { clock: systemClock, registry });
-const permissions = registerTaskPermissions(
-  registerInquiryPermissions(registerCompanyPermissions(registerContactPermissions(platformPermissions()))),
+const permissions = registerConversationPermissions(
+  registerTaskPermissions(
+    registerInquiryPermissions(registerCompanyPermissions(registerContactPermissions(platformPermissions()))),
+  ),
 );
 const server = buildServer({ db, config: config.http, log, registry, permissions });
 registerContactRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
@@ -70,11 +78,18 @@ registerInquiryRoutes(server.app, server.pipeline, {
   inactivity,
 });
 registerTaskRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
+// Conversations: no business events in M1 (no consumer yet); M4 wires the bus here with the channel logic
+registerConversationRoutes(server.app, server.pipeline, { clock: systemClock, registry, permissions });
 registerMergeRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   // the Inquiry mover marks the referral report's old and new keys when credit moves, and emits the event
-  mergeMovers: [companyMergeMover, makeInquiryMergeMover({ reporting, bus }), taskMergeMover],
+  mergeMovers: [
+    companyMergeMover,
+    makeInquiryMergeMover({ reporting, bus }),
+    taskMergeMover,
+    conversationMergeMover,
+  ],
 });
 registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
 const keys = config.retention.fingerprintRootKey
@@ -84,7 +99,7 @@ registerErasureRoutes(server.app, server.pipeline, {
   clock: systemClock,
   registry,
   keys,
-  hooks: [companyErasureHook, inquiryErasureHook, taskErasureHook],
+  hooks: [companyErasureHook, inquiryErasureHook, taskErasureHook, conversationErasureHook],
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
