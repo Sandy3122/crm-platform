@@ -227,7 +227,7 @@ Follow-ups: the M4 caller of `deadlineTasksForStricterTemplate` MUST pass `metaC
 Reviewers: `isolation-auditor` (MERGE AFTER FIXES; fixed: `deadlineTasksForStricterTemplate` silently merged every re-categorization after the first into one alert when no discriminator was given - a discriminator (`metaCategory` or `version`) is now REQUIRED, refused otherwise; the admin alert is now created BEFORE the per-booking loop so one erased or merged Contact's booking can never swallow the safety net), `migration-reviewer` (COMMIT, no blocking findings; advisory: `done_by` has no FK to Membership, matching the repo's existing pattern for similar actor columns).
 
 ## M1-13 Conversation shell
-Status: todo · Depends on: M1-05 · Context: PADR-014, `docs/knowledge/09` blueprint; no channel logic (M4)
+Status: in progress (Claude Code) · Depends on: M1-05 · Context: PADR-014, `docs/knowledge/09` blueprint; no channel logic (M4)
 Steps: conversation and message-stub tables linked to Contact; no sending. API, feed, audit. Message bodies are classed as health data by default.
 Acceptance:
 - [ ] A conversation attaches to a Contact; visibility follows the Contact's permissions; erasure (M1-09) clears it.
