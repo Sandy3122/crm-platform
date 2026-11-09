@@ -40,6 +40,8 @@ export interface Config {
     dispatcher: DbRoleConfig;
     provisioner: DbRoleConfig;
     router: DbRoleConfig;
+    /** the erasure role (crm_eraser): only the erasure work uses it */
+    eraser: DbRoleConfig;
   };
 }
 
@@ -86,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       dispatcher: { user: 'crm_dispatcher', password, poolSize: int(env.CRM_DB_DISPATCHER_POOL, 2) },
       provisioner: { user: 'crm_provisioner', password, poolSize: int(env.CRM_DB_PROVISIONER_POOL, 1) },
       router: { user: 'crm_router', password, poolSize: int(env.CRM_DB_ROUTER_POOL, 2) },
+      eraser: { user: 'crm_eraser', password, poolSize: int(env.CRM_DB_ERASER_POOL, 1) },
     },
   };
 }

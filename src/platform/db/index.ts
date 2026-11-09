@@ -34,6 +34,11 @@ export interface DispatcherTx {
 export interface RouterTx {
   readonly db: Tx;
 }
+/** The erasure role's view (PADR-029): inside one tenant, deletes an erased person's consent and contact points. */
+export interface EraserTx {
+  readonly tenantId: string;
+  readonly db: Tx;
+}
 
 export type Isolation = 'read committed' | 'repeatable read' | 'serializable';
 export interface TxOptions {
@@ -94,12 +99,14 @@ export class Database {
   readonly #dispatcher: Kysely<DB>;
   readonly #provisioner: Kysely<DB>;
   readonly #router: Kysely<DB>;
+  readonly #eraser: Kysely<DB>;
 
   constructor(cfg: Config['db']) {
     this.#app = makePool(cfg, cfg.app, 'app');
     this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher');
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
     this.#router = makePool(cfg, cfg.router, 'router');
+    this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -135,8 +142,21 @@ export class Database {
     return run(this.#router, opts, (trx) => fn({ db: trx }));
   }
 
+  /**
+   * Erasure role (crm_eraser) inside one tenant's context. Only the erasure work calls it (repo rule
+   * eraser-only-in-erasure); its grants are the short list in tools/checks/db-catalog.ts.
+   */
+  withEraser<T>(tenantId: string, fn: (tx: EraserTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#eraser, opts, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
   async close(): Promise<void> {
     await Promise.all([
+      this.#eraser.destroy(),
       this.#app.destroy(),
       this.#dispatcher.destroy(),
       this.#provisioner.destroy(),
