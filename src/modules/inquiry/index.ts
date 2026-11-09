@@ -1,0 +1,31 @@
+// Inquiry module: the public interface (PADR-014, 018, 030, 034, 052). Enquiries, their stages and stored outcome,
+// attribution (first touch) and Referrers. Other modules use these commands and read functions, never the tables.
+export {
+  type AttendeeLinkMethod,
+  type CreateInquiryInput,
+  createInquiry,
+  createReferrer,
+  DEFAULT_INQUIRY_TEMPLATE,
+  ensureInquirySetup,
+  type FirstTouch,
+  getInquiry,
+  type InquiryCtx,
+  type InquiryCustomWrite,
+  type InquiryQuery,
+  type InquiryRecord,
+  type InquiryTemplate,
+  inquiryErasureHook,
+  inquiryMergeMover,
+  linkAttendee,
+  listInquiries,
+  listInquiriesOfContact,
+  makeInquiryMergeMover,
+  moveStage,
+  StaleInquiryVersion,
+  setReferrer,
+  touchInquiry,
+  type UpdateInquiryInput,
+  updateInquiry,
+} from './commands.ts';
+export { registerInquiryPermissions } from './permissions.ts';
+export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
