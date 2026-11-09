@@ -6,6 +6,7 @@ export {
   createInquiry,
   createReferrer,
   DEFAULT_INQUIRY_TEMPLATE,
+  dentalInquiryTemplate,
   ensureInquirySetup,
   type FirstTouch,
   getInquiry,
@@ -27,5 +28,38 @@ export {
   type UpdateInquiryInput,
   updateInquiry,
 } from './commands.ts';
+export {
+  applyInactivity,
+  backlogBatch,
+  DENTAL_INACTIVITY_TEMPLATE,
+  deleteExpiredPreviews,
+  ensureInactivityParameter,
+  failOrphanedChanges,
+  getInactivityChange,
+  getInactivitySetting,
+  INACTIVITY_BACKLOG_KIND,
+  INACTIVITY_BATCH_SIZE,
+  INACTIVITY_CHANGE_REF,
+  INACTIVITY_KEY,
+  INACTIVITY_ORDERING_KEY,
+  INACTIVITY_PLATFORM_BOUNDS,
+  INACTIVITY_SWEEP_KIND,
+  type InactivityChangeRecord,
+  type InactivityConfig,
+  type InactivitySetting,
+  inactivityConfig,
+  inquiryParameters,
+  PREVIEW_TTL_MS,
+  previewInactivity,
+  registerInquiryParameters,
+  sweepBatch,
+} from './inactivity.ts';
+export {
+  ensureInactivitySweep,
+  type InactivityKindDeps,
+  inactivityBacklogKind,
+  inactivitySweepKind,
+  registerInquiryKinds,
+} from './inactivity-kinds.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';

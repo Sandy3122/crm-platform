@@ -2,11 +2,14 @@
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
 import { registerContactGuards, registerContactKinds } from '../modules/contact/index.ts';
+import { ensureInactivitySweep, registerInquiryKinds } from '../modules/inquiry/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
+import { uuidv7 } from '../platform/ids.ts';
 import { createLogger } from '../platform/log/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
+import { inactivity } from './inquiry-config.ts';
 
 const config = loadConfig();
 const log = createLogger({ clock: systemClock }).with({
@@ -19,11 +22,50 @@ const runtime = buildRuntime(systemClock);
 registerContactGuards(runtime.automation);
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
+// the same inactivity config the API uses (src/app/inquiry-config.ts)
+registerInquiryKinds(runtime.registry, {
+  clock: systemClock,
+  reporting: runtime.reporting,
+  bus: runtime.bus,
+  inactivity,
+});
 const workers = startWorkers(db, runtime, systemClock, { workerId: randomUUID(), log });
 log.info('worker.started');
 
+// Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
+// hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
+// logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
+const baseLog = createLogger({ clock: systemClock });
+const errorCode = (e: unknown): string => {
+  const c = (e as { code?: unknown }).code;
+  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+};
+const armSweeps = async () => {
+  const tenants = await db.withPlatform(({ db: d }) =>
+    d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
+  );
+  for (const t of tenants) {
+    const correlationId = uuidv7();
+    try {
+      await db.withTenant(t.id, (tx) =>
+        ensureInactivitySweep(tx, runtime.registry, systemClock, correlationId),
+      );
+    } catch (e) {
+      baseLog
+        .with({ tenantId: t.id, correlationId })
+        .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+    }
+  }
+};
+const armAll = () =>
+  void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));
+armAll();
+const sweepTimer = setInterval(armAll, 3_600_000);
+sweepTimer.unref();
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
+    clearInterval(sweepTimer);
     workers.stop().then(
       () => db.close().then(() => process.exit(0)),
       () => process.exit(1),

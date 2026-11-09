@@ -48,6 +48,14 @@ import {
   updateInquiry,
 } from './commands.ts';
 import {
+  applyInactivity,
+  getInactivityChange,
+  getInactivitySetting,
+  type InactivityConfig,
+  inactivityConfig,
+  previewInactivity,
+} from './inactivity.ts';
+import {
   createLostReason,
   createSource,
   createStage,
@@ -255,6 +263,8 @@ export interface InquiryRouteDeps {
   bus?: EventBus;
   /** marks the old rollup keys of a moved Inquiry (the runtime's reporting) */
   reporting?: Reporting;
+  /** the inactivity parameter's catalogue and the vertical template (default: the dental template) */
+  inactivity?: InactivityConfig;
 }
 
 export function registerInquiryRoutes(
@@ -263,6 +273,8 @@ export function registerInquiryRoutes(
   deps: InquiryRouteDeps,
 ): void {
   const { clock, registry, permissions } = deps;
+  // checked now: a template range outside the platform bounds stops the start
+  const inactivity = deps.inactivity ?? inactivityConfig();
 
   const actorOf = (req: FastifyRequest, p: PipelineContext) => ({
     actorType: p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
@@ -278,11 +290,12 @@ export function registerInquiryRoutes(
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
     ...(deps.bus ? { bus: deps.bus } : {}),
     ...(deps.reporting ? { reporting: deps.reporting } : {}),
+    inactivity,
   });
 
   /** The tenant's lists exist before anyone reads or uses them (seeded once from the template). */
   async function ensureSetup(req: FastifyRequest, p: PipelineContext): Promise<void> {
-    if ((await listStages(p.tx)).length === 0) await ensureInquirySetup(ctxOf(req, p));
+    if ((await listStages(p.tx)).length === 0) await ensureInquirySetup(ctxOf(req, p), undefined, inactivity);
   }
 
   async function present(p: PipelineContext, defs: FieldDefinition[], rows: InquiryRecord[]) {
@@ -1216,6 +1229,149 @@ export function registerInquiryRoutes(
         });
         if (r.replayed) reply.header('idempotent-replayed', 'true');
         return reply.code(r.status).send(r.body);
+      }),
+  );
+
+  // ---- settings: the inactivity rule (tenant-wide, inquiry_settings.manage) ---------------------------------------
+
+  const settingSchema = {
+    type: 'object',
+    required: ['days', 'min', 'max', 'platform_min', 'platform_max', 'version', 'mode', 'effective_from'],
+    properties: {
+      days: { type: 'integer' },
+      min: { type: 'integer' },
+      max: { type: 'integer' },
+      platform_min: { type: 'integer' },
+      platform_max: { type: 'integer' },
+      version: { type: 'integer' },
+      mode: { type: 'string' },
+      effective_from: { type: 'string' },
+    },
+  } as const;
+
+  app.get('/v1/inquiry-settings/inactivity', { schema: { response: { 200: settingSchema } } }, async (req) =>
+    pipeline.run(req, async (p) => {
+      await p.access.require('inquiry_settings.manage');
+      const s = await getInactivitySetting(p.tx, clock, inactivity);
+      return {
+        days: s.value,
+        min: s.min,
+        max: s.max,
+        platform_min: s.platformMin,
+        platform_max: s.platformMax,
+        version: s.version,
+        mode: s.mode,
+        effective_from: iso(s.effectiveFrom),
+      };
+    }),
+  );
+
+  app.post<{ Body: { days: number } }>(
+    '/v1/inquiry-settings/inactivity/preview',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['days'],
+          additionalProperties: false,
+          // the bounds are checked by the command (422 parameter_out_of_bounds), not here
+          properties: { days: { type: 'integer', minimum: -100000, maximum: 100000 } },
+        },
+        response: {
+          201: {
+            type: 'object',
+            required: ['preview_id', 'would_close', 'as_of'],
+            properties: {
+              preview_id: { type: 'string' },
+              would_close: { type: 'integer' },
+              as_of: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await p.access.require('inquiry_settings.manage');
+        await ensureSetup(req, p);
+        const v = await previewInactivity(ctxOf(req, p), inactivity, req.body.days);
+        return {
+          status: 201,
+          body: { preview_id: v.previewId, would_close: v.wouldClose, as_of: iso(v.asOf) },
+        };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).send(r.body);
+    },
+  );
+
+  app.post<{ Body: { preview_id: string; mode: 'forward' | 'backlog' } }>(
+    '/v1/inquiry-settings/inactivity',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['preview_id', 'mode'],
+          additionalProperties: false,
+          properties: { preview_id: ID, mode: { type: 'string', enum: ['forward', 'backlog'] } },
+        },
+        response: { 202: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await p.access.require('inquiry_settings.manage');
+        await ensureSetup(req, p);
+        const done = await applyInactivity(ctxOf(req, p), inactivity, {
+          previewId: req.body.preview_id,
+          mode: req.body.mode,
+        });
+        return { status: 202, body: { id: done.id, version: done.version } };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).send(r.body);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/inquiry-settings/inactivity/changes/:id',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['id', 'state', 'mode', 'version', 'planned', 'closed', 'skipped'],
+            properties: {
+              id: { type: 'string' },
+              state: { type: 'string' },
+              mode: { type: 'string' },
+              version: { type: 'integer' },
+              planned: { type: 'integer' },
+              closed: { type: 'integer' },
+              skipped: { type: 'integer' },
+              started_at: { type: 'string' },
+              finished_at: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req) =>
+      pipeline.run(req, async (p) => {
+        await p.access.require('inquiry_settings.manage');
+        const c = await getInactivityChange(p.tx, req.params.id);
+        if (!c) throw new ProblemError('not_found');
+        return {
+          id: c.id,
+          state: c.state,
+          mode: c.mode,
+          version: c.version,
+          planned: c.planned,
+          closed: c.closed,
+          skipped: c.skipped,
+          started_at: iso(c.startedAt),
+          finished_at: iso(c.finishedAt),
+        };
       }),
   );
 }
