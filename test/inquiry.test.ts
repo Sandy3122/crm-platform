@@ -19,17 +19,20 @@ import {
   proposeMerge,
 } from '../src/modules/contact/index.ts';
 import {
+  applyInactivity,
   createInquiry,
   createReferrer,
   ensureInquirySetup,
   getInquiry,
   type InquiryCtx,
+  inactivityConfig,
   inquiryErasureHook,
   inquiryMergeMover,
   linkAttendee,
   listInquiries,
   listInquiriesOfContact,
   moveStage,
+  previewInactivity,
   StaleInquiryVersion,
   setReferrer,
   touchInquiry,
@@ -924,6 +927,15 @@ describe('isolation', () => {
       await run(tenant, (c) => moveStage(c, i.id, { stageId: contactedId }));
       const att = await visit(tenant, p.id, clock.now(), false);
       await run(tenant, (c) => linkAttendee(c, i.id, { bookingAttendeeId: att, method: 'exact' }));
+      // M1-11b: an inactivity preview (with an item) and a change, so the three new tables hold rows too
+      await q(
+        tenant,
+        sql`update inquiry.inquiry set last_activity_at = ${new Date(clock.now().getTime() - 200 * DAY)} where id = ${i.id}`,
+      );
+      const pv = await run(tenant, (c) => previewInactivity(c, inactivityConfig(), 60));
+      await run(tenant, (c) =>
+        applyInactivity(c, inactivityConfig(), { previewId: pv.previewId, mode: 'forward' }),
+      );
       return { p, friend, r, i, att };
     };
     const a = await fill(A, 'A');
@@ -947,6 +959,9 @@ describe('isolation', () => {
         'stage_change',
         'referrer_change',
         'attendee_link',
+        'inactivity_preview',
+        'inactivity_preview_item',
+        'inactivity_change',
       ]),
     );
     for (const name of tables) {

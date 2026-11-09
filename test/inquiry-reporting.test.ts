@@ -29,7 +29,6 @@ import {
   closeReferralMonth,
   createReporting,
   createReportingRegistry,
-  createInquiry as createStubInquiry,
   IGNORED_EVENTS,
   PUBLISHED_VIEWS,
   REPORTING_POOL,
@@ -307,17 +306,38 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
     ).toEqual([{ inquiry_id: i.id }]);
   });
 
-  it('the stub branch stays in the view: a platform.inquiry row shows with outcome open and its Location', async () => {
+  it('the stub branch is gone (M1-11b): the view keeps the same 20 columns in order and shows only module Inquiries', async () => {
     const w = await world('stub');
-    const id = await inTenant(w, (tx) =>
-      createStubInquiry(tx, { clock }, { locationId: w.location, patientKind: 'new' }),
+    const cols = (
+      await q<{ column_name: string }>(
+        w,
+        sql`select column_name from information_schema.columns
+            where table_schema = 'platform' and table_name = 'rv_funnel_inquiry' order by ordinal_position`,
+      )
+    ).map((c) => c.column_name);
+    expect(cols).toHaveLength(20);
+    expect(cols.slice(0, 2)).toEqual(['tenant_id', 'inquiry_id']);
+    expect(cols.at(-1)).toBe('attribution_provenance');
+    const i = await newInquiry(w, 'Switch Lead Corvane');
+    // a row left in the old stub table (written directly; it stays until the contract release) is not in the view
+    const stub = await q<{ id: string }>(
+      w,
+      sql`insert into platform.inquiry (location_id, patient_kind, created_at)
+          values (${w.location}, 'new', ${clock.now()}) returning id`,
     );
-    expect(await viewRow(w, id)).toMatchObject({
-      inquiry_id: id,
+    const rows = await q<{ inquiry_id: string; stage_id: string | null }>(
+      w,
+      sql`select inquiry_id, stage_id from platform.rv_funnel_inquiry order by inquiry_id`,
+    );
+    expect(rows.map((r) => r.inquiry_id)).toEqual([i.id]);
+    expect(rows.map((r) => r.inquiry_id)).not.toContain(stub[0]?.id);
+    expect(rows.every((r) => r.stage_id !== null)).toBe(true); // every row has a stage: a module Inquiry
+    expect(await viewRow(w, i.id)).toMatchObject({
+      inquiry_id: i.id,
       outcome: 'open',
       inquiry_location_id: w.location,
-      contact_id: null,
-      source_category: null,
+      contact_id: i.contactId,
+      source_category: 'unknown',
     });
   });
 });
