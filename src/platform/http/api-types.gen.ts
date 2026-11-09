@@ -682,6 +682,70 @@ export interface paths {
         patch: operations["updateReferrer"];
         trace?: never;
     };
+    "/v1/inquiry-settings/inactivity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inactivity rule
+         * @description Needs `inquiry_settings.manage`. An open Inquiry with no activity for `days` days is closed as lost (reason `inactivity`) into the stage marked as the inactivity target. `min` and `max` are the range this tenant may use (the template's, inside the platform's `platform_min` and `platform_max`).
+         */
+        get: operations["getInquiryInactivity"];
+        put?: never;
+        /**
+         * Apply a previewed inactivity value
+         * @description Needs `inquiry_settings.manage`. `forward` applies the value going forward only (nothing closes at once). `backlog` also closes, in the background, the previewed Inquiries that still qualify; follow it with `GET /v1/inquiry-settings/inactivity/changes/{id}`. 409 `preview_expired` (older than 24 hours), `preview_stale` (the value changed after the preview), `parameter_change_in_progress` (a backlog close is still running), `inactivity_target_missing` (no active stage is the inactivity target).
+         */
+        post: operations["applyInquiryInactivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-settings/inactivity/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview what an inactivity value would close now
+         * @description Needs `inquiry_settings.manage`. Counts the open Inquiries with no activity for `days` days and keeps their ids for 24 hours, so a backlog apply closes exactly these (those that changed meanwhile are skipped). 422 `parameter_out_of_bounds` outside the tenant's range.
+         */
+        post: operations["previewInquiryInactivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-settings/inactivity/changes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The progress of an applied inactivity change
+         * @description Needs `inquiry_settings.manage`. `closed` + `skipped` reaches `planned` when the state is `done`.
+         */
+        get: operations["getInquiryInactivityChange"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/code": {
         parameters: {
             query?: never;
@@ -1116,6 +1180,41 @@ export interface components {
             /** @enum {string|null} */
             release_reason: "resolved" | "duty_ended" | "placed_in_error" | "other" | null;
             version: number;
+        };
+        InquiryInactivitySetting: {
+            days: number;
+            min: number;
+            max: number;
+            platform_min: number;
+            platform_max: number;
+            version: number;
+            /** @enum {string} */
+            mode: "forward" | "backlog";
+            /** Format: date-time */
+            effective_from: string;
+        };
+        InquiryInactivityPreview: {
+            /** Format: uuid */
+            preview_id: string;
+            would_close: number;
+            /** Format: date-time */
+            as_of: string;
+        };
+        InquiryInactivityChange: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "running" | "done" | "cancelled" | "failed";
+            /** @enum {string} */
+            mode: "forward" | "backlog";
+            version: number;
+            planned: number;
+            closed: number;
+            skipped: number;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string | null;
         };
         ContactWritten: {
             /** Format: uuid */
@@ -2870,6 +2969,142 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryInactivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current value, its version and bounds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryInactivitySetting"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    applyInquiryInactivity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    preview_id: string;
+                    /** @enum {string} */
+                    mode: "forward" | "backlog";
+                };
+            };
+        };
+        responses: {
+            /** @description The change's id and the new version of the setting. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    previewInquiryInactivity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    days: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The preview. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryInactivityPreview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryInactivityChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryInactivityChange"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
