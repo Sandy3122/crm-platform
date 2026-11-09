@@ -45,9 +45,7 @@
       "mcp__claude-code-remote__create_session",
       "mcp__claude-code-remote__send_later",
       "mcp__claude-code-remote__list_sessions",
-      "mcp__claude-code-remote__interrupt_session"
-    ],
-    "ask": [
+      "mcp__claude-code-remote__interrupt_session",
       "Bash(git push *)",
       "Bash(git commit *)",
       "Bash(npm install *)",
@@ -55,6 +53,22 @@
       "Bash(npx graphile-migrate reset *)",
       "Bash(npm run db:commit)",
       "Bash(npm run db:commit *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(git fetch origin)",
+      "Bash(npm run branches:check)",
+      "Bash(npm run branches:ready)",
+      "Bash(node tools/orchestrate/run.ts *)",
+      "Bash(node tools/orchestrate/plan.ts *)",
+      "Bash(node tools/orchestrate/plan.ts --help)",
+      "Bash(node tools/orchestrate/run.ts --help)",
+      "Bash(node tools/orchestrate/run.ts --dry-run)",
+      "Bash(node tools/orchestrate/run.ts --dry-run --help)"
+    ],
+    "ask": [
       "Bash(node tools/db/migrate.ts commit *)",
       "Bash(node tools/db/migrate.ts reset *)",
       "Bash(docker compose down *)",
