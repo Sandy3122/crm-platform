@@ -1018,6 +1018,52 @@ export interface MessageStubTable {
   created_at: ColumnType<Date, Date | string | undefined, never>;
 }
 
+// M1-14: the Deal module (schema "deal"). inquiry_id and primary_contact_id are set once by the application (no
+// column grant); primary_contact_id changes only through the ON UPDATE CASCADE from inquiry.inquiry (a Contact merge).
+export type DealOutcome = 'open' | 'won' | 'lost';
+export type DealOutcomeReason = 'explicit' | 'automation';
+export type DealPartyVisibility = 'none' | 'own_data_only';
+
+export interface DealTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  inquiry_id: ColumnType<string, string, never>;
+  primary_contact_id: ColumnType<string, string, never>;
+  location_id: string;
+  amount_minor: ColumnType<string, number | string | bigint, number | string | bigint>;
+  currency: string;
+  outcome: Generated<DealOutcome>;
+  closed_at: Timestamp | null;
+  outcome_reason: DealOutcomeReason | null;
+  lost_reason: string | null;
+  assignee_membership_id: string | null;
+  custom_values: Generated<unknown>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface DealPartyTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  deal_id: ColumnType<string, string, never>;
+  contact_id: ColumnType<string | null, string | null, never>;
+  company_id: ColumnType<string | null, string | null, never>;
+  role: ColumnType<string, string, never>;
+  visibility: Generated<DealPartyVisibility>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface DealSubjectLinkTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  deal_id: ColumnType<string, string, never>;
+  subject_type: ColumnType<string, string, never>;
+  subject_id: ColumnType<string, string, never>;
+  role: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -1068,6 +1114,9 @@ export interface DB {
   'conversation.conversation': ConversationTable;
   'conversation.conversation_identifier': ConversationIdentifierTable;
   'conversation.message_stub': MessageStubTable;
+  'deal.deal': DealTable;
+  'deal.deal_party': DealPartyTable;
+  'deal.subject_link': DealSubjectLinkTable;
   'platform.parameter_version': ParameterVersionTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
