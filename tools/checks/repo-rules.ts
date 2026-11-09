@@ -70,6 +70,15 @@ export const RULES: Rule[] = [
       'resource_occupancy is written only through src/platform/booking/occupancy.ts (it takes the resource lock)',
   },
   {
+    // PADR-029, M1-09 (owner-approved 2026-11-06): the erasure role deletes what crm_app may never delete, so only
+    // a module's erasure file (and the helper itself) may open its transaction.
+    id: 'eraser-only-in-erasure',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/(platform\/db\/index|modules\/[a-z_]+\/erasure)\.ts$/,
+    pattern: /\bwithEraser\s*\(/,
+    message: 'only a module erasure file (src/modules/<module>/erasure.ts) opens a crm_eraser transaction',
+  },
+  {
     id: 'migrations-never-weaken-rls',
     appliesTo: /^migrations\/.*\.sql$/,
     pattern: /(disable\s+row\s+level\s+security|no\s+force\s+row\s+level\s+security|\bbypassrls\b)/i,

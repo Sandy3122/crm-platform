@@ -7,7 +7,7 @@ import pg from 'pg';
 import { loadLocalEnv } from '../env.ts';
 
 export const STANDARD_POLICY = '(tenant_id = platform.current_tenant_id())';
-const APP_ROLES = ['crm_app', 'crm_dispatcher', 'crm_router', 'crm_provisioner'] as const;
+const APP_ROLES = ['crm_app', 'crm_dispatcher', 'crm_router', 'crm_provisioner', 'crm_eraser'] as const;
 const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast'];
 
 // Tables without tenant_id, each approved with a reason.
@@ -165,8 +165,23 @@ const ROUTER_COLUMNS: Record<string, { select: string[]; insert: string[]; updat
   },
 };
 
+// Erasure role (PADR-029, M1-09; owner-approved 2026-11-06): reads only what it needs to find an erased person's
+// consent records and unused contact points, and deletes exactly those. No table-level grant except DELETE here.
+const ERASER_COLUMNS: Record<string, { select: string[]; delete: boolean }> = {
+  'platform.erasure_ledger': { select: ['entity_type', 'record_id', 'related_ids'], delete: false },
+  'contact.contact_point_link': { select: ['contact_point_id'], delete: false },
+  'contact.consent': { select: ['id', 'contact_point_id', 'contact_id'], delete: true },
+  // kind and value: the work turns a deleted point of the erased person into the number to clear from the inbound tables
+  'contact.contact_point': { select: ['id', 'kind', 'value'], delete: true },
+  'inbound.whatsapp_conversation': { select: ['contact_wa_id'], delete: true },
+  'inbound.whatsapp_consent': { select: ['contact_wa_id'], delete: true },
+};
+
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
 const APPEND_ONLY = [
+  'contact.consent', // M1-04, 05f §7.1 #11: consent is append-only; only the erasure role deletes (M1-09)
+  'platform.erasure_ledger', // M1-08: the erasure decision, ids only
+  'platform.erasure_fingerprint', // M1-08: blocks re-import of an erased person's phones and e-mails
   'platform.audit_log',
   'platform.business_event',
   'platform.workflow_action_log', // S17-13: what a workflow did, never rewritten
@@ -415,6 +430,37 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
           fail(`${tableId}.${c.attname}: crm_router UPDATE=${c.upd}`);
         if (c.ins !== routerAllowed.insert.includes(c.attname))
           fail(`${tableId}.${c.attname}: crm_router INSERT=${c.ins}`);
+      }
+      // eraser: only the listed columns, never insert or update, DELETE only where listed
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE']) {
+        const acl = (
+          await db.query(
+            `select exists (select 1 from pg_class c, aclexplode(c.relacl) a
+                             where c.oid = $1::regclass and a.grantee = 'crm_eraser'::regrole and a.privilege_type = $2) as h`,
+            [tableId, priv],
+          )
+        ).rows[0].h;
+        if (acl) fail(`${tableId}: crm_eraser has table-level ${priv}`);
+      }
+      const eraserAllowed = ERASER_COLUMNS[tableId] ?? { select: [], delete: false };
+      const eraserDelete = (
+        await db.query(`select has_table_privilege('crm_eraser', $1::regclass, 'DELETE') as h`, [tableId])
+      ).rows[0].h;
+      if (eraserDelete !== eraserAllowed.delete) fail(`${tableId}: crm_eraser DELETE=${eraserDelete}`);
+      const eraserCols = (
+        await db.query<{ attname: string; sel: boolean; upd: boolean; ins: boolean }>(
+          `select a.attname, has_column_privilege('crm_eraser', a.attrelid, a.attnum, 'SELECT') as sel,
+                  has_column_privilege('crm_eraser', a.attrelid, a.attnum, 'UPDATE') as upd,
+                  has_column_privilege('crm_eraser', a.attrelid, a.attnum, 'INSERT') as ins
+             from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped`,
+          [tableId],
+        )
+      ).rows;
+      for (const c of eraserCols) {
+        if (c.sel !== eraserAllowed.select.includes(c.attname))
+          fail(`${tableId}.${c.attname}: crm_eraser SELECT=${c.sel}`);
+        if (c.upd) fail(`${tableId}.${c.attname}: crm_eraser UPDATE`);
+        if (c.ins) fail(`${tableId}.${c.attname}: crm_eraser INSERT`);
       }
       // provisioner creates rows but never reads tenant data
       if (t.name !== 'platform.tenant' && t.name !== 'iam.identity') {
