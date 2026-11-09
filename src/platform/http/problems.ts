@@ -32,6 +32,7 @@ export const PROBLEMS = {
   referrer_is_self: { status: 422, title: "The Inquiry's own Contact cannot be its referrer" },
   referrer_retired: { status: 409, title: 'The referrer is retired' },
   attendee_contact_mismatch: { status: 422, title: "The attendee is not the Inquiry's Contact" },
+  task_subject_mismatch: { status: 422, title: "The Inquiry does not belong to the task's Contact" },
   attendee_already_linked: { status: 409, title: 'The attendee is already linked to another Inquiry' },
   stage_category_immutable: { status: 422, title: 'A stage category cannot be changed' },
   retired_stage_not_initial: { status: 422, title: 'A retired stage cannot be the initial stage' },

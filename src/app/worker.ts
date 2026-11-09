@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { registerContactGuards, registerContactKinds } from '../modules/contact/index.ts';
 import { ensureInactivitySweep, registerInquiryKinds } from '../modules/inquiry/index.ts';
+import { registerTaskAutomation } from '../modules/task/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
@@ -20,6 +21,8 @@ const db = new Database(config.db);
 const runtime = buildRuntime(systemClock);
 // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
 registerContactGuards(runtime.automation);
+// module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
+registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runtime.registry });
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
 // the same inactivity config the API uses (src/app/inquiry-config.ts)

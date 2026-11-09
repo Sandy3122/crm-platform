@@ -24,6 +24,11 @@ tags:
     description: >
       Enquiries of a Contact at a Location, their stage and stored outcome, attribution (written once) and Referrer
       credit. Click ids, lead ids and raw source values are stored apart and never returned or filtered on.
+  - name: Tasks
+    description: >
+      Work for staff: an assignee, a due time, an optional Contact, Inquiry or visit, and a state (open, done,
+      cancelled). Titles and completion notes are free text: never in URLs, the change feed or the audit data, and
+      deleted when the Contact is erased.
   - name: Inquiry settings
     description: The tenant's Inquiry stages, lost reasons, sources and Referrers.
   - name: Retention
@@ -1130,6 +1135,331 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks:
+    get:
+      operationId: listTasks
+      tags: [Tasks]
+      summary: List tasks
+      description: >
+        Needs `tasks.view`; only tasks in the caller's Locations (a task without a Location needs a tenant-wide
+        grant) whose Contact the caller may see (a held Contact's tasks are left out without
+        `retention_hold.view`), so a page can hold fewer than `limit` entries. Filters are ids, state and due time
+        only; the title is never a filter.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: assignee
+          in: query
+          description: The assignee's Membership id.
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, done, cancelled] }
+        - name: due_before
+          in: query
+          schema: { type: string, format: date-time }
+        - name: contact_id
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of tasks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTask
+      tags: [Tasks]
+      summary: Create a task
+      description: >
+        Needs `tasks.manage` in the task's Location: the given one, else the Contact's; a task without a Location
+        is tenant-wide and needs a tenant-wide grant. A task may stand alone. The Contact must be visible and
+        active (409 `record_merged`, 410 `record_erased`); an Inquiry must be visible and belong to the Contact
+        (422 `task_subject_mismatch`) and brings its Contact when none is given. The type is a short code; the
+        title is free text, deleted when the Contact is erased. The answer holds the id and version only.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                type_code: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$', default: manual }
+                title: { type: string, maxLength: 200 }
+                contact_id: { type: string, maxLength: 200 }
+                inquiry_id: { type: string, maxLength: 200 }
+                location_id: { type: [string, 'null'], maxLength: 200 }
+                assignee_membership_id: { type: [string, 'null'], maxLength: 200 }
+                due_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: The new task's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}:
+    get:
+      operationId: getTask
+      tags: [Tasks]
+      summary: Read a task
+      description: >
+        Needs `tasks.view` in the task's Location (tenant-wide for a task without one). The version is the strong
+        ETag. Another tenant's id, an unknown id, a malformed id, a task outside the caller's Locations and a held
+        Contact's task (without `retention_hold.view`) answer the same 404; a holder's read is audited.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The task.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateTask
+      tags: [Tasks]
+      summary: Change a task (JSON Merge Patch)
+      description: >
+        Needs `tasks.manage` in the task's Location (and in the new one) and `If-Match` (428 without, 412 when
+        stale). Only the title, the Location, the assignee and the due time can change; the state changes through
+        the actions, and the type and how the task came to be are not writable (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                title: { type: [string, 'null'], maxLength: 200 }
+                location_id: { type: [string, 'null'], maxLength: 200 }
+                assignee_membership_id: { type: [string, 'null'], maxLength: 200 }
+                due_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: The task's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}/complete:
+    post:
+      operationId: completeTask
+      tags: [Tasks]
+      summary: Complete a task
+      description: >
+        Needs `tasks.manage`. An open task becomes done, with the time, who did it and an optional note (free text, deleted when the Contact is erased). A task that is not open is refused (400). `expected_version` refuses a stale change (412).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 500 }
+                expected_version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The task's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}/reopen:
+    post:
+      operationId: reopenTask
+      tags: [Tasks]
+      summary: Reopen a task
+      description: >
+        Needs `tasks.manage`. A done or cancelled task becomes open again; the completion (time, who, note) and the cancellation are cleared. An open task is refused (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The task's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}/cancel:
+    post:
+      operationId: cancelTask
+      tags: [Tasks]
+      summary: Cancel a task
+      description: >
+        Needs `tasks.manage`. An open task becomes cancelled. A task that is not open is refused (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The task's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/tasks:
+    get:
+      operationId: listContactTasks
+      tags: [Tasks]
+      summary: The tasks of a Contact
+      description: >
+        Needs `tasks.view` and the Contact visible to the caller. A merged Contact answers 301 to the survivor's
+        list; an erased one 410 during the erasure lag, then 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, done, cancelled] }
+      responses:
+        '200':
+          description: A page of tasks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskPage' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's list.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-stages:
     get:
       operationId: listInquiryStages
@@ -2007,6 +2337,7 @@ components:
             - referrer_is_self
             - referrer_retired
             - attendee_contact_mismatch
+            - task_subject_mismatch
             - attendee_already_linked
             - stage_category_immutable
             - retired_stage_not_initial
@@ -2353,6 +2684,39 @@ components:
         skipped: { type: integer }
         started_at: { type: string, format: date-time }
         finished_at: { type: [string, 'null'], format: date-time }
+    Task:
+      type: object
+      required: [id, type_code, title, state, location_id, contact_id, inquiry_id, booking_id, assignee_membership_id, due_at, origin, workflow_run_id, completion_note, done_at, done_by, cancelled_at, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        type_code: { type: string, pattern: '^[a-z][a-z0-9_.:-]{0,63}$' }
+        title: { type: [string, 'null'], maxLength: 200 }
+        state: { type: string, enum: [open, done, cancelled] }
+        location_id: { type: [string, 'null'], format: uuid }
+        contact_id: { type: [string, 'null'], format: uuid }
+        inquiry_id: { type: [string, 'null'], format: uuid }
+        booking_id: { type: [string, 'null'], format: uuid }
+        assignee_membership_id: { type: [string, 'null'], format: uuid }
+        due_at: { type: [string, 'null'], format: date-time }
+        origin: { type: string }
+        workflow_run_id: { type: [string, 'null'], format: uuid }
+        completion_note: { type: [string, 'null'], maxLength: 500 }
+        done_at: { type: [string, 'null'], format: date-time }
+        done_by: { type: [string, 'null'], format: uuid }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TaskPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Task' }
+        next_cursor: { type: [string, 'null'] }
     ContactWritten:
       type: object
       required: [id, version]

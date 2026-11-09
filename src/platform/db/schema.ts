@@ -945,6 +945,34 @@ export interface InactivityChangeTable {
   finished_at: Timestamp | null;
 }
 
+// M1-12: the Task module (schema "task"). How a task came to be (origin, workflow run, execution key, type) and its
+// creation time are never updated (no column grant): the types say so with `never` on update.
+export type TaskState = 'open' | 'done' | 'cancelled';
+
+export interface TaskTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  location_id: string | null;
+  contact_id: string | null;
+  inquiry_id: string | null;
+  assignee_membership_id: string | null;
+  due_at: Timestamp | null;
+  state: Generated<TaskState>;
+  type_code: ColumnType<string, string, never>;
+  title: string | null;
+  completion_note: string | null;
+  origin: ColumnType<FeedOrigin, FeedOrigin, never>;
+  workflow_run_id: ColumnType<string | null, string | null | undefined, never>;
+  execution_key: ColumnType<string | null, string | null | undefined, never>;
+  booking_id: string | null;
+  done_at: Timestamp | null;
+  done_by: string | null;
+  cancelled_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -991,6 +1019,7 @@ export interface DB {
   'inquiry.inactivity_preview': InactivityPreviewTable;
   'inquiry.inactivity_preview_item': InactivityPreviewItemTable;
   'inquiry.inactivity_change': InactivityChangeTable;
+  'task.task': TaskTable;
   'platform.parameter_version': ParameterVersionTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
