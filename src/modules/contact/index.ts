@@ -28,6 +28,19 @@ export {
   updateContact,
 } from './commands.ts';
 export {
+  CONTACT_ERASURE_KIND,
+  type ContactSnapshotRow,
+  clearErasedContact,
+  contactErasureKind,
+  copyBackContacts,
+  ERASED_NAME,
+  type ErasureResult,
+  type ErasureRouteDeps,
+  eraseContact,
+  rebuildContactSearch,
+  registerErasureRoutes,
+} from './erasure.ts';
+export {
   cancelMerge,
   confirmMerge,
   getMergeRequest,
@@ -67,3 +80,12 @@ export {
   releaseContactHold,
 } from './retention.ts';
 export { registerContactRoutes } from './routes.ts';
+
+import type { Database } from '../../platform/db/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import { contactErasureKind as erasureKind } from './erasure.ts';
+
+/** The Contact module's work kinds; the API (to enqueue) and the worker (to run) both register them. */
+export function registerContactKinds(registry: WorkRegistry, db: Database): void {
+  registry.register(erasureKind(db));
+}
