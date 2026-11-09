@@ -246,6 +246,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Companies
+         * @description Needs `companies.view`. Archived Companies are left out unless `include_archived` is true. Custom fields the caller may not read are omitted.
+         */
+        get: operations["listCompanies"];
+        put?: never;
+        /**
+         * Create a Company
+         * @description Needs `companies.manage`. Custom fields are given by field key.
+         */
+        post: operations["createCompany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a Company
+         * @description Needs `companies.view`. The version is the strong ETag. Another tenant's id, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getCompany"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a Company (JSON Merge Patch)
+         * @description Needs `companies.manage` and `If-Match` (428 without, 412 when stale). `archived: true` archives the Company (a status, not a deletion); an archived Company accepts no new Contacts (409 `company_archived`).
+         */
+        patch: operations["updateCompany"];
+        trace?: never;
+    };
+    "/v1/companies/{id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Contacts of a Company
+         * @description Needs `companies.view`. Pages are cut by link, then down to the Contacts the caller may see (Location scope, retention hold, not merged or erased), so a page can hold fewer than `limit` entries; follow `next_cursor` until it is null.
+         */
+        get: operations["listCompanyContacts"];
+        put?: never;
+        /**
+         * Link a Contact to a Company
+         * @description Needs `companies.manage` and the Contact visible to the caller. The role is a short code, never free text. Linking again changes the role. 409 `company_archived`, 409 `record_merged` (the Contact was merged away) or 410 `record_erased`.
+         */
+        post: operations["linkCompanyContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}/contacts/{contactId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Contact from a Company
+         * @description Needs `companies.manage` and the Contact visible to the caller. 404 when the Contact was not linked.
+         */
+        delete: operations["unlinkCompanyContact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Companies a Contact belongs to
+         * @description Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies.
+         */
+        get: operations["listContactCompanies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/code": {
         parameters: {
             query?: never;
@@ -496,6 +608,35 @@ export interface components {
                 /** Format: uuid */
                 record_id: string;
             }[];
+        };
+        Company: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "active" | "archived";
+            custom_fields: {
+                [key: string]: unknown;
+            };
+            version: number;
+        };
+        CompanyPage: {
+            data: components["schemas"]["Company"][];
+            next_cursor: string | null;
+        };
+        CompanyList: {
+            data: components["schemas"]["Company"][];
+        };
+        CompanyLink: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            contact_id: string;
+            role: string | null;
+        };
+        CompanyContactList: {
+            data: components["schemas"]["CompanyLink"][];
+            next_cursor: string | null;
         };
         RetentionHold: {
             /** Format: uuid */
@@ -1106,6 +1247,302 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listCompanies: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                include_archived?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Companies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createCompany: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    custom_fields?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The new Company's id and version. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Company. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateCompany: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    custom_fields?: {
+                        [key: string]: unknown;
+                    };
+                    archived?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The Company's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listCompanyContacts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContactList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    linkCompanyContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    contact_id: string;
+                    role?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyLink"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    unlinkCompanyContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The removed link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyLink"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listContactCompanies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Companies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

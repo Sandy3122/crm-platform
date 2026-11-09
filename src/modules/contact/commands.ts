@@ -31,7 +31,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { formatPhone, normalizePhone } from '../../platform/locale/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
-import { activeHold, notHeld } from '../../platform/retention/index.ts';
+import { activeHold, ledgerEntry, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 
 /** Who is acting (the audit row's actor and correlation id). */
@@ -207,6 +207,40 @@ async function lockActive(tx: TenantTx, id: string): Promise<ContactRecord> {
     : undefined;
   // a merged or erased Contact accepts no change here; the API maps it to 409 or 410 (M1-05)
   if (!r || r.status !== 'active') throw new ProblemError('not_found');
+  return toRecord(r as Row);
+}
+
+/**
+ * 410 while the live erasure ledger keeps the id (the erasure lag), then the id answers like an unknown one (PADR-029).
+ * One answer for every route that meets an erased Contact, so no route keeps saying "this was a real person".
+ */
+export async function erasedProblem(tx: TenantTx, clock: Clock, id: string): Promise<ProblemError> {
+  return (await ledgerEntry(tx, clock, 'contact', id))
+    ? new ProblemError('record_erased')
+    : new ProblemError('not_found');
+}
+
+/**
+ * Lock a Contact row against erasure and merge (they take FOR UPDATE; this takes FOR SHARE and waits for them) and
+ * check it is still active. Other modules call this before they write a record that points at a Contact, so a link
+ * cannot be created after the erasure or merge looked for links and found none.
+ * Unknown: not_found. Merged: record_merged. Erased: 410 during the lag, then not_found.
+ */
+export async function lockContactShared(
+  c: Pick<ContactCtx, 'tx' | 'clock'>,
+  id: string,
+): Promise<ContactRecord> {
+  const r = isUuid(id)
+    ? await c.tx.db
+        .selectFrom('contact.contact')
+        .selectAll()
+        .where('id', '=', id)
+        .forShare()
+        .executeTakeFirst()
+    : undefined;
+  if (!r) throw new ProblemError('not_found');
+  if (r.status === 'merged') throw new ProblemError('record_merged');
+  if (r.status === 'erased') throw await erasedProblem(c.tx, c.clock, id);
   return toRecord(r as Row);
 }
 

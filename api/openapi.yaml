@@ -16,6 +16,10 @@ tags:
     description: >
       People the tenant deals with. Another tenant's id, an unknown id and a malformed id answer the same 404.
       A merged Contact answers 301 (read) or 409 `record_merged` (change); an erased one answers 410.
+  - name: Companies
+    description: >
+      Organizations the tenant deals with and the Contacts that belong to them. A Contact can belong to several
+      Companies. A Company is archived, never deleted.
   - name: Retention
     description: >
       Retention holds (PADR-029, 042): the tenant keeps a record as it is for a reason it names (a dispute, a legal
@@ -483,6 +487,275 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/companies:
+    get:
+      operationId: listCompanies
+      tags: [Companies]
+      summary: List Companies
+      description: >
+        Needs `companies.view`. Archived Companies are left out unless `include_archived` is true. Custom fields the
+        caller may not read are omitted.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: include_archived
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: A page of Companies.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createCompany
+      tags: [Companies]
+      summary: Create a Company
+      description: Needs `companies.manage`. Custom fields are given by field key.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                custom_fields: { type: object, additionalProperties: true }
+      responses:
+        '201':
+          description: The new Company's id and version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/companies/{id}:
+    get:
+      operationId: getCompany
+      tags: [Companies]
+      summary: Read a Company
+      description: Needs `companies.view`. The version is the strong ETag. Another tenant's id, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Company.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Company' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateCompany
+      tags: [Companies]
+      summary: Change a Company (JSON Merge Patch)
+      description: >
+        Needs `companies.manage` and `If-Match` (428 without, 412 when stale). `archived: true` archives the Company
+        (a status, not a deletion); an archived Company accepts no new Contacts (409 `company_archived`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                custom_fields: { type: object, additionalProperties: true }
+                archived: { type: boolean }
+      responses:
+        '200':
+          description: The Company's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/companies/{id}/contacts:
+    get:
+      operationId: listCompanyContacts
+      tags: [Companies]
+      summary: The Contacts of a Company
+      description: >
+        Needs `companies.view`. Pages are cut by link, then down to the Contacts the caller may see (Location scope,
+        retention hold, not merged or erased), so a page can hold fewer than `limit` entries; follow `next_cursor`
+        until it is null.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: The links.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyContactList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: linkCompanyContact
+      tags: [Companies]
+      summary: Link a Contact to a Company
+      description: >
+        Needs `companies.manage` and the Contact visible to the caller. The role is a short code, never free text.
+        Linking again changes the role. 409 `company_archived`, 409 `record_merged` (the Contact was merged away) or
+        410 `record_erased`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id]
+              additionalProperties: false
+              properties:
+                contact_id: { type: string }
+                role: { type: [string, 'null'], maxLength: 64 }
+      responses:
+        '201':
+          description: The link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/companies/{id}/contacts/{contactId}:
+    delete:
+      operationId: unlinkCompanyContact
+      tags: [Companies]
+      summary: Remove a Contact from a Company
+      description: Needs `companies.manage` and the Contact visible to the caller. 404 when the Contact was not linked.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: contactId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The removed link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/companies:
+    get:
+      operationId: listContactCompanies
+      tags: [Companies]
+      summary: The Companies a Contact belongs to
+      description: Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Companies.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/code:
     post:
       operationId: requestSignInCode
@@ -820,6 +1093,7 @@ components:
             - record_held
             - retention_hold_exists
             - retention_hold_not_open
+            - company_archived
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -913,6 +1187,50 @@ components:
             properties:
               entity_type: { type: string }
               record_id: { type: string, format: uuid }
+    Company:
+      type: object
+      required: [id, name, status, custom_fields, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, archived] }
+        custom_fields: { type: object, additionalProperties: true }
+        version: { type: integer }
+    CompanyPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Company' }
+        next_cursor: { type: [string, 'null'] }
+    CompanyList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Company' }
+    CompanyLink:
+      type: object
+      required: [company_id, contact_id, role]
+      additionalProperties: false
+      properties:
+        company_id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        role: { type: [string, 'null'] }
+    CompanyContactList:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyLink' }
+        next_cursor: { type: [string, 'null'] }
     RetentionHold:
       type: object
       required: [id, reason, review_on, placed_at, released_at, release_reason, version]

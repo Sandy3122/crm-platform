@@ -14,7 +14,6 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
-import { ledgerEntry } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   addContactPoint,
@@ -27,6 +26,7 @@ import {
   listContacts,
   projectCustomValues,
   StaleVersion,
+  erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
 import { assertHeldVisible, heldVisibleTo } from './retention.ts';
@@ -229,11 +229,8 @@ export function registerContactRoutes(
   }
 
   /** 410 while the live ledger keeps the id (the erasure lag), then the id answers like an unknown one (PADR-029). */
-  async function erasedProblem(p: PipelineContext, rec: ContactRecord): Promise<ProblemError> {
-    return (await ledgerEntry(p.tx, clock, 'contact', rec.id))
-      ? new ProblemError('record_erased')
-      : new ProblemError('not_found');
-  }
+  const erasedProblem = (p: PipelineContext, rec: ContactRecord): Promise<ProblemError> =>
+    sharedErasedProblem(p.tx, clock, rec.id);
 
   app.get<{ Querystring: { limit?: number; cursor?: string } }>(
     '/v1/contacts',
