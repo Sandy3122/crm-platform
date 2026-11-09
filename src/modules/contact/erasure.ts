@@ -48,6 +48,13 @@ export const CONTACT_ERASURE_KIND = 'contact.erasure';
 /** what an erased Contact's name becomes (the row stays as the tombstone the 410 answers from) */
 export const ERASED_NAME = 'Erased';
 
+/**
+ * Another module's part of an erasure (its records about the Contact: Company links, tasks, conversations ...), run
+ * in the erasure transaction after the Contact's own steps. Registered at the composition root, never by the
+ * platform. Returns counts by kind (audit data), never ids of other people.
+ */
+export type ErasureHook = (c: ContactCtx, e: { erasedIds: string[] }) => Promise<Record<string, number>>;
+
 export interface ErasureResult {
   /** the erased Contacts: the one asked for first, then the ones merged into it */
   erasedIds: string[];
@@ -122,6 +129,8 @@ export async function eraseContact(
     grants: Grants;
     /** the Location the caller's permission was checked in; a Contact moved meanwhile answers like an unknown one */
     checkedLocationId?: string | null;
+    /** the other modules' parts of the erasure */
+    hooks?: ErasureHook[];
   },
 ): Promise<ErasureResult> {
   const first = await getContact(c.tx, contactId);
@@ -308,7 +317,20 @@ export async function eraseContact(
       data: { version: m.version },
     });
 
-  return { erasedIds: [first.id, ...ids.filter((i) => i !== first.id).sort()], reviewRecordIds };
+  const erasedIds = [first.id, ...ids.filter((i) => i !== first.id).sort()];
+  const cleared: Record<string, number> = {};
+  for (const hook of opts.hooks ?? [])
+    for (const [kind, n] of Object.entries(await hook(c, { erasedIds })))
+      cleared[kind] = (cleared[kind] ?? 0) + n;
+  if (Object.keys(cleared).length > 0)
+    await audit(c.tx, {
+      ...c.actor,
+      action: 'contact.erasure_hooks',
+      entityType: 'contact',
+      entityId: first.id,
+      data: Object.fromEntries(Object.entries(cleared).map(([k, n]) => [`cleared_${k}`, n])),
+    });
+  return { erasedIds, reviewRecordIds };
 }
 
 /** What the erasure role deletes for one erased Contact (idempotent). Exported for tests. */
@@ -525,6 +547,8 @@ export interface ErasureRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   keys: FingerprintKeys | undefined;
+  /** the other modules' parts of an erasure (Company links, tasks, conversations ...) */
+  hooks?: ErasureHook[];
 }
 
 /** what deciding an erasure needs, all in the Contact's Location */
@@ -581,6 +605,7 @@ export function registerErasureRoutes(
           keys: deps.keys,
           grants,
           checkedLocationId: rec.locationId,
+          ...(deps.hooks ? { hooks: deps.hooks } : {}),
         });
         return {
           status: 202,
