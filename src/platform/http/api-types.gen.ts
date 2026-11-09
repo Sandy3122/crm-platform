@@ -206,6 +206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts/{id}/erasure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a Contact (and every Contact merged into it)
+         * @description Needs `retention.manage`, `retention_hold.view` and `contacts.view` in the Contact's Location. The tenant's decision, recorded at once: the Contact and its merged-away duplicates are anonymized (name, date of birth, language and custom values except fields kept for counts), unlinked from their contact points, removed from search and the typed index, their relationships revoked; the erasure ledger keeps their ids and a keyed fingerprint of the phones and e-mails that were theirs alone (to block re-import). The consent records and unused contact points are deleted by the erasure work shortly after. The id then answers 410 `record_erased` for the erasure lag (35 days) and 404 after. The response lists other records whose text may mention the person, for review (never changed automatically). 409 `record_held` while held; 409 `record_merged` for a merged id (erase the survivor); 410 when already erased.
+         */
+        post: operations["eraseContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/retention-holds": {
         parameters: {
             query?: never;
@@ -468,6 +488,14 @@ export interface components {
                 [key: string]: number;
             } | null;
             version: number;
+        };
+        ContactErasure: {
+            erased_ids: string[];
+            review_record_ids: {
+                entity_type: string;
+                /** Format: uuid */
+                record_id: string;
+            }[];
         };
         RetentionHold: {
             /** Format: uuid */
@@ -1004,6 +1032,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    eraseContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Erased; the rest of the clean-up runs in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactErasure"];
                 };
             };
             400: components["responses"]["Problem"];

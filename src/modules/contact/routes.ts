@@ -14,6 +14,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
+import { ledgerEntry } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   addContactPoint,
@@ -224,7 +225,14 @@ export function registerContactRoutes(
       const mergedInto = await survivorFor(p, rec);
       throw new ProblemError('record_merged', mergedInto ? { merged_into: mergedInto } : undefined);
     }
-    if (rec.status === 'erased') throw new ProblemError('record_erased');
+    if (rec.status === 'erased') throw await erasedProblem(p, rec);
+  }
+
+  /** 410 while the live ledger keeps the id (the erasure lag), then the id answers like an unknown one (PADR-029). */
+  async function erasedProblem(p: PipelineContext, rec: ContactRecord): Promise<ProblemError> {
+    return (await ledgerEntry(p.tx, clock, 'contact', rec.id))
+      ? new ProblemError('record_erased')
+      : new ProblemError('not_found');
   }
 
   app.get<{ Querystring: { limit?: number; cursor?: string } }>(
@@ -279,7 +287,7 @@ export function registerContactRoutes(
     async (req, reply) => {
       const result = await pipeline.run(req, async (p) => {
         const rec = await visible(p, req.params.id, req.id);
-        if (rec.status === 'erased') throw new ProblemError('record_erased');
+        if (rec.status === 'erased') throw await erasedProblem(p, rec);
         if (rec.status === 'merged') {
           const mergedInto = await survivorFor(p, rec);
           // a survivor the caller cannot see is not shown: the record answers like one outside their scope
