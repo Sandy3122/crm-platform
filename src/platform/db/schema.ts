@@ -128,6 +128,25 @@ export interface ContactTable {
   updated_at: Timestamp;
 }
 
+export interface CompanyTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  custom_values: Generated<unknown>;
+  status: Generated<'active' | 'archived'>;
+  version: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CompanyContactTable {
+  tenant_id: TenantId;
+  company_id: string;
+  contact_id: string;
+  role: string | null;
+  created_at: Timestamp;
+}
+
 export interface ContactPointTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -752,6 +771,8 @@ export interface DB {
   'contact.consent': ConsentTable;
   'contact.relationship': RelationshipTable;
   'contact.merge_request': MergeRequestTable;
+  'company.company': CompanyTable;
+  'company.company_contact': CompanyContactTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
