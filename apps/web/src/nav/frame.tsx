@@ -73,10 +73,12 @@ function TabStrip({ item }: { item: NavItem }) {
 }
 
 /** A screen the config knows about but nobody has built yet: honest, with its title, never blank. */
-export function ComingSoon({ title }: { title: Msg }) {
+export function ComingSoon({ title }: { title: Msg[] }) {
   return (
     <div className="p-6">
-      <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">{label(title)}</h1>
+      <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">
+        {title.map(label).join(' · ')}
+      </h1>
       <p className="mt-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {msg({ id: 'screen.comingSoon', message: 'This screen is not built yet.' })}
       </p>
@@ -87,7 +89,7 @@ export function ComingSoon({ title }: { title: Msg }) {
 /** An address that matches nothing in the config. The path is never shown (it could carry anything). */
 export function NotFoundPage() {
   return (
-    <main className="p-6">
+    <div className="p-6">
       <EmptyState data-state="not-found">
         <EmptyStateIcon>
           <Icon icon={SearchX} name="SearchX" />
@@ -108,6 +110,6 @@ export function NotFoundPage() {
           {msg({ id: 'screen.notFound.action', message: 'Go to Today' })}
         </Link>
       </EmptyState>
-    </main>
+    </div>
   );
 }

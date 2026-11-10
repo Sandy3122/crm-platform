@@ -11,7 +11,8 @@ import { ComingSoon, NotFoundPage, ScreenFrame } from './frame';
  * on the screen (PADR-070 §7: no personal data in titles). Route params are IDs only.
  */
 export interface RouteHandle {
-  title: Msg;
+  /** one or more fixed messages, joined with " · " through the labels seam (labels.ts) */
+  title: Msg[];
 }
 
 type Lazy = NonNullable<RouteObject['lazy']>;
@@ -21,7 +22,7 @@ export const SCREENS: Record<string, Lazy> = {
   '/today': () => import('../pages/today.tsx'),
 };
 
-export const NOT_FOUND_TITLE: Msg = { id: 'title.notFound', message: 'Page not found' };
+export const NOT_FOUND_TITLE: Msg[] = [{ id: 'title.notFound', message: 'Page not found' }];
 
 function flatten(items: NavItem[], out = new Map<string, NavItem>()): Map<string, NavItem> {
   for (const item of items) {
@@ -36,7 +37,7 @@ const ITEMS = flatten(NAV);
 /** The frame (breadcrumbs, record tabs) around one screen, which is the index child so it loads lazily. */
 function framed(
   item: NavItem,
-  title: Msg,
+  title: Msg[],
   screen: Pick<IndexRouteObject, 'lazy' | 'element'>,
   path: string,
 ): RouteObject {
@@ -78,7 +79,7 @@ export function appRoutes(): RouteObject[] {
   });
   const today = ITEMS.get('today');
   const todayScreen = SCREENS['/today'];
-  const home = today && todayScreen ? [framed(today, today.label, { lazy: todayScreen }, '/')] : [];
+  const home = today && todayScreen ? [framed(today, [today.label], { lazy: todayScreen }, '/')] : [];
   // The catch-all shows a fixed page and never reads the address, so nothing typed in a URL reaches the screen.
   const notFound: RouteObject = {
     path: '*',

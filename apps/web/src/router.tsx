@@ -16,19 +16,20 @@ import { sessionStore, signInContext } from '@/api/session';
 import { AppShell } from '@/components/layout/app-shell';
 import { ErrorState } from '@/components/patterns/states';
 import { Spinner } from '@/components/ui/spinner';
+import { label } from '@/nav/labels';
 import { appRoutes, type RouteHandle } from '@/nav/routes';
 
 export type { RouteHandle };
 
 const APP_NAME = { id: 'app.name', message: 'Clinic CRM' };
-const title = (id: string, message: string): RouteHandle => ({ title: { id, message } });
+const title = (id: string, message: string): RouteHandle => ({ title: [{ id, message }] });
 
 function TitleSync() {
   const matches = useMatches();
   const handle = [...matches].reverse().find((m) => (m.handle as RouteHandle | undefined)?.title)?.handle as
     | RouteHandle
     | undefined;
-  const page = handle ? i18n._(handle.title.id, undefined, { message: handle.title.message }) : null;
+  const page = handle ? handle.title.map(label).join(' · ') : null;
   useEffect(() => {
     const app = i18n._(APP_NAME.id, undefined, { message: APP_NAME.message });
     document.title = page ? `${page} · ${app}` : app;
