@@ -1,73 +1,69 @@
-# Handoff: M1-15 built and reviewed (5 rounds, SAFE TO MERGE), not committed — on branch m1-15-list-filters-saved-views
+# Handoff: M1-17 done and merged; main CI green; next is M1-18
 
 ## Goal
 Build the CRM platform's M1 milestone task by task (`docs/build/TASKS-M1.md`), one task per session: plan, build
 with tests, run gates, get reviewed, commit, merge to `main`, retire old branches, move on.
 
-## Done
-- M1-15 (List filters and saved views) fully built and reviewed on branch `m1-15-list-filters-saved-views`
-  (created from `main` at commit `75575cf`), **not yet committed** — the owner asked to review before any commit.
-- New: `src/platform/views/index.ts` (saved views, greenfield), `platform.saved_view` table in
-  `migrations/current.sql` (appended after M1-14, schema stays 27 — one pending schema number for the whole
-  stacked file), `GET /v1/inquiries` gained a `field_id`/`eq`/`gte`/`lte` custom-field filter,
-  `src/modules/inquiry/commands.ts` gained `listInquiriesByIds` and `visibleInquiryIds`,
-  `src/platform/fields/index.ts`'s `queryFieldIndex` gained an additive `recordIds` restriction.
-- `isolation-auditor` ran **five rounds** on this task, final verdict SAFE TO MERGE. Round 1: 7 findings (free
-  text in a URL as a filter value; a shared saved view exposing filter values to a viewer who can't read the
-  field; a broken `queryFieldIndex` paging contract; weak A6 test permissions; missing isolation tests; raw
-  500s on bad input; misc doc/process items) — all fixed. Round 2: confirmed those fixes, found ONE required
-  issue (a count-leak side channel in the custom-field filter) plus 6 low-severity follow-ups — the 6 fixed
-  immediately, the required one took two MORE wrong attempts (reordering a completeness check) before round 3
-  named the real defect (the typed index's 200-row cap was applied across the WHOLE TENANT before any
-  Location/hold narrowing, inside the shared query itself — no amount of reordering a check that runs AFTER
-  that could fix it). Round 4 confirmed the real fix (push the Location/hold-narrowed candidate set into the
-  query BEFORE its cap, via a new `recordIds` parameter) and found one more required issue (a 500 once a
-  viewer's scope holds ~65,000+ Inquiries — a Postgres bind-parameter limit, not a leak) plus two low findings
-  (a per-Location retention-hold permission was checked too conservatively; the completeness check used a
-  stale/approximate count instead of the exact one). Round 5, narrowly scoped to those three round-4 findings,
-  confirmed all fixed. Full detail in `docs/build/TASKS-M1.md` M1-15, "N1, in three attempts".
-- `migration-reviewer`: verdict COMMIT, two low fixes applied (dropped a redundant index, added `revoke all`).
-- `npx vitest run`: 1162/1162, confirmed clean on a fresh run (after retrying past the known local flake, see
-  below). `npm run ci`: all gates green on the final run. `npm run typecheck`/`lint`/`boundaries`: clean.
-  `docker run tufin/oasdiff breaking` against `main`: no breaking changes.
+## Done this session
+- Finished the M1-14/M1-15 cleanup from the previous handoff: committed migration `000027`, merged via PR #58,
+  branch retention (retired `m1-11-inquiry`, `m1-11b-inactivity`). `main`'s CI was green going into this task.
+- Built and merged **M1-17 (real change-feed endpoint and `entity_type` check)**, branch `m1-17-change-feed`,
+  PR #59, merged `2026-11-10T08:11:56Z`. Full detail, evidence and reviewer findings in `docs/build/TASKS-M1.md`
+  under "## M1-17". Summary:
+  - Real `GET /v1/changes` route (`src/platform/http/routes/changes.ts`), replacing the A5 proof test's test-only
+    `/v1/test-feed` route. Gated by one new permission, `changes.view` (tenant-scoped; the feed has no Location
+    dimension).
+  - Migration `000028`: CHECK on `platform.change_entry.entity_type`, listing the 10 values every M1 module
+    actually writes through `recordChange` (contact, consent, relationship, contact_merge, company, inquiry,
+    referrer, task, deal, conversation). `FeedEntityType` union added in `src/platform/feed/index.ts` so a
+    forgotten widening is a compile error, not a runtime failure.
+  - OpenAPI contract (`/v1/changes`, `ChangeEntry`/`ChangePage`) added, additive only (confirmed with `oasdiff`
+    against `main`).
+  - Closes `docs/status/PROOFS.md` A5 gaps (2) (410 on a real route) and (3) (`entity_type` CHECK). A5 gap (1)
+    (real write paths) stays open per module (restore/migration tooling still has none).
+  - Reviewers: `isolation-auditor` (SAFE TO MERGE; two low findings fixed — an over-bigint cursor now answers 400
+    not a database-overflow 500; the isolation test strengthened to cover overlapping tenant `seq` ranges and
+    independent purge points, not just "the other tenant has zero rows"). `migration-reviewer` (COMMIT AFTER
+    FIXES, applied — corrected a wrong NOT-VALID/VALIDATE comment, the idempotency guard now also checks the
+    constraint definition, matching the 000018/000019 pattern).
+  - New named gaps recorded (not built, by owner-approved scope decision, same pattern as the A6 drill-down
+    PARTIAL): per-entity-type/per-record visibility filtering on the feed (the decision doc's "entries the
+    caller cannot see are skipped" — deferred to a later milestone); `merged_into` on merge entries (the
+    survivor id isn't stored on `change_entry`, only on `contact.contact.merged_into`, contacts only); a
+    scheduled purge job (`purgeFeed` still has no caller outside tests).
+- Migration `000028` committed via `graphile-migrate commit` (owner approved first, per the standing rule) on the
+  same branch before merging, so `main`'s "current.sql must be empty" CI gate stayed green through this merge —
+  unlike the M1-14/M1-15 merge, which needed a follow-up PR to fix it.
+- Branch retention: was at 6 branches besides `main` after the M1-17 merge; retired `m1-12-task` (oldest, fully
+  in `main`). `npm run branches:check` → "all work is in main". Current branches besides `main`:
+  `m1-13-conversation`, `m1-14-deal`, `m1-15-list-filters-saved-views`, `m1-17-change-feed`,
+  `m1-27-migration-commit`.
+- `npm run ci` green locally (13 gates), 3+ consecutive full-suite green runs (1167/1167); GitHub CI green on
+  `main` after the merge (run 42780753472, "release gates" passed).
 
-## Key decisions
-- **A6 drill-down criterion is PARTIAL — owner accepted this 2026-11-10.** The composition that would close it
-  is proven sound in tests, but `drillDownFunnel` itself is unchanged (no live route exists, same as before
-  this task). The owner chose to accept PARTIAL with a named M7 follow-up (wire a live route to the
-  already-proven composition) rather than close it now with real funnel-cell list filters (bigger than this
-  task). See `docs/build/TASKS-M1.md` M1-15 and `docs/status/PROOFS.md` A6 row.
-- **M1-14 and M1-15 must be committed together as one `000027`** if/when the owner runs `db:commit` — both
-  share the same pending schema number. Committing M1-14 alone first would require M1-15 to move to 28.
-- **A hard lesson from this task, worth remembering**: my own first fix for the count-leak finding looked
-  correct to me and passed its own test, twice, before an independent reviewer found it was still wrong both
-  times — the test itself wasn't strong enough to tell a correct fix apart from an incorrect one (it never
-  forced actual truncation). Self-verification was not enough for this kind of cross-scope correctness issue;
-  only an independent, adversarial review caught it. Weigh that when deciding how much to trust a single
-  reviewer pass on security-adjacent logic in future tasks.
-- Pre-existing, unrelated CI flakiness found and investigated during this session, all tracing to resource
-  contention in this local environment (many background processes run alongside the test suite here): the
-  vitest step occasionally hits Postgres's local connection limit; the web build/Playwright step occasionally
-  runs 20-30x slower and times out; once, the telemetry privacy scan found empty capture files even though the
-  preceding vitest run reported all green. The connection-limit case reproduced identically on a clean `main`
-  baseline (via `git stash`) before any M1-15 change existed — none of this is caused by this task, none of it
-  is in STAGE17's known reds. Retrying the same command cleared it every time this session.
-- `.claude/settings.json` was committed directly to `main` by the owner earlier this session (commit `75575cf`,
-  pushed). `HANDOFF.md` stays uncommitted on purpose, as always.
+## Found and flagged, not fixed (owner's call, left alone)
+- `tools/orchestrate/run.ts`'s `done <ID>` check has a parsing bug: it splits `git log` output on a `\x1e`
+  separator but doesn't strip the newline `git log` inserts before each record, so every commit but the first
+  fails a `startsWith` author check — a false positive. Verified directly with `git log --format` that all of
+  this session's commits are correctly authored. Did not touch `tools/orchestrate/` without the owner's say.
 
-## Files
-- `docs/build/TASKS-M1.md` — full M1-15 write-up (evidence, all four review rounds, owner decisions needed).
-- `docs/status/PROOFS.md` — A6 row updated to PARTIAL for gap (a) with the composition evidence.
-- `src/platform/views/index.ts`, `src/modules/inquiry/{commands,routes}.ts`, `src/platform/fields/index.ts`,
-  `src/platform/retention/index.ts`, `src/app/main.ts`, `migrations/current.sql`, `api/openapi.yaml` — the
-  implementation.
-- `test/saved-views-api.test.ts` (new), `test/inquiry-api.test.ts`, `test/proofs/a6-reporting.test.ts` — tests.
+## Key facts carried over
+- A6 drill-down criterion is PARTIAL — owner accepted 2026-11-10, M7 follow-up noted. See `docs/build/TASKS-M1.md`
+  M1-15 and `docs/status/PROOFS.md` A6 row.
+- A5 is still PARTIAL overall (gap (1) open per module; the three new M1-17 gaps above are also open) — see the
+  A5 row and the "closes in" table in `docs/status/PROOFS.md`.
 
 ## Next steps
-1. Owner: decide the A6 PARTIAL question above.
-2. Owner: review the diff on `m1-15-list-filters-saved-views`, then say go/no-go for commit + PR + merge
-   (per the release rule, this would normally auto-merge once green and reviewed, but the owner asked to look
-   first this time).
-3. After that: M1-16 is already done; next open M1 task is M1-17 (real change-feed endpoint and `entity_type`
-   CHECK) or M1-18 (staff UI navigation framework) — check `docs/build/TASKS-M1.md` for the current `todo` list.
-   Use `/next-task` to claim it.
+Per `docs/build/TASKS-M1.md`, the only open M1 task left at this depth is:
+- **M1-18** Staff UI: navigation framework and record screens (depends on M1-05, done). Config-driven navigation
+  framework first, then Contact/Company/Inquiry/Deal/Task list/detail screens with every designed state. Bigger,
+  UI-side; needs `frontend-builder` and `ui-reviewer` with screenshots (light, dark, right-to-left).
+- M1-19 (two-tenant demo) depends on M1-18; M1-20 (proof re-runs) depends on M1-09, M1-12, M1-15, M1-16, M1-17 (all
+  done now) plus M1-16's own acceptance boxes, which are still unchecked in the task file — worth a look before
+  M1-20 starts. M1-21 (stage close) depends on all of the above.
+
+Use `/next-task` to claim M1-18 and plan it before editing (per the normal workflow — plan mode, owner approval,
+then build with tests).
+
+Current session: M1-14/M1-15 migration cleanup, then M1-17 (real change-feed endpoint and entity_type check)
+Next session: M1-18 (staff UI navigation framework and record screens)
