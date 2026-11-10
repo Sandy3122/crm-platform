@@ -74,5 +74,6 @@ export function platformPermissions(): PermissionCatalogue {
   p('reports.portfolio', 'See the portfolio view across tenants');
   p('referral_report.view', 'See the referral report');
   p('referral_report.close', 'Close a month of the referral report');
+  p('changes.view', 'Read the change feed');
   return c;
 }

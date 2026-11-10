@@ -13,8 +13,21 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
 
+/** Every value the change_entry.entity_type CHECK allows (migration 000028). A new one needs the CHECK widened first. */
+export type FeedEntityType =
+  | 'contact'
+  | 'consent'
+  | 'relationship'
+  | 'contact_merge'
+  | 'company'
+  | 'inquiry'
+  | 'referrer'
+  | 'task'
+  | 'deal'
+  | 'conversation';
+
 export interface ChangeInput {
-  entityType: string;
+  entityType: FeedEntityType;
   entityId: string;
   entityVersion: number | bigint;
   op: ChangeOp;
@@ -100,6 +113,7 @@ export interface FeedEntry {
   entity_version: string;
   op: string;
   origin: string;
+  occurred_at: string;
 }
 
 export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Promise<FeedEntry[]> {
@@ -108,7 +122,8 @@ export async function readFeed(tx: TenantTx, afterSeq: bigint, limit = 500): Pro
   }>`select purged_through_seq::text as purged from platform.feed_state`.execute(tx.db);
   if (afterSeq < BigInt(st.rows[0]?.purged ?? '0')) throw new CursorExpired();
   const r = await sql<FeedEntry>`
-    select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op, c.origin
+    select c.seq::text as seq, c.entity_type, c.entity_id, c.entity_version::text as entity_version, c.op,
+           c.origin, c.created_at::text as occurred_at
       from platform.change_entry c
      where c.seq > ${afterSeq.toString()}::bigint
      order by c.seq limit ${limit}`.execute(tx.db);
