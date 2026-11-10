@@ -50,7 +50,41 @@ import { createLogger } from '../platform/log/index.ts';
 import { platformPermissions } from '../platform/policy/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime } from '../platform/runtime/index.ts';
+import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { inactivity } from './inquiry-config.ts';
+
+// The one place that knows every module's view permission and built-in list-filter keys (platform never
+// imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
+// list of codes -- never free text (PADR-053:300). Contact, Company, Task, Deal and Conversation have no
+// built-in list filters yet, only the `field_id` custom-field path every entity type gets.
+const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
+  contact: { viewPermission: 'contacts.view', keys: {} },
+  company: { viewPermission: 'companies.view', keys: {} },
+  inquiry: {
+    viewPermission: 'inquiries.view',
+    keys: {
+      contact_id: 'id',
+      stage_id: 'id',
+      referrer_id: 'id',
+      outcome: ['open', 'won', 'lost'],
+      source_category: [
+        'meta_ads',
+        'whatsapp_ad',
+        'google_ads',
+        'website',
+        'referral',
+        'walk_in',
+        'phone',
+        'organic_social',
+        'other',
+        'unknown',
+      ],
+    },
+  },
+  task: { viewPermission: 'tasks.view', keys: {} },
+  deal: { viewPermission: 'deals.view', keys: {} },
+  conversation: { viewPermission: 'conversations.view', keys: {} },
+};
 
 const config = loadConfig();
 const log = createLogger({ clock: systemClock }).with({ tenantId: 'platform', correlationId: 'api-process' });
@@ -108,6 +142,13 @@ registerMergeRoutes(server.app, server.pipeline, {
   ],
 });
 registerRetentionRoutes(server.app, server.pipeline, { clock: systemClock, registry });
+// Saved views: a name and a filter spec only, run against each module's own list route at read time, so a
+// shared view always applies the viewer's own permissions and field visibility, never a cached result
+registerSavedViewRoutes(server.app, server.pipeline, {
+  clock: systemClock,
+  permissions,
+  schemas: SAVED_VIEW_SCHEMAS,
+});
 const keys = config.retention.fingerprintRootKey
   ? fingerprintKeys(config.retention.fingerprintRootKey)
   : undefined;

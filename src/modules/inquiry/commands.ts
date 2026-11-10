@@ -25,6 +25,7 @@ import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
 import { lockCompanyShared } from '../company/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import {
@@ -619,6 +620,57 @@ export async function listInquiriesOfContact(tx: TenantTx, contactId: string): P
   if (!isUuid(contactId)) return [];
   const rows = await selectInquiries(tx).where('i.contact_id', '=', contactId).orderBy('i.id').execute();
   return rows.map((r) => toRecord(r as Row));
+}
+
+/**
+ * The Inquiries among `ids` the caller's Location scope lets through, in id order. For a candidate set computed
+ * elsewhere (a custom-field filter's typed-index match, a reporting drill-down cell) that still needs the same
+ * record-level authorization the plain list applies; the caller still runs `seeable()` and `present()` on the
+ * result, same as `listInquiries`.
+ */
+export async function listInquiriesByIds(
+  tx: TenantTx,
+  q: { ids: string[]; locations: 'all' | string[] },
+): Promise<InquiryRecord[]> {
+  const ids = [...new Set(q.ids.filter(isUuid))];
+  if (ids.length === 0 || (q.locations !== 'all' && q.locations.length === 0)) return [];
+  let query = selectInquiries(tx).where('i.id', 'in', ids).orderBy('i.id');
+  if (q.locations !== 'all') query = query.where('i.location_id', 'in', q.locations);
+  return (await query.execute()).map((r) => toRecord(r as Row));
+}
+
+/**
+ * Every Inquiry id in this viewer's own Location scope, held ones left out per the SAME per-Location
+ * `retention_hold.view` check `heldVisibleTo` applies elsewhere (the Contact's own Location, not the
+ * Inquiry's) -- the exact check still runs afterward too, in `seeable()`, on whatever this id set is used to
+ * fetch; this function exists only to bound a CANDIDATE set before it meets a shared cap, never to be the
+ * final word on visibility by itself.
+ *
+ * Why this exists: a global cap applied before Location/hold narrowing (as `queryFieldIndex`'s own `limit`
+ * is) makes which of a restricted viewer's OWN records survive the cap depend on how many records outside
+ * their scope happen to sort ahead of them -- a cross-scope side channel, not just an incomplete page. Pass
+ * this id set as `queryFieldIndex`'s `recordIds` so the cap applies only within the viewer's own scope.
+ */
+export async function visibleInquiryIds(
+  tx: TenantTx,
+  q: { locations: 'all' | string[] },
+  grants: Grants,
+): Promise<string[]> {
+  if (q.locations !== 'all' && q.locations.length === 0) return [];
+  let query = tx.db
+    .selectFrom('inquiry.inquiry as i')
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.tenant_id', '=', 'i.tenant_id').onRef('c.id', '=', 'i.contact_id'),
+    )
+    .select(['i.id', 'i.contact_id', 'c.location_id as contact_location_id']);
+  if (q.locations !== 'all') query = query.where('i.location_id', 'in', q.locations);
+  const rows = await query.execute();
+  const held = await heldAmong(tx, 'contact', [...new Set(rows.map((r) => r.contact_id))]);
+  return rows
+    .filter(
+      (r) => !held.has(r.contact_id) || grants.has('retention_hold.view', r.contact_location_id ?? undefined),
+    )
+    .map((r) => r.id);
 }
 
 export async function moveStage(

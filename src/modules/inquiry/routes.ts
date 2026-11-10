@@ -13,9 +13,12 @@ import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import {
   catalogueFor,
+  catalogueId,
   type FieldDefinition,
   FieldRejected,
+  getFieldDefinition,
   listFieldDefinitions,
+  queryFieldIndex,
 } from '../../platform/fields/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
@@ -23,6 +26,7 @@ import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
+import { assertFilterShape, assertListFilterable, parseFilterValue } from '../../platform/views/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   assertHeldVisible,
@@ -41,11 +45,13 @@ import {
   type InquiryRecord,
   linkAttendee,
   listInquiries,
+  listInquiriesByIds,
   moveStage,
   type Outcome,
   StaleInquiryVersion,
   setReferrer,
   updateInquiry,
+  visibleInquiryIds,
 } from './commands.ts';
 import {
   applyInactivity,
@@ -478,6 +484,10 @@ export function registerInquiryRoutes(
       outcome?: Outcome;
       source_category?: string;
       referrer_id?: string;
+      field_id?: string;
+      eq?: string;
+      gte?: string;
+      lte?: string;
     };
   }>(
     '/v1/inquiries',
@@ -493,6 +503,12 @@ export function registerInquiryRoutes(
             outcome: { type: 'string', enum: ['open', 'won', 'lost'] },
             source_category: { type: 'string', enum: SOURCE_ENUM },
             referrer_id: ID,
+            // one custom-field filter (M1-15): the field catalogue gates it, same as a write or a sort
+            // (PADR-036). It replaces id-cursor paging for this call; see the note below.
+            field_id: ID,
+            eq: { type: 'string', maxLength: 200 },
+            gte: { type: 'string', maxLength: 200 },
+            lte: { type: 'string', maxLength: 200 },
           },
         },
         response: { 200: pageOf(inquirySchema) },
@@ -502,8 +518,97 @@ export function registerInquiryRoutes(
       pipeline.run(req, async (p) => {
         if (!(await p.access.grants()).hasAny('inquiries.view')) throw new ProblemError('forbidden');
         const limit = req.query.limit ?? DEFAULT_LIMIT;
-        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const qy = req.query;
+        const defs = await listFieldDefinitions(p.tx, 'inquiry');
+        // eq/gte/lte mean nothing without field_id to apply them to
+        if (
+          qy.field_id === undefined &&
+          (qy.eq !== undefined || qy.gte !== undefined || qy.lte !== undefined)
+        )
+          throw new ProblemError('bad_request');
+        if (qy.field_id) {
+          // a candidate set from the typed index, not id order: it does not combine with cursor paging or
+          // with the filters below. The 200-row cap is spent inside this viewer's OWN scope (see
+          // visibleInquiryIds below), never on the tenant's whole match count, so hitting it only ever means
+          // THIS viewer's own matches may be more than 200 -- never a silently short or empty page while more
+          // of what they themselves could see exists, and never a side channel onto what they can't see.
+          if (
+            qy.cursor !== undefined ||
+            qy.contact_id !== undefined ||
+            qy.stage_id !== undefined ||
+            qy.outcome !== undefined ||
+            qy.source_category !== undefined ||
+            qy.referrer_id !== undefined
+          )
+            throw new ProblemError('bad_request');
+          const ops = (['eq', 'gte', 'lte'] as const).filter((k) => qy[k] !== undefined);
+          if (ops.length === 0) throw new ProblemError('bad_request');
+          const grants = await p.access.grants();
+          const catalogue = await catalogueFor(p.tx, permissions, 'inquiry');
+          const def = await getFieldDefinition(p.tx, qy.field_id);
+          if (def?.entityType !== 'inquiry') throw new ProblemError('not_found');
+          catalogue.assertFilterable(grants, [catalogueId(def)]); // 403 filter_not_permitted first (PADR-036)
+          assertListFilterable(def); // then: is this field's type even a list filter at all (PADR-053:297)
+          // boolean and choice have no ordering: gte/lte on either is a shape error, not a query the index can run
+          if ((def.type === 'boolean' || def.type === 'choice') && ops.some((op) => op !== 'eq'))
+            throw new ProblemError('bad_request');
+          let eq: string | number | boolean | undefined;
+          let gte: string | number | undefined;
+          let lte: string | number | undefined;
+          try {
+            if (qy.eq !== undefined) {
+              eq = parseFilterValue(def.type, qy.eq);
+              assertFilterShape(def, eq);
+            }
+            if (qy.gte !== undefined) {
+              const v = parseFilterValue(def.type, qy.gte);
+              assertFilterShape(def, v);
+              gte = v as string | number;
+            }
+            if (qy.lte !== undefined) {
+              const v = parseFilterValue(def.type, qy.lte);
+              assertFilterShape(def, v);
+              lte = v as string | number;
+            }
+          } catch {
+            throw new ProblemError('bad_request');
+          }
+          // the FIELD permission check has no Location context, so the typed index's own `limit` must never
+          // apply to the whole tenant's matches: this viewer's OWN candidate id set is computed FIRST and
+          // passed as `recordIds`, so the shared 200-row cap is spent only within this viewer's own scope.
+          // Intersecting Location/holds AFTER a tenant-wide top-200 (the earlier, wrong shape of this fix)
+          // would make which of the viewer's own, truly-visible records survive the cap depend on how many
+          // records OUTSIDE their scope happen to sort ahead of them -- a cross-scope side channel, not just
+          // an incomplete page.
+          const locations = await locationsOf(p);
+          const candidateIds = await visibleInquiryIds(p.tx, { locations }, grants);
+          const matches =
+            candidateIds.length === 0
+              ? []
+              : await queryFieldIndex(p.tx, {
+                  entityType: 'inquiry',
+                  fieldId: qy.field_id,
+                  grants,
+                  catalogue,
+                  recordIds: candidateIds,
+                  ...(eq !== undefined ? { eq } : {}),
+                  ...(gte !== undefined ? { gte } : {}),
+                  ...(lte !== undefined ? { lte } : {}),
+                  limit: 201, // one past the cap: tells "more than 200" apart from "exactly 200"
+                });
+          // matches already contains only this viewer's own candidates (recordIds above), so its length is
+          // the true answer about THEIR OWN completeness -- deciding on it here is no longer a cross-scope
+          // side channel, and unlike deciding on seeable()'s count, it cannot go stale if a hold changes
+          // between this query and that one, and it cannot false-positive a viewer whose own matches are
+          // exactly 200.
+          if (matches.length > 200) throw new ProblemError('bad_request');
+          const rows = await listInquiriesByIds(p.tx, { ids: matches.map((m) => m.recordId), locations });
+          // seeable() is still the exact, authoritative held-Contact check per row (visibleInquiryIds above
+          // narrows by the same per-Location retention_hold.view rule, but as a candidate-set approximation,
+          // not the final word) -- it can only ever further narrow `rows`, never add to it.
+          return { data: await present(p, defs, await seeable(p, req, rows)), next_cursor: null };
+        }
+        const after = qy.cursor === undefined ? undefined : decodeCursor(qy.cursor);
         const rows = await listInquiries(p.tx, {
           limit: limit + 1,
           locations: await locationsOf(p),
@@ -516,7 +621,6 @@ export function registerInquiryRoutes(
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
-        const defs = await listFieldDefinitions(p.tx, 'inquiry');
         return {
           data: await present(p, defs, await seeable(p, req, page)),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,

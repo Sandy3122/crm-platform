@@ -330,14 +330,269 @@ Reviewers: `independent-reviewer` (note, PASS after 1 revision), `isolation-audi
 fixed), `migration-reviewer` (migration, COMMIT AFTER FIXES, required fixes applied).
 
 ## M1-15 List filters and saved views
-Status: todo · Depends on: M1-03, M1-05 · Context: PADR-004, 036, 053, `TASKS-S17` 435
+Status: done, one criterion PARTIAL — owner accepted 2026-11-10, M7 follow-up noted below (Claude Code) · Depends on: M1-03, M1-05 · Context: PADR-004, 036, 053, `TASKS-S17` 435
 Steps: list filters and saved views run with the viewer's permissions; drill-down from reports through the list API (A6 gap).
 Acceptance:
-- [ ] A saved view shared with another user shows that user's own permitted rows and fields.
-- [ ] A filter on a field the viewer cannot see answers `filter_not_permitted`.
-- [ ] A6 drill-down numbers equal the list counts.
-Isolation cases: saved views per tenant and user.
-Reviewers: `isolation-auditor`.
+- [x] A saved view shared with another user shows that user's own permitted rows and fields. A saved view
+  stores only a name and a filter spec, never materialized rows; "running" it means calling the normal list
+  route with those filters, so the viewer's own permissions and field visibility apply every time by
+  construction. A shared view naming a custom field the viewer cannot currently read is left out of their list
+  and their direct `GET` entirely (never shown with the field redacted, which would still confirm it exists).
+  Proof: `test/saved-views-api.test.ts` ("shared view runs under the viewer's own permissions").
+- [x] A filter on a field the viewer cannot see answers `filter_not_permitted`. Proof: `test/inquiry-api.test.ts`
+  ("custom-field list filter"); also 400 when the field's type is not one PADR-053:297 allows as a list filter
+  (`choice`, `number`, `boolean`, `date`, `datetime` — never `text`, which would put free text in a URL).
+- [ ] **A6 drill-down numbers equal the list counts — PARTIAL.** The composition that closes this (reuse the
+  list route's per-record authorization and field visibility for a drill-down cell) is proven in
+  `test/proofs/a6-reporting.test.ts` ("A6 gap (a)"): for an unrestricted viewer the composed count equals the
+  funnel rollup's count for the cell; a held Contact is correctly left out for a non-holder and correctly
+  included for a holder; a `reports.view`-only viewer (no `inquiries.view`) gets nothing. What is **not** proven,
+  by design (see owner decision below): `drillDownFunnel` itself (`src/platform/reporting/read.ts`) is
+  unchanged and still has no per-record check — the composition lives only in the test. There is still no
+  public HTTP route for drill-down (there never was one: nothing in `api/openapi.yaml` called it before this
+  task either). `present()` (field visibility) is a closure private to `registerInquiryRoutes`, so the test
+  cannot call it; it uses the same underlying field-catalogue projection logic by hand instead.
+Isolation cases: saved views per tenant and user (RLS, private-view ownership, cross-tenant GET/PATCH/DELETE);
+the custom-field list filter's Location scope, held-Contact exclusion and cross-tenant field id, on top of the
+existing Inquiry isolation cases.
+Reviewers: `isolation-auditor` (five rounds, final verdict SAFE TO MERGE: 7 findings on the first pass; round 2
+confirmed those fixes and found one new required issue (N1) plus six low-severity follow-ups; round 3,
+narrowly scoped to N1, found the round-2 fix for it was still wrong and named the real defect; round 4,
+narrowly scoped to the real fix, found it correct plus one more required issue (a parameter-limit 500 on a
+large tenant) and two low findings; round 5, narrowly scoped to round 4's three findings, confirmed all fixed
+— see "N1, in three attempts" below for the full history), `migration-reviewer` (verdict COMMIT, two low fixes
+applied).
+
+### Owner decision: PARTIAL accepted for the A6 drill-down criterion (2026-11-10)
+Earlier in this session the owner already decided the SCOPE question — no new public HTTP route for
+drill-down in this task (dashboards, which would consume one, are M7). What was still open — whether that
+leaves criterion 3 at an acceptable PARTIAL for M1-15 to be called finished, or whether it needs real
+funnel-cell list filters built now instead (bigger than this task's plan) — the owner decided: **accept
+PARTIAL**. M7 (when the real dashboard/drill-down UI is built) gets a named follow-up to wire an actual route
+to the composition this task proved (`listInquiriesByIds` + `seeable()` + `present()` on a funnel cell's
+candidate ids, proven in `test/proofs/a6-reporting.test.ts`). `docs/status/PROOFS.md`'s A6 row records this.
+
+### What was built
+- `src/platform/views/index.ts` (new): the saved-view platform capability. Saved views are greenfield — no
+  prior table, module or design beyond PADR-036:52. A view stores `entity_type`, `name`, `filters` (jsonb: one
+  `field_id` + `eq`/`gte`/`lte`, or a small per-entity allow-list of built-in keys from `SavedViewSchemas`,
+  never both at once, never free text) and `shared`. CRUD commands + HTTP routes (`/v1/saved-views*`), all
+  through `TenantTx`. `SavedViewSchemas` (each entity type's view permission + built-in filter keys) is injected
+  from `src/app/main.ts`, since platform must never import a module.
+- `migrations/current.sql`: `platform.saved_view` (standard RLS, composite FK to `iam.membership`, `version`
+  for optimistic concurrency). Appended after the M1-14 block; `current.sql` stays uncommitted until the owner
+  runs `db:commit` for both together (schema stays 27 — one pending schema number for the whole stacked file,
+  not one bump per task; `src/platform/db/schema-version.ts` unchanged).
+- `src/modules/inquiry/commands.ts`: `listInquiriesByIds` — the Inquiries among a candidate id set that the
+  caller's Location scope lets through, reusing the same query as `listInquiries`. `visibleInquiryIds` — every
+  Inquiry id in the caller's own Location scope, held ones left out by the same per-Location
+  `retention_hold.view` rule `heldVisibleTo` applies elsewhere (the held Contact's own Location, via a join,
+  not the Inquiry's); `seeable()` is still the exact, authoritative check on whatever this id set is used to
+  fetch, since this function is only a candidate-set approximation ahead of a shared cap, never the final word.
+- `src/platform/fields/index.ts`: `queryFieldIndex` gained an additive, optional `recordIds` parameter —
+  restrict to these record ids, applied in SQL (one array parameter, `= any($1::uuid[])`, not one bind
+  parameter per id — PostgreSQL has a 65535-parameter-per-statement limit, and a tenant-wide caller's candidate
+  set can run into the tens of thousands) BEFORE the typed index's own row cap, never after. Existing callers
+  (M1-03) are unaffected. Its clamp now allows 201, one past the published 200-row cap, so a caller can tell
+  "more than 200 exist" apart from "exactly 200 exist" in one query. Its CONTRACT comment now says plainly that
+  a caller whose own candidate set could exceed the cap MUST pass it, never intersect the plain result with a
+  record-access check afterward. `heldAmong` (`src/platform/retention/index.ts`, a general-purpose helper used
+  elsewhere too) got the same one-array-parameter fix, since it was called with the same large candidate sets.
+- `GET /v1/inquiries` (`src/modules/inquiry/routes.ts`): new `field_id`/`eq`/`gte`/`lte` query params, filtering
+  by one custom field's typed index. Refuses: a field whose type PADR-053:297 doesn't allow as a list filter;
+  combining `field_id` with `cursor` or any other filter; an operator with no `field_id` or `field_id` with no
+  operator; a malformed operand for the field's type. Computes the caller's OWN candidate Inquiry ids first
+  (`visibleInquiryIds`) and passes them as `queryFieldIndex`'s `recordIds`, so the typed index's 200-row cap is
+  spent only inside the caller's own scope, never on the field's raw tenant-wide match count — closing a real
+  cross-scope side channel (see "N1, in three attempts" below: two earlier versions of this fix only reordered
+  WHEN an ambiguity check ran, which never addressed the cap itself being applied before scope narrowing,
+  inside the shared index query). Queries with `limit: 201` and refuses (400) when the caller's own matches
+  exceed 200 — deciding on the typed-index result directly, which by then holds only this caller's own
+  candidates, rather than on `seeable()`'s count (which could change between the two queries, or false-positive
+  a caller whose own matches are exactly 200). Returns every one of the caller's own matches at once (no
+  `limit`, `next_cursor` always null). There is still no cursor to resume a caller's own match count past 200 —
+  a follow-up, not a leak.
+
+### Reviewer findings and how each was resolved
+`isolation-auditor` ran three times (findings compound across rounds; only the final state matters for what
+shipped).
+- **Round 1 (7 findings, 2 required before any merge):**
+  1. HIGH: a `text`-classified custom field could be named as a list filter, putting its value — including
+     health-tier free text — in a URL query string (both the Inquiry route and saved-view `filters`). Fixed:
+     `assertListFilterable` (new, `src/platform/views/index.ts`) refuses any field whose type is not `choice`,
+     `number`, `boolean`, `date` or `datetime` — PADR-053:297's own list — checked in both places, after the
+     permission check so the 400 never leaks ahead of a 403. Confirmed `choice` stores the option's opaque id,
+     never its label, so a choice value in a URL is not free text. M1-03's own `text` fields and tests are
+     untouched (out of scope: changing what `filterable: true` means for the field-definition system itself).
+  2. MEDIUM-HIGH: a shared saved view showed its stored filter values to a viewer who could not read the named
+     field; `checkFilters` never checked the CREATOR's own grants (so a view could be saved on a field its
+     creator could not read, and an archived field did not fail closed); `filters` accepted any key/value
+     (room for free text under a made-up key); no permission gate on saved-view routes at all. Fixed: `filters`
+     is now checked against a per-entity allow-list (`SavedViewSchemas`, ids or fixed enums only); `field_id`
+     is checked via the field catalogue with the CALLER's grants (`catalogueFor` + `assertFilterable`, which
+     also fails closed on an archived field); `getSavedView`/`listSavedViews` omit a view entirely — never a
+     redacted-but-present field — when the viewer cannot read its field, and require that entity's own view
+     permission to list, get or create at all.
+  3. MEDIUM: the field-filter route broke `queryFieldIndex`'s own contract (paged on its limit alone, not after
+     the Location/hold intersection); silently ignored other filters combined with `field_id`; could return a
+     short or empty page while matches existed. Fixed: combining `field_id` with any other filter, `cursor`, or
+     giving an operator with no `field_id` (or vice versa) is now 400; the full result is pulled, intersected
+     with Location scope, and every survivor returned (never sliced by `limit`); a malformed operand is 400 via
+     `parseFilterValue` + `typed()`, not a raw Postgres cast error.
+  4. MEDIUM: the first A6 drill-down composition tests gave actors only `reports.view` (never `inquiries.view`,
+     which the real list route needs) and hardcoded `locations: 'all'` instead of deriving it from
+     `grants.locations('inquiries.view')` like the real route does — while rewriting this, also found the test
+     file's permission catalogue never registered the Inquiry module's permissions at all, silently dropping
+     every `inquiries.view` grant on load. Fixed: both, plus an explicit assertion that `reports.view` alone
+     gets nothing; recorded as PARTIAL (see owner decision above) rather than claimed as full closure.
+  5. MEDIUM: missing isolation tests (cross-tenant saved-view PATCH/DELETE; Location scope and the held-Contact
+     check specifically on the field-filter path; cross-tenant `field_id`). Added to both test files.
+  6. LOW-MEDIUM: a malformed filter value, a duplicate saved-view name and an oversized `filters` could surface
+     as a raw 500 (Postgres cast/constraint-violation errors). Fixed: value parsing before querying; a `guarded`
+     helper maps 23505/23514 to 400 on saved-view create/update, matching the existing pattern in
+     `src/modules/inquiry/settings.ts`.
+  7. LOW: the OpenAPI text claimed 404 for cases that are actually 403 or 400; a departed member's shared views
+     have no cleanup path (left as a follow-up, not blocking); the work was uncommitted on `main` with no task
+     branch (moved to `m1-15-list-filters-saved-views`).
+- **Round 2** (re-review of the round-1 fixes): confirmed findings 1, 2, 3 (design), 5, 6, 7 fixed as described;
+  found one new, required-before-merge issue from the fix itself (N1, below) plus six low-severity follow-ups
+  (N2-N7). The six follow-ups, all applied: `checkFilters` now requires the same operator/field_id exclusivity
+  the route enforces, so a saved view can never be unrunnable (`field_id_required`/`operator_required`/
+  `field_id_exclusive`); `gte`/`lte` refused on `choice` fields too, not just `boolean` (no ordering over
+  option ids); filter-value validation no longer applies the field's own `min`/`max` (valid for what may be
+  *written*, not for what a filter may compare against); `listSavedViews` overfetches before the per-view
+  visibility filter so a run of hidden views cannot silently shorten a page, and builds its field catalogue
+  once per call instead of once per view; a PATCH that flips `shared` to `true` now re-checks `filters` against
+  the owner's current grants even when `filters` itself is not in that PATCH body; the test comment claiming
+  the held-Contact composition test "closes" the A6 gap was corrected. Not blocking (owner-noted, not fixed): a
+  departed member's shared views have no deletion path; a saved view's free-text `name` is shared tenant-wide
+  if it contains personal data (a UI hint or policy line is enough for now, not a code change).
+- **N1, in three attempts — the first two were wrong.** The field-filter route's "possibly incomplete" check
+  ran on the RAW typed-index match count (tenant-wide, no Location awareness) before the Location/hold
+  intersection — a Location-scoped viewer could binary-search `gte`/`lte` to learn when a value's GLOBAL match
+  count crosses 200, and the feature would permanently 400 on any value with ≥200 tenant-wide matches
+  regardless of the viewer's own scope.
+  - **Attempt 1 (wrong, named "N1" by round 2 above):** moved the ambiguity check to run on the viewer's own
+    survivor count AFTER the Location intersection, but still before the held-Contact check. This IS round
+    2's N1 finding; round 2 named the symptom (held records affecting the count) but not yet the cause.
+  - **Attempt 2 (still wrong):** in response, moved the same check to run after the held-Contact check too
+    (`seeable()`), on the theory that WHEN the check ran was the issue — the advisor consulted before this fix
+    was called complete flagged the same held-Contact gap round 2 had already named, which this attempt
+    addressed on its face but, per the next point, not for the real reason. A narrowly-scoped, independent
+    `isolation-auditor` pass (round 3) rejected it anyway: the real defect was never about WHEN the check ran —
+    it was that `queryFieldIndex`'s 200-row cap is applied INSIDE the shared index query, which sorts and
+    truncates across the WHOLE TENANT before any Location or
+    hold narrowing happens at all. A check that runs after that truncation cannot fix what the truncation
+    itself already decided: whether one of the viewer's own, genuinely visible records survives the cap
+    depends on how many records outside their scope sort ahead of it — sometimes it silently disappears from
+    the result with no error at all, not just an occasional 400. The regression test at that point (199
+    synthetic rows + 1 real one, exactly 200 total) did not catch this, because with exactly 200 total there is
+    no truncation to begin with — everything fits in one page either way.
+  - **Real fix, confirmed by a third, independent `isolation-auditor` pass:** `queryFieldIndex`
+    (`src/platform/fields/index.ts`) gained an additive `recordIds` parameter that restricts the query BEFORE
+    its row cap, not after (one array bind parameter, `= any($1::uuid[])`, not one per id — existing M1-03
+    callers are unaffected either way). The route computes the caller's OWN candidate Inquiry ids first
+    (`visibleInquiryIds`, new in `src/modules/inquiry/commands.ts`) and passes them as `recordIds`, so the
+    typed index's cap is spent only inside the caller's own scope, so what comes back is never influenced by
+    anything outside it (response TIME can still grow somewhat with the size of the caller's own scope, see
+    the owner-confirm list — that is not a leak, since it depends only on the caller's own data).
+    Proof: `test/inquiry-api.test.ts` ("a record outside the viewer's own scope can never crowd their own
+    matching record out of the typed index's 200-row cap") — 250 synthetic index rows, deliberately given ids
+    that sort before any real Inquiry id, would fill the entire 200-row cap and silently exclude the one real,
+    in-scope match under either of the first two (wrong) fixes; the real fix returns it correctly regardless.
+  - **Round 4 (confirmed the real fix) also found three more issues in it, all fixed in the same round:**
+    - MEDIUM: `visibleInquiryIds` and `queryFieldIndex`'s `recordIds` both passed a large id array as one bind
+      parameter per id, hitting PostgreSQL's 65535-parameter-per-statement limit (confirmed failing at ~65,000
+      ids, reachable by an ordinary tenant-wide manager in a multi-year-old tenant) — a 500, not a leak, but an
+      open medium that blocks merge under this project's release rule regardless. Fixed: both now send the id
+      list as a single array parameter (`= any($1::uuid[])`, the pattern already used elsewhere in this
+      codebase, e.g. `src/modules/contact/erasure.ts`).
+    - LOW: `visibleInquiryIds`'s held-Contact exclusion used one tenant-wide `retention_hold.view` check
+      instead of the per-Location rule `heldVisibleTo` applies everywhere else, so a viewer holding that
+      permission at only ONE Location silently lost held Inquiries there too (a completeness loss, not a
+      privacy issue, since the pre-filter can only ever be too conservative, never too permissive — confirmed
+      by the reviewer). Fixed: joins to the held Contact's own Location and checks `retention_hold.view` there,
+      matching `heldVisibleTo` exactly. Proof: extended the existing Location/held-Contact test with a holder
+      granted only at the held Contact's own Location.
+    - LOW: the ambiguity decision ran on `seeable()`'s count, which could (a) go stale if a hold changed
+      between the two queries, and (b) false-positive a viewer whose own matches are exactly 200. Fixed:
+      `queryFieldIndex` is now queried with `limit: 201` (its clamp raised from 200 to allow it) and the
+      decision runs on that result directly (`matches.length > 200`), which by construction already holds only
+      the caller's own candidates — exact, not approximate, and no second query involved.
+  - The OpenAPI text and this write-up were corrected in the same round where they still overclaimed
+    completeness or described a since-superseded version of the fix (the reviewer named each instance).
+  - **Round 5** (narrowly scoped to the three round-4 fixes): verdict SAFE TO MERGE. Independently confirmed
+    the array-parameter fix against a real database at 70,000 ids (reproduced the original 500 against the old
+    shape first, then confirmed the fix); confirmed the per-Location hold check matches `heldVisibleTo` exactly,
+    including its null-Location handling, and can only ever be MORE permissive than before in ways `seeable()`
+    still correctly catches afterward (never reopening the original leak); confirmed the 200/201 boundary logic
+    by reading the code (the test alone couldn't distinguish "decided on the index result" from "decided on
+    `seeable()`'s result" for a viewer with no holds, since the two happen to agree in that case — the reviewer
+    named this gap plainly rather than letting the test's existence imply more than it proves). Two low,
+    optional test-coverage gaps named (a negative case for the per-Location hold check; a case that forces the
+    index-count-vs-`seeable()`-count distinction with an actual hold in the mix) — the first was added
+    (`test/inquiry-api.test.ts`, "retention_hold.view granted at a DIFFERENT Location"); the second was left as
+    a documented follow-up given four prior rounds already on this one finding. One more low, applied in the
+    same pass: `queryFieldIndex` now filters `recordIds` through `isUuid` first (`heldAmong` already did this),
+    so a malformed id could never reach the SQL cast.
+
+`migration-reviewer` on `migrations/current.sql`: verdict COMMIT. Two low fixes applied before any `db:commit`:
+removed a redundant index (`saved_view_uq`'s leading columns already served it); added the `revoke all` before
+grants, matching the M1-14 block's own pattern. Confirmed independently: RLS/FORCE/policy/grants correct on a
+fresh apply, pure CREATE (no backfill needed, new empty table), rolling-deploy safe (an old build never
+mentions `platform.saved_view`), one `schema_version` number for the whole stacked `current.sql` file is
+correct as long as M1-14 and M1-15 are committed together as one `000027` — **owner-confirm item below**.
+
+### Owner to confirm (not blockers; recorded for the owner's decision list)
+1. The A6 drill-down PARTIAL decision above (accept PARTIAL + M7 follow-up, or close it now with real
+   funnel-cell list filters — bigger than this task).
+2. **M1-14 and M1-15 must be committed together as one `000027`.** If M1-14 is ever committed alone first,
+   M1-15's `platform.schema_version()` must move to 28 before it can be committed afterward (today both share
+   27, matching the one-pending-schema-number convention this project has used since M1-11).
+3. Saved-view sharing is a single `shared` boolean (visible to anyone holding that entity's view permission),
+   not per-user ACLs — the simplest fit for PADR-036:52.
+4. A departed member's shared views can never be deleted (no cleanup mechanism built); a saved view's `name` is
+   free text visible tenant-wide once shared (never in URLs, logs, or audit data, but shown in the UI to
+   whoever sees the shared view) — worth a UI hint, not a code fix, for now.
+5. PADR-004:164's "dependency report before archiving a field" (M1-03) is not extended to list saved views that
+   reference the field — a gap for whoever builds that report next.
+6. **The custom-field list filter has no pagination past 200 of the caller's OWN matches.** The 200-row cap
+   (see "What was built" above) is now spent entirely inside the caller's own scope, so this is an honest
+   usability limit, never a leak and never silent: a caller whose own matches reach 200 gets a clear 400, not
+   an incomplete page shown as complete. Closing it (showing the rest) needs real cursor paging over the typed
+   index (`src/platform/fields/index.ts`), not built in this task.
+7. An owner who loses the permission for a field their own PRIVATE saved view names can still DELETE that view,
+   but `viewerCanUse` now hides it from their own GET (same as any view they can no longer use) and `checkFilters`
+   refuses any PATCH that touches `filters` or flips `shared` — only deletion stays open to them. No fix needed,
+   just noting the shape.
+8. The custom-field list filter loads every Inquiry id in the caller's own Location scope on each call
+   (`visibleInquiryIds`), to keep the typed index's 200-row cap inside that scope rather than the whole tenant
+   (closes N1). Fine at M1 scale; for a much larger tenant, pushing the scope restriction into the index query
+   itself (a caller-supplied subquery, instead of a materialized id list) would scale better — not built here.
+   Response time for this filter also grows somewhat with the size of the caller's own scope, not with
+   anything outside it (no leak), worth knowing if it ever needs to be fast at a much larger scale.
+
+### Evidence
+- `npx vitest run` — 1162/1162 passed, repeated clean on a fresh run.
+- `npm run ci` — all gates PASS, confirmed clean on multiple runs (lint, types, boundaries, repo rules,
+  knowledge index, dependency audit, migrations + catalog, isolation suite/proofs/tests, web
+  build/bundle/a11y/contrast/keyboard/network/rtl, telemetry privacy, OpenAPI lint). **Pre-existing, unrelated
+  flakiness observed and investigated during this task**, under heavy resource contention in this local
+  environment (this machine runs many background processes alongside the CRM's own test suite): (a) the
+  vitest step occasionally hits PostgreSQL's local `max_connections=100` limit ("remaining connection slots are
+  reserved for roles with the SUPERUSER attribute"), failing a different unrelated test file each time; (b) the
+  web build and Playwright a11y step occasionally run 20-30x slower than normal and time out; (c) once, the
+  telemetry privacy scan found empty capture files even though the preceding vitest run reported all green,
+  consistent with the same resource pressure causing a test to silently skip writing its capture without
+  failing its own assertions. (a) reproduced identically on a clean `main` baseline with none of this task's
+  changes applied (confirmed via `git stash`), so none of this is caused by M1-15; none of it is previously
+  documented in STAGE17's known reds, so it is flagged here rather than silently worked around or ignored.
+- `docker run --rm tufin/oasdiff breaking` against `main`'s `api/openapi.yaml`: "No breaking changes to report."
+- `node tools/checks/db-catalog.ts`: OK, after `npm run db:watch` applied the final `current.sql` (table
+  dropped and re-applied once after the migration-reviewer fixes, to confirm a fresh-apply match).
+- `npm run typecheck`, `npm run lint`, `npm run boundaries`: 0 errors. One new `useOptionalChain` lint warning
+  this task introduced was found and fixed directly (`routes.ts`); lint's remaining warnings are pre-existing
+  elsewhere in the repo, unrelated to this task.
 
 ## M1-16 Staff invite e-mail (closes A2 C3)
 Status: done (merged to main 2026-11-03) · Depends on: — · Context: PADR-071, 039, `src/platform/identity`, `src/platform/mail`, PROOFS A2

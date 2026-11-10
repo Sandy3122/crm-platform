@@ -1024,6 +1024,19 @@ export type DealOutcome = 'open' | 'won' | 'lost';
 export type DealOutcomeReason = 'explicit' | 'automation';
 export type DealPartyVisibility = 'none' | 'own_data_only';
 
+export interface SavedViewTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  entity_type: ColumnType<string, string, never>;
+  owner_member_id: ColumnType<string, string, never>;
+  name: string;
+  filters: Generated<unknown>;
+  shared: Generated<boolean>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
 export interface DealTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
@@ -1089,6 +1102,7 @@ export interface DB {
   'platform.search_entry': SearchEntryTable;
   'platform.field_definition': FieldDefinitionTable;
   'platform.field_value_index': FieldValueIndexTable;
+  'platform.saved_view': SavedViewTable;
   'contact.contact': ContactTable;
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;

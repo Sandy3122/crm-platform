@@ -143,11 +143,13 @@ export async function activeHold(
 export async function heldAmong(tx: TenantTx, entityType: string, recordIds: string[]): Promise<Set<string>> {
   const ids = recordIds.filter(isUuid);
   if (ids.length === 0) return new Set();
+  // one array parameter, not one bind parameter per id (PostgreSQL's 65535-parameter limit per statement; a
+  // caller with a large candidate set, e.g. a tenant-wide viewer, could otherwise 500 instead of query)
   const rows = await tx.db
     .selectFrom('platform.retention_hold')
     .select('record_id')
     .where('entity_type', '=', entityType)
-    .where('record_id', 'in', ids)
+    .where(sql<boolean>`record_id = any(${ids}::uuid[])`)
     .where('released_at', 'is', null)
     .execute();
   return new Set(rows.map((r) => r.record_id));

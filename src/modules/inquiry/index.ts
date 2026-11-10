@@ -19,6 +19,7 @@ export {
   inquiryMergeMover,
   linkAttendee,
   listInquiries,
+  listInquiriesByIds,
   listInquiriesOfContact,
   makeInquiryMergeMover,
   moveStage,
@@ -27,6 +28,7 @@ export {
   touchInquiry,
   type UpdateInquiryInput,
   updateInquiry,
+  visibleInquiryIds,
 } from './commands.ts';
 export {
   applyInactivity,

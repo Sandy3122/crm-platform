@@ -36,7 +36,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
-import { createFieldDefinition } from '../src/platform/fields/index.ts';
+import { type Actor, createFieldDefinition } from '../src/platform/fields/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -515,6 +515,332 @@ describe('Inquiries over HTTP', () => {
         })
       ).status,
     ).toBe(400);
+  });
+});
+
+describe('custom-field list filter (M1-15, PADR-036, PADR-053:297)', () => {
+  it('filters by one dropdown field; a viewer who cannot read the field gets filter_not_permitted, never a silent drop', async () => {
+    const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
+    const def = await t.db.withTenant(A.tenantId, (tx) =>
+      createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'severity',
+        label: 'Severity',
+        type: 'choice',
+        permission: 'health_data.view',
+        classification: 'health',
+        filterable: true,
+        options: [{ label: 'Urgent' }, { label: 'Routine' }],
+      }),
+    );
+    const urgent = def.options.find((o) => o.label === 'Urgent')?.id as string;
+    const routine = def.options.find((o) => o.label === 'Routine')?.id as string;
+    const p = await contact(A, 'Filter Lead Osgiliath');
+    const writer = await member(A.tenantId, [...CONTACTS, ...INQUIRIES, 'health_data.view']);
+    const id = await inquiry(A, p, writer, { custom_fields: { severity: urgent } });
+    const other = await inquiry(A, p, writer, { custom_fields: { severity: routine } });
+
+    // manager has inquiries.manage/view but not health_data.view
+    const blocked = await read(manager, `/v1/inquiries?field_id=${def.id}&eq=${urgent}`);
+    expect(blocked.status).toBe(403);
+    expect((await blocked.json()).code).toBe('filter_not_permitted');
+
+    const seer = await member(A.tenantId, [...CONTACTS, 'inquiries.view', 'health_data.view']);
+    const seen = await (await read(seer, `/v1/inquiries?field_id=${def.id}&eq=${urgent}`)).json();
+    expect(seen.data.map((i: { id: string }) => i.id)).toEqual([id]);
+    expect(seen.data[0].custom_fields).toMatchObject({ severity: urgent });
+    expect(seen.next_cursor).toBeNull();
+    const notUrgent = await (await read(seer, `/v1/inquiries?field_id=${def.id}&eq=${routine}`)).json();
+    expect(notUrgent.data.map((i: { id: string }) => i.id)).toEqual([other]);
+
+    // an unknown field id is 404, not a silent empty page
+    const unknown = await read(seer, `/v1/inquiries?field_id=${uuidv7()}&eq=x`);
+    expect(unknown.status).toBe(404);
+
+    // a custom-field filter does not combine with id-cursor paging or with the plain list filters
+    const combo = await read(seer, `/v1/inquiries?field_id=${def.id}&eq=${urgent}&cursor=${id}`);
+    expect(combo.status).toBe(400);
+    const comboOutcome = await read(seer, `/v1/inquiries?field_id=${def.id}&eq=${urgent}&outcome=open`);
+    expect(comboOutcome.status).toBe(400);
+    // eq/gte/lte with no field_id, and field_id with none of them, are both a shape error
+    expect((await read(seer, '/v1/inquiries?eq=x')).status).toBe(400);
+    expect((await read(seer, `/v1/inquiries?field_id=${def.id}`)).status).toBe(400);
+  });
+
+  it('a text field can never be named as a list filter, even if someone marked it filterable', async () => {
+    const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
+    const textDef = await t.db.withTenant(A.tenantId, (tx) =>
+      createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'free_note',
+        label: 'Free note',
+        type: 'text',
+        permission: 'inquiries.view',
+        filterable: true,
+      }),
+    );
+    const refused = await read(manager, `/v1/inquiries?field_id=${textDef.id}&eq=anything`);
+    expect(refused.status).toBe(400);
+  });
+
+  it("the field-filter path still applies Location scope and the held-Contact check, and another tenant's field id is 404", async () => {
+    const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
+    // a field classed as health data: filtering it needs health_data.view TENANT-WIDE (a field permission has
+    // no per-record Location at filter time), kept apart from inquiries.view, which still scopes the Inquiries
+    // a Location-limited viewer may see once the matching ids come back
+    const def = await t.db.withTenant(A.tenantId, (tx) =>
+      createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'priority',
+        label: 'Priority',
+        type: 'number',
+        permission: 'health_data.view',
+        classification: 'health',
+        filterable: true,
+      }),
+    );
+    const loc2 = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('platform.location')
+        .values({
+          name: 'Filter Second Place',
+          country_code: 'AE',
+          time_zone: 'Asia/Dubai',
+          phone_country: 'AE',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const priorityWriter = await member(A.tenantId, [...CONTACTS, ...INQUIRIES, 'health_data.view']);
+    const here = await contact(A, 'Filter Scope Here Lead');
+    const hereId = await inquiry(A, here, priorityWriter, { custom_fields: { priority: 1 } });
+    const thereContact = await contact(A, 'Filter Scope There Lead', manager, loc2.id);
+    const thereRes = await post(priorityWriter, '/v1/inquiries', {
+      contact_id: thereContact,
+      location_id: loc2.id,
+      custom_fields: { priority: 1 },
+    });
+    const thereId = (await thereRes.json()).id as string;
+    const limitedId = uuidv7();
+    await t.db.withPlatform((tx) =>
+      tx.db
+        .insertInto('iam.identity')
+        .values({ id: limitedId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${limitedId}` })
+        .execute(),
+    );
+    const limitedMembershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const row = await tx.db
+        .insertInto('iam.membership')
+        .values({ identity_id: limitedId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const limitedActor = { kind: 'membership' as const, id: limitedMembershipId };
+    await grantPermissions(t.db, A.tenantId, limitedActor, ['health_data.view'], undefined);
+    await grantPermissions(t.db, A.tenantId, limitedActor, CONTACTS, A.locationIds[0]);
+    await grantPermissions(t.db, A.tenantId, limitedActor, INQUIRIES, A.locationIds[0]);
+    const limited = await makeSession(t.db, A.tenantId, limitedMembershipId, api.clock.now(), []);
+    const scoped = await (await read(limited, `/v1/inquiries?field_id=${def.id}&eq=1`)).json();
+    const scopedIds = scoped.data.map((i: { id: string }) => i.id);
+    expect(scopedIds).toContain(hereId);
+    expect(scopedIds).not.toContain(thereId);
+
+    const heldLead = await contact(A, 'Filter Held Lead');
+    const heldId = await inquiry(A, heldLead, priorityWriter, { custom_fields: { priority: 1 } });
+    expect(
+      (
+        await post(manager, `/v1/contacts/${heldLead}/retention-hold`, {
+          reason: 'dispute',
+          review_on: '2027-06-01',
+        })
+      ).status,
+    ).toBe(201);
+    // both have health_data.view (so the field filter runs); only the second also has retention_hold.view
+    const seerNoHold = await member(A.tenantId, [...CONTACTS, 'inquiries.view', 'health_data.view']);
+    const seerHolder = await member(A.tenantId, [
+      ...CONTACTS,
+      'inquiries.view',
+      'health_data.view',
+      'retention_hold.view',
+    ]);
+    const noHoldView = await (await read(seerNoHold, `/v1/inquiries?field_id=${def.id}&eq=1`)).json();
+    expect(noHoldView.data.map((i: { id: string }) => i.id)).not.toContain(heldId);
+    const holderView = await (await read(seerHolder, `/v1/inquiries?field_id=${def.id}&eq=1`)).json();
+    expect(holderView.data.map((i: { id: string }) => i.id)).toContain(heldId);
+
+    // retention_hold.view granted at the HELD Contact's own Location (not tenant-wide) sees it too, the same
+    // way the plain Inquiry list already does -- the candidate-set narrowing is per-Location, not all-or-nothing
+    const locHolderId = uuidv7();
+    await t.db.withPlatform((tx) =>
+      tx.db
+        .insertInto('iam.identity')
+        .values({
+          id: locHolderId,
+          issuer: 'https://id.test.invalid/realms/crm',
+          subject: `s-${locHolderId}`,
+        })
+        .execute(),
+    );
+    const locHolderMembershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const row = await tx.db
+        .insertInto('iam.membership')
+        .values({ identity_id: locHolderId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const locHolderActor = { kind: 'membership' as const, id: locHolderMembershipId };
+    await grantPermissions(t.db, A.tenantId, locHolderActor, ['health_data.view'], undefined);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      locHolderActor,
+      [...CONTACTS, 'inquiries.view'],
+      A.locationIds[0],
+    );
+    await grantPermissions(t.db, A.tenantId, locHolderActor, ['retention_hold.view'], A.locationIds[0]);
+    const locHolder = await makeSession(t.db, A.tenantId, locHolderMembershipId, api.clock.now(), []);
+    const locHolderView = await (await read(locHolder, `/v1/inquiries?field_id=${def.id}&eq=1`)).json();
+    expect(locHolderView.data.map((i: { id: string }) => i.id)).toContain(heldId);
+
+    // retention_hold.view granted at a DIFFERENT Location (not the held Contact's own) still cannot see it --
+    // the per-Location check is about the Contact's Location, not just any Location the viewer happens to hold
+    const otherLoc = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('platform.location')
+        .values({ name: 'Unrelated Place', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const wrongLocId = uuidv7();
+    await t.db.withPlatform((tx) =>
+      tx.db
+        .insertInto('iam.identity')
+        .values({ id: wrongLocId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${wrongLocId}` })
+        .execute(),
+    );
+    const wrongLocMembershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const row = await tx.db
+        .insertInto('iam.membership')
+        .values({ identity_id: wrongLocId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const wrongLocActor = { kind: 'membership' as const, id: wrongLocMembershipId };
+    await grantPermissions(t.db, A.tenantId, wrongLocActor, ['health_data.view'], undefined);
+    await grantPermissions(t.db, A.tenantId, wrongLocActor, [...CONTACTS, 'inquiries.view'], undefined);
+    await grantPermissions(t.db, A.tenantId, wrongLocActor, ['retention_hold.view'], otherLoc.id);
+    const wrongLocHolder = await makeSession(t.db, A.tenantId, wrongLocMembershipId, api.clock.now(), []);
+    const wrongLocView = await (await read(wrongLocHolder, `/v1/inquiries?field_id=${def.id}&eq=1`)).json();
+    expect(wrongLocView.data.map((i: { id: string }) => i.id)).not.toContain(heldId);
+
+    // another tenant's field id is 404, byte-identical to an unknown one
+    const foreign = await capture(url(`/v1/inquiries?field_id=${def.id}&eq=1`), withSession(cookieB));
+    const unknownField = await capture(url(`/v1/inquiries?field_id=${uuidv7()}&eq=1`), withSession(cookieB));
+    expect(foreign.status).toBe(404);
+    expect(stable(foreign)).toEqual(stable(unknownField));
+  });
+
+  it("a record outside the viewer's own scope can never crowd their own matching record out of the typed index's 200-row cap", async () => {
+    // the field permission check has no Location context, so the typed index itself can only ever report a
+    // TENANT-WIDE match count; deciding "possibly incomplete" on it, or even just capping on it BEFORE Location
+    // and hold narrowing, would make whether this viewer's own record survives the cap depend on how many
+    // records outside their scope happen to sort ahead of it -- not just an incomplete page, a side channel.
+    // These 250 fake index rows are deliberately given ids that sort before any real uuidv7 (which all start
+    // with a recent, non-zero timestamp prefix), so under a cap applied before scope narrowing they would
+    // fill the entire top-200 window and push the one REAL, in-scope match out of the raw result entirely.
+    const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
+    // the field's permission is deliberately NOT inquiries.view: filtering a field needs that permission
+    // TENANT-WIDE (no per-record Location context at filter time), kept apart from inquiries.view, which still
+    // Location-scopes which Inquiries this viewer may see once the matching ids come back
+    const def = await t.db.withTenant(A.tenantId, (tx) =>
+      createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'score',
+        label: 'Score',
+        type: 'number',
+        permission: 'health_data.view',
+        classification: 'health',
+        filterable: true,
+      }),
+    );
+    const scoreWriter = await member(A.tenantId, [...CONTACTS, ...INQUIRIES, 'health_data.view']);
+    const realId = await inquiry(A, await contact(A, 'Cap Boundary Lead'), scoreWriter, {
+      custom_fields: { score: 1 },
+    });
+    const sortsFirst = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
+    await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('platform.field_value_index')
+        .values(
+          Array.from({ length: 250 }, (_, n) => ({
+            entity_type: 'inquiry',
+            record_id: sortsFirst(n),
+            field_id: def.id,
+            value_number: '1',
+            updated_at: clock.now(),
+          })),
+        )
+        .execute(),
+    );
+    const limitedId = uuidv7();
+    await t.db.withPlatform((tx) =>
+      tx.db
+        .insertInto('iam.identity')
+        .values({ id: limitedId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${limitedId}` })
+        .execute(),
+    );
+    const limitedMembershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const row = await tx.db
+        .insertInto('iam.membership')
+        .values({ identity_id: limitedId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const limitedActor = { kind: 'membership' as const, id: limitedMembershipId };
+    await grantPermissions(t.db, A.tenantId, limitedActor, ['health_data.view'], undefined);
+    await grantPermissions(t.db, A.tenantId, limitedActor, CONTACTS, A.locationIds[0]);
+    await grantPermissions(t.db, A.tenantId, limitedActor, INQUIRIES, A.locationIds[0]);
+    const limited = await makeSession(t.db, A.tenantId, limitedMembershipId, api.clock.now(), []);
+    const res = await read(limited, `/v1/inquiries?field_id=${def.id}&eq=1`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.map((i: { id: string }) => i.id)).toEqual([realId]);
+  });
+
+  it('a viewer whose own matches are exactly 200 gets all 200; one more and they get 400, not a short page', async () => {
+    // a dedicated tenant, not A: 200+ Inquiries here must never change what other tests in this file see when
+    // they list or page Inquiries in A's shared Location
+    const C = await makeTenant(t.db, 'Inquiry API Boundary', 'AE');
+    const boundaryManager = await makeSession(
+      t.db,
+      C.tenantId,
+      C.adminMembershipId as string,
+      api.clock.now(),
+      [...CONTACTS, ...INQUIRIES],
+    );
+    const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
+    const def = await t.db.withTenant(C.tenantId, (tx) =>
+      createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'flagged',
+        label: 'Flagged',
+        type: 'boolean',
+        permission: 'inquiries.view',
+        filterable: true,
+      }),
+    );
+    const p = await contact(C, 'Boundary Lead', boundaryManager);
+    for (let i = 0; i < 200; i++) await inquiry(C, p, boundaryManager, { custom_fields: { flagged: true } });
+    const exact = await (await read(boundaryManager, `/v1/inquiries?field_id=${def.id}&eq=true`)).json();
+    expect(exact.data).toHaveLength(200);
+    expect(exact.next_cursor).toBeNull();
+    await inquiry(C, p, boundaryManager, { custom_fields: { flagged: true } });
+    const over = await read(boundaryManager, `/v1/inquiries?field_id=${def.id}&eq=true`);
+    expect(over.status).toBe(400);
   });
 });
 

@@ -16,12 +16,20 @@
 // are unchanged. A journey creates a synthetic Contact, then the Inquiry with an explicit patient kind (a trusted
 // input), dated by a clock fixed at the journey's dates (the module takes its times from the platform clock).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ContactCtx, createContact } from '../../src/modules/contact/index.ts';
+import {
+  type ContactCtx,
+  createContact,
+  getContact,
+  heldVisibleTo,
+  placeContactHold,
+} from '../../src/modules/contact/index.ts';
 import {
   createInquiry,
   createReferrer,
   type InquiryCtx,
   linkAttendee,
+  listInquiriesByIds,
+  registerInquiryPermissions,
   setReferrer,
 } from '../../src/modules/inquiry/index.ts';
 import {
@@ -40,7 +48,7 @@ import { feedSequencerKind } from '../../src/platform/feed/index.ts';
 import type { ProblemError } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
+import { createAccess, type Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import {
   closeReferralMonth,
   createReporting,
@@ -76,7 +84,8 @@ type Actor = { kind: 'membership'; id: string };
 
 const HOUR = 3_600_000;
 const clock = new TestClock('2026-06-15T09:00:00Z');
-const catalogue = platformPermissions();
+// M1-15's drill-down composition tests grant inquiries.view, which only the Inquiry module registers
+const catalogue = registerInquiryPermissions(platformPermissions());
 const keys = testKeys();
 const registry = new WorkRegistry();
 // the Inquiry and Contact commands write change-feed entries (numbered by the sequencer in pool b)
@@ -920,6 +929,101 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
     expect('revenue' in mixed.totals).toBe(false); // omitted, not a partial sum and not 0
     expect(JSON.stringify(mixed.tenants[1])).not.toContain('"revenue"');
     expect(JSON.stringify(mixed.tenants[0])).toContain('"revenue"'); // each tenant keeps its own permissions
+  });
+});
+
+// ---- M1-15 gap (a): drill-down composed with the list API (PARTIAL -- see docs/status/PROOFS.md) ----------------
+//
+// The real GET /v1/inquiries route needs `inquiries.view` and takes its Location scope from
+// `grants.locations('inquiries.view')`, never from `reports.view` and never 'all' by default. These tests
+// mirror that exactly, including that a viewer with only `reports.view` is left with nothing (the real route
+// would in fact 403 them outright for lacking `inquiries.view` at all, which is stricter than "nothing"). They
+// still cannot run `present()` (a closure private to `registerInquiryRoutes`) or page through more than the
+// composition itself returns, so this is the mechanism proven, not the live route -- recorded as PARTIAL.
+
+const locationsOf = async (grants: Grants, permission: string): Promise<'all' | string[]> => {
+  const f = grants.locations(permission);
+  return f === 'all' ? 'all' : f === 'none' ? [] : f.locationIds;
+};
+
+describe('A6 gap (a) — drill-down composed with the list API: per-record authorization, not just Location', () => {
+  it('an unrestricted viewer sees the same count the funnel rollup reports for the cell; reports.view alone gets nothing', async () => {
+    const w = await world('drilldown-equal');
+    const j = await journey(w, { createdIso: '2026-06-02', visitIso: '2026-06-03', attend: true });
+    await journey(w, { createdIso: '2026-06-04', visitIso: '2026-06-05', attend: true });
+    await drain();
+    const finance = await staffIn(w, ['reports.view', 'inquiries.view']);
+    const reportsOnly = await staffIn(w, ['reports.view']); // no inquiries.view: the real route would 403 this
+    const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
+
+    const rolled = await funnel(w, w.admin);
+    const attendedCount = rolled.rows.find(
+      (x) => x.period === '2026-06-01' && x.locationId === w.location,
+    )?.attended;
+    expect(attendedCount).toBe(2);
+
+    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell));
+    expect(dd.inquiries).toHaveLength(2);
+
+    const authorize = async (actor: Actor) => {
+      const grants = await inTenant(w, (tx) => accessFor(tx, actor).grants());
+      const locations = await locationsOf(grants, 'inquiries.view');
+      return inTenant(w, async (tx) => {
+        const rows = await listInquiriesByIds(tx, { ids: dd.inquiries.map((x) => x.id), locations });
+        const out = [];
+        for (const r of rows) {
+          const c = await getContact(tx, r.contactId);
+          if (c && (await heldVisibleTo(tx, grants, c))) out.push(r);
+        }
+        return out;
+      });
+    };
+    const authorized = await authorize(finance);
+    // this is the literal criterion: the drill-down count, once composed with the list's own authorization,
+    // equals the funnel rollup's count for the same cell
+    expect(authorized).toHaveLength(attendedCount ?? -1);
+    expect(authorized.map((r) => r.id)).toContain(j.inquiryId);
+
+    expect(await authorize(reportsOnly)).toEqual([]);
+  });
+
+  it('a held Contact is left out, same as the plain Inquiry list would leave it out, even though the raw funnel view still names it', async () => {
+    const w = await world('drilldown-held');
+    const kept = await journey(w, { createdIso: '2026-06-02', visitIso: '2026-06-03', attend: true });
+    const held = await journey(w, { createdIso: '2026-06-02', visitIso: '2026-06-04', attend: true });
+    await drain();
+    await inTenant(w, (tx) =>
+      placeContactHold(mod(tx) as ContactCtx, held.contactId, { reason: 'dispute', reviewOn: '2027-01-01' }),
+    );
+    const finance = await staffIn(w, ['reports.view', 'inquiries.view']); // no retention_hold.view
+    const holder = await staffIn(w, ['reports.view', 'inquiries.view', 'retention_hold.view']);
+    const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
+
+    // the gap: today's raw drill-down still names the held Contact's Inquiry (no per-record check)
+    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell));
+    expect(dd.inquiries.map((x) => x.id)).toEqual(expect.arrayContaining([kept.inquiryId, held.inquiryId]));
+
+    const authorize = async (actor: Actor) => {
+      const grants = await inTenant(w, (tx) => accessFor(tx, actor).grants());
+      const locations = await locationsOf(grants, 'inquiries.view');
+      return inTenant(w, async (tx) => {
+        const rows = await listInquiriesByIds(tx, { ids: dd.inquiries.map((x) => x.id), locations });
+        const out = [];
+        for (const r of rows) {
+          const c = await getContact(tx, r.contactId);
+          if (c && (await heldVisibleTo(tx, grants, c))) out.push(r);
+        }
+        return out;
+      });
+    };
+    // composed with the list's own per-record check: a non-holder's authorized count leaves the held one out,
+    // same as GET /v1/inquiries would for that viewer -- proving the composition is sound, not that the gap
+    // is closed: drillDownFunnel itself still names the held one (asserted above), and no route runs this yet
+    const asFinance = await authorize(finance);
+    expect(asFinance.map((r) => r.id)).toEqual([kept.inquiryId]);
+    // a holder (retention_hold.view) sees both, exactly like the plain list route does for a holder
+    const asHolder = await authorize(holder);
+    expect(asHolder.map((r) => r.id).sort()).toEqual([held.inquiryId, kept.inquiryId].sort());
   });
 });
 

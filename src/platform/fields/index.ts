@@ -373,7 +373,7 @@ interface Typed {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-function typed(def: FieldDefinition, value: unknown): Typed {
+export function typed(def: FieldDefinition, value: unknown): Typed {
   const invalid = (): never => {
     throw new FieldRejected('invalid_value', def.id);
   };
@@ -542,6 +542,15 @@ export interface FieldQuery {
   /** sort by the value, then by record id; the default is ascending */
   sort?: 'asc' | 'desc';
   limit?: number;
+  /**
+   * Restrict to these record ids, applied BEFORE `limit` (never after). A caller with its own record-access
+   * check (Location scope, holds) and more candidates than `limit` MUST pass that candidate set here, not
+   * intersect the plain result afterward: intersecting after the fact still runs `limit` over every record in
+   * the index regardless of scope, so which of the caller's own, truly-visible records make it into a
+   * truncated top-`limit` window depends on how many records outside its scope sort ahead of them -- a
+   * cross-scope count side channel, not just an incomplete page.
+   */
+  recordIds?: string[];
 }
 
 const COLUMN: Record<FieldType, 'value_text' | 'value_number' | 'value_bool' | 'value_date' | 'value_ts'> = {
@@ -559,8 +568,9 @@ const COLUMN: Record<FieldType, 'value_text' | 'value_number' | 'value_bool' | '
  * cannot read is 403 filter_not_permitted (never silently dropped); an unknown or other-tenant id is 404.
  *
  * CONTRACT: this checks the FIELD only. It does not know which records the viewer may open (Location scope,
- * holds). The owning module must intersect the returned ids with its own record access check BEFORE returning
- * a record id or a value, and must page after that intersection, never on this limit alone.
+ * holds). A caller whose own candidate set could be larger than `limit` MUST pass it as `recordIds` so the
+ * cap applies to ITS OWN scope, not to the whole tenant's -- never intersect the plain result with a record
+ * access check after the fact when more than `limit` records in the tenant could match (see `recordIds`).
  */
 export async function queryFieldIndex(
   tx: TenantTx,
@@ -572,13 +582,21 @@ export async function queryFieldIndex(
   q.catalogue.assertFilterable(q.grants, [cid]);
   if (q.sort) q.catalogue.assertSortable(q.grants, [cid]);
   if (!def.filterable) throw new ProblemError('bad_request');
+  const recordIds = q.recordIds?.filter(isUuid);
+  if (recordIds && recordIds.length === 0) return [];
   const col = COLUMN[def.type];
-  const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
+  // clamped to 201, one past the published 200-row cap, so a caller can ask for 201 and tell "more than 200
+  // exist" (matches.length > 200) apart from "exactly 200 exist" (matches.length === 200) without a second
+  // round trip
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 201);
   let query = tx.db
     .selectFrom('platform.field_value_index')
     .select(['record_id', `${col} as value`])
     .where('entity_type', '=', q.entityType)
     .where('field_id', '=', q.fieldId);
+  // one array parameter, not one bind parameter per id (PostgreSQL's 65535-parameter limit per statement; a
+  // caller with a large candidate set, e.g. a tenant-wide viewer, could otherwise 500 instead of query)
+  if (recordIds) query = query.where(sql<boolean>`record_id = any(${recordIds}::uuid[])`);
   const cast = (v: string | number | boolean) =>
     def.type === 'number'
       ? sql<string>`${String(v)}::numeric`

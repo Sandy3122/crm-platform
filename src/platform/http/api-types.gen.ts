@@ -367,7 +367,7 @@ export interface paths {
         };
         /**
          * List Inquiries
-         * @description Needs `inquiries.view`; only Inquiries in the caller's Locations whose Contact the caller may see (a held Contact's Inquiries are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Filters are ids and categories only; click ids and lead ids are never filters.
+         * @description Needs `inquiries.view`; only Inquiries in the caller's Locations whose Contact the caller may see (a held Contact's Inquiries are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Filters are ids and categories only; click ids and lead ids are never filters. `field_id` filters on one custom field's typed index instead (403 `filter_not_permitted` for a field the caller cannot read); it replaces id-cursor paging for that call (400 with `cursor`), capped at 200 rows.
          */
         get: operations["listInquiries"];
         put?: never;
@@ -1283,6 +1283,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/saved-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List saved views for one entity type
+         * @description The caller's own saved views for `entity_type`, plus every shared one; always the caller's own, never the creator's.
+         */
+        get: operations["listSavedViews"];
+        put?: never;
+        /**
+         * Save a filter as a named view
+         * @description Stores a name and a filter spec only; it is never materialized. `field_id` in `filters`, if given, must be a real, filterable field of `entity_type` (404 otherwise). The caller becomes the owner.
+         */
+        post: operations["createSavedView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/saved-views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one saved view
+         * @description Another tenant's id, an unknown id, a malformed id and a private view owned by someone else all answer the same 404.
+         */
+        get: operations["getSavedView"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved view
+         * @description Owner only (404 for anyone else, same as an unknown view).
+         */
+        delete: operations["deleteSavedView"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a saved view (JSON Merge Patch)
+         * @description Owner only (404 for anyone else, same as an unknown view). Needs `If-Match` (428 without, 412 when stale). A changed `filters.field_id` is checked the same way as on create.
+         */
+        patch: operations["updateSavedView"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1804,6 +1856,22 @@ export interface components {
             /** Format: uuid */
             id: string;
             version: number;
+        };
+        SavedView: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            entity_type: "contact" | "company" | "inquiry" | "task" | "deal" | "conversation";
+            /** Format: uuid */
+            owner_member_id: string;
+            name: string;
+            filters: Record<string, never>;
+            shared: boolean;
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         ContactPage: {
             data: components["schemas"]["Contact"][];
@@ -2704,6 +2772,11 @@ export interface operations {
                 outcome?: "open" | "won" | "lost";
                 source_category?: "meta_ads" | "whatsapp_ad" | "google_ads" | "website" | "referral" | "walk_in" | "phone" | "organic_social" | "other" | "unknown";
                 referrer_id?: string;
+                /** @description A custom field's definition id; filters its typed index instead of the fields above. */
+                field_id?: string;
+                eq?: string;
+                gte?: string;
+                lte?: string;
             };
             header?: never;
             path?: never;
@@ -5013,6 +5086,187 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listSavedViews: {
+        parameters: {
+            query: {
+                entity_type: "contact" | "company" | "inquiry" | "task" | "deal" | "conversation";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's own and shared saved views for that entity type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SavedView"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createSavedView: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    entity_type: "contact" | "company" | "inquiry" | "task" | "deal" | "conversation";
+                    name: string;
+                    filters?: {
+                        [key: string]: unknown;
+                    };
+                    /** @default false */
+                    shared?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The new saved view. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getSavedView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved view. */
+            200: {
+                headers: {
+                    /** @description The view's version, quoted; send back as `If-Match` to change it. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteSavedView: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted view's id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateSavedView: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    filters?: {
+                        [key: string]: unknown;
+                    };
+                    shared?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The saved view's new state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

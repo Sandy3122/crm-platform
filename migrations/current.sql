@@ -132,5 +132,43 @@ grant select, insert, delete on deal.deal_party to crm_app;
 grant update (visibility) on deal.deal_party to crm_app;
 grant select, insert, delete on deal.subject_link to crm_app;
 
+-- M1-15: List filters and saved views (PADR-036:52, 004:164, 053:296-297). A saved view stores only a name and
+-- a filter spec (entity type + one field + operator); it is never materialized. Running it means calling the
+-- normal list route with those filters, so every viewer's own permissions and field visibility apply every
+-- time it runs, never a cached or creator-scoped result. Guarded so it can run again (db:watch, then db:commit).
+do $saved_view$
+begin
+  if to_regclass('platform.saved_view') is not null then
+    return;
+  end if;
+
+  create table platform.saved_view (
+    tenant_id        uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id               uuid default uuidv7(),
+    entity_type      text not null
+                     check (entity_type in ('contact', 'company', 'inquiry', 'task', 'deal', 'conversation')),
+    owner_member_id  uuid not null,
+    name             text not null check (char_length(name) between 1 and 200),
+    -- the filter spec only (field id + operator + value); never rows, never a cached result
+    filters          jsonb not null default '{}'::jsonb
+                     check (jsonb_typeof(filters) = 'object' and octet_length(filters::text) <= 4000),
+    shared           boolean not null default false,
+    version          integer not null default 1 check (version >= 1),
+    created_at       timestamptz not null,
+    updated_at       timestamptz not null,
+    primary key (tenant_id, id),
+    constraint saved_view_uq unique (tenant_id, owner_member_id, entity_type, name),
+    foreign key (tenant_id, owner_member_id) references iam.membership (tenant_id, id)
+  );
+  call platform.protect_tenant_table('platform.saved_view');
+  -- saved_view_uq already covers (tenant_id, owner_member_id, entity_type, ...) lookups and the owner FK
+  create index saved_view_shared_idx on platform.saved_view (tenant_id, entity_type) where shared;
+end
+$saved_view$;
+
+revoke all on platform.saved_view from crm_app;
+grant select, insert, delete on platform.saved_view to crm_app;
+grant update (name, filters, shared, version, updated_at) on platform.saved_view to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 27';
