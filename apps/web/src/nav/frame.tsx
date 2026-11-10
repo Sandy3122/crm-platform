@@ -47,15 +47,15 @@ function TabStrip({ item }: { item: NavItem }) {
       aria-label={msg({ id: 'nav.tabs', message: 'Sections of this record' })}
       className="mt-2 border-b border-[var(--color-line)] px-6"
     >
-      <ul className="flex flex-wrap gap-x-1">
+      <ul className="flex gap-x-1 overflow-x-auto">
         {item.tabs.map((tab) => (
-          <li key={tab.id}>
+          <li key={tab.id} className="shrink-0">
             <NavLink
               to={tab.path === '' ? base : `${base}/${tab.path}`}
               end
               className={({ isActive }) =>
                 cn(
-                  '-mb-px flex h-10 items-center border-b-2 px-3 text-[length:var(--text-sm)] font-medium transition-colors duration-[var(--duration-fast)]',
+                  '-mb-px flex h-10 items-center whitespace-nowrap border-b-2 px-3 text-[length:var(--text-sm)] font-medium transition-colors duration-[var(--duration-fast)]',
                   FOCUS,
                   isActive
                     ? 'border-[var(--color-accent)] text-[var(--color-ink)]'

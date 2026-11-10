@@ -68,6 +68,7 @@ export function RecordProblem({ error, onRetry }: { error: unknown; onRetry?: ()
     default:
       return (
         <ErrorState
+          title={msg({ id: 'record.error.title', message: 'We could not load this' })}
           description={
             error instanceof ApiError
               ? problemMessage(error)
