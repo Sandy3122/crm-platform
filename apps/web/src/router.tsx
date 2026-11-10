@@ -16,14 +16,9 @@ import { sessionStore, signInContext } from '@/api/session';
 import { AppShell } from '@/components/layout/app-shell';
 import { ErrorState } from '@/components/patterns/states';
 import { Spinner } from '@/components/ui/spinner';
+import { appRoutes, type RouteHandle } from '@/nav/routes';
 
-/**
- * Every route names its title as a fixed message; document.title is built only from these, never from data
- * on the screen (PADR-070 §7: no personal data in titles). Route params are IDs only.
- */
-export interface RouteHandle {
-  title: { id: string; message: string };
-}
+export type { RouteHandle };
 
 const APP_NAME = { id: 'app.name', message: 'Clinic CRM' };
 const title = (id: string, message: string): RouteHandle => ({ title: { id, message } });
@@ -47,17 +42,6 @@ function RootLayout() {
       <TitleSync />
       <Outlet />
     </>
-  );
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div className="p-6">
-      <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">{title}</h1>
-      <p className="mt-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-        This screen is not built yet.
-      </p>
-    </div>
   );
 }
 
@@ -150,40 +134,7 @@ export const routes: RouteObject[] = [
         element: <AppShell />,
         loader: requireSession,
         errorElement: <SessionCheckError />,
-        children: [
-          { index: true, lazy: () => import('./pages/today.tsx'), handle: title('title.today', 'Today') },
-          { path: 'today', lazy: () => import('./pages/today.tsx'), handle: title('title.today', 'Today') },
-          {
-            path: 'inbox',
-            element: <PlaceholderPage title="Inbox" />,
-            handle: title('title.inbox', 'Inbox'),
-          },
-          {
-            path: 'calendar',
-            element: <PlaceholderPage title="Calendar" />,
-            handle: title('title.calendar', 'Calendar'),
-          },
-          {
-            path: 'patients',
-            element: <PlaceholderPage title="Patients" />,
-            handle: title('title.patients', 'Patients'),
-          },
-          {
-            path: 'enquiries',
-            element: <PlaceholderPage title="Enquiries" />,
-            handle: title('title.enquiries', 'Enquiries'),
-          },
-          {
-            path: 'reports',
-            element: <PlaceholderPage title="Reports" />,
-            handle: title('title.reports', 'Reports'),
-          },
-          {
-            path: 'settings',
-            element: <PlaceholderPage title="Settings" />,
-            handle: title('title.settings', 'Settings'),
-          },
-        ],
+        children: [...appRoutes()],
       },
       ...devRoutes,
     ],

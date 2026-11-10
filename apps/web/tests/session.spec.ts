@@ -142,10 +142,16 @@ const TITLES: [string, string][] = [
   ['/today', 'Today'],
   ['/inbox', 'Inbox'],
   ['/calendar', 'Calendar'],
-  ['/patients', 'Patients'],
-  ['/enquiries', 'Enquiries'],
+  ['/contacts', 'Contacts'],
+  ['/companies', 'Companies'],
+  ['/leads', 'Leads'],
+  ['/deals', 'Deals'],
+  ['/activities', 'Activities'],
   ['/reports', 'Reports'],
-  ['/settings', 'Settings'],
+  ['/settings/workspace/locations', 'Locations'],
+  ['/contacts/01900000-0000-7000-8000-00000000c001', 'Contact'],
+  ['/contacts/01900000-0000-7000-8000-00000000c001/deals', 'Contact · Deals'],
+  ['/no-such-page', 'Page not found'],
   ['/_mock/patient', 'Patient'],
   ['/_mock/inbox', 'Inbox'],
   ['/_mock/today', 'Today'],
@@ -255,13 +261,13 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
 
   base('after signing in, the person returns to the screen they asked for', async ({ page, context }) => {
     await fakeAuth(context);
-    await page.goto('/patients');
+    await page.goto('/contacts');
     await expect(page).toHaveURL(/\/sign-in$/);
     await page.getByLabel('Work e-mail').fill(EMAIL);
     await page.getByRole('button', { name: 'Send code' }).click();
     await page.getByLabel('Code').fill('123456');
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page).toHaveURL(/\/patients$/);
+    await expect(page).toHaveURL(/\/contacts$/);
   });
 
   base('the session check shows a calm message, then a retry when the server fails', async ({ page, context }) => {
