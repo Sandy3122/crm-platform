@@ -40,12 +40,17 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     >
       <Modal className="fixed inset-x-0 top-[min(20vh,160px)] mx-auto w-[calc(100%-2rem)] max-w-lg transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0">
         <Dialog
-          aria-label="Command palette"
+          aria-label={msg({ id: 'palette.title', message: 'Command palette' })}
           className="overflow-hidden rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] shadow-[var(--shadow-elevated)] outline-none"
         >
           <Command>
-            <CommandInput aria-label="Search or go to…" />
-            <CommandList items={[]} renderEmptyState={() => <CommandEmpty>No results found.</CommandEmpty>}>
+            <CommandInput aria-label={msg({ id: 'palette.search', message: 'Search or go to…' })} />
+            <CommandList
+              items={[]}
+              renderEmptyState={() => (
+                <CommandEmpty>{msg({ id: 'palette.empty', message: 'No results found.' })}</CommandEmpty>
+              )}
+            >
               <CommandGroup heading={msg({ id: 'palette.navigation', message: 'Navigation' })}>
                 {DESTINATIONS.map(({ id, to, item }) => (
                   <CommandItem
@@ -61,9 +66,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   </CommandItem>
                 ))}
               </CommandGroup>
-              <CommandGroup heading="Actions">
+              <CommandGroup heading={msg({ id: 'palette.actions', message: 'Actions' })}>
                 <CommandItem
-                  textValue="Toggle theme"
+                  textValue={msg({ id: 'palette.toggleTheme', message: 'Toggle theme' })}
                   onAction={() => {
                     const html = document.documentElement;
                     const current = html.dataset.theme;
@@ -72,7 +77,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   }}
                 >
                   <Icon icon={Sun} name="Sun" className="size-4" />
-                  <span>Toggle theme</span>
+                  <span>{msg({ id: 'palette.toggleTheme', message: 'Toggle theme' })}</span>
                 </CommandItem>
               </CommandGroup>
             </CommandList>

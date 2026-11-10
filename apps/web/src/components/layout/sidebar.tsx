@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Lock, MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from 'react-aria-components';
-import { Link, NavLink, useLocation } from 'react-router';
+import { NavLink, useLocation } from 'react-router';
 import { Icon } from '@/components/ui/icon';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
@@ -53,7 +53,7 @@ export function Sidebar() {
           return (
             <div key={section.id} className={idx > 0 ? 'mt-4' : ''}>
               {!collapsed && (
-                <span className="mb-1 block px-2.5 text-[length:var(--text-xs)] font-medium uppercase tracking-wider text-[var(--color-muted)]">
+                <span className="mb-1 block px-2.5 text-[length:var(--text-xs)] font-medium text-[var(--color-muted)]">
                   {msg(section.label)}
                 </span>
               )}
@@ -79,7 +79,11 @@ export function Sidebar() {
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex h-9 items-center justify-center rounded-[var(--radius-control)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] hover:text-[var(--color-ink)]"
+          className={cn(
+            'flex h-9 items-center justify-center rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]',
+            'text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] hover:text-[var(--color-ink)]',
+          )}
+          aria-expanded={!collapsed}
           aria-label={
             collapsed
               ? msg({ id: 'nav.expand', message: 'Expand sidebar' })
@@ -110,7 +114,19 @@ function SidebarItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
 }
 
 /** The pages (and groups of pages) under a module; the group with the open page is always expanded. */
-function SubNav({ items, base, depth }: { items: NavItem[]; base: string; depth: number }) {
+function SubNav({
+  items,
+  base,
+  depth,
+  rowClass = 'h-8',
+  onNavigate,
+}: {
+  items: NavItem[];
+  base: string;
+  depth: number;
+  rowClass?: string;
+  onNavigate?: () => void;
+}) {
   return (
     <ul className="mb-1 flex flex-col gap-0.5">
       {items.map((child) => {
@@ -126,7 +142,13 @@ function SubNav({ items, base, depth }: { items: NavItem[]; base: string; depth:
               >
                 {label(child.label)}
               </span>
-              <SubNav items={child.children} base={to} depth={depth + 1} />
+              <SubNav
+                items={child.children}
+                base={to}
+                depth={depth + 1}
+                rowClass={rowClass}
+                onNavigate={onNavigate}
+              />
             </li>
           );
         }
@@ -134,8 +156,9 @@ function SubNav({ items, base, depth }: { items: NavItem[]; base: string; depth:
           <li key={child.id}>
             <NavLink
               to={to}
+              onClick={onNavigate}
               className={({ isActive }) =>
-                cn(ITEM_BASE, 'h-8', indent(depth), isActive ? ITEM_ACTIVE : ITEM_IDLE)
+                cn(ITEM_BASE, rowClass, indent(depth), isActive ? ITEM_ACTIVE : ITEM_IDLE)
               }
             >
               <span className="truncate">{label(child.label)}</span>
@@ -173,13 +196,25 @@ export function BottomBar() {
   );
 }
 
-/** Every module that has no room in the bottom bar, so no screen is out of reach on a phone. */
+/**
+ * Every module that has no room in the bottom bar, with the pages inside a module that has groups, so no screen is
+ * out of reach on a phone (the sidebar, where those pages are listed, is hidden below the md breakpoint).
+ */
 function MoreSheet() {
   const title = msg({ id: 'nav.more', message: 'More' });
+  const { pathname } = useLocation();
+  const inMore = MORE_ITEMS.some(
+    (item) => pathname === toPath(item) || pathname.startsWith(`${toPath(item)}/`),
+  );
   return (
     <Sheet>
       <SheetTrigger>
-        <Button className="relative flex flex-col items-center gap-0.5 px-3 py-2 text-[length:var(--text-xs)] text-[var(--color-muted)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]">
+        <Button
+          className={cn(
+            'relative flex flex-col items-center gap-0.5 px-3 py-2 text-[length:var(--text-xs)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]',
+            inMore ? 'text-[var(--color-accent)]' : 'text-[var(--color-muted)]',
+          )}
+        >
           <Icon icon={MoreHorizontal} name="MoreHorizontal" className="size-5" />
           <span>{title}</span>
         </Button>
@@ -193,10 +228,30 @@ function MoreSheet() {
             <ul className="flex flex-col gap-0.5 p-3 pb-6">
               {MORE_ITEMS.map((item) => (
                 <li key={item.id}>
-                  <Link to={toPath(item)} onClick={close} className={cn(ITEM_BASE, 'h-11', ITEM_IDLE)}>
-                    <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
-                    <span className="truncate">{label(item.label)}</span>
-                  </Link>
+                  {item.children?.length ? (
+                    <>
+                      <span className={cn(ITEM_BASE, 'h-11 text-[var(--color-muted)]')}>
+                        <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
+                        <span className="truncate">{label(item.label)}</span>
+                      </span>
+                      <SubNav
+                        items={item.children}
+                        base={toPath(item)}
+                        depth={1}
+                        rowClass="h-11"
+                        onNavigate={close}
+                      />
+                    </>
+                  ) : (
+                    <NavLink
+                      to={toPath(item)}
+                      onClick={close}
+                      className={({ isActive }) => cn(ITEM_BASE, 'h-11', isActive ? ITEM_ACTIVE : ITEM_IDLE)}
+                    >
+                      <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
+                      <span className="truncate">{label(item.label)}</span>
+                    </NavLink>
+                  )}
                 </li>
               ))}
             </ul>
