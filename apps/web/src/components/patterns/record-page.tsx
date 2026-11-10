@@ -25,7 +25,7 @@ export function RecordPage({ className, ...props }: HTMLAttributes<HTMLDivElemen
   return <div className={cn('flex flex-col gap-6 p-6', className)} {...props} />;
 }
 
-function RecordBreadcrumbs({ items }: { items: RecordBreadcrumb[] }) {
+export function RecordBreadcrumbs({ items }: { items: RecordBreadcrumb[] }) {
   return (
     <nav aria-label={i18n._({ id: 'record.breadcrumbs', message: 'Breadcrumb' })}>
       <ol className="flex flex-wrap items-center gap-1 text-[length:var(--text-sm)]">
