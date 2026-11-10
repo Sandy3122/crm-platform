@@ -59,6 +59,7 @@ function screenRoute(route: NavRoute, item: NavItem): RouteObject {
     return {
       path: route.path,
       loader: () => redirect(to),
+      element: null, // never rendered: the loader always redirects
       handle: { title: route.title } satisfies RouteHandle,
     };
   }
