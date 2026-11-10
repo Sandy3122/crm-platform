@@ -109,12 +109,23 @@ describe('navigation config rules', () => {
       expect(r.path).toMatch(/^\/[a-z-]+\/:id\/[a-z-]+$/);
   });
 
-  it('every route has a fixed title message with no placeholders (no data in document.title)', () => {
+  it('every route has fixed title messages with no placeholders (no data in document.title)', () => {
     for (const r of routes) {
-      expect(r.title.id, r.path).toMatch(/^[a-z][A-Za-z0-9.]*$/);
-      expect(r.title.message.length, r.path).toBeGreaterThan(0);
-      expect(r.title.message, r.path).not.toMatch(/[{}<>]/);
+      expect(r.title.length, r.path).toBeGreaterThan(0);
+      for (const m of r.title) {
+        expect(m.id, r.path).toMatch(/^[a-z][A-Za-z0-9.]*$/);
+        expect(m.message.length, r.path).toBeGreaterThan(0);
+        expect(m.message, r.path).not.toMatch(/[{}<>·]/); // parts are joined later, through the labels seam
+      }
     }
+    const by = (p: string) => routes.find((r) => r.path === p)?.title.map((m) => m.message);
+    expect(by('/contacts/:id/deals')).toEqual(['Contact', 'Deals']); // two parts, so an override of either applies
+  });
+
+  it('only top-level modules are record modules (the tab strip and sidebar build `/{module}/:id`)', () => {
+    const nested = (items: NavItem[]): string[] =>
+      items.flatMap((i) => [...(i.recordLabel ? [i.id] : []), ...nested(i.children ?? [])]);
+    for (const m of NAV) expect(nested(m.children ?? []), m.id).toEqual([]);
   });
 
   it('permission keys are real keys from the policy catalogue and the module permission files', () => {
@@ -163,6 +174,6 @@ describe('navigation config rules', () => {
   it('a group page has module, group and page in its breadcrumbs', () => {
     const crumbs = breadcrumbs('/settings/workspace/locations', NAV);
     expect(crumbs.map((c) => c.label.message)).toEqual(['Settings', 'Workspace', 'Locations']);
-    expect(crumbs.map((c) => c.to)).toEqual(['/settings', '/settings/workspace', undefined]);
+    expect(crumbs.map((c) => c.to)).toEqual([undefined, undefined, undefined]); // groups only redirect: no link
   });
 });

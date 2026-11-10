@@ -210,8 +210,11 @@ export interface NavRoute {
   path: string;
   itemId: string;
   kind: NavRouteKind;
-  /** the fixed title message of this route: never data from the screen (PADR-070 §7) */
-  title: Msg;
+  /**
+   * The fixed title of this route as one or more messages, joined with " · " at render time through the labels
+   * seam (labels.ts), so a tenant's own word reaches titles too. Never data from the screen (PADR-070 §7).
+   */
+  title: Msg[];
   permission?: string;
   /** for a group: the path of its first page, where the group redirects */
   redirectTo?: string;
@@ -242,7 +245,7 @@ export function navRoutes(items: NavItem[], base = ''): NavRoute[] {
       path,
       itemId: item.id,
       kind,
-      title: item.label,
+      title: [item.label],
       permission: item.permission,
       redirectTo: hasChildren ? firstPagePath(item, base) : undefined,
     });
@@ -252,7 +255,7 @@ export function navRoutes(items: NavItem[], base = ''): NavRoute[] {
         path: `${path}/:id`,
         itemId: item.id,
         kind: 'detail',
-        title: record,
+        title: [record],
         permission: item.permission,
       });
       for (const tab of item.tabs ?? []) {
@@ -261,7 +264,7 @@ export function navRoutes(items: NavItem[], base = ''): NavRoute[] {
           path: `${path}/:id/${tab.path}`,
           itemId: item.id,
           kind: 'tab',
-          title: { id: `title.${item.id}.${tab.id}`, message: `${record.message} · ${tab.label.message}` },
+          title: [record, tab.label],
           permission: tab.permission ?? item.permission,
         });
       }
@@ -302,7 +305,7 @@ export function breadcrumbs(pathname: string, items: NavItem[]): Crumb[] {
     item = level.find((x) => x.path === segments[i]);
     if (!item) break;
     base = join(base, item.path);
-    crumbs.push({ label: item.label, to: base });
+    crumbs.push({ label: item.label, to: item.children?.length ? undefined : base }); // a group only redirects
     i += 1;
     if (item.children?.length && i < segments.length) {
       level = item.children;
