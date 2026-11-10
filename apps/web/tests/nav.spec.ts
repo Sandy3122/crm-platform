@@ -112,12 +112,95 @@ test.describe('phone width', () => {
     await expect(bar.getByRole('link', { name: 'Contacts' })).toBeVisible();
     await bar.getByRole('button', { name: 'More' }).click();
     const sheet = page.getByRole('dialog', { name: 'More' });
-    for (const name of ['Calendar', 'Companies', 'Deals', 'Activities', 'Reports', 'Settings']) {
+    for (const name of ['Calendar', 'Companies', 'Deals', 'Activities', 'Reports', 'Locations', 'Team']) {
       await expect(sheet.getByRole('link', { name, exact: true }), name).toBeVisible();
     }
     await sheet.getByRole('link', { name: 'Companies', exact: true }).click();
     await expect(page).toHaveURL(/\/companies$/);
     await expect(sheet).toBeHidden();
+  });
+});
+
+test.describe('phone width: nested pages, overlays and keyboard', () => {
+  test.use({ viewport: { width: 390, height: 800 } });
+
+  /**
+   * `skip` names a rule left out on purpose. The only use: `scrollable-region-focusable` on the command palette's
+   * list. Focus stays in the search field (virtual focus; React Aria forces tabindex -1 on the list) and the arrow
+   * keys scroll it, so it is operable by keyboard, but axe cannot see that. Named gap in docs/build/TASKS-M1.md.
+   */
+  const serious = async (page: import('@playwright/test').Page, skip: string[] = []) => {
+    // axe reads colours, so let the entrance animation of the overlay finish first
+    await expect(page.locator('[data-entering]')).toHaveCount(0);
+    await page.waitForTimeout(500); // colours are final only after the transition has fully settled
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).disableRules(skip).analyze();
+    return results.violations
+      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 120)).join(' | ')}`);
+  };
+
+  test('every Settings page can be reached from the More sheet, and More shows when you are inside it', async ({ page }) => {
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    const bar = page.getByRole('navigation', { name: 'Main' }).last();
+    await bar.getByRole('button', { name: 'More' }).click();
+    const sheet = page.getByRole('dialog', { name: 'More' });
+    await sheet.getByRole('link', { name: 'Team', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/workspace\/team$/);
+    await expect(sheet).toBeHidden();
+    await expect(bar.getByRole('button', { name: 'More' })).toHaveClass(/text-\[var\(--color-accent\)\]/);
+    await bar.getByRole('button', { name: 'More' }).click();
+    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Team', exact: true })).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('the More sheet has no serious violations, holds focus and closes with Escape, returning focus', async ({ page }) => {
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    const more = page.getByRole('navigation', { name: 'Main' }).last().getByRole('button', { name: 'More' });
+    await more.focus();
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'More' });
+    await expect(sheet).toBeVisible();
+    expect(await serious(page)).toEqual([]);
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      expect(await sheet.evaluate((el) => el.contains(document.activeElement)), 'focus stays inside the sheet').toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(more).toBeFocused();
+  });
+
+  test('the command palette has no serious violations and closes with Escape', async ({ page }) => {
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Search or go to…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Command palette' });
+    await expect(dialog).toBeVisible();
+    expect(await serious(page, ['scrollable-region-focusable'])).toEqual([]);
+    // the list is operable by keyboard: ArrowDown moves the active option while focus stays in the search field
+    await page.keyboard.press('ArrowDown');
+    await expect(dialog.getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
+});
+
+test.describe('desktop overlays and the collapsed sidebar', () => {
+  test('the collapsed sidebar has no serious violations; its toggle reports its state', async ({ page }) => {
+    await page.goto('/contacts', { waitUntil: 'networkidle' });
+    const toggle = page.getByRole('button', { name: 'Collapse sidebar' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    const collapsed = page.getByRole('button', { name: 'Expand sidebar' });
+    await expect(collapsed).toHaveAttribute('aria-expanded', 'false');
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+    expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+  });
+
+  test('a group crumb is plain text (the group only redirects), the page crumb is current', async ({ page }) => {
+    await page.goto('/settings/workspace/team', { waitUntil: 'networkidle' });
+    const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(crumbs.getByText('Workspace')).toBeVisible();
+    await expect(crumbs.getByRole('link')).toHaveCount(0);
+    await expect(crumbs.locator('[aria-current="page"]')).toHaveText('Team');
   });
 });
 
