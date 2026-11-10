@@ -642,15 +642,30 @@ of the new test file alone; `npm run typecheck`/`lint`/`boundaries` clean; `dock
 against `main`: no breaking changes.
 
 ## M1-18 Staff UI: navigation framework and record screens
-Status: todo · Depends on: M1-05 · Context: PADR-070 (accepted), 05f §7.1 #5, #23, #24 (English at launch; navigation framework first; generic default labels such as "Leads" for Inquiry, tenant-configurable), `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md`
-Steps: config-driven navigation framework first; then Contact, Company, Inquiry, Deal and Task list/detail screens with every designed state (empty, loading, error, forbidden, erased, merged). Use `frontend-builder`.
+Split in two by the owner on 2026-11-10 (too large for one session and one pull request): M1-18a, then M1-18b.
+Context for both: PADR-070 (accepted), 05f §7.1 #5, #23, #24 (English at launch; navigation framework first; generic default labels such as "Leads" for Inquiry, tenant-configurable), `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md` (navigation spec at 164-202).
+Owner decisions 2026-11-10: labels are a front-end default map behind one function (a seam for tenant overrides; no backend yet, a stored override would need a decision record); the navigation config carries each item's `permission` key but hiding by permission waits until the browser has a permissions source (the API stays the one enforcement point, a screen the user may not open shows the designed "not permitted" state).
+
+### M1-18a Navigation framework and shared record-screen kit
+Status: in progress (Claude Code) · Depends on: M1-05 · Branch: `m1-18a-nav-framework`
+Steps: one navigation config drives sidebar, bottom bar, breadcrumbs, routes and titles; the labels seam; the shared list and detail wrappers that map API outcomes to the designed states; tests first.
+Acceptance:
+- [ ] One config (`apps/web/src/nav/config.ts`) drives routing, sidebar, bottom bar, breadcrumbs and document titles; a test proves depth is at most 4, ids and paths are unique, every path has a route, every title is a fixed message and route params are IDs only.
+- [ ] Entity words come only from the labels seam (generic defaults: Contacts, Companies, Leads, Deals, Activities), through i18n.
+- [ ] The shared list and detail wrappers show loading, empty, error, not permitted (403), not found (404, same wording for unknown and not-yours), erased (410) and merged (301, follows to the survivor with a note).
+- [ ] No personal data in URLs, titles or browser storage; screens pass axe in light, dark and right-to-left; `npm run ci` green.
+Reviewers: `ui-reviewer` with screenshots in light, dark and right-to-left.
+
+### M1-18b Contact, Company, Inquiry, Deal and Task screens
+Status: todo · Depends on: M1-18a
+Steps: list and detail screens for each record type, built on the M1-18a kit, each with every designed state. Use `frontend-builder`.
 Acceptance:
 - [ ] Each record type has an API and a UI demo (c14 exit).
 - [ ] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA).
 Reviewers: `ui-reviewer` with screenshots in light, dark and right-to-left.
 
 ## M1-19 Two-tenant demo: UAE and India packs
-Status: todo · Depends on: M1-18 · Context: Q-053 (08b 60-67), `src/platform/locale`
+Status: todo · Depends on: M1-18b · Context: Q-053 (08b 60-67), `src/platform/locale`
 Acceptance:
 - [ ] Two synthetic tenants (UAE and India) show correct phones, dates and age of majority on every M1 screen and API response.
 Reviewers: `ui-reviewer`.
