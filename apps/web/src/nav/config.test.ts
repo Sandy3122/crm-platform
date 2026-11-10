@@ -83,7 +83,9 @@ describe('navigation config rules', () => {
   it('every route path is absolute and every dynamic segment is exactly :id (IDs only in URLs)', () => {
     expect(routes.length).toBeGreaterThan(10);
     for (const r of routes) {
-      expect(r.path, r.path).toMatch(/^\//);
+      expect(r.path, r.path).toMatch(/^\/(?!\/)/); // one leading slash: `//host` would be read as another site
+      expect(r.path, r.path).not.toContain('//');
+      if (r.redirectTo) expect(r.redirectTo, r.path).toMatch(/^\/(?!\/)(?!.*\/\/)/);
       for (const seg of r.path.split('/').filter(Boolean)) {
         if (seg.startsWith(':')) expect(seg, r.path).toBe(':id');
         expect(seg, r.path).not.toBe('*');
@@ -142,8 +144,25 @@ describe('navigation config rules', () => {
     expect(breadcrumbs('/nowhere', NAV)).toEqual([]);
   });
 
+  it('a module or group with children redirects to its first page; a page redirects nowhere', () => {
+    const by = (p: string) => routes.find((r) => r.path === p);
+    expect(routes.map((r) => r.path)).toEqual(
+      expect.arrayContaining([
+        '/settings',
+        '/settings/workspace',
+        '/settings/workspace/locations',
+        '/settings/workspace/team',
+      ]),
+    );
+    expect(by('/settings')?.redirectTo).toBe('/settings/workspace/locations');
+    expect(by('/settings/workspace')?.redirectTo).toBe('/settings/workspace/locations');
+    expect(by('/settings/workspace/locations')?.redirectTo).toBeUndefined();
+    expect(by('/contacts')?.redirectTo).toBeUndefined();
+  });
+
   it('a group page has module, group and page in its breadcrumbs', () => {
     const crumbs = breadcrumbs('/settings/workspace/locations', NAV);
     expect(crumbs.map((c) => c.label.message)).toEqual(['Settings', 'Workspace', 'Locations']);
+    expect(crumbs.map((c) => c.to)).toEqual(['/settings', '/settings/workspace', undefined]);
   });
 });

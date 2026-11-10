@@ -43,8 +43,11 @@ export interface NavItem {
   /** one URL segment under its parent */
   path: string;
   permission?: string;
-  /** how children show: a dropdown, or a secondary sidebar */
-  subNav?: 'dropdown' | 'sidebar';
+  /**
+   * How children show. Only a secondary list in the sidebar is built; the spec's `dropdown` arrives with the
+   * first module that needs it, so the field is not offered before it does something.
+   */
+  subNav?: 'sidebar';
   children?: NavItem[];
   tabs?: NavTab[];
   /** set on a record module: the singular word for its detail page (breadcrumbs, titles) */
@@ -214,7 +217,12 @@ export interface NavRoute {
   redirectTo?: string;
 }
 
-const join = (...parts: string[]): string => `/${parts.filter(Boolean).join('/')}`;
+/** Joins path parts into one absolute path: parts may or may not start with a slash, the result never has `//`. */
+const join = (...parts: string[]): string =>
+  `/${parts
+    .flatMap((p) => p.split('/'))
+    .filter(Boolean)
+    .join('/')}`;
 
 function firstPagePath(item: NavItem, base: string): string {
   const here = join(base, item.path);
