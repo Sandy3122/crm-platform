@@ -112,6 +112,16 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
         handle: title('title.inbox', 'Inbox'),
       },
       {
+        path: '_mock/records/contacts',
+        lazy: () => import('./gallery/mock-records.tsx'),
+        handle: title('title.records', 'Records'),
+      },
+      {
+        path: '_mock/records/contacts/:id',
+        lazy: () => import('./gallery/mock-records.tsx'),
+        handle: title('title.records', 'Records'),
+      },
+      {
         path: '_mock/patient',
         lazy: () => import('./gallery/mock-patient.tsx'),
         handle: title('title.patient', 'Patient'),
