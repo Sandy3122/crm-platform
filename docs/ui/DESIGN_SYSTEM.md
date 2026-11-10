@@ -117,8 +117,11 @@ motion. No entrance animations, parallax or decorative motion.
 
 ## 6. Writing
 
-- Name things by what staff understand: "Patients", "Enquiries", "Bookings", "Messages" — not internal terms
-  (`Contact`, `Inquiry`, `work item`). Glossary terms map to labels in the i18n catalogue.
+- Name things by what staff understand, not internal terms (`Inquiry`, `work item`). The core words are generic by
+  default (05f §7.1 #24, accepted 2026-11-03): Contacts, Companies, Leads (an Inquiry), Deals, Activities (a Task).
+  The dental words ("Patients", "Enquiries") are vertical or tenant configuration, not core labels: screens never
+  write a record word by hand, they take it from `apps/web/src/nav/labels.ts` (`entityLabel`, `label`), which is also
+  the seam for a tenant's own words. Labels map to the i18n catalogue.
 - Buttons say exactly what happens and keep the name through the flow: "Book appointment" → toast "Appointment booked".
 - Errors never apologise and are never vague; they say what happened and how to fix it.
 - Sentence case; plain verbs; no filler; numbers and dates in the Location's formats.
