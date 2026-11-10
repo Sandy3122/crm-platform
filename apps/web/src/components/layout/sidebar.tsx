@@ -230,7 +230,7 @@ function MoreSheet() {
                 <li key={item.id}>
                   {item.children?.length ? (
                     <>
-                      <span className={cn(ITEM_BASE, 'h-11 text-[var(--color-muted)]')}>
+                      <span className="flex h-11 items-center gap-3 px-2.5 text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">
                         <Icon icon={item.icon} name={item.iconName} className="size-4 shrink-0" />
                         <span className="truncate">{label(item.label)}</span>
                       </span>

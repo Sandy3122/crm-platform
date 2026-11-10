@@ -169,17 +169,29 @@ test.describe('phone width: nested pages, overlays and keyboard', () => {
     await expect(more).toBeFocused();
   });
 
-  test('the command palette has no serious violations and closes with Escape', async ({ page }) => {
+  test('the command palette has no serious violations, works by keyboard and closes with Escape', async ({ page }) => {
     await page.goto('/today', { waitUntil: 'networkidle' });
     await page.getByRole('button', { name: 'Search or go to…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Command palette' });
     await expect(dialog).toBeVisible();
     expect(await serious(page, ['scrollable-region-focusable'])).toEqual([]);
-    // the list is operable by keyboard: ArrowDown moves the active option while focus stays in the search field
+    // the list is operable by keyboard: focus stays in the search field while the arrow keys move the highlight
+    const input = dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).first();
+    await expect(input).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(dialog.getByRole('option').first()).toBeVisible();
+    await expect(dialog.getByRole('option').first()).toHaveAttribute('data-focused', 'true');
+    await page.keyboard.press('ArrowDown');
+    await expect(dialog.getByRole('option').nth(1)).toHaveAttribute('data-focused', 'true');
+    await expect(dialog.getByRole('option').first()).not.toHaveAttribute('data-focused', 'true');
+    await page.keyboard.press('Enter'); // the second destination is Inbox
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(dialog).toBeHidden();
+    // and Escape closes it without going anywhere
+    await page.getByRole('button', { name: 'Search or go to…' }).click();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/inbox$/);
   });
 });
 
