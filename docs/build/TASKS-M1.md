@@ -598,8 +598,12 @@ correct as long as M1-14 and M1-15 are committed together as one `000027` — **
 Status: done (merged to main 2026-11-03) · Depends on: — · Context: PADR-071, 039, `src/platform/identity`, `src/platform/mail`, PROOFS A2
 Steps: staff invite creates a Membership and sends a one-time link through the mail component; the link is single-use and expires.
 Acceptance:
-- [ ] A link used after the Membership is removed is refused (real link, not test-local).
-- [ ] A used or expired link is refused; the e-mail address never appears in logs or URLs.
+- [x] A link used after the Membership is removed is refused (real link, not test-local). Proof:
+  `test/identity-invite.test.ts` ("A2 C3: a real link used after the Membership is removed is refused").
+- [x] A used or expired link is refused; the e-mail address never appears in logs or URLs. Proof: same file
+  ("an expired link is refused; a new invite voids the earlier link", "no invite address or token appears in any
+  log line"). Checkboxes corrected 2026-11-10 (Claude Code): the work was done and merged 2026-11-03 (PR #41) and
+  `docs/status/PROOFS.md` already recorded A2 C3 as closed by M1-16, but these two boxes were left unticked.
 Isolation cases: invite for tenant A cannot create a Membership in tenant B.
 Reviewers: `isolation-auditor`.
 
