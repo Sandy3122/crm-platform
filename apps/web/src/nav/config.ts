@@ -1,0 +1,328 @@
+// The one navigation config (05f §7.1 #23; owner spec in docs/build/TASKS-UI0.md:164-202). It drives the route
+// table, the sidebar, the bottom bar, the breadcrumbs and the document titles, so they cannot drift apart.
+//
+// Four levels at most: module (sidebar) > group (optional) > page > tab. A record module (`recordLabel` set) is
+// a list page at `/{path}` whose detail page is `/{path}/:id`, and each tab is a real route `/{path}/:id/{tab}`;
+// the first tab has an empty path and is the detail page itself. URLs hold ids and fixed words only: the only
+// dynamic segment is `:id` and search text never appears in a path.
+//
+// Pure data and pure functions (no i18n, no DOM, no router) so it is checked in plain node (config.test.ts).
+// `permission` names a real catalogue key. It is carried for the day the browser has a permissions source;
+// nothing is hidden by it yet, the API stays the one enforcement point (owner decision 2026-11-10).
+import {
+  BarChart3,
+  Building2,
+  CalendarDays,
+  Handshake,
+  Inbox,
+  LayoutDashboard,
+  ListChecks,
+  type LucideIcon,
+  Settings,
+  Target,
+  Users,
+} from 'lucide-react';
+import { ENTITY_DEFAULTS, type Msg } from './entities';
+
+export type { Msg };
+
+export interface NavTab {
+  id: string;
+  /** one URL segment; '' marks the first tab, which is the detail page itself */
+  path: string;
+  label: Msg;
+  permission?: string;
+}
+
+export interface NavItem {
+  id: string;
+  label: Msg;
+  icon: LucideIcon;
+  /** Lucide name, for the right-to-left flip list in components/ui/icon.tsx */
+  iconName: string;
+  /** one URL segment under its parent */
+  path: string;
+  permission?: string;
+  /**
+   * How children show. Only a secondary list in the sidebar is built; the spec's `dropdown` arrives with the
+   * first module that needs it, so the field is not offered before it does something.
+   */
+  subNav?: 'sidebar';
+  children?: NavItem[];
+  tabs?: NavTab[];
+  /** set on a record module: the singular word for its detail page (breadcrumbs, titles) */
+  recordLabel?: Msg;
+  section?: 'main' | 'admin';
+  bottomBar?: boolean;
+}
+
+const m = (id: string, message: string): Msg => ({ id, message });
+
+const OVERVIEW: NavTab = { id: 'overview', path: '', label: m('nav.tab.overview', 'Overview') };
+
+export const NAV: NavItem[] = [
+  {
+    id: 'today',
+    label: m('nav.today', 'Today'),
+    icon: LayoutDashboard,
+    iconName: 'LayoutDashboard',
+    path: 'today',
+    section: 'main',
+    bottomBar: true,
+  },
+  {
+    id: 'inbox',
+    label: m('nav.inbox', 'Inbox'),
+    icon: Inbox,
+    iconName: 'Inbox',
+    path: 'inbox',
+    permission: 'conversations.view',
+    section: 'main',
+    bottomBar: true,
+  },
+  {
+    id: 'calendar',
+    label: m('nav.calendar', 'Calendar'),
+    icon: CalendarDays,
+    iconName: 'CalendarDays',
+    path: 'calendar',
+    section: 'main',
+  },
+  {
+    id: 'contacts',
+    label: ENTITY_DEFAULTS.contact.many,
+    recordLabel: ENTITY_DEFAULTS.contact.one,
+    icon: Users,
+    iconName: 'Users',
+    path: 'contacts',
+    permission: 'contacts.view',
+    section: 'main',
+    bottomBar: true,
+    tabs: [
+      OVERVIEW,
+      { id: 'leads', path: 'leads', label: ENTITY_DEFAULTS.inquiry.many },
+      { id: 'deals', path: 'deals', label: ENTITY_DEFAULTS.deal.many },
+      { id: 'activities', path: 'activities', label: ENTITY_DEFAULTS.task.many },
+      { id: 'companies', path: 'companies', label: ENTITY_DEFAULTS.company.many },
+    ],
+  },
+  {
+    id: 'companies',
+    label: ENTITY_DEFAULTS.company.many,
+    recordLabel: ENTITY_DEFAULTS.company.one,
+    icon: Building2,
+    iconName: 'Building2',
+    path: 'companies',
+    permission: 'companies.view',
+    section: 'main',
+    tabs: [OVERVIEW, { id: 'contacts', path: 'contacts', label: ENTITY_DEFAULTS.contact.many }],
+  },
+  {
+    id: 'leads',
+    label: ENTITY_DEFAULTS.inquiry.many,
+    recordLabel: ENTITY_DEFAULTS.inquiry.one,
+    icon: Target,
+    iconName: 'Target',
+    path: 'leads',
+    permission: 'inquiries.view',
+    section: 'main',
+    bottomBar: true,
+    tabs: [OVERVIEW, { id: 'history', path: 'history', label: m('nav.tab.history', 'Stage history') }],
+  },
+  {
+    id: 'deals',
+    label: ENTITY_DEFAULTS.deal.many,
+    recordLabel: ENTITY_DEFAULTS.deal.one,
+    icon: Handshake,
+    iconName: 'Handshake',
+    path: 'deals',
+    permission: 'deals.view',
+    section: 'main',
+    tabs: [
+      OVERVIEW,
+      { id: 'parties', path: 'parties', label: m('nav.tab.parties', 'Parties') },
+      { id: 'subjects', path: 'subjects', label: m('nav.tab.subjects', 'Linked records') },
+    ],
+  },
+  {
+    id: 'activities',
+    label: ENTITY_DEFAULTS.task.many,
+    recordLabel: ENTITY_DEFAULTS.task.one,
+    icon: ListChecks,
+    iconName: 'ListChecks',
+    path: 'activities',
+    permission: 'tasks.view',
+    section: 'main',
+  },
+  {
+    id: 'reports',
+    label: m('nav.reports', 'Reports'),
+    icon: BarChart3,
+    iconName: 'BarChart3',
+    path: 'reports',
+    permission: 'reports.view',
+    section: 'main',
+  },
+  {
+    id: 'settings',
+    label: m('nav.settings', 'Settings'),
+    icon: Settings,
+    iconName: 'Settings',
+    path: 'settings',
+    section: 'admin',
+    subNav: 'sidebar',
+    children: [
+      {
+        id: 'workspace',
+        label: m('nav.workspace', 'Workspace'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'workspace',
+        children: [
+          {
+            id: 'locations',
+            label: m('nav.locations', 'Locations'),
+            icon: Settings,
+            iconName: 'Settings',
+            path: 'locations',
+            permission: 'locations.view',
+          },
+          {
+            id: 'team',
+            label: m('nav.team', 'Team'),
+            icon: Settings,
+            iconName: 'Settings',
+            path: 'team',
+            permission: 'members.manage',
+          },
+        ],
+      },
+    ],
+  },
+];
+
+/* ---- derived data ---- */
+
+export type NavRouteKind = 'module' | 'group' | 'page' | 'detail' | 'tab';
+
+export interface NavRoute {
+  /** absolute path pattern, e.g. `/contacts/:id/deals` */
+  path: string;
+  itemId: string;
+  kind: NavRouteKind;
+  /**
+   * The fixed title of this route as one or more messages, joined with " · " at render time through the labels
+   * seam (labels.ts), so a tenant's own word reaches titles too. Never data from the screen (PADR-070 §7).
+   */
+  title: Msg[];
+  permission?: string;
+  /** for a group: the path of its first page, where the group redirects */
+  redirectTo?: string;
+}
+
+/** Joins path parts into one absolute path: parts may or may not start with a slash, the result never has `//`. */
+const join = (...parts: string[]): string =>
+  `/${parts
+    .flatMap((p) => p.split('/'))
+    .filter(Boolean)
+    .join('/')}`;
+
+function firstPagePath(item: NavItem, base: string): string {
+  const here = join(base, item.path);
+  const first = item.children?.[0];
+  return first ? firstPagePath(first, here) : here;
+}
+
+/** Every route the config defines, in order: parents before children. */
+export function navRoutes(items: NavItem[], base = ''): NavRoute[] {
+  const out: NavRoute[] = [];
+  for (const item of items) {
+    const path = join(base, item.path);
+    const isModule = base === '';
+    const hasChildren = (item.children?.length ?? 0) > 0;
+    const kind: NavRouteKind = isModule ? 'module' : hasChildren ? 'group' : 'page';
+    out.push({
+      path,
+      itemId: item.id,
+      kind,
+      title: [item.label],
+      permission: item.permission,
+      redirectTo: hasChildren ? firstPagePath(item, base) : undefined,
+    });
+    if (item.recordLabel) {
+      const record = item.recordLabel;
+      out.push({
+        path: `${path}/:id`,
+        itemId: item.id,
+        kind: 'detail',
+        title: [record],
+        permission: item.permission,
+      });
+      for (const tab of item.tabs ?? []) {
+        if (tab.path === '') continue; // the first tab is the detail page
+        out.push({
+          path: `${path}/:id/${tab.path}`,
+          itemId: item.id,
+          kind: 'tab',
+          title: [record, tab.label],
+          permission: tab.permission ?? item.permission,
+        });
+      }
+    }
+    if (hasChildren) out.push(...navRoutes(item.children ?? [], path));
+  }
+  return out;
+}
+
+/** The deepest level reached: module 1, then group or page, then tab (a record's detail page counts as a page). */
+export function navDepth(items: NavItem[], level = 1): number {
+  let deepest = 0;
+  for (const item of items) {
+    let here = level;
+    if (item.recordLabel) here = Math.max(here, level + 1); // detail page
+    if (item.tabs && item.tabs.length > 0) here = Math.max(here, item.recordLabel ? level + 2 : level + 1);
+    if (item.children?.length) here = Math.max(here, navDepth(item.children, level + 1));
+    deepest = Math.max(deepest, here);
+  }
+  return deepest;
+}
+
+export interface Crumb {
+  label: Msg;
+  /** absent on the last crumb (the current page) */
+  to?: string;
+}
+
+/** Breadcrumbs for a pathname, from the config alone: labels are fixed messages, never record data. */
+export function breadcrumbs(pathname: string, items: NavItem[]): Crumb[] {
+  const segments = pathname.split('/').filter(Boolean);
+  const crumbs: Crumb[] = [];
+  let level: NavItem[] = items;
+  let base = '';
+  let i = 0;
+  let item: NavItem | undefined;
+  while (i < segments.length) {
+    item = level.find((x) => x.path === segments[i]);
+    if (!item) break;
+    base = join(base, item.path);
+    crumbs.push({ label: item.label, to: item.children?.length ? undefined : base }); // a group only redirects
+    i += 1;
+    if (item.children?.length && i < segments.length) {
+      level = item.children;
+      continue;
+    }
+    break;
+  }
+  if (crumbs.length === 0) return [];
+  if (item?.recordLabel && i < segments.length) {
+    const id = segments[i] ?? '';
+    const detail = `${base}/${id}`;
+    crumbs.push({ label: item.recordLabel, to: detail });
+    const tabSegment = segments[i + 1];
+    const tab = tabSegment ? item.tabs?.find((t) => t.path === tabSegment) : undefined;
+    if (tab) crumbs.push({ label: tab.label, to: `${detail}/${tab.path}` });
+  }
+  const last = crumbs[crumbs.length - 1];
+  if (last) delete last.to;
+  return crumbs;
+}

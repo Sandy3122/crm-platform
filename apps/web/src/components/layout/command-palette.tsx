@@ -1,6 +1,7 @@
-import { CalendarDays, Inbox, LayoutDashboard, MessageSquare, Settings, Sun, Users } from 'lucide-react';
+import { Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Dialog, Modal, ModalOverlay } from 'react-aria-components';
+import { useNavigate } from 'react-router';
 import {
   Command,
   CommandEmpty,
@@ -10,6 +11,18 @@ import {
   CommandList,
 } from '@/components/ui/command';
 import { Icon } from '@/components/ui/icon';
+import { NAV, type NavItem } from '@/nav/config';
+import { label, msg } from '@/nav/labels';
+
+/** Every page you can open from the keyboard: each module, and the pages inside a group, from the one config. */
+function destinations(items: NavItem[], base = ''): { id: string; to: string; item: NavItem }[] {
+  return items.flatMap((item) => {
+    const to = `${base}/${item.path}`;
+    return item.children?.length ? destinations(item.children, to) : [{ id: item.id, to, item }];
+  });
+}
+
+const DESTINATIONS = destinations(NAV);
 
 interface CommandPaletteProps {
   open: boolean;
@@ -17,6 +30,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
+  const navigate = useNavigate();
   return (
     <ModalOverlay
       isOpen={open}
@@ -26,41 +40,35 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     >
       <Modal className="fixed inset-x-0 top-[min(20vh,160px)] mx-auto w-[calc(100%-2rem)] max-w-lg transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0">
         <Dialog
-          aria-label="Command palette"
+          aria-label={msg({ id: 'palette.title', message: 'Command palette' })}
           className="overflow-hidden rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] shadow-[var(--shadow-elevated)] outline-none"
         >
           <Command>
-            <CommandInput aria-label="Search or go to…" />
-            <CommandList items={[]} renderEmptyState={() => <CommandEmpty>No results found.</CommandEmpty>}>
-              <CommandGroup heading="Navigation">
-                <CommandItem textValue="Today" onAction={() => onOpenChange(false)}>
-                  <Icon icon={LayoutDashboard} name="LayoutDashboard" className="size-4" />
-                  <span>Today</span>
-                </CommandItem>
-                <CommandItem textValue="Inbox" onAction={() => onOpenChange(false)}>
-                  <Icon icon={Inbox} name="Inbox" className="size-4" />
-                  <span>Inbox</span>
-                </CommandItem>
-                <CommandItem textValue="Calendar" onAction={() => onOpenChange(false)}>
-                  <Icon icon={CalendarDays} name="CalendarDays" className="size-4" />
-                  <span>Calendar</span>
-                </CommandItem>
-                <CommandItem textValue="Patients" onAction={() => onOpenChange(false)}>
-                  <Icon icon={Users} name="Users" className="size-4" />
-                  <span>Patients</span>
-                </CommandItem>
-                <CommandItem textValue="Enquiries" onAction={() => onOpenChange(false)}>
-                  <Icon icon={MessageSquare} name="MessageSquare" className="size-4" />
-                  <span>Enquiries</span>
-                </CommandItem>
-                <CommandItem textValue="Settings" onAction={() => onOpenChange(false)}>
-                  <Icon icon={Settings} name="Settings" className="size-4" />
-                  <span>Settings</span>
-                </CommandItem>
+            <CommandInput aria-label={msg({ id: 'palette.search', message: 'Search or go to…' })} />
+            <CommandList
+              items={[]}
+              renderEmptyState={() => (
+                <CommandEmpty>{msg({ id: 'palette.empty', message: 'No results found.' })}</CommandEmpty>
+              )}
+            >
+              <CommandGroup heading={msg({ id: 'palette.navigation', message: 'Navigation' })}>
+                {DESTINATIONS.map(({ id, to, item }) => (
+                  <CommandItem
+                    key={id}
+                    textValue={label(item.label)}
+                    onAction={() => {
+                      onOpenChange(false);
+                      void navigate(to);
+                    }}
+                  >
+                    <Icon icon={item.icon} name={item.iconName} className="size-4" />
+                    <span>{label(item.label)}</span>
+                  </CommandItem>
+                ))}
               </CommandGroup>
-              <CommandGroup heading="Actions">
+              <CommandGroup heading={msg({ id: 'palette.actions', message: 'Actions' })}>
                 <CommandItem
-                  textValue="Toggle theme"
+                  textValue={msg({ id: 'palette.toggleTheme', message: 'Toggle theme' })}
                   onAction={() => {
                     const html = document.documentElement;
                     const current = html.dataset.theme;
@@ -69,7 +77,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   }}
                 >
                   <Icon icon={Sun} name="Sun" className="size-4" />
-                  <span>Toggle theme</span>
+                  <span>{msg({ id: 'palette.toggleTheme', message: 'Toggle theme' })}</span>
                 </CommandItem>
               </CommandGroup>
             </CommandList>
