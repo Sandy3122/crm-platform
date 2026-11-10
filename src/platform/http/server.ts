@@ -18,6 +18,7 @@ import type { BearerVerifier } from './identity.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
@@ -126,6 +127,7 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   registerLocationRoutes(app, pipeline);
+  registerChangeFeedRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   if (deps.webhooks) {
