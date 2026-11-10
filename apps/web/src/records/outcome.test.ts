@@ -3,7 +3,7 @@
 // record answers 301 to the survivor (the browser follows it); an erased one answers 410 and shows no data.
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/errors';
-import { outcomeOf, survivorOf } from './outcome';
+import { outcomeOf, resolveSurvivor, survivorOf } from './outcome';
 
 const err = (status: number, code = `http_${status}`) => new ApiError({ status, code });
 const SURVIVOR = '01900000-0000-7000-8000-00000000c002';
@@ -49,5 +49,33 @@ describe('survivorOf', () => {
 
   it('ignores a query string: only the path decides', () => {
     expect(survivorOf(res(true, `https://crm.test/v1/contacts/${SURVIVOR}?x=1`), 'contacts')).toBe(SURVIVOR);
+  });
+});
+
+describe('resolveSurvivor', () => {
+  const ASKED = '01900000-0000-7000-8000-00000000c001';
+  const res = (redirected: boolean, url: string) => ({ redirected, url });
+
+  it('no redirect: no survivor, the record is the one asked for', () => {
+    expect(
+      resolveSurvivor(res(false, `https://crm.test/v1/contacts/${ASKED}`), 'contacts', ASKED),
+    ).toBeNull();
+  });
+
+  it('a redirect to another record of the same kind: that is the survivor', () => {
+    expect(resolveSurvivor(res(true, `https://crm.test/v1/contacts/${SURVIVOR}`), 'contacts', ASKED)).toBe(
+      SURVIVOR,
+    );
+  });
+
+  it('a redirect that cannot be read refuses to show the data under the asked-for address (shown as an error)', () => {
+    for (const url of [
+      `https://crm.test/api/v1/contacts/${SURVIVOR}`, // a prefix or a proxy hop
+      `https://crm.test/v1/companies/${SURVIVOR}`, // another kind of record
+      'https://crm.test/v1/contacts/not-an-id',
+      `https://crm.test/v1/contacts/${ASKED}`, // back to the same record: nothing to follow to
+    ]) {
+      expect(() => resolveSurvivor(res(true, url), 'contacts', ASKED), url).toThrow(ApiError);
+    }
   });
 });

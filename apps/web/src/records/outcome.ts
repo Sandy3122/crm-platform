@@ -41,3 +41,22 @@ export function survivorOf(res: { redirected: boolean; url: string }, resource: 
   const id = parts[2] ?? '';
   return UUID.test(id) ? id : null;
 }
+
+/**
+ * The survivor of a merged record, or null when nothing was redirected. A redirect that cannot be read (an address
+ * of another shape, another kind of record, or back to the same record) is an error, never "no survivor": the
+ * answer then holds some other record's data, and showing it under the address that was asked for would mix up
+ * who the person is looking at.
+ */
+export function resolveSurvivor(
+  res: { redirected: boolean; url: string },
+  resource: string,
+  requestedId: string,
+): string | null {
+  if (!res.redirected) return null;
+  const survivorId = survivorOf(res, resource);
+  if (!survivorId || survivorId === requestedId) {
+    throw new ApiError({ status: 502, code: 'merge_redirect_unreadable' });
+  }
+  return survivorId;
+}

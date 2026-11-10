@@ -3,9 +3,9 @@
 // and ids or categories only: never a name, a phone, an e-mail or any search text (PADR-070 §7).
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { unwrap } from '@/api/client';
-import { survivorOf } from './outcome';
+import { resolveSurvivor } from './outcome';
 
 type ApiResult<T> = { data?: T; error?: unknown; response: Response };
 
@@ -17,8 +17,8 @@ export interface RecordRead<T> {
 
 /**
  * Reads one record. If it was merged, the API answers 301 and the browser follows to the survivor; this notices
- * that, takes the survivor's id and moves the address to it (replacing the dead entry in the history), carrying a
- * flag in the navigation state so the screen can say what happened.
+ * that, takes the survivor's id and moves the address to it (replacing the dead entry in the history, keeping the
+ * tab), carrying a flag in the navigation state so the screen can say what happened.
  *
  * `apiResource` is the name in the API path (`contacts`, `inquiries`); `screenPath` is the screen's path from the
  * navigation config (`contacts`, `leads`).
@@ -31,20 +31,24 @@ export function useRecord<T>(opts: {
 }) {
   const { apiResource, screenPath, id, fetcher } = opts;
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const query = useQuery<RecordRead<T>>({
     queryKey: [apiResource, id],
     queryFn: async () => {
       const result = await fetcher(id);
-      const survivorId = survivorOf(result.response, apiResource);
+      const survivorId = resolveSurvivor(result.response, apiResource, id);
       return { record: await unwrap(result), survivorId };
     },
   });
   const survivorId = query.data?.survivorId ?? null;
   useEffect(() => {
-    if (survivorId && survivorId !== id) {
-      void navigate(`/${screenPath}/${survivorId}`, { replace: true, state: { merged: true } });
-    }
-  }, [survivorId, id, screenPath, navigate]);
+    if (!survivorId) return;
+    // keep the tab the person was on (`/contacts/:old/deals` goes to `/contacts/:survivor/deals`)
+    const base = `/${screenPath}/${id}`;
+    const rest = pathname.startsWith(base) ? pathname.slice(base.length) : '';
+    const tab = /^\/[a-z-]+$/.test(rest) ? rest : '';
+    void navigate(`/${screenPath}/${survivorId}${tab}`, { replace: true, state: { merged: true } });
+  }, [survivorId, id, screenPath, pathname, navigate]);
   return query;
 }
 
