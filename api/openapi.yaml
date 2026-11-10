@@ -63,6 +63,11 @@ tags:
       that entity's own list route with its filters, so every viewer's own permissions and field visibility
       apply every time (PADR-036); a shared view never shows the creator's rows to another viewer. A private
       view is seen only by its owner.
+  - name: Changes
+    description: >
+      The change feed (PADR-043): IDs, versions and codes only, never field values or free text. A cursor older
+      than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
+      One permission (`changes.view`) gates the whole feed; it is not yet filtered per entity type or record.
 paths:
   /v1/locations:
     get:
@@ -111,6 +116,34 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/changes:
+    get:
+      operationId: listChanges
+      tags: [Changes]
+      summary: Read the change feed
+      description: >
+        Entries in sequence order, after the cursor. A cursor older than the retention window answers
+        410 `cursor_expired`; restart from a full read through the list routes.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: A page of change entries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangePage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts:
@@ -3902,4 +3935,26 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/Location' }
+        next_cursor: { type: [string, 'null'] }
+    ChangeEntry:
+      type: object
+      required: [resource_type, id, change_type, version, occurred_at, origin]
+      additionalProperties: false
+      properties:
+        resource_type: { type: string }
+        id: { type: string, format: uuid }
+        change_type: { type: string, enum: [created, updated, deleted, merged, erased] }
+        version: { type: string }
+        occurred_at: { type: string, format: date-time }
+        origin:
+          type: string
+          enum: [user, integration, automation, assistant, sync, system, restore, migration, import, parameter_change]
+    ChangePage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ChangeEntry' }
         next_cursor: { type: [string, 'null'] }
