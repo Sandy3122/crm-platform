@@ -41,6 +41,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the change feed
+         * @description Entries in sequence order, after the cursor. A cursor older than the retention window answers 410 `cursor_expired`; restart from a full read through the list routes.
+         */
+        get: operations["listChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts": {
         parameters: {
             query?: never;
@@ -367,7 +387,7 @@ export interface paths {
         };
         /**
          * List Inquiries
-         * @description Needs `inquiries.view`; only Inquiries in the caller's Locations whose Contact the caller may see (a held Contact's Inquiries are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Filters are ids and categories only; click ids and lead ids are never filters. `field_id` filters on one custom field's typed index instead (403 `filter_not_permitted` for a field the caller cannot read); it replaces id-cursor paging for that call (400 with `cursor`), capped at 200 rows.
+         * @description Needs `inquiries.view`; only Inquiries in the caller's Locations whose Contact the caller may see (a held Contact's Inquiries are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Filters are ids and categories only; click ids and lead ids are never filters. `field_id` filters on one custom field's typed index instead, with `eq`/`gte`/`lte` (403 `filter_not_permitted` for a field the caller cannot read; 400 for a field whose type is not a list filter -- only `choice`, `number`, `boolean`, `date` and `datetime` custom fields are). It replaces every other filter and `cursor` for that call (400 if combined with either, and 400 with none of `eq`/`gte`/`lte`); `limit` is ignored in this mode. The caller's own candidate Inquiries (Location scope; held ones left out by the same per-Location `retention_hold.view` rule as the plain list) are found FIRST, and the typed index's 200-row cap is spent only inside that set -- never on the field's raw match count tenant-wide, which would leak cross-scope information through the match count itself. The whole set is returned at once (`next_cursor` is always null): if the caller's own matches reach 200, the call is 400 (their own matches may be more than that) rather than silently shown as complete. There is no cursor yet to resume a caller's own match count past 200; a follow-up.
          */
         get: operations["listInquiries"];
         put?: never;
@@ -1292,13 +1312,13 @@ export interface paths {
         };
         /**
          * List saved views for one entity type
-         * @description The caller's own saved views for `entity_type`, plus every shared one; always the caller's own, never the creator's.
+         * @description Needs that entity type's own view permission (403 without it). The caller's own saved views for `entity_type`, plus every shared one -- minus any shared view that names a custom field the caller cannot currently read, which is left out entirely rather than shown with the field hidden. Always the caller's own rows and fields when the view later runs, never the creator's.
          */
         get: operations["listSavedViews"];
         put?: never;
         /**
          * Save a filter as a named view
-         * @description Stores a name and a filter spec only; it is never materialized. `field_id` in `filters`, if given, must be a real, filterable field of `entity_type` (404 otherwise). The caller becomes the owner.
+         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one PADR-053 allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
          */
         post: operations["createSavedView"];
         delete?: never;
@@ -1316,7 +1336,7 @@ export interface paths {
         };
         /**
          * Read one saved view
-         * @description Another tenant's id, an unknown id, a malformed id and a private view owned by someone else all answer the same 404.
+         * @description Another tenant's id, an unknown id, a malformed id, a private view owned by someone else, a view of an entity type the caller has no view permission for, and a shared view naming a custom field the caller cannot currently read all answer the same 404 -- never a 403 or a redacted field, either of which would confirm something about the view to a caller who should not see it.
          */
         get: operations["getSavedView"];
         put?: never;
@@ -1330,7 +1350,7 @@ export interface paths {
         head?: never;
         /**
          * Change a saved view (JSON Merge Patch)
-         * @description Owner only (404 for anyone else, same as an unknown view). Needs `If-Match` (428 without, 412 when stale). A changed `filters.field_id` is checked the same way as on create.
+         * @description Owner only (404 for anyone else, same as an unknown view). Needs `If-Match` (428 without, 412 when stale). A changed `filters` is checked the same way as on create (built-in keys, `field_id`'s readability and type, `eq`/`gte`/`lte`'s shape), against the owner's OWN current grants, not whatever they held when the view was first saved.
          */
         patch: operations["updateSavedView"];
         trace?: never;
@@ -1919,6 +1939,22 @@ export interface components {
             data: components["schemas"]["Location"][];
             next_cursor: string | null;
         };
+        ChangeEntry: {
+            resource_type: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            change_type: "created" | "updated" | "deleted" | "merged" | "erased";
+            version: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @enum {string} */
+            origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+        };
+        ChangePage: {
+            data: components["schemas"]["ChangeEntry"][];
+            next_cursor: string | null;
+        };
     };
     responses: {
         /** @description Rate limit reached (per tenant or per client). Retry after the given seconds. */
@@ -2012,6 +2048,36 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listChanges: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Opaque cursor from a previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of change entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -5115,6 +5181,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -5263,6 +5330,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];

@@ -604,13 +604,38 @@ Isolation cases: invite for tenant A cannot create a Membership in tenant B.
 Reviewers: `isolation-auditor`.
 
 ## M1-17 Real change-feed endpoint and entity_type check
-Status: todo · Depends on: M1-05 · Context: PADR-013, 049, PROOFS A5
+Status: done 2026-11-10 (Claude Code) · Depends on: M1-05 · Context: PADR-013, 043 (05c:220-251), 049, PROOFS A5
 Steps: a real feed endpoint replaces the test-only route; `entity_type` gets a CHECK listing the M1 entities.
 Acceptance:
-- [ ] An expired cursor answers 410 `cursor_expired` on the real route, and a read from the purge point continues.
-- [ ] Inserting an unknown `entity_type` fails.
-Isolation cases: feed route per tenant.
-Reviewers: `isolation-auditor`, `migration-reviewer`.
+- [x] An expired cursor answers 410 `cursor_expired` on the real route, and a read from the purge point continues.
+  Proof: `test/proofs/a5-change-feed.test.ts` ("an expired cursor reaches the client of the real GET /v1/changes
+  route..."), through `GET /v1/changes` (`src/platform/http/routes/changes.ts`, registered unconditionally in
+  `src/platform/http/server.ts`).
+- [x] Inserting an unknown `entity_type` fails. Proof: same file ("inserting an unknown entity_type fails the
+  entity_type CHECK"); migration `000028` adds `change_entry_entity_type_check` listing the 10 entity types every
+  module actually writes through `recordChange` (contact, consent, relationship, contact_merge, company, inquiry,
+  referrer, task, deal, conversation) — confirmed against every call site by `migration-reviewer`.
+Isolation cases: feed route per tenant, even with overlapping `seq` numbers and independent per-tenant purge
+points (two tenants each get their own entries numbered from 1; a cursor valid for one tenant does not falsely
+expire or leak into the other). Proof: same file.
+Permission: new `changes.view` (tenant-scoped, no Location dimension — the feed has none) gates the whole route;
+no per-entity-type or per-record visibility filtering yet (05c:229's "entries the client cannot see are skipped"
+is a named gap, same shape as the A6 drill-down gap — see `docs/status/PROOFS.md` A5 row). `merged_into` is left
+out of the response: `change_entry` never stores a merge's survivor id today (only `contact.contact.merged_into`
+does, contacts only); adding it needs a join or a schema change, out of this task's scope. No scheduled purge job
+exists yet (`purgeFeed` has no caller outside tests), so in practice nothing ages out until one is built — not
+required by this task's acceptance criteria, which only needs the 410 mechanism to work.
+Reviewers: `isolation-auditor` (SAFE TO MERGE; two low findings fixed: an over-bigint-range cursor now answers 400
+instead of a database-overflow 500; the isolation test strengthened to prove overlapping seq ranges and
+independent purge points, not just "the other tenant has zero rows"), `migration-reviewer` (COMMIT AFTER FIXES,
+applied: the NOT VALID/VALIDATE comment corrected — in one transaction it buys nothing, acceptable only because
+`change_entry` is empty or small pre-launch, future widenings must split across two migrations like 000018/000019;
+the idempotency guard now also checks the constraint definition, not just its name, matching 000018's shape;
+`FeedEntityType` is now a union of the 10 values in `src/platform/feed/index.ts`, so a forgotten CHECK widening is
+a compile error, not a runtime failure).
+Evidence: `npm run ci` green (13 gates), 3 consecutive full-suite green runs (1167/1167) plus 5 consecutive runs
+of the new test file alone; `npm run typecheck`/`lint`/`boundaries` clean; `docker run tufin/oasdiff breaking`
+against `main`: no breaking changes.
 
 ## M1-18 Staff UI: navigation framework and record screens
 Status: todo · Depends on: M1-05 · Context: PADR-070 (accepted), 05f §7.1 #5, #23, #24 (English at launch; navigation framework first; generic default labels such as "Leads" for Inquiry, tenant-configurable), `docs/ui/DESIGN_SYSTEM.md`, `docs/ui/COMPONENT_POLICY.md`, `docs/build/TASKS-UI0.md`

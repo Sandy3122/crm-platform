@@ -12,24 +12,47 @@ import {
   sequence,
 } from '../../src/platform/feed/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { platformPermissions } from '../../src/platform/policy/index.ts';
 import { WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
-import { startApi } from '../support/api.ts';
+import { makeSession, startApi, withSession } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
 let t: TestDb;
 let A: string;
+let B: string;
 const clock = new TestClock('2026-04-01T10:00:00Z');
 const registry = new WorkRegistry();
 registry.register(feedSequencerKind(clock, () => registry));
+const permissions = platformPermissions();
+
+async function member(tenantId: string, perms: string[]): Promise<string> {
+  const identityId = uuidv7();
+  await t.db.withPlatform(async (tx) => {
+    await tx.db
+      .insertInto('iam.identity')
+      .values({ id: identityId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${identityId}` })
+      .execute();
+  });
+  const membershipId = await t.db.withTenant(tenantId, async (tx) => {
+    const row = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  });
+  return makeSession(t.db, tenantId, membershipId, clock.now(), perms);
+}
 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 6 });
   A = (await makeTenant(t.db, 'Feed clinic')).tenantId;
+  B = (await makeTenant(t.db, 'Other clinic')).tenantId;
 });
 afterAll(async () => t?.dispose());
 
 const change = (entityId: string, origin: Parameters<typeof recordChange>[3]['origin'] = 'user') => ({
-  entityType: 'contact',
+  entityType: 'contact' as const,
   entityId,
   entityVersion: 1,
   op: 'created' as const,
@@ -178,19 +201,92 @@ describe('A5 origins, contents, cursor expiry, pause', () => {
     expect(fromPurgePoint[0]?.seq).toBe('4');
   });
 
-  it('an expired cursor reaches the client as HTTP 410 cursor_expired, not a 500', async () => {
-    const api = await startApi(new Database(t.config), clock, {
-      configure: (server) => {
-        server.app.get('/v1/test-feed', async () => t.db.withTenant(A, (tx) => readFeed(tx, 1n)));
-      },
-    });
+  it('M1-17: an expired cursor reaches the client of the real GET /v1/changes route as HTTP 410 cursor_expired, not a 500, and a read from the purge point continues', async () => {
+    const api = await startApi(new Database(t.config), clock, { permissions });
     try {
-      const res = await fetch(`${api.base}/v1/test-feed`);
-      expect(res.status).toBe(410);
-      expect(((await res.json()) as { code: string }).code).toBe('cursor_expired');
+      const cookie = await member(A, ['changes.view']);
+      const encode = (seq: string) => Buffer.from(seq, 'utf8').toString('base64url');
+      const expired = await fetch(`${api.base}/v1/changes?cursor=${encode('1')}`, withSession(cookie));
+      expect(expired.status).toBe(410);
+      expect(((await expired.json()) as { code: string }).code).toBe('cursor_expired');
+
+      const resumed = await fetch(`${api.base}/v1/changes?cursor=${encode('3')}`, withSession(cookie));
+      expect(resumed.status).toBe(200);
+      const body = (await resumed.json()) as { data: { id: string }[] };
+      expect(body.data.length).toBeGreaterThan(0);
     } finally {
       await api.stop();
     }
+  });
+
+  it('M1-17: GET /v1/changes refuses a caller without changes.view', async () => {
+    const api = await startApi(new Database(t.config), clock, { permissions });
+    try {
+      const cookie = await member(A, []);
+      const res = await fetch(`${api.base}/v1/changes`, withSession(cookie));
+      expect(res.status).toBe(403);
+    } finally {
+      await api.stop();
+    }
+  });
+
+  it("M1-17: GET /v1/changes is per tenant, even with overlapping seq numbers and each tenant's own purge point", async () => {
+    // B gets its own entries, numbered independently, so B's seq range overlaps A's (both start at 1).
+    const bId = uuidv7();
+    await t.db.withTenant(B, (tx) => recordChange(tx, registry, clock, change(bId)));
+    await t.db.withTenant(B, async (tx) => {
+      let waiting = 1;
+      while (waiting > 0) ({ waiting } = await sequence(tx, clock));
+    });
+
+    const api = await startApi(new Database(t.config), clock, { permissions });
+    try {
+      const cookieB = await member(B, ['changes.view']);
+      const res = await fetch(`${api.base}/v1/changes`, withSession(cookieB));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { data: { id: string }[] };
+      expect(body.data.map((e) => e.id)).toEqual([bId]);
+
+      // A's purge point is at seq 3 (set earlier in this file); B never purged, so the same cursor is not expired.
+      const encode = (seq: string) => Buffer.from(seq, 'utf8').toString('base64url');
+      const notExpiredForB = await fetch(
+        `${api.base}/v1/changes?cursor=${encode('1')}`,
+        withSession(cookieB),
+      );
+      expect(notExpiredForB.status).toBe(200);
+    } finally {
+      await api.stop();
+    }
+  });
+
+  it('M1-17: a cursor past the signed bigint range answers 400, not a database overflow 500', async () => {
+    const api = await startApi(new Database(t.config), clock, { permissions });
+    try {
+      const cookie = await member(A, ['changes.view']);
+      const tooBig = Buffer.from('99999999999999999999', 'utf8').toString('base64url');
+      const res = await fetch(`${api.base}/v1/changes?cursor=${tooBig}`, withSession(cookie));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code: string }).code).toBe('bad_request');
+    } finally {
+      await api.stop();
+    }
+  });
+
+  it('M1-17: inserting an unknown entity_type fails the entity_type CHECK', async () => {
+    await expect(
+      t.db.withTenant(A, (tx) =>
+        tx.db
+          .insertInto('platform.change_entry')
+          .values({
+            entity_type: 'not_a_real_entity',
+            entity_id: uuidv7(),
+            entity_version: 1,
+            op: 'created',
+            origin: 'user',
+          })
+          .execute(),
+      ),
+    ).rejects.toThrow(/check constraint/);
   });
 
   it('the sequencer runs while the tenant is paused (maintenance), through the work queue', async () => {
