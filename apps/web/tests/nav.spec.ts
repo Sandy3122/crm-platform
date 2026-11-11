@@ -3,8 +3,16 @@
 // words are the generic defaults; every address holds ids and fixed words only. Synthetic ids only.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, mockSignedIn, test } from './fixtures';
+import { type Page } from '@playwright/test';
+import { mockApi, notFound, page1 } from './support/synthetic';
 
 const ID = '01900000-0000-7000-8000-00000000c001';
+
+// The record screens now read the API. These tests only look at the frame around a screen (sidebar, breadcrumbs,
+// tabs), so the API answers with fixed synthetic replies. Without this, a record route would call the dev proxy
+// (port 3000) and the result would depend on whatever answers there.
+const answerRecords = (page: Page) => mockApi(page, { '/v1/contacts': page1([]), '/v1/contacts/:id': notFound });
+test.beforeEach(({ page }) => answerRecords(page));
 
 test.describe('sidebar', () => {
   test('shows the generic record words and none of the old healthcare ones', async ({ page }) => {
@@ -251,6 +259,7 @@ for (const scheme of ['light', 'dark'] as const) {
         if (dir === 'rtl') await context.addInitScript(() => localStorage.setItem('crm-locale', 'ar'));
         await mockSignedIn(context);
         const page = await context.newPage();
+        await answerRecords(page);
         await page.goto(route.path, { waitUntil: 'networkidle' });
         await expect(page.locator('html')).toHaveAttribute('dir', dir);
         const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
