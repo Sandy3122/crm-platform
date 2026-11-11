@@ -6,7 +6,7 @@
 // A row carries ids only (no contact name), so the list reads no contact. The stage name comes from the stages
 // lookup; if that is refused the row says "Unknown stage" and the stage filter is not offered.
 import { Target } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type { ColumnDef } from '@/components/patterns/data-table';
 import { RecordPage } from '@/components/patterns/record-page';
@@ -14,19 +14,27 @@ import { formatDate } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { EmptyPlace, ListHeader, StatusBadge } from '@/records/display';
-import { FilterSelect, type Outcome, OutcomeFilter } from '@/records/filters';
+import {
+  ClearFiltersButton,
+  FilterSelect,
+  focusFirstFilter,
+  type Outcome,
+  OutcomeFilter,
+} from '@/records/filters';
 import { useCursorList } from '@/records/hooks';
+import { recordLinkName } from '@/records/link-name';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
-import { useLocations } from '@/records/lookups';
+import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import { type Lead, sourceLabel, unknownStage, useStages } from './shared';
+import { type Lead, sourceLabel } from './shared';
 
 const ALL = 'all';
 
 export function Component() {
   const [stageId, setStageId] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const list = useCursorList({
     key: ['inquiries', 'list', { stage: stageId ?? ALL, outcome: outcome ?? ALL }],
     fetcher: (cursor) =>
@@ -42,17 +50,31 @@ export function Component() {
   });
   const stages = useStages();
   const locations = useLocations();
+  const lead = entityLabel('inquiry', 'one');
+  const things = entityLabel('inquiry', 'many');
   const columns = useMemo<ColumnDef<Lead>[]>(
     () => [
       {
         id: 'stage',
         accessorFn: (l) => stages.nameOf(l.stage_id) ?? unknownStage(),
         header: t('leads.list.col.stage', 'Stage'),
-        cell: ({ row }) => (
-          <RowLink to={recordPath('inquiry', row.original.id)}>
-            {stages.nameOf(row.original.stage_id) ?? unknownStage()}
-          </RowLink>
-        ),
+        cell: ({ row }) => {
+          const stage = stages.nameOf(row.original.stage_id) ?? unknownStage();
+          return (
+            // the stage is the visible text; the name adds the date and Location so rows are told apart
+            <RowLink
+              to={recordPath('inquiry', row.original.id)}
+              aria-label={recordLinkName({
+                record: lead,
+                label: stage,
+                date: formatDate(row.original.created_at, locations.zoneFor(row.original.location_id)),
+                location: locations.nameOf(row.original.location_id),
+              })}
+            >
+              {stage}
+            </RowLink>
+          );
+        },
       },
       {
         id: 'outcome',
@@ -84,9 +106,8 @@ export function Component() {
         ),
       },
     ],
-    [locations, stages.nameOf],
+    [locations, stages.nameOf, lead],
   );
-  const things = entityLabel('inquiry', 'many');
   const filtered = stageId !== null || outcome !== null;
   // Do not show a row as "Unknown stage" for the moment the stages are still loading: wait for both
   const gate = {
@@ -102,7 +123,7 @@ export function Component() {
           lead: lower(entityLabel('inquiry', 'one')),
         })}
       />
-      <div className="flex flex-wrap items-end gap-4">
+      <div ref={filtersRef} className="flex flex-wrap items-end gap-4">
         {stages.stages.length > 0 ? (
           <FilterSelect
             label={t('leads.list.filter.stage', 'Stage')}
@@ -122,6 +143,17 @@ export function Component() {
           <EmptyPlace
             icon={Target}
             iconName="Target"
+            action={
+              filtered ? (
+                <ClearFiltersButton
+                  onPress={() => {
+                    setStageId(null);
+                    setOutcome(null);
+                    focusFirstFilter(filtersRef.current);
+                  }}
+                />
+              ) : undefined
+            }
             title={
               filtered
                 ? t('leads.list.empty.filtered.title', 'No {things} match these filters', {
@@ -138,11 +170,7 @@ export function Component() {
                       things: lower(things),
                     },
                   )
-                : t(
-                    'leads.list.empty.description',
-                    '{things} appear here when someone enquires or one is added. Adding them here is not available yet.',
-                    { things },
-                  )
+                : t('leads.list.empty.description', '{things} appear here as they come in.', { things })
             }
           />
         }

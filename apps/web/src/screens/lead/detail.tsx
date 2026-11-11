@@ -1,5 +1,6 @@
 // /leads/:id: the Lead overview (API: Inquiry; M1-18b), copied from screens/activity/detail.tsx: useRecord inside
-// RecordDetail (loading, error, 403, 404, 410), a header, then one section. Times are in the Lead's Location zone.
+// RecordDetail (loading, error, 403, 404, 410), a header (contact's name and outcome), then one section. Times are
+// in the Lead's Location zone.
 // The stage and the lost reason are looked up by id; a refused lookup reads "Unknown stage" / "Unknown reason",
 // never an id. The contact link shows the contact's name when one read succeeds, else "Open contact".
 // Not shown, on purpose: the assignee (no staff list to name one) and the referrer (the API can list referrers
@@ -9,22 +10,14 @@ import { RecordBody, RecordPage, RecordSection } from '@/components/patterns/rec
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { closedByLabel, closeReasonLabel } from '@/records/close-reason';
 import { useContactName } from '@/records/contact-name';
-import { FieldList, StatusBadge } from '@/records/display';
+import { FieldList } from '@/records/display';
 import { RowLink } from '@/records/load-more-table';
-import { useLocations } from '@/records/lookups';
+import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import {
-  type Lead,
-  LeadHeader,
-  sourceLabel,
-  unknownReason,
-  unknownStage,
-  useLeadRecord,
-  useLostReasons,
-  useStages,
-} from './shared';
+import { type Lead, LeadHeader, sourceLabel, unknownReason, useLeadRecord, useLostReasons } from './shared';
 
 function Overview({ lead }: { lead: Lead }) {
   const locations = useLocations();
@@ -34,7 +27,7 @@ function Overview({ lead }: { lead: Lead }) {
   const zone = locations.zoneFor(lead.location_id);
   return (
     <RecordPage>
-      <LeadHeader />
+      <LeadHeader lead={lead} />
       <RecordBody>
         <RecordSection title={t('leads.detail.details', 'Details')}>
           <FieldList
@@ -46,11 +39,6 @@ function Overview({ lead }: { lead: Lead }) {
                 value: stages.isLoading ? undefined : (stages.nameOf(lead.stage_id) ?? unknownStage()),
               },
               {
-                key: 'outcome',
-                label: t('leads.detail.outcome', 'Outcome'),
-                value: <StatusBadge status={lead.outcome} />,
-              },
-              {
                 key: 'reason',
                 label: t('leads.detail.lostReason', 'Lost reason'),
                 value: lead.lost_reason_id
@@ -58,6 +46,12 @@ function Overview({ lead }: { lead: Lead }) {
                     ? undefined
                     : (reasons.nameOf(lead.lost_reason_id) ?? unknownReason())
                   : undefined,
+              },
+              {
+                key: 'closedBy',
+                label: closedByLabel(),
+                // null while the lead is open: the line is left out
+                value: lead.outcome_reason ? closeReasonLabel(lead.outcome_reason) : undefined,
               },
               {
                 key: 'source',

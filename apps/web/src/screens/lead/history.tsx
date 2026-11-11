@@ -10,20 +10,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { EmptyPlace, StatusBadge } from '@/records/display';
-import { outcomeWord } from '@/records/filters';
 import { useCursorList } from '@/records/hooks';
-import { useLocations } from '@/records/lookups';
+import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import {
-  type Lead,
-  LeadTab,
-  type StageChange,
-  unknownReason,
-  unknownStage,
-  useLostReasons,
-  useStages,
-} from './shared';
+import { type Lead, LeadTab, type StageChange, unknownReason, useLostReasons } from './shared';
 
 function change(move: StageChange, nameOf: (id: string | null) => string | undefined): string {
   const to = nameOf(move.to_stage_id) ?? unknownStage();
@@ -87,17 +78,12 @@ function StageHistory({ lead }: { lead: Lead }) {
             <TableBody>
               {newestFirst.map((move) => (
                 <TableRow key={move.id}>
-                  <TableCell className="whitespace-nowrap tabular-nums">
+                  <TableCell className="tabular-nums sm:whitespace-nowrap">
                     {formatDateTime(move.changed_at, zone)}
                   </TableCell>
-                  <TableCell className="min-w-48">{change(move, stages.nameOf)}</TableCell>
+                  <TableCell className="sm:min-w-48">{change(move, stages.nameOf)}</TableCell>
                   <TableCell>
-                    {move.outcome === 'open' ? (
-                      // moving between open stages is the usual case: plain words, so only won and lost stand out
-                      <span className="text-[var(--color-muted)]">{outcomeWord('open')}</span>
-                    ) : (
-                      <StatusBadge status={move.outcome} />
-                    )}
+                    <StatusBadge status={move.outcome} />
                   </TableCell>
                   {hasReason ? (
                     <TableCell>

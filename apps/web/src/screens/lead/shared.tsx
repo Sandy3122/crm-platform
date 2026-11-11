@@ -9,6 +9,9 @@ import type { components } from '@/api/schema.gen';
 import { RecordHeader, RecordPage } from '@/components/patterns/record-page';
 import { codeLabel } from '@/lib/code-label';
 import { entityLabel } from '@/nav/labels';
+import { useContactName } from '@/records/contact-name';
+import { statusVariant } from '@/records/display';
+import { outcomeWord } from '@/records/filters';
 import { useRecord } from '@/records/hooks';
 import { RecordDetail } from '@/records/record-states';
 import { t } from '@/records/t';
@@ -30,11 +33,21 @@ export function useLeadRecord(id: string) {
 }
 
 /**
- * A lead has no name of its own and the list rows carry ids only, so the heading is the record word. What
- * identifies it (the stage, the contact) is in the details below, where the lookups can fail without an error page.
+ * A lead has no name of its own, so the heading says whose it is: the record word and the contact's name
+ * ("Lead · Test Contact One"), with the outcome as a badge beside it (the details below do not repeat it). The name
+ * is page content only (never the document title or the address). While the name loads, or if the contact read is
+ * refused, the heading is the record word alone. The stage is in the details, where a refused stages lookup can
+ * say "Unknown stage" without a header flashing it.
  */
-export function LeadHeader() {
-  return <RecordHeader title={entityLabel('inquiry', 'one')} />;
+export function LeadHeader({ lead }: { lead: Lead }) {
+  const name = useContactName(lead.contact_id);
+  const word = entityLabel('inquiry', 'one');
+  return (
+    <RecordHeader
+      title={name ? t('leads.header.title', '{lead} · {name}', { lead: word, name }) : word}
+      status={{ label: outcomeWord(lead.outcome), variant: statusVariant(lead.outcome) }}
+    />
+  );
 }
 
 /** Frame of the History tab: reads the lead first, then renders `children` once it has loaded. */
@@ -45,7 +58,7 @@ export function LeadTab({ children }: { children: (lead: Lead) => ReactNode }) {
     <RecordDetail query={query}>
       {(lead) => (
         <RecordPage>
-          <LeadHeader />
+          <LeadHeader lead={lead} />
           {children(lead)}
         </RecordPage>
       )}
@@ -53,34 +66,7 @@ export function LeadTab({ children }: { children: (lead: Lead) => ReactNode }) {
   );
 }
 
-export const unknownStage = (): string => t('leads.stage.unknown', 'Unknown stage');
 export const unknownReason = (): string => t('leads.lostReason.unknown', 'Unknown reason');
-
-const NO_STAGES: components['schemas']['InquiryStage'][] = [];
-
-/**
- * Every stage (retired ones included): the stage filter's options and the names of the stage ids a row carries.
- * The SAME query as useInquiryStages in records/lookups.ts (same key and function, so one request and one cache
- * entry); that hook returns only name lookups that change on every render, and the filter needs the list. Kit
- * gap: exporting the list from there would remove this copy.
- * Not retried (see `retry`), so a refusal or a failure settles at once. If the call fails, `stages` is empty (the filter is not offered) and `nameOf` returns undefined (the row
- * says "Unknown stage"). `isLoading` is true only while the first answer is awaited.
- */
-export function useStages() {
-  const query = useQuery({
-    queryKey: ['inquiry-stages'],
-    retry: false, // the list and the history wait for this call: a failing one must settle at once, not after retries
-    staleTime: 5 * 60_000,
-    queryFn: async () => unwrap(await api().GET('/v1/inquiry-stages')).then((r) => r.data),
-  });
-  const stages = query.data ?? NO_STAGES;
-  const nameOf = useMemo(() => {
-    const byId = new Map(stages.map((s) => [s.id, s.label]));
-    return (stageId: string | null | undefined): string | undefined =>
-      stageId ? byId.get(stageId) : undefined;
-  }, [stages]);
-  return { stages, nameOf, isLoading: query.isPending };
-}
 
 /**
  * GET /v1/inquiry-lost-reasons, only when `enabled` (a lead or a move that has a lost reason), so a screen with
