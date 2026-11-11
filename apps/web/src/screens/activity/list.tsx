@@ -4,22 +4,22 @@
 // the filter can always be undone. The API lists in its own order with no search or sort: sorting a column orders
 // only the rows loaded so far.
 import { ListChecks } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
-import type { Key } from 'react-aria-components';
+import { useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type { ColumnDef } from '@/components/patterns/data-table';
 import { RecordPage } from '@/components/patterns/record-page';
-import { Select, SelectItem } from '@/components/ui/select';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { activityTitle, typeLabel } from '@/records/activity-title';
 import { EmptyPlace, ListHeader, StatusBadge } from '@/records/display';
+import { ClearFiltersButton, FilterSelect, focusFirstFilter } from '@/records/filters';
 import { useCursorList } from '@/records/hooks';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import { type Activity, type ActivityState, activityTitle, STATES, tenantWide, typeLabel } from './shared';
+import { type Activity, type ActivityState, STATES, tenantWide } from './shared';
 
 const ALL = 'all';
 
@@ -36,7 +36,7 @@ function stateWord(state: ActivityState): string {
 
 export function Component() {
   const [state, setState] = useState<ActivityState | null>(null);
-  const labelId = useId();
+  const filtersRef = useRef<HTMLDivElement>(null);
   const list = useCursorList({
     key: ['tasks', 'list', { state: state ?? ALL }],
     fetcher: (cursor) =>
@@ -99,24 +99,14 @@ export function Component() {
         title={things}
         description={t('activities.list.description', 'Calls and follow-ups across your Locations.')}
       />
-      <div className="flex max-w-48 flex-col gap-1">
-        <span id={labelId} className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-          {t('activities.list.filter.state', 'State')}
-        </span>
-        <Select
-          aria-labelledby={labelId}
-          selectedKey={state ?? ALL}
-          onSelectionChange={(key: Key | null) => {
-            setState(key === 'open' || key === 'done' || key === 'cancelled' ? key : null);
-          }}
-        >
-          <SelectItem id={ALL}>{t('activities.list.filter.all', 'All states')}</SelectItem>
-          {STATES.map((s) => (
-            <SelectItem key={s} id={s}>
-              {stateWord(s)}
-            </SelectItem>
-          ))}
-        </Select>
+      <div ref={filtersRef} className="flex flex-wrap items-end gap-4">
+        <FilterSelect
+          label={t('activities.list.filter.state', 'State')}
+          allLabel={t('activities.list.filter.all', 'All states')}
+          value={state}
+          options={STATES.map((s) => ({ id: s, label: stateWord(s) }))}
+          onChange={(next) => setState(STATES.find((s) => s === next) ?? null)}
+        />
       </div>
       <RecordList
         query={list}
@@ -126,6 +116,16 @@ export function Component() {
           <EmptyPlace
             icon={ListChecks}
             iconName="ListChecks"
+            action={
+              state ? (
+                <ClearFiltersButton
+                  onPress={() => {
+                    setState(null);
+                    focusFirstFilter(filtersRef.current);
+                  }}
+                />
+              ) : undefined
+            }
             title={
               state
                 ? t('activities.list.empty.state.title', 'No {state} {things}', {
@@ -141,7 +141,7 @@ export function Component() {
                   })
                 : t(
                     'activities.list.empty.description',
-                    'Calls and follow-ups you add or import will appear here. Adding them here is not available yet.',
+                    'Calls and follow-ups you add or import will appear here.',
                   )
             }
           />

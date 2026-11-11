@@ -2,7 +2,6 @@
 // conventions as screens/contact/shared.tsx. Message ids: `activities.<screen>.<part>`.
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
-import { codeLabel } from '@/lib/code-label';
 import { useRecord } from '@/records/hooks';
 import { t } from '@/records/t';
 
@@ -21,12 +20,6 @@ export function useActivityRecord(id: string) {
     fetcher: (taskId) => api().GET('/v1/tasks/{id}', { params: { path: { id: taskId } } }),
   });
 }
-
-/** The type code as words ("Call back"): the type is a free code with no definitions API yet. */
-export const typeLabel = (activity: Activity): string => codeLabel(activity.type_code);
-
-/** A title is optional: the type's words stand in for it, so a row or heading is never blank. */
-export const activityTitle = (activity: Activity): string => activity.title || typeLabel(activity);
 
 /**
  * A task with no Location (`location_id: null`) is tenant-wide: it belongs to every Location. Its times use the
