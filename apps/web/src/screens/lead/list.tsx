@@ -22,7 +22,7 @@ import {
   OutcomeFilter,
 } from '@/records/filters';
 import { useCursorList } from '@/records/hooks';
-import { recordLinkName } from '@/records/link-name';
+import { createdDetail, linkName } from '@/records/link-name';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
@@ -61,15 +61,19 @@ export function Component() {
         cell: ({ row }) => {
           const stage = stages.nameOf(row.original.stage_id) ?? unknownStage();
           return (
-            // the stage is the visible text; the name adds the date and Location so rows are told apart
+            // the stage is the visible text; the name starts with it and adds the date and Location so rows are told apart
             <RowLink
               to={recordPath('inquiry', row.original.id)}
-              aria-label={recordLinkName({
-                record: lead,
-                label: stage,
-                date: formatDate(row.original.created_at, locations.zoneFor(row.original.location_id)),
-                location: locations.nameOf(row.original.location_id),
-              })}
+              aria-label={linkName(
+                [stage],
+                [
+                  lower(lead),
+                  createdDetail(
+                    formatDate(row.original.created_at, locations.zoneFor(row.original.location_id)),
+                  ),
+                  locations.nameOf(row.original.location_id),
+                ],
+              )}
             >
               {stage}
             </RowLink>
@@ -146,6 +150,7 @@ export function Component() {
             action={
               filtered ? (
                 <ClearFiltersButton
+                  filters={stages.stages.length > 0 ? 2 : 1}
                   onPress={() => {
                     setStageId(null);
                     setOutcome(null);

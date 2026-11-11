@@ -5,9 +5,9 @@ import { api } from '@/api/client';
 import { formatDate } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
-import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
+import { EmptyPlace, RelatedList, StatusBadge, statusWord } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
-import { recordLinkName } from '@/records/link-name';
+import { linkName } from '@/records/link-name';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { ContactTab, emptyTitle } from './shared';
@@ -23,6 +23,10 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
   const stages = useStages();
   const locations = useLocations();
   const lead = entityLabel('inquiry', 'one');
+  const created = (i: { created_at: string; location_id: string }) =>
+    t('contacts.leads.created', 'Created {date}', {
+      date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
+    });
   // hold the rows back until the stages answer, so "Unknown stage" never flashes
   const gate = {
     ...list,
@@ -35,19 +39,14 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
       rowKey={(i) => i.id}
       to={(i) => recordPath('inquiry', i.id)}
       primary={(i) => stages.nameOf(i.stage_id) ?? unknownStage()}
+      // everything the row shows, in the order it shows it, then what tells rows apart
       linkName={(i) =>
-        recordLinkName({
-          record: lead,
-          label: stages.nameOf(i.stage_id) ?? unknownStage(),
-          date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
-          location: locations.nameOf(i.location_id),
-        })
+        linkName(
+          [stages.nameOf(i.stage_id) ?? unknownStage(), created(i), statusWord(i.outcome)],
+          [lower(lead), locations.nameOf(i.location_id)],
+        )
       }
-      secondary={(i) =>
-        t('contacts.leads.created', 'Created {date}', {
-          date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
-        })
-      }
+      secondary={(i) => created(i)}
       trailing={(i) => <StatusBadge status={i.outcome} />}
       empty={
         <EmptyPlace

@@ -5,9 +5,9 @@ import { api } from '@/api/client';
 import { formatDate, formatMoney } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
-import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
+import { EmptyPlace, RelatedList, StatusBadge, statusWord } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
-import { recordLinkName } from '@/records/link-name';
+import { linkName } from '@/records/link-name';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { ContactTab, emptyTitle } from './shared';
@@ -21,33 +21,29 @@ function DealsOfContact({ contactId }: { contactId: string }) {
       }),
   });
   const locations = useLocations();
+  // amount and currency are left out by the API when the caller may not read revenue: the row then names the record
+  const amount = (d: { amount_minor?: number; currency?: string }) =>
+    d.amount_minor === undefined || d.currency === undefined
+      ? undefined
+      : formatMoney(d.amount_minor, d.currency);
+  const created = (d: { created_at: string; location_id: string }) =>
+    t('contacts.deals.created', 'Created {date}', {
+      date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
+    });
   return (
     <RelatedList
       title={entityLabel('deal', 'many')}
       list={list}
       rowKey={(d) => d.id}
       to={(d) => recordPath('deal', d.id)}
-      primary={(d) =>
-        // amount and currency are left out by the API when the caller may not read revenue
-        d.amount_minor === undefined || d.currency === undefined
-          ? entityLabel('deal', 'one')
-          : formatMoney(d.amount_minor, d.currency)
-      }
-      secondary={(d) =>
-        t('contacts.deals.created', 'Created {date}', {
-          date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
-        })
-      }
+      primary={(d) => amount(d) ?? entityLabel('deal', 'one')}
+      secondary={(d) => created(d)}
+      // everything the row shows, in the order it shows it, then what tells rows apart
       linkName={(d) =>
-        recordLinkName({
-          record: entityLabel('deal', 'one'),
-          label:
-            d.amount_minor === undefined || d.currency === undefined
-              ? undefined
-              : formatMoney(d.amount_minor, d.currency),
-          date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
-          location: locations.nameOf(d.location_id),
-        })
+        linkName(
+          [amount(d) ?? entityLabel('deal', 'one'), created(d), statusWord(d.outcome)],
+          [amount(d) ? lower(entityLabel('deal', 'one')) : undefined, locations.nameOf(d.location_id)],
+        )
       }
       trailing={(d) => <StatusBadge status={d.outcome} />}
       empty={
