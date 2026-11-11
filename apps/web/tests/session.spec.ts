@@ -2,6 +2,20 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type BrowserContext, test as base, expect, type Page } from '@playwright/test';
 import { SESSION, test } from './fixtures';
+import { mockApi, notFound, page1 } from './support/synthetic';
+
+// The record screens read the API. These tests look at titles and the return path, not at data, so every record
+// call gets a fixed synthetic reply. Without it a record route would call the dev proxy (port 3000) and the result
+// would depend on whatever answers there (a 401 there ends the session and sends the page to Today).
+const answerRecords = (page: Page) =>
+  mockApi(page, {
+    '/v1/contacts': page1([]),
+    '/v1/companies': page1([]),
+    '/v1/inquiries': page1([]),
+    '/v1/deals': page1([]),
+    '/v1/tasks': page1([]),
+    '/v1/contacts/:id': notFound,
+  });
 
 const EMAIL = 'mira.test@example.invalid';
 const TENANT_B = '01900000-0000-7000-8000-00000000b002';
@@ -161,6 +175,7 @@ const TITLES: [string, string][] = [
 test.describe('page titles', () => {
   for (const [path, name] of TITLES) {
     test(`${path} has the fixed title "${name}" and nothing from the screen`, async ({ page }) => {
+      await answerRecords(page);
       await page.goto(path, { waitUntil: 'networkidle' });
       await expect(page).toHaveTitle(`${name} · Clinic CRM`);
     });
@@ -261,6 +276,7 @@ base.describe('sign-in states (ui-reviewer B1, S1-S7, S12)', () => {
 
   base('after signing in, the person returns to the screen they asked for', async ({ page, context }) => {
     await fakeAuth(context);
+    await answerRecords(page);
     await page.goto('/contacts');
     await expect(page).toHaveURL(/\/sign-in$/);
     await page.getByLabel('Work e-mail').fill(EMAIL);
