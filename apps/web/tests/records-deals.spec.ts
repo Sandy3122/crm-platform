@@ -70,7 +70,7 @@ test.describe('deal list', () => {
     await expect(page.getByRole('heading', { name: 'Deals', level: 1 })).toBeVisible();
     // the created date starts the row and is the link; the amount is the last column, and is in the link's name
     await expect(link(page, 1)).toHaveText('Mar 2, 2030');
-    await expect(link(page, 2)).toHaveAttribute('aria-label', /^Deal, AED\s?12,345\.00, created Mar 11, 2030, Test Location Marina$/);
+    await expect(link(page, 2)).toHaveAttribute('aria-label', /^Mar 11, 2030, deal, AED\s?12,345\.00, Test Location Marina$/);
     await expect(page.getByRole('row').filter({ has: link(page, 1) }).getByText(/AED\s?2,500\.00/)).toBeVisible();
     const row = page.getByRole('row').filter({ has: link(page, 2) });
     await expect(row.getByText(/AED\s?12,345\.00/)).toBeVisible();
@@ -99,7 +99,7 @@ test.describe('deal list', () => {
     await mockApi(page, { '/v1/deals': page1([withoutRevenue(1), withoutRevenue(2)]) });
     await page.goto('/deals');
     await expect(link(page, 1)).toHaveText('Mar 2, 2030');
-    await expect(link(page, 1)).toHaveAttribute('aria-label', 'Deal, created Mar 2, 2030, Test Location Marina');
+    await expect(link(page, 1)).toHaveAttribute('aria-label', 'Mar 2, 2030, deal, Test Location Marina');
     await expect(page.getByRole('columnheader', { name: 'Amount' })).toHaveCount(0);
     await expect(page.getByText(/\b0\.00\b|AED|undefined|NaN/)).toHaveCount(0);
   });

@@ -28,8 +28,29 @@ const CONTACT = '/v1/contacts/:id';
 const DUE = '2030-03-10T21:00:00.000Z'; // 01:00 on the 11th in Dubai
 const main = (page: Page) => page.getByRole('main');
 
-/** The name a link answers to: its aria-label, else its text. */
-const nameOf = (l: Locator) => l.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? ''));
+/** The accessible name of every link the locator matches, as the browser computes it. */
+async function nameOf(l: Locator): Promise<string[]> {
+  const names: string[] = [];
+  for (let i = 0; i < (await l.count()); i++) {
+    const snapshot = await l.nth(i).ariaSnapshot();
+    names.push(/- link "(.*)"/.exec(snapshot)?.[1] ?? '');
+  }
+  return names;
+}
+
+/** WCAG 2.5.3: every visible line of a link is in its accessible name, and the name starts with the first one. */
+async function expectNamesHoldVisibleText(l: Locator) {
+  const names = await nameOf(l);
+  for (let i = 0; i < names.length; i++) {
+    const visible = (await l.nth(i).evaluate((e) => (e as HTMLElement).innerText))
+      .split('\n')
+      .map((line) => line.replace(/\u00a0/g, ' ').trim()) // the browser's name has plain spaces
+      .filter(Boolean);
+    expect(visible.length).toBeGreaterThan(0);
+    expect(names[i]?.startsWith(visible[0] ?? '')).toBe(true);
+    for (const line of visible) expect(names[i]).toContain(line);
+  }
+}
 
 test.describe('times name their zone when it is not the viewer zone', () => {
   test.describe('viewer in London', () => {
@@ -175,9 +196,10 @@ test.describe('link names in one table tell the rows apart', () => {
     const rows = main(page).getByRole('table').locator('a[href^="/leads/"]');
     await expect(rows).toHaveCount(3);
     const names = await nameOf(rows);
-    expect(names[0]).toBe('Lead, Test stage 1, created Mar 1, 2030, Test Location Marina');
+    expect(names[0]).toBe('Test stage 1, lead, created Mar 1, 2030, Test Location Marina');
     unique(names);
-    await expect(main(page).getByRole('link', { name: 'Lead, Test stage 1, created Mar 1, 2030, Test Location Marina' })).toHaveText('Test stage 1');
+    await expect(main(page).getByRole('link', { name: 'Test stage 1, lead, created Mar 1, 2030, Test Location Marina' })).toHaveText('Test stage 1');
+    await expectNamesHoldVisibleText(rows);
   });
 
   test('Deals list: the created date is the link text; the name has the amount', async ({ page }) => {
@@ -192,7 +214,8 @@ test.describe('link names in one table tell the rows apart', () => {
     const links = main(page).getByRole('table').locator('a[href^="/deals/"]');
     await expect(links).toHaveCount(3);
     const names = await nameOf(links);
-    expect(names[0]).toMatch(/^Deal, AED\s1,000\.00, created Mar 1, 2030, Test Location Marina$/);
+    expect(names[0]).toMatch(/^Mar 1, 2030, deal, AED\s1,000\.00, Test Location Marina$/);
+    await expectNamesHoldVisibleText(links);
     unique(names);
     await expect(links.first()).toHaveText('Mar 1, 2030');
   });
@@ -212,12 +235,14 @@ test.describe('link names in one table tell the rows apart', () => {
     await page.goto(`/contacts/${id('contact', 1)}/leads`);
     await expect(main(page).locator('a[href^="/leads/"]')).toHaveCount(2);
     const leadNames = await nameOf(main(page).locator('a[href^="/leads/"]'));
-    expect(leadNames[0]).toBe('Lead, Test stage 1, created Mar 1, 2030, Test Location Marina');
+    expect(leadNames[0]).toBe('Test stage 1, Created Mar 1, 2030, Open, lead, Test Location Marina');
+    await expectNamesHoldVisibleText(main(page).locator('a[href^="/leads/"]'));
     unique(leadNames);
     await page.goto(`/contacts/${id('contact', 1)}/deals`);
     await expect(main(page).locator('a[href^="/deals/"]')).toHaveCount(2);
     const dealNames = await nameOf(main(page).locator('a[href^="/deals/"]'));
-    expect(dealNames[0]).toMatch(/^Deal, AED\s2,500\.00, created Mar 1, 2030, Test Location Marina$/);
+    expect(dealNames[0]).toMatch(/^AED\s2,500\.00, Created Mar 1, 2030, Open, deal, Test Location Marina$/);
+    await expectNamesHoldVisibleText(main(page).locator('a[href^="/deals/"]'));
     unique(dealNames);
   });
 
@@ -423,13 +448,15 @@ test.describe('empty states', () => {
     await expect(main(page).locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ }))).toContainText('All outcomes');
   });
 
-  test('Deals and Activities also offer "Clear filters" when a filter has no rows', async ({ page }) => {
+  test('Deals and Activities have one filter, so the button says "Clear filter", and it resets it and keeps focus', async ({ page }) => {
     await mockApi(page, { '/v1/deals': page1([]), '/v1/tasks': page1([]) });
     for (const [path, option] of [['/deals', 'Lost'], ['/activities', 'Cancelled']] as const) {
       await page.goto(path);
       await main(page).locator('button[aria-haspopup="listbox"]').click();
       await page.getByRole('option', { name: option }).click();
-      await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Clear filter', exact: true }).click();
+      await expect(main(page).locator('button[aria-haspopup="listbox"]').first()).toBeFocused();
     }
   });
 
@@ -483,5 +510,100 @@ test.describe('one stages lookup serves every Lead screen', () => {
     await expect(main(page).getByRole('table').getByText('Unknown stage')).toBeVisible({ timeout: 2000 });
     await page.goto(`/contacts/${id('contact', 1)}/leads`);
     await expect(main(page).getByText('Unknown stage')).toBeVisible({ timeout: 2000 });
+  });
+});
+
+test.describe('review 2: long names, the Amount column on a phone, link names', () => {
+  const LONG = 'Test Contact Alexandria Montgomery-Fitzwilliam Al Rashidi Second of the Marina District';
+  const ARABIC = 'اختبار جهة اتصال طويلة جدا باسم مركب من عدة كلمات عربية للتأكد من عرض الاسم كاملا';
+  const NO_SPACES = 'Test'.padEnd(70, 'x');
+
+  for (const [label, name] of [['a long name', LONG], ['an Arabic-script name', ARABIC], ['one long word', NO_SPACES]] as const) {
+    test(`the record header shows ${label} in full on a phone, wrapped`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await mockApi(page, {
+        '/v1/deals/:id': json(deal(1, { outcome: 'won', amount_minor: 1234500 })),
+        [CONTACT]: json(contact(1, { name })),
+      });
+      await page.goto(`/deals/${id('deal', 1)}`);
+      const h1 = page.getByRole('heading', { level: 1 });
+      await expect(h1).toContainText(name);
+      const fits = await h1.evaluate((e) => ({
+        clipped: e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight,
+        ellipsis: getComputedStyle(e).textOverflow === 'ellipsis',
+        lines: e.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(e).lineHeight),
+      }));
+      expect(fits.clipped).toBe(false);
+      expect(fits.ellipsis).toBe(false);
+      expect(fits.lines).toBeGreaterThan(1.5);
+      // the badge stays on the page, inside the viewport
+      const badge = await main(page).locator('header').getByText('Won', { exact: true }).boundingBox();
+      expect(badge && badge.x >= 0 && badge.x + badge.width <= 390).toBe(true);
+    });
+  }
+
+  test('on a phone the Deals list shows Created, Outcome and Amount inside the screen; Location returns from sm up', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { '/v1/deals': page1([deal(1, { amount_minor: 123456789 }), deal(2, { outcome: 'won' })]) });
+    await page.goto('/deals');
+    const table = main(page).getByRole('table');
+    await expect(table.getByRole('columnheader', { name: 'Created' })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: 'Outcome' })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: 'Location' })).toBeHidden();
+    const amount = table.getByText(/AED\s?1,234,567\.89/);
+    await expect(amount).toBeVisible();
+    const box = await amount.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+    expect(await table.locator('xpath=..').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(table.getByRole('columnheader', { name: 'Location' })).toBeVisible();
+  });
+
+  test('Amount cells use tabular numbers', async ({ page }) => {
+    await mockApi(page, { '/v1/deals': page1([deal(1)]) });
+    await page.goto('/deals');
+    await expect(main(page).getByText(/AED\s?2,500\.00/)).toHaveCSS('font-variant-numeric', /tabular-nums/);
+  });
+
+  test('Contact > Activities: untitled tasks with the same type and no due date are told apart by state; names hold the visible text', async ({ page }) => {
+    await mockApi(page, {
+      [CONTACT]: json(contact(1)),
+      '/v1/contacts/:id/tasks': page1([
+        task(1, { title: null, type_code: 'call_back', due_at: null, state: 'open' }),
+        task(2, { title: null, type_code: 'call_back', due_at: null, state: 'done' }),
+        task(3, { title: 'Test activity 3', type_code: 'call_back', due_at: DUE }),
+      ]),
+    });
+    await page.goto(`/contacts/${id('contact', 1)}/activities`);
+    const links = main(page).locator('a[href^="/activities/"]');
+    await expect(links).toHaveCount(3);
+    const names = await nameOf(links);
+    expect(names[0]).toBe('Call back, Open, activity');
+    expect(names[1]).toBe('Call back, Done, activity');
+    expect(names[2]).toMatch(/^Test activity 3, Due Mar 11, 2030, 01:00( GMT\+4)?, Open, call back, activity$/);
+    expect(new Set(names).size).toBe(3);
+    await expectNamesHoldVisibleText(links);
+  });
+
+  test('Leads, Deals and Activities tables: the link name starts with the link text', async ({ page }) => {
+    await mockApi(page, { '/v1/inquiries': page1([inquiry(1)]), '/v1/deals': page1([deal(1)]), '/v1/tasks': page1([task(1)]) });
+    for (const [path, prefix] of [['/leads', '/leads/'], ['/deals', '/deals/'], ['/activities', '/activities/']] as const) {
+      await page.goto(path);
+      const links = main(page).getByRole('table').locator(`a[href^="${prefix}"]`);
+      await expect(links.first()).toBeVisible();
+      await expectNamesHoldVisibleText(links);
+    }
+  });
+
+  test('the Leads list has two filters and says "Clear filters"', async ({ page }) => {
+    const none = (route: import('@playwright/test').Route) => {
+      const outcome = new URL(route.request().url()).searchParams.get('outcome');
+      return page1(outcome ? [] : [inquiry(1)])(route);
+    };
+    await mockApi(page, { '/v1/inquiries': none });
+    await page.goto('/leads');
+    await main(page).locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ })).click();
+    await page.getByRole('option', { name: 'Lost' }).click();
+    await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
   });
 });
