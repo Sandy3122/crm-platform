@@ -1,6 +1,6 @@
 // /companies/:id/contacts: the Contacts linked to a Company. The API's row is `{ company_id, contact_id, role }`:
-// there is NO name, so a row cannot say who the contact is. It shows the Contact word (and the role as words when
-// there is one) and links to the Contact's own screen. This is an API gap: when the row carries a display name,
+// there is NO name, so a row cannot say who the contact is. It shows the role as words first (when there is one) with the Contact word
+// under it, and and links to the Contact's own screen. This is an API gap: when the row carries a display name,
 // show it as `primary`. No per-row Contact read (it would be up to a page of requests).
 // The list is cursor-paged here (unlike a Contact's Companies), so the cursor is passed on.
 import { Users } from 'lucide-react';
@@ -28,8 +28,9 @@ function ContactsOfCompany({ companyId }: { companyId: string }) {
       list={list}
       rowKey={(link) => link.contact_id}
       to={(link) => recordPath('contact', link.contact_id)}
-      primary={() => entityLabel('contact', 'one')}
-      secondary={(link) => (link.role ? codeLabel(link.role) : undefined)}
+      // role first, like a Deal's Parties; a link with no role is just the record word
+      primary={(link) => (link.role ? codeLabel(link.role) : entityLabel('contact', 'one'))}
+      secondary={(link) => (link.role ? entityLabel('contact', 'one') : undefined)}
       empty={
         <EmptyPlace
           icon={Users}

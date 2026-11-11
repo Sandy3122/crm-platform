@@ -22,6 +22,7 @@ function CompaniesOfContact({ contactId }: { contactId: string }) {
       to={(c) => recordPath('company', c.id)}
       primary={(c) => c.name}
       trailing={(c) => <StatusBadge status={c.status} />}
+      paged={false}
       empty={
         <EmptyPlace
           icon={Building2}

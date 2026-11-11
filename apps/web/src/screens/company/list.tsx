@@ -73,7 +73,7 @@ export function Component() {
             }
             description={t(
               'companies.list.empty.description',
-              '{things} you add or import will appear here. Adding them here is not available yet.',
+              '{things} you add or import will appear here.',
               { things },
             )}
           />
