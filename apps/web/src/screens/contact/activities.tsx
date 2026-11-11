@@ -5,9 +5,10 @@ import { api } from '@/api/client';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
-import { activityTitle } from '@/records/activity-title';
-import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
+import { activityTitle, typeLabel } from '@/records/activity-title';
+import { EmptyPlace, RelatedList, StatusBadge, statusWord } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
+import { linkName } from '@/records/link-name';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { ContactTab, emptyTitle } from './shared';
@@ -21,6 +22,12 @@ function ActivitiesOfContact({ contactId }: { contactId: string }) {
       }),
   });
   const locations = useLocations();
+  const due = (a: { due_at: string | null; location_id: string | null }) =>
+    a.due_at
+      ? t('contacts.activities.due', 'Due {date}', {
+          date: formatDateTime(a.due_at, locations.zoneFor(a.location_id)),
+        })
+      : undefined;
   return (
     <RelatedList
       title={entityLabel('task', 'many')}
@@ -28,12 +35,13 @@ function ActivitiesOfContact({ contactId }: { contactId: string }) {
       rowKey={(a) => a.id}
       to={(a) => recordPath('task', a.id)}
       primary={(a) => activityTitle(a)}
-      secondary={(a) =>
-        a.due_at
-          ? t('contacts.activities.due', 'Due {date}', {
-              date: formatDateTime(a.due_at, locations.zoneFor(a.location_id)),
-            })
-          : undefined
+      secondary={(a) => due(a)}
+      // what the row shows, in order; the type is added when the title hides it, so untitled rows differ by state
+      linkName={(a) =>
+        linkName(
+          [activityTitle(a), due(a), statusWord(a.state)],
+          [a.title ? lower(typeLabel(a)) : undefined, lower(entityLabel('task', 'one'))],
+        )
       }
       trailing={(a) => <StatusBadge status={a.state} />}
       empty={

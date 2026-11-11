@@ -119,6 +119,7 @@ export function Component() {
             action={
               state ? (
                 <ClearFiltersButton
+                  filters={1}
                   onPress={() => {
                     setState(null);
                     focusFirstFilter(filtersRef.current);

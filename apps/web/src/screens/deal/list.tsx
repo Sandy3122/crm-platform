@@ -24,7 +24,7 @@ import {
   outcomeWord,
 } from '@/records/filters';
 import { useCursorList } from '@/records/hooks';
-import { recordLinkName } from '@/records/link-name';
+import { linkName } from '@/records/link-name';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
@@ -56,16 +56,14 @@ export function Component() {
         const zone = locations.zoneFor(row.original.location_id);
         const date = formatDate(row.original.created_at, zone);
         return (
-          // the date is the visible text and starts the row; the name adds the amount and the Location
+          // the date is the visible text and starts the row; the name starts with it and adds the amount and Location
           <RowLink
             to={recordPath('deal', row.original.id)}
             className="tabular-nums"
-            aria-label={recordLinkName({
-              record: deal,
-              label: amountOf(row.original),
-              date,
-              location: locations.nameOf(row.original.location_id),
-            })}
+            aria-label={linkName(
+              [date],
+              [lower(deal), amountOf(row.original), locations.nameOf(row.original.location_id)],
+            )}
           >
             {date}
           </RowLink>
@@ -82,6 +80,8 @@ export function Component() {
       id: 'location',
       accessorFn: (d) => locations.nameOf(d.location_id) ?? '',
       header: t('deals.list.col.location', 'Location'),
+      // not drawn on a phone, so Created, Outcome and Amount fit without a sideways scroll
+      meta: { hideBelowSm: true },
       // a Location the caller cannot list shows nothing
       cell: ({ row }) => locations.nameOf(row.original.location_id) ?? null,
     };
@@ -91,7 +91,7 @@ export function Component() {
       accessorFn: (d) => (d as { amount_minor?: number }).amount_minor ?? 0,
       header: t('deals.list.col.amount', 'Amount'),
       meta: { align: 'end' },
-      cell: ({ row }) => amountOf(row.original),
+      cell: ({ row }) => <span className="tabular-nums">{amountOf(row.original)}</span>,
     };
     return showAmount ? [created, outcomeColumn, location, amount] : [created, outcomeColumn, location];
   }, [locations, showAmount, deal]);
@@ -117,6 +117,7 @@ export function Component() {
             action={
               outcome ? (
                 <ClearFiltersButton
+                  filters={1}
                   onPress={() => {
                     setOutcome(null);
                     focusFirstFilter(filtersRef.current);
