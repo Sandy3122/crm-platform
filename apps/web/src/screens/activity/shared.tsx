@@ -1,7 +1,6 @@
 // Pieces shared by the Activity screens (API name: task; UI word via entityLabel('task')). Same folder
 // conventions as screens/contact/shared.tsx. Message ids: `activities.<screen>.<part>`.
-import { useQuery } from '@tanstack/react-query';
-import { api, unwrap } from '@/api/client';
+import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { codeLabel } from '@/lib/code-label';
 import { useRecord } from '@/records/hooks';
@@ -35,26 +34,3 @@ export const activityTitle = (activity: Activity): string => activity.title || t
  * name would be.
  */
 export const tenantWide = (): string => t('activities.location.tenantWide', 'All Locations');
-
-/**
- * The name of the contact an activity is about, for the link text on the detail screen. A plain query under an
- * ids-only key, NOT useRecord: useRecord would move the address to a merged contact's survivor and take the person
- * off the activity, and would share the contact screen's cache key with a different data shape. The browser follows
- * a 301 itself, so a merged contact shows the survivor's name. Any failure (403, 404, 410, 500) leaves `name`
- * undefined and the link reads "Open contact": a missing nicety, never an error page.
- */
-export function useContactName(contactId: string | null | undefined) {
-  const query = useQuery({
-    queryKey: ['contacts', contactId, 'name'],
-    enabled: Boolean(contactId),
-    retry: false,
-    staleTime: 60_000,
-    queryFn: async () => {
-      const contact = await unwrap(
-        await api().GET('/v1/contacts/{id}', { params: { path: { id: contactId ?? '' } } }),
-      );
-      return contact.name;
-    },
-  });
-  return query.data as string | undefined;
-}

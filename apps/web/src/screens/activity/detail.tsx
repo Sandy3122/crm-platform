@@ -7,18 +7,12 @@ import { RecordBody, RecordHeader, RecordPage, RecordSection } from '@/component
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { useContactName } from '@/records/contact-name';
 import { FieldList, StatusBadge } from '@/records/display';
 import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import {
-  type Activity,
-  activityTitle,
-  tenantWide,
-  typeLabel,
-  useActivityRecord,
-  useContactName,
-} from './shared';
+import { type Activity, activityTitle, tenantWide, typeLabel, useActivityRecord } from './shared';
 
 const linkClass =
   'rounded-[var(--radius-control)] font-medium text-[var(--color-accent)] underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
