@@ -106,6 +106,12 @@ export function statusVariant(status: string): Variant {
   return STATUS[status]?.variant ?? 'secondary';
 }
 
+/** The words of a status, as StatusBadge shows them (for a link name that holds the badge text). */
+export function statusWord(status: string): string {
+  const known = STATUS[status];
+  return known ? t(known.id, known.message) : status;
+}
+
 /** `status` is an API status word; an unknown one shows as it is (it is a code, never personal data). */
 export function StatusBadge({ status }: { status: string }) {
   const known = STATUS[status];

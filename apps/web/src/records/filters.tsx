@@ -84,14 +84,16 @@ export function OutcomeFilter({
 }
 
 /**
- * The "Clear filters" button of a filtered empty state. The caller resets its filters and then calls
+ * The "Clear filter" / "Clear filters" button of a filtered empty state (`filters` is how many filters the list has). The caller resets its filters and then calls
  * `focusFirstFilter` on the row that holds them: the button leaves the page with the empty state, so focus must
  * go somewhere that is still there (WCAG 2.4.3).
  */
-export function ClearFiltersButton({ onPress }: { onPress: () => void }) {
+export function ClearFiltersButton({ onPress, filters }: { onPress: () => void; filters: number }) {
   return (
     <Button variant="outline" onPress={onPress}>
-      {t('records.filter.clear', 'Clear filters')}
+      {filters === 1
+        ? t('records.filter.clear.one', 'Clear filter')
+        : t('records.filter.clear.many', 'Clear filters')}
     </Button>
   );
 }
