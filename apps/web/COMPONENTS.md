@@ -341,6 +341,15 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Gallery: pending · Tests: pending
 - Used in: —
 
+### Record-screen helpers (M1-18b)
+- Source: project (composed from the components above; no new primitive, no new dependency) · Date: 2026-11-11
+- Licence: project code
+- `src/records/load-more-table.tsx`: `LoadMoreTable` (DataTable around `useCursorList`: real `<Link>` per row via `RowLink`, Enter or click on the row opens the record, "Load more" with a pending state, polite "N loaded" count, failed-load alert; client-side sort of the loaded rows only), `LoadMoreFooter`
+- `src/records/display.tsx`: `FieldList` (omitted = not drawn, null = "Not recorded"), `StatusBadge` (API status words to badge variant plus text), `EmptyPlace`, `ListHeader`, `RelatedList` (a record's tab: linked rows in a section)
+- DataTable change: new prop `showPagination` (default true) so a list loaded in steps does not show a made-up "1-40 of 40"
+- Tests: `tests/records-contacts.spec.ts` (Playwright, with axe in light, dark and right-to-left)
+- Used in: `src/screens/contact/*`
+
 ---
 
 ## Libraries (not components)
