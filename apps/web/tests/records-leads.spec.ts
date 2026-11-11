@@ -142,7 +142,7 @@ test.describe('lead list', () => {
     await page.goto('/leads');
     await expect(page.getByRole('heading', { name: 'Leads', level: 1 })).toBeVisible();
     await expect(page.locator('[data-state="empty"]')).toContainText('No leads yet');
-    await expect(page.locator('[data-state="empty"]')).toContainText('someone enquires');
+    await expect(page.locator('[data-state="empty"]')).toContainText('Leads appear here as they come in');
     await expect(page.getByRole('main').getByRole('button', { name: /add|new|create/i })).toHaveCount(0);
   });
 
@@ -339,7 +339,7 @@ test.describe('lead detail', () => {
     await mockApi(page, { '/v1/inquiries/:id': record, [CONTACT]: json(contact(1)), [REASONS]: calls });
     await page.goto(DETAIL);
     await expect(page.getByRole('heading', { name: 'Lead', level: 1 })).toBeVisible();
-    await expect(page.getByText('Test Contact One')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Test Contact One' })).toBeVisible(); // the name is also in the heading
     expect(calls.queries).toEqual([]);
     await expect(page.getByText(/lost reason/i)).toHaveCount(0);
   });

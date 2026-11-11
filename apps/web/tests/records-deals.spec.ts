@@ -68,32 +68,38 @@ test.describe('deal list', () => {
     await mockApi(page, { '/v1/deals': page1([ONE, TWO]), '/v1/deals/:id': record });
     await page.goto('/deals');
     await expect(page.getByRole('heading', { name: 'Deals', level: 1 })).toBeVisible();
-    await expect(link(page, 1)).toHaveText(/AED\s?2,500\.00/);
-    await expect(link(page, 2)).toHaveText(/AED\s?12,345\.00/);
+    // the created date starts the row and is the link; the amount is the last column, and is in the link's name
+    await expect(link(page, 1)).toHaveText('Mar 2, 2030');
+    await expect(link(page, 2)).toHaveAttribute('aria-label', /^Deal, AED\s?12,345\.00, created Mar 11, 2030, Test Location Marina$/);
+    await expect(page.getByRole('row').filter({ has: link(page, 1) }).getByText(/AED\s?2,500\.00/)).toBeVisible();
     const row = page.getByRole('row').filter({ has: link(page, 2) });
+    await expect(row.getByText(/AED\s?12,345\.00/)).toBeVisible();
     await expect(row.getByText('Won', { exact: true })).toBeVisible();
     await expect(row.getByText('Test Location Marina')).toBeVisible();
-    await expect(row.getByText('Mar 11, 2030')).toBeVisible(); // 21:00 UTC on the 10th is the 11th in Dubai
+    await expect(row.getByText('Mar 11, 2030', { exact: true })).toBeVisible(); // 21:00 UTC on the 10th is the 11th in Dubai
     await expect(page.getByRole('row').filter({ has: link(page, 1) }).getByText('Open', { exact: true })).toBeVisible();
     await expect(page.getByText('2 loaded')).toBeVisible();
     await expect(page).toHaveTitle('Deals · Clinic CRM');
     await link(page, 1).click();
     await expect(page).toHaveURL(new RegExp(`${ONE.id}$`));
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
   });
 
-  test('the amount column is right-aligned with tabular numbers', async ({ page }) => {
+  test('the amount is the last column, right-aligned with tabular numbers; the first column starts the row', async ({ page }) => {
     await mockApi(page, { '/v1/deals': page1([ONE]) });
     await page.goto('/deals');
-    const cell = page.getByRole('row').filter({ has: link(page, 1) }).getByRole('cell').first();
-    await expect(cell).toHaveCSS('text-align', 'end');
+    const cells = page.getByRole('row').filter({ has: link(page, 1) }).getByRole('cell');
+    await expect(cells.first()).toHaveCSS('text-align', 'start');
+    await expect(cells.last()).toHaveCSS('text-align', 'end');
+    await expect(cells.last()).toHaveCSS('font-variant-numeric', /tabular-nums/);
     await expect(link(page, 1)).toHaveCSS('font-variant-numeric', /tabular-nums/);
   });
 
   test('revenue omitted by the API: no Amount column, no 0, the row still links to the deal', async ({ page }) => {
     await mockApi(page, { '/v1/deals': page1([withoutRevenue(1), withoutRevenue(2)]) });
     await page.goto('/deals');
-    await expect(link(page, 1)).toHaveText('Deal');
+    await expect(link(page, 1)).toHaveText('Mar 2, 2030');
+    await expect(link(page, 1)).toHaveAttribute('aria-label', 'Deal, created Mar 2, 2030, Test Location Marina');
     await expect(page.getByRole('columnheader', { name: 'Amount' })).toHaveCount(0);
     await expect(page.getByText(/\b0\.00\b|AED|undefined|NaN/)).toHaveCount(0);
   });
@@ -234,7 +240,7 @@ test.describe('deal detail', () => {
   test('loaded: amount, outcome, contact name link, lead link, Location, created and updated in the Location zone', async ({ page }) => {
     await mockApi(page, { '/v1/deals/:id': json(full), [CONTACT]: json(contact(1)) });
     await page.goto(DETAIL);
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
     const main = page.getByRole('main');
     await expect(main.getByText(/AED\s?2,500\.00/)).toBeVisible();
     await expect(main.getByText('Open', { exact: true })).toBeVisible();
@@ -272,7 +278,7 @@ test.describe('deal detail', () => {
       [CONTACT]: json(contact(1)),
     });
     await page.goto(DETAIL);
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
     await expect(page.getByText(/assignee|assigned/i)).toHaveCount(0);
     await expect(page.getByRole('link', { name: /Open lead/ })).toHaveCount(0);
     for (const hidden of [id('contact', 9), ONE.id, id('inquiry', 1)]) {
@@ -293,7 +299,7 @@ test.describe('deal detail', () => {
       await expect(contactLink).toHaveAttribute('href', `/contacts/${id('contact', 1)}`, { timeout: 15_000 });
       await expect(page.getByRole('main').getByText(id('contact', 1))).toHaveCount(0);
       await expect(page.locator('[data-state="error"]')).toHaveCount(0);
-      await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
     });
   }
 
@@ -301,7 +307,7 @@ test.describe('deal detail', () => {
     await mockApi(page, { '/v1/deals/:id': slow(1000, record), [CONTACT]: json(contact(1)) });
     await page.goto(DETAIL);
     await expect(page.locator('[data-state="loading"][data-variant="record"]')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
   });
 
   test('error: words and a retry that works', async ({ page }) => {
@@ -317,7 +323,7 @@ test.describe('deal detail', () => {
     const alert = page.getByRole('alert');
     await expect(alert).toContainText('Something went wrong on our side', { timeout: 15_000 });
     await alert.getByRole('button', { name: 'Try again' }).click();
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
   });
 
   test('403 and 404 each show their designed state and no data', async ({ page }) => {
@@ -349,7 +355,7 @@ test.describe('deal parties', () => {
   test('loaded: a Contact and a Company link to their own screens, roles as words, no invented names', async ({ page }) => {
     await mockApi(page, { '/v1/deals/:id': record, [PARTIES]: list([contactParty(1), companyParty(2)]) });
     await page.goto(PATH);
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Parties', level: 2 })).toBeVisible();
     const main = page.getByRole('main');
     const contactRow = main.locator(`a[href="/contacts/${id('contact', 1)}"]`);
@@ -377,7 +383,7 @@ test.describe('deal parties', () => {
     await mockApi(page, { '/v1/deals/:id': record, [PARTIES]: forbidden });
     await page.goto(PATH);
     await expect(page.locator('[data-state="not-permitted"]')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
 
     let calls = 0;
     await mockApi(page, {
@@ -436,7 +442,7 @@ test.describe('deal linked records', () => {
     await mockApi(page, { '/v1/deals/:id': record, [SUBJECTS]: forbidden });
     await page.goto(PATH);
     await expect(page.locator('[data-state="not-permitted"]')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
 
     let calls = 0;
     await mockApi(page, {
@@ -474,7 +480,7 @@ test.describe('privacy and words', () => {
     await outcomeSelect(page).click();
     await page.getByRole('option', { name: 'Open' }).click();
     await link(page, 1).click();
-    await expect(page.getByRole('heading', { name: 'Deal', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AED\s?2,500\.00/, level: 1 })).toBeVisible();
     const strip = page.getByRole('navigation', SECTIONS);
     await strip.getByRole('link', { name: 'Parties' }).click();
     await expect(page).toHaveURL(/\/parties$/);
