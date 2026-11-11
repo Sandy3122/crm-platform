@@ -694,14 +694,29 @@ Named gaps (not built, on purpose):
 - For the owner's decision list: add a display name to the company link in the API; fewer test workers or a higher `max_connections` for the local database suite.
 
 ### M1-18c Create and edit forms for the five record types
-Status: todo · Depends on: M1-18b
-Steps: create and edit (merge patch with `If-Match`, 412 "reload and reapply", 428, idempotency key per submit, field errors under the field), lookups and pickers, status actions (stage change, deal close and reopen, task complete, reopen and cancel, company link and unlink). `useRecord` returns the etag. API gaps to record, not fill: no list of staff (assignee), task types, custom-field definitions or contact-point routes.
+Owner decision 2026-11-12: cut in two, each its own branch and pull request, merged to `main` before the next starts (M1-18c1, then M1-18c2). Full plan: M1-18c1 steps 1 to 3 and M1-18c2 step 4 below.
+Steps for both: create and edit (merge patch with `If-Match`, 412 "reload and reapply", 428, idempotency key per submit, field errors under the field), lookups and pickers, status actions (stage change, deal close and reopen, task complete, reopen and cancel, company link and unlink). `useRecord` returns the etag. API gaps to record, not fill: no list of staff (assignee), task types, custom-field definitions, contact-point routes or search (a Lead, Deal or link is created from its parent's page).
+Found 2026-11-12 (by reading the server): every write (create, PATCH, action, unlink) needs an `Idempotency-Key`, but `apps/web/src/api/client.ts` adds it on POST only and demands `If-Match` on DELETE, which the unlink contract does not take. Playwright mocks the API, so this would have stayed hidden until M1-18d. Fixed first in M1-18c1.
+Forms open in a side sheet (no new routes); form state lives in the component only. Owner decision 2026-11-12: a confirm dialog before unlink, close deal and cancel task only (rule goes into `docs/ui/DESIGN_SYSTEM.md` in M1-18c2).
+
+### M1-18c1 Client contract fix, form kit, Company and Contact forms
+Status: in progress (Claude Code) · Depends on: M1-18b · Branch: `m1-18c1-form-kit`
+Steps: (1) client sends `Idempotency-Key` on POST, PATCH and DELETE and requires `If-Match` on PATCH only, one key per submit; (2) `useRecord` returns the etag; shared submit helper (`records/write.ts`), error-code messages, 412 and 428 handling, field errors under the field; (3) Company create, edit, archive and restore; Contact create and edit (contact points on create only: `ContactUpdate` has none). Tests first; every form test asserts the request actually sent (method, `If-Match`, `Idempotency-Key`, `X-CSRF-Token`, body shape).
 Acceptance:
-- [ ] Every record type can be created and edited from the UI against the API contract, with the designed error states; axe clean in light, dark and right-to-left.
+- [ ] Client unit tests prove the headers per method and the key rules.
+- [ ] Company and Contact can be created and edited (Company archived and restored) from the UI against the API contract, with field errors under the field, 400, 409, 410, 412, 422, 428 and 429 states; axe clean in light, dark and right-to-left; no personal data in URL, title or storage; nothing left after `clearClientState`.
+- [ ] Bundle gate stays inside both budgets (entry 150 kB, all JS 300 kB, gzip).
+Reviewers: `ui-reviewer`.
+
+### M1-18c2 Lead, Deal and Activity forms, status actions, company link and unlink
+Status: todo · Depends on: M1-18c1
+Steps: Lead create (from the Contact's leads tab), edit, stage change with lost reason (`expected_version`); Deal create (from the Lead), edit, close and reopen; Activity create, edit, complete, reopen, cancel; company link and unlink; lookups for lost reasons, sources, referrers; confirm dialog before unlink, close deal and cancel task, and its rule in `docs/ui/DESIGN_SYSTEM.md`.
+Acceptance:
+- [ ] Lead, Deal and Activity can be created and edited, and every status action works from the UI against the API contract, with the designed error states; axe clean in light, dark and right-to-left; request assertions as in M1-18c1.
 Reviewers: `ui-reviewer`.
 
 ### M1-18d Dev sign-in, synthetic seed and real-API demo
-Status: todo · Depends on: M1-18c · Needs: owner check of PADR-071 (login) status before `src/app/main.ts` is changed
+Status: todo · Depends on: M1-18c2 · Needs: owner check of PADR-071 (login) status before `src/app/main.ts` is changed
 Steps: wire the e-mail-code provider into `src/app/main.ts` with stable dev keys and a dev-only mailer (the code goes to a git-ignored local file, never to logs); `tools/dev-seed.ts` (`npm run seed:dev`): one synthetic tenant with Locations, a staff user with permissions and a few records of each type through the module commands. `tools/checks`, `.github`, `infra` and `.claude` are not touched.
 Acceptance:
 - [ ] A person can sign in on the dev web app against `npm run start:api` and see every record screen with seeded synthetic data. `isolation-auditor` finds no high or medium issue.
