@@ -16,10 +16,6 @@ const RECORD_MODULES = ['contacts', 'companies', 'leads', 'deals', 'activities']
 
 /** Route patterns whose screen is not built yet. Remove a line when its screen exists. */
 const PENDING: string[] = [
-  // Company (M1-18b)
-  '/companies',
-  '/companies/:id',
-  '/companies/:id/contacts',
   // Lead (API: inquiry)
   '/leads',
   '/leads/:id',
@@ -29,9 +25,6 @@ const PENDING: string[] = [
   '/deals/:id',
   '/deals/:id/parties',
   '/deals/:id/subjects',
-  // Activity (API: task)
-  '/activities',
-  '/activities/:id',
 ];
 
 const SCREENS = { ...contact, ...company, ...lead, ...deal, ...activity };

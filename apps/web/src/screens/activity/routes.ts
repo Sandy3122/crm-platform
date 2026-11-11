@@ -1,5 +1,8 @@
-// Route patterns of this record type's screens (patterns from nav/config.ts) and the lazy module of each, for
-// example `'/leads': () => import('./list.tsx')`. Each module exports `Component`. Not built yet: empty.
+// The Activity screens (API: task), by route pattern (the patterns come from nav/config.ts). Each one is a lazy
+// module that exports `Component`. An Activity has no tabs and cannot be merged.
 import type { RouteObject } from 'react-router';
 
-export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {};
+export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
+  '/activities': () => import('./list.tsx'),
+  '/activities/:id': () => import('./detail.tsx'),
+};
