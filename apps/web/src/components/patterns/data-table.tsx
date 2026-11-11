@@ -51,6 +51,8 @@ declare module '@tanstack/react-table' {
     align?: 'start' | 'end';
     /** Translated label used in the column-visibility menu when the header is not a plain string. */
     label?: string;
+    /** The column is not drawn below the `sm` breakpoint (640px), so a phone keeps the columns that matter. */
+    hideBelowSm?: boolean;
   }
 }
 
@@ -490,6 +492,7 @@ export function DataTable<TData>({
                           className={cn(
                             'sticky top-0 z-10 bg-[var(--color-surface)] whitespace-nowrap',
                             end && 'text-end',
+                            column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                           )}
                           style={
                             column.id === SELECT_COLUMN_ID ? { inlineSize: column.getSize() } : undefined
@@ -593,6 +596,7 @@ export function DataTable<TData>({
                                 className={cn(
                                   'truncate',
                                   cell.column.columnDef.meta?.align === 'end' && 'text-end tabular-nums',
+                                  cell.column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                                 )}
                                 onClick={isSelect ? (e) => e.stopPropagation() : undefined}
                               >

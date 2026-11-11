@@ -100,7 +100,7 @@ export function RecordHeader({
           ) : null}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">
+              <h1 className="min-w-0 text-balance break-words text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">
                 {title}
               </h1>
               {status ? <Badge variant={status.variant}>{status.label}</Badge> : null}
