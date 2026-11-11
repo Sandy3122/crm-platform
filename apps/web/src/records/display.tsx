@@ -6,7 +6,8 @@
 //   Pass `record.field` straight in: never `record.field ?? ''`, which would turn "omitted" into "blank".
 // - ListHeader: the h1 of a list screen.
 // - StatusBadge: one mapping from the API's status words (outcome open/won/lost, task state, company status) to a
-//   badge variant AND words, so colour is never the only signal.
+//   badge variant AND words, so colour is never the only signal. One weight rule: the usual state (open, a
+//   primary phone) is an outline, so only a result (won, lost, done) or a change (cancelled) takes colour.
 // - EmptyPlace: the designed empty state of a place (what it is for, what to do next).
 // - RelatedList: a record's tab (the Deals of a Contact, the Contacts of a Company): rows inside a section, each a
 //   link to the related record's own screen, with "Load more" when the list has a next page. It draws the loading,
@@ -18,6 +19,7 @@ import { RecordSection } from '@/components/patterns/record-page';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import {
   EmptyState,
+  EmptyStateAction,
   EmptyStateDescription,
   EmptyStateIcon,
   EmptyStateTitle,
@@ -91,7 +93,7 @@ type Variant = NonNullable<BadgeProps['variant']>;
 
 /** The API's status words and how they look. Text always shows; the variant only adds colour. */
 const STATUS: Record<string, { variant: Variant; id: string; message: string }> = {
-  open: { variant: 'default', id: 'status.open', message: 'Open' },
+  open: { variant: 'outline', id: 'status.open', message: 'Open' },
   won: { variant: 'success', id: 'status.won', message: 'Won' },
   lost: { variant: 'danger', id: 'status.lost', message: 'Lost' },
   done: { variant: 'success', id: 'status.done', message: 'Done' },
@@ -117,11 +119,14 @@ export function EmptyPlace({
   iconName,
   title,
   description,
+  action,
 }: {
   icon?: LucideIcon;
   iconName?: string;
   title: string;
   description: string;
+  /** the next step, for example a "Clear filters" button */
+  action?: ReactNode;
 }) {
   return (
     <EmptyState data-state="empty">
@@ -132,6 +137,7 @@ export function EmptyPlace({
       ) : null}
       <EmptyStateTitle>{title}</EmptyStateTitle>
       <EmptyStateDescription>{description}</EmptyStateDescription>
+      {action ? <EmptyStateAction>{action}</EmptyStateAction> : null}
     </EmptyState>
   );
 }
@@ -147,6 +153,8 @@ export function RelatedList<T>({
   primary,
   secondary,
   trailing,
+  linkName,
+  paged = true,
   empty,
 }: {
   /** the section heading, usually the tab's own word from entityLabel() */
@@ -162,6 +170,10 @@ export function RelatedList<T>({
   secondary?: (row: T) => ReactNode;
   /** at the end of the row, for example a StatusBadge */
   trailing?: (row: T) => ReactNode;
+  /** the link's accessible name when the visible words alone do not tell the rows apart (see link-name.ts) */
+  linkName?: (row: T) => string;
+  /** false for a list the API does not page: no "N loaded" (the count only means something where more can come) */
+  paged?: boolean;
   empty: ReactNode;
 }) {
   return (
@@ -172,7 +184,9 @@ export function RelatedList<T>({
             <li key={rowKey(row)}>
               <Link
                 to={to(row)}
-                className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-3 outline-none hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+                aria-label={linkName?.(row)}
+                // -mx-2 px-2: the hover area reaches 8px past the text, so the text lines up with the heading
+                className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-3 outline-none hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--color-accent)]">
@@ -189,7 +203,7 @@ export function RelatedList<T>({
             </li>
           ))}
         </ul>
-        <LoadMoreFooter list={list} />
+        <LoadMoreFooter list={list} showCount={paged} />
       </RecordList>
     </RecordSection>
   );

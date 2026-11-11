@@ -4,6 +4,7 @@
 // never search text.
 import { useId } from 'react';
 import type { Key } from 'react-aria-components';
+import { Button } from '@/components/ui/button';
 import { Select, SelectItem } from '@/components/ui/select';
 import { t } from './t';
 
@@ -80,4 +81,22 @@ export function OutcomeFilter({
       onChange={(next) => onChange(OUTCOMES.find((o) => o === next) ?? null)}
     />
   );
+}
+
+/**
+ * The "Clear filters" button of a filtered empty state. The caller resets its filters and then calls
+ * `focusFirstFilter` on the row that holds them: the button leaves the page with the empty state, so focus must
+ * go somewhere that is still there (WCAG 2.4.3).
+ */
+export function ClearFiltersButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Button variant="outline" onPress={onPress}>
+      {t('records.filter.clear', 'Clear filters')}
+    </Button>
+  );
+}
+
+/** Puts focus on the first filter of a row of filters (the select's own button). */
+export function focusFirstFilter(row: HTMLElement | null): void {
+  row?.querySelector<HTMLElement>('button')?.focus();
 }

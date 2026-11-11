@@ -36,14 +36,26 @@ export interface LoadMoreList<T> {
   fetchNextPage: () => unknown;
 }
 
-/** "20 loaded", the "Load more" button with its loading state, and a "could not load more" alert with a retry. */
-export function LoadMoreFooter<T>({ list }: { list: LoadMoreList<T> }) {
+/**
+ * "20 loaded", the "Load more" button with its loading state, and a "could not load more" alert with a retry.
+ * `showCount` is false for a list the API does not page: the count only means something where more can come.
+ */
+export function LoadMoreFooter<T>({
+  list,
+  showCount = true,
+}: {
+  list: LoadMoreList<T>;
+  showCount?: boolean;
+}) {
   const failed = list.isFetchNextPageError;
+  if (!showCount && !failed && !list.hasNextPage) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-      <p aria-live="polite" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-        {t('records.loadedCount', '{count} loaded', { count: num(list.rows.length) })}
-      </p>
+      {showCount ? (
+        <p aria-live="polite" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+          {t('records.loadedCount', '{count} loaded', { count: num(list.rows.length) })}
+        </p>
+      ) : null}
       {failed ? (
         <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
           {list.error instanceof ApiError
