@@ -74,7 +74,8 @@ test.describe('record frame: breadcrumbs and tabs', () => {
   });
 
   test('a screen that is not built yet says so instead of staying blank', async ({ page }) => {
-    await page.goto('/deals', { waitUntil: 'networkidle' });
+    // Reports has no screen yet (every Contact, Company, Lead, Deal and Activity route has one since M1-18b)
+    await page.goto('/reports', { waitUntil: 'networkidle' });
     await expect(page.getByText('This screen is not built yet.')).toBeVisible();
   });
 });

@@ -1,8 +1,7 @@
-// M1-18b: every route the navigation config defines for the five record types has a built screen, except the ones
-// still listed in PENDING. Whoever builds a record type removes that type's lines from PENDING in the same change;
-// the test then fails if a pattern is missing, and fails if PENDING still lists a screen that exists, so the list
-// cannot go stale. Plain node: it reads the five `screens/<type>/routes.ts` files (type-only imports) and checks
-// that routes.tsx spreads all of them into SCREENS.
+// M1-18b: every route the navigation config defines for the five record types has a built screen, and every screen
+// is registered under a pattern the config defines, so a new route cannot ship without its screen. Plain node: it
+// reads the five `screens/<type>/routes.ts` files (type-only imports) and checks that routes.tsx spreads all of
+// them into SCREENS.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { routes as activity } from '../screens/activity/routes';
@@ -13,19 +12,6 @@ import { routes as lead } from '../screens/lead/routes';
 import { NAV, navRoutes } from './config';
 
 const RECORD_MODULES = ['contacts', 'companies', 'leads', 'deals', 'activities'];
-
-/** Route patterns whose screen is not built yet. Remove a line when its screen exists. */
-const PENDING: string[] = [
-  // Lead (API: inquiry)
-  '/leads',
-  '/leads/:id',
-  '/leads/:id/history',
-  // Deal
-  '/deals',
-  '/deals/:id',
-  '/deals/:id/parties',
-  '/deals/:id/subjects',
-];
 
 const SCREENS = { ...contact, ...company, ...lead, ...deal, ...activity };
 const patterns = navRoutes(NAV)
@@ -38,17 +24,12 @@ describe('record screens are registered', () => {
     expect(patterns.length).toBeGreaterThanOrEqual(15);
   });
 
-  it('every route of a record module has a screen, except those listed as pending', () => {
-    const missing = patterns.filter((p) => !(p in SCREENS) && !PENDING.includes(p));
+  it('every route of a record module has a screen', () => {
+    const missing = patterns.filter((p) => !(p in SCREENS));
     expect(missing).toEqual([]);
   });
 
-  it('PENDING lists only routes that exist in the config and have no screen yet', () => {
-    expect(PENDING.filter((p) => !patterns.includes(p))).toEqual([]);
-    expect(PENDING.filter((p) => p in SCREENS)).toEqual([]);
-  });
-
-  it('the Contact routes (list, detail and its four tabs) are built and not pending', () => {
+  it('the Contact routes (list, detail and its four tabs) are built', () => {
     for (const p of [
       '/contacts',
       '/contacts/:id',
@@ -58,7 +39,6 @@ describe('record screens are registered', () => {
       '/contacts/:id/companies',
     ]) {
       expect(SCREENS, p).toHaveProperty([p]);
-      expect(PENDING).not.toContain(p);
     }
   });
 
