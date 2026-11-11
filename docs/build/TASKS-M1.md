@@ -668,13 +668,30 @@ Named gaps (not built, on purpose):
 - `.claude/rules/frontend.md` line 8 still says "Patients / Enquiries / Bookings" and contradicts decision #24 and the updated `docs/ui/DESIGN_SYSTEM.md` §6. It is under `.claude/`, so the owner needs to change it.
 Found, a pre-existing ceiling (not a code failure): the full test suite peaks at 101 connections on the local PostgreSQL (`max_connections` 100, 97 usable), so `npm test` fails 1 to 10 tests at random ("remaining connection slots are reserved"). Measured: `main` in a scratch worktree failed 1 of 3 runs (peak 101); this branch failed in most runs in the same session (peak 101), and its suite has 3 more test files, none of which touch the database. Green runs exist on both. So the ceiling is pre-existing and this branch hit it more often here; I did not find a cause on the branch side. A higher `max_connections` in the local setup, or fewer test workers, would fix it; that is the owner's call. Also named in `docs/status/STAGE17.md`.
 
-### M1-18b Contact, Company, Inquiry, Deal and Task screens
-Status: todo · Depends on: M1-18a
-Steps: list and detail screens for each record type, built on the M1-18a kit, each with every designed state. Use `frontend-builder`.
+Owner decision 2026-11-11: M1-18b is cut into three slices, each its own branch and pull request, merged to `main` before the next starts: M1-18b (read-only lists, details, tabs), M1-18c (create and edit forms), M1-18d (dev sign-in, synthetic seed, real-API demo). Full scope (create and edit for all five types) and the seed script were the owner's choice; sign-in is wired into `src/app/main.ts` with a dev-only mailer.
+
+### M1-18b Contact, Company, Lead, Deal and Activity screens (read-only)
+Status: in progress (Claude Code) · Depends on: M1-18a · Branch: `m1-18b-record-screens`
+Steps: list and detail screens, with their tabs, for each record type, built on the M1-18a kit, each with every designed state; date, money and Location helpers; Playwright mocks with synthetic records. Use `frontend-builder`.
 Acceptance:
-- [ ] Each record type has an API and a UI demo (c14 exit).
-- [ ] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA).
+- [ ] Each record type has a list and a detail screen (and its tabs) on the real routes, with loading, empty, error, not permitted, not found, erased and merged states. Proof: one Playwright spec per type.
+- [ ] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA) in light, dark and right-to-left.
+- [ ] A merge keeps the tab (browser test, open item from M1-18a); `useRecord` derives the screen path from the navigation config; dates use the Location time zone.
 Reviewers: `ui-reviewer` with screenshots in light, dark and right-to-left.
+
+### M1-18c Create and edit forms for the five record types
+Status: todo · Depends on: M1-18b
+Steps: create and edit (merge patch with `If-Match`, 412 "reload and reapply", 428, idempotency key per submit, field errors under the field), lookups and pickers, status actions (stage change, deal close and reopen, task complete, reopen and cancel, company link and unlink). `useRecord` returns the etag. API gaps to record, not fill: no list of staff (assignee), task types, custom-field definitions or contact-point routes.
+Acceptance:
+- [ ] Every record type can be created and edited from the UI against the API contract, with the designed error states; axe clean in light, dark and right-to-left.
+Reviewers: `ui-reviewer`.
+
+### M1-18d Dev sign-in, synthetic seed and real-API demo
+Status: todo · Depends on: M1-18c · Needs: owner check of PADR-071 (login) status before `src/app/main.ts` is changed
+Steps: wire the e-mail-code provider into `src/app/main.ts` with stable dev keys and a dev-only mailer (the code goes to a git-ignored local file, never to logs); `tools/dev-seed.ts` (`npm run seed:dev`): one synthetic tenant with Locations, a staff user with permissions and a few records of each type through the module commands. `tools/checks`, `.github`, `infra` and `.claude` are not touched.
+Acceptance:
+- [ ] A person can sign in on the dev web app against `npm run start:api` and see every record screen with seeded synthetic data. `isolation-auditor` finds no high or medium issue.
+Reviewers: `isolation-auditor`, `ui-reviewer`.
 
 ## M1-19 Two-tenant demo: UAE and India packs
 Status: todo · Depends on: M1-18b · Context: Q-053 (08b 60-67), `src/platform/locale`
