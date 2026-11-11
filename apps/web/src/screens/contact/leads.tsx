@@ -7,7 +7,8 @@ import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
-import { useInquiryStages, useLocations } from '@/records/lookups';
+import { recordLinkName } from '@/records/link-name';
+import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { ContactTab, emptyTitle } from './shared';
 
@@ -19,15 +20,29 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
         params: { path: { id: contactId }, query: cursor ? { cursor } : {} },
       }),
   });
-  const stages = useInquiryStages();
+  const stages = useStages();
   const locations = useLocations();
+  const lead = entityLabel('inquiry', 'one');
+  // hold the rows back until the stages answer, so "Unknown stage" never flashes
+  const gate = {
+    ...list,
+    status: list.status === 'success' && stages.isLoading ? ('pending' as const) : list.status,
+  };
   return (
     <RelatedList
       title={entityLabel('inquiry', 'many')}
-      list={list}
+      list={gate}
       rowKey={(i) => i.id}
       to={(i) => recordPath('inquiry', i.id)}
-      primary={(i) => stages.stageName(i.stage_id) ?? t('contacts.leads.stage.unknown', 'Unknown stage')}
+      primary={(i) => stages.nameOf(i.stage_id) ?? unknownStage()}
+      linkName={(i) =>
+        recordLinkName({
+          record: lead,
+          label: stages.nameOf(i.stage_id) ?? unknownStage(),
+          date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
+          location: locations.nameOf(i.location_id),
+        })
+      }
       secondary={(i) =>
         t('contacts.leads.created', 'Created {date}', {
           date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
@@ -41,7 +56,7 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
           title={emptyTitle('inquiry')}
           description={t(
             'contacts.leads.empty.description',
-            '{things} show here when this {contact} makes an enquiry or one is opened for them.',
+            '{things} opened for this {contact} appear here.',
             { things: entityLabel('inquiry', 'many'), contact: lower(entityLabel('contact', 'one')) },
           )}
         />

@@ -66,7 +66,7 @@ export function Component() {
             title={t('contacts.list.empty.title', 'No {things} yet', { things: lower(things) })}
             description={t(
               'contacts.list.empty.description',
-              '{things} you add or import will appear here. Adding them here is not available yet.',
+              '{things} you add or import will appear here.',
               { things },
             )}
           />

@@ -85,7 +85,7 @@ function Overview({ contact }: { contact: Contact }) {
                     {point.display}
                   </span>
                   {point.primary ? (
-                    <Badge variant="default">{t('contacts.point.primary', 'Primary')}</Badge>
+                    <Badge variant="outline">{t('contacts.point.primary', 'Primary')}</Badge>
                   ) : null}
                   {point.shared ? (
                     <Badge variant="warning">{t('contacts.point.shared', 'Shared')}</Badge>
@@ -96,7 +96,7 @@ function Overview({ contact }: { contact: Contact }) {
           )}
           {points.some((p) => p.shared) ? (
             <p className="mt-3 text-[length:var(--text-xs)] text-[var(--color-muted)]">
-              {t('contacts.point.shared.note', 'Shared: another {contact} uses the same phone or e-mail.', {
+              {t('contacts.point.shared.note', 'Another {contact} uses this phone or e-mail.', {
                 contact: lower(entityLabel('contact', 'one')),
               })}
             </p>

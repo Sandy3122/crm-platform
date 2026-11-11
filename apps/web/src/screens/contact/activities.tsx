@@ -1,10 +1,11 @@
 // /contacts/:id/activities: the Activities (API: tasks) of a Contact, with their state and due time (in the
-// Activity's Location time zone). The type code is shown when a task has no title.
+// Activity's Location time zone). A task with no title is named by its type in words.
 import { ListChecks } from 'lucide-react';
 import { api } from '@/api/client';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { activityTitle } from '@/records/activity-title';
 import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
 import { useLocations } from '@/records/lookups';
@@ -26,7 +27,7 @@ function ActivitiesOfContact({ contactId }: { contactId: string }) {
       list={list}
       rowKey={(a) => a.id}
       to={(a) => recordPath('task', a.id)}
-      primary={(a) => a.title || a.type_code}
+      primary={(a) => activityTitle(a)}
       secondary={(a) =>
         a.due_at
           ? t('contacts.activities.due', 'Due {date}', {

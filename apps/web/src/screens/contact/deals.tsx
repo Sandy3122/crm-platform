@@ -7,6 +7,7 @@ import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { EmptyPlace, RelatedList, StatusBadge } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
+import { recordLinkName } from '@/records/link-name';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { ContactTab, emptyTitle } from './shared';
@@ -37,6 +38,17 @@ function DealsOfContact({ contactId }: { contactId: string }) {
           date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
         })
       }
+      linkName={(d) =>
+        recordLinkName({
+          record: entityLabel('deal', 'one'),
+          label:
+            d.amount_minor === undefined || d.currency === undefined
+              ? undefined
+              : formatMoney(d.amount_minor, d.currency),
+          date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
+          location: locations.nameOf(d.location_id),
+        })
+      }
       trailing={(d) => <StatusBadge status={d.outcome} />}
       empty={
         <EmptyPlace
@@ -45,7 +57,7 @@ function DealsOfContact({ contactId }: { contactId: string }) {
           title={emptyTitle('deal')}
           description={t(
             'contacts.deals.empty.description',
-            '{things} where this {contact} is the main contact will appear here.',
+            '{things} where this {contact} is the main {contact} will appear here.',
             { things: entityLabel('deal', 'many'), contact: lower(entityLabel('contact', 'one')) },
           )}
         />
