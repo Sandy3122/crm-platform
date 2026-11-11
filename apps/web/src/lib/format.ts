@@ -3,6 +3,7 @@
 // different cities see the same clinic time. The language comes from the active locale (Lingui).
 //
 // - formatDate / formatDateTime: an instant (ISO 8601 with offset, as the API sends `created_at` and friends).
+//   formatDateTime adds a short zone name when the Location's zone is not the viewer's.
 // - formatDateOnly: a calendar date with no time (`date_of_birth`, YYYY-MM-DD): never shifted by any zone.
 // - formatMoney: `amount_minor` plus an ISO 4217 code; the number of decimals comes from the currency (AED and
 //   INR 2, JPY 0, KWD 3), never from an assumption of 2.
@@ -41,10 +42,31 @@ export function formatDate(iso: string, zone: string | null | undefined): string
   }).format(d);
 }
 
-/** An instant as date and 24-hour time in `zone`. Empty string if the value is unreadable. */
-export function formatDateTime(iso: string, zone: string | null | undefined): string {
+/** The zone's one canonical name, so "Asia/Calcutta" and "Asia/Kolkata" compare equal. */
+function canonicalZone(zone: string): string {
+  return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
+}
+
+/** The zone of the browser (read when called, so a test or a changed system clock is respected). */
+function browserZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * An instant as date and 24-hour time in `zone`. Empty string if the value is unreadable.
+ * When `zone` is not the viewer's own zone the time carries a short zone name ("14:30 GMT+4"), so a call-centre
+ * agent in another city never reads a clinic time as their own (DESIGN_SYSTEM.md section 7); in the viewer's
+ * zone there is no suffix. The viewer zone is the browser's unless a caller passes one (tests do).
+ */
+export function formatDateTime(
+  iso: string,
+  zone: string | null | undefined,
+  viewerZone: string = browserZone(),
+): string {
   const d = toDate(iso);
   if (!d) return '';
+  const timeZone = safeZone(zone);
+  const foreign = canonicalZone(timeZone) !== canonicalZone(safeZone(viewerZone));
   return new Intl.DateTimeFormat(locale(), {
     day: 'numeric',
     month: 'short',
@@ -52,7 +74,8 @@ export function formatDateTime(iso: string, zone: string | null | undefined): st
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-    timeZone: safeZone(zone),
+    ...(foreign ? { timeZoneName: 'short' as const } : {}),
+    timeZone,
   }).format(d);
 }
 

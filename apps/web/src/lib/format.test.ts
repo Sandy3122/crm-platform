@@ -37,6 +37,34 @@ describe('formatDate / formatDateTime use the zone that is passed', () => {
   });
 });
 
+describe('formatDateTime names the zone when it is not the viewer zone (DESIGN_SYSTEM.md section 7)', () => {
+  it('a Dubai Location seen from Kolkata: the time carries the zone name', () => {
+    expect(formatDateTime(LATE, 'Asia/Dubai', 'Asia/Kolkata')).toMatch(/01:30 GMT\+4$/);
+  });
+  it('a Kolkata Location seen from Dubai: the time carries the zone name', () => {
+    expect(formatDateTime(LATE, 'Asia/Kolkata', 'Asia/Dubai')).toMatch(/03:00 GMT\+5:30$/);
+  });
+  it('the same zone as the viewer: no suffix', () => {
+    expect(formatDateTime(LATE, 'Asia/Dubai', 'Asia/Dubai')).toMatch(/01:30$/);
+    expect(formatDateTime(LATE, 'Asia/Kolkata', 'Asia/Kolkata')).toMatch(/03:00$/);
+  });
+  it('two names of one zone (Kolkata and Calcutta) count as the same zone', () => {
+    expect(formatDateTime(LATE, 'Asia/Kolkata', 'Asia/Calcutta')).toMatch(/03:00$/);
+    expect(formatDateTime(LATE, 'Asia/Calcutta', 'Asia/Kolkata')).toMatch(/03:00$/);
+  });
+  it('no or a bad Location zone falls back to UTC and says UTC to a viewer elsewhere', () => {
+    expect(formatDateTime(LATE, null, 'Asia/Kolkata')).toMatch(/21:30 UTC$/);
+    expect(formatDateTime(LATE, 'Not/AZone', 'Asia/Kolkata')).toMatch(/21:30 UTC$/);
+  });
+  it('a viewer already in UTC sees the UTC fallback without a suffix', () => {
+    expect(formatDateTime(LATE, undefined, 'UTC')).toMatch(/21:30$/);
+  });
+  it('the viewer zone defaults to the browser zone', () => {
+    const own = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(formatDateTime(LATE, own)).toMatch(/\d\d:\d\d$/);
+  });
+});
+
 describe('formatDateOnly (a date of birth has no time zone)', () => {
   it('never shifts the day, whatever the machine or Location zone', () => {
     expect(formatDateOnly('1990-01-01')).toBe('Jan 1, 1990');
