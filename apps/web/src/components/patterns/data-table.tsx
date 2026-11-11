@@ -279,6 +279,11 @@ export interface DataTableProps<TData> {
     onPageChange: (page: number) => void;
     onPageSizeChange?: (size: number) => void;
   };
+  /**
+   * Set false for a list that is loaded in steps ("Load more"): the footer would show "1-40 of 40", a total the
+   * caller does not have. The caller then says how many rows are loaded itself (records/load-more-table.tsx).
+   */
+  showPagination?: boolean;
   /** Stable row id (an ID, never personal data) so selection survives re-sorting and refetching. */
   getRowId?: (row: TData, index: number) => string;
   onSelectionChange?: (rows: TData[]) => void;
@@ -302,6 +307,7 @@ export function DataTable<TData>({
   filters,
   pageSize: initialPageSize = 25,
   pagination,
+  showPagination = true,
   getRowId,
   onSelectionChange,
   className,
@@ -610,7 +616,7 @@ export function DataTable<TData>({
         )}
       </div>
 
-      {!isLoading && total > 0 ? (
+      {showPagination && !isLoading && total > 0 ? (
         <DataTablePagination
           pageIndex={pageState.pageIndex}
           pageSize={pageState.pageSize}
