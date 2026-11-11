@@ -346,9 +346,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Licence: project code
 - `src/records/load-more-table.tsx`: `LoadMoreTable` (DataTable around `useCursorList`: real `<Link>` per row via `RowLink`, Enter or click on the row opens the record, "Load more" with a pending state, polite "N loaded" count, failed-load alert; client-side sort of the loaded rows only), `LoadMoreFooter`
 - `src/records/display.tsx`: `FieldList` (omitted = not drawn, null = "Not recorded"), `StatusBadge` (API status words to badge variant plus text), `EmptyPlace`, `ListHeader`, `RelatedList` (a record's tab: linked rows in a section)
+- `src/records/filters.tsx`: `FilterSelect` (visible label, "all" choice that sends nothing, kept in memory, placed outside `RecordList` so a filter can always be undone), `OUTCOMES`, `outcomeWord`
+- `src/records/lookups.ts` (`useLocations`, `useInquiryStages`), `src/records/contact-name.ts` (`useContactName`: one read for a name shown as a link on another record), `src/lib/format.ts` (dates and money in the Location time zone), `src/lib/code-label.ts` (readable words for free-form codes)
 - DataTable change: new prop `showPagination` (default true) so a list loaded in steps does not show a made-up "1-40 of 40"
-- Tests: `tests/records-contacts.spec.ts` (Playwright, with axe in light, dark and right-to-left)
-- Used in: `src/screens/contact/*`
+- Tests: `tests/records-contacts.spec.ts`, `records-companies.spec.ts`, `records-leads.spec.ts`, `records-deals.spec.ts`, `records-activities.spec.ts` (Playwright, with axe in light, dark and right-to-left); `src/lib/*.test.ts`, `src/nav/screens.test.ts`
+- Used in: `src/screens/{contact,company,lead,deal,activity}/*`
 
 ---
 
