@@ -195,7 +195,14 @@ describe('credential failures look alike', () => {
 describe('logging', () => {
   it('an unhandled error logs a code and the route template, never the URL, cookie or token', async () => {
     const lines: string[] = [];
-    const log = createLogger({ destination: { write: (l: string) => (lines.push(l), true) } as never }).with({
+    const log = createLogger({
+      destination: {
+        write: (l: string) => {
+          lines.push(l);
+          return true;
+        },
+      } as never,
+    }).with({
       tenantId: 'platform',
       correlationId: 'test',
     });
