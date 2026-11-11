@@ -2,6 +2,11 @@
 // there, so the sidebar, the breadcrumbs and the router cannot disagree. A screen that is built registers itself
 // in SCREENS by its path pattern; any other route in the config shows ComingSoon, never a blank page.
 import { type IndexRouteObject, Outlet, type RouteObject, redirect } from 'react-router';
+import { routes as activityRoutes } from '../screens/activity/routes';
+import { routes as companyRoutes } from '../screens/company/routes';
+import { routes as contactRoutes } from '../screens/contact/routes';
+import { routes as dealRoutes } from '../screens/deal/routes';
+import { routes as leadRoutes } from '../screens/lead/routes';
 import { NAV, type NavItem, type NavRoute, navRoutes } from './config';
 import type { Msg } from './entities';
 import { ComingSoon, NotFoundPage, ScreenFrame } from './frame';
@@ -17,9 +22,18 @@ export interface RouteHandle {
 
 type Lazy = NonNullable<RouteObject['lazy']>;
 
-/** Built screens by route path pattern (for example `/today`, `/contacts/:id`). Everything else is ComingSoon. */
+/**
+ * Built screens by route path pattern (for example `/today`, `/contacts/:id`). Everything else is ComingSoon.
+ * Each record type registers its own patterns in `screens/<type>/routes.ts` (spread here), so two people building
+ * two record types never edit the same lines.
+ */
 export const SCREENS: Record<string, Lazy> = {
   '/today': () => import('../pages/today.tsx'),
+  ...contactRoutes,
+  ...companyRoutes,
+  ...leadRoutes,
+  ...dealRoutes,
+  ...activityRoutes,
 };
 
 export const NOT_FOUND_TITLE: Msg[] = [{ id: 'title.notFound', message: 'Page not found' }];

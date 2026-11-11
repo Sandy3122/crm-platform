@@ -116,8 +116,11 @@ test.describe('record detail states', () => {
       await page.route(new RegExp(`/v1/contacts/${ID}$`), (route) => route.continue({ url: `${origin}/v1/contacts/${ID}` }));
       // the survivor's own screen reads the survivor once the address has moved
       await page.route(new RegExp(`/v1/contacts/${SURVIVOR}$`), json(contact(SURVIVOR, 'Test Contact Survivor')));
+      await page.route(/\/v1\/locations(\?.*)?$/, json({ data: [], next_cursor: null }));
       await page.goto(DETAIL);
-      await expect(page).toHaveURL(new RegExp(`/_mock/records/contacts/${SURVIVOR}$`));
+      // the demo screen has no tabs of its own: a merged record is sent to the real Contact screen
+      // (the path comes from the navigation config, `useRecord({ entity: 'contact' })`)
+      await expect(page).toHaveURL(new RegExp(`/contacts/${SURVIVOR}$`));
       await expect(page.getByRole('heading', { name: 'Test Contact Survivor', level: 1 })).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: 'was merged into this one' })).toBeVisible();
       // the dead address is replaced in the history, so Back does not bounce through it

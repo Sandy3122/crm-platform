@@ -77,7 +77,12 @@ describe('worker pools', () => {
     expect(idem).toBeTruthy();
     const log = createLogger({
       clock,
-      destination: { write: (l: string) => (recordLog(l), true) } as never,
+      destination: {
+        write: (l: string) => {
+          recordLog(l);
+          return true;
+        },
+      } as never,
     }).with({
       tenantId: 'platform',
       correlationId: 'runtime-test',

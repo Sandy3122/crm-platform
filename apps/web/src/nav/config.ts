@@ -22,9 +22,9 @@ import {
   Target,
   Users,
 } from 'lucide-react';
-import { ENTITY_DEFAULTS, type Msg } from './entities';
+import { ENTITY_DEFAULTS, type EntityKey, type Msg } from './entities';
 
-export type { Msg };
+export type { EntityKey, Msg };
 
 export interface NavTab {
   id: string;
@@ -52,6 +52,8 @@ export interface NavItem {
   tabs?: NavTab[];
   /** set on a record module: the singular word for its detail page (breadcrumbs, titles) */
   recordLabel?: Msg;
+  /** set on a record module: which core record it shows; `recordPath()` (paths.ts) finds the module by it */
+  entity?: EntityKey;
   section?: 'main' | 'admin';
   bottomBar?: boolean;
 }
@@ -92,6 +94,7 @@ export const NAV: NavItem[] = [
     id: 'contacts',
     label: ENTITY_DEFAULTS.contact.many,
     recordLabel: ENTITY_DEFAULTS.contact.one,
+    entity: 'contact',
     icon: Users,
     iconName: 'Users',
     path: 'contacts',
@@ -110,6 +113,7 @@ export const NAV: NavItem[] = [
     id: 'companies',
     label: ENTITY_DEFAULTS.company.many,
     recordLabel: ENTITY_DEFAULTS.company.one,
+    entity: 'company',
     icon: Building2,
     iconName: 'Building2',
     path: 'companies',
@@ -121,6 +125,7 @@ export const NAV: NavItem[] = [
     id: 'leads',
     label: ENTITY_DEFAULTS.inquiry.many,
     recordLabel: ENTITY_DEFAULTS.inquiry.one,
+    entity: 'inquiry',
     icon: Target,
     iconName: 'Target',
     path: 'leads',
@@ -133,6 +138,7 @@ export const NAV: NavItem[] = [
     id: 'deals',
     label: ENTITY_DEFAULTS.deal.many,
     recordLabel: ENTITY_DEFAULTS.deal.one,
+    entity: 'deal',
     icon: Handshake,
     iconName: 'Handshake',
     path: 'deals',
@@ -148,6 +154,7 @@ export const NAV: NavItem[] = [
     id: 'activities',
     label: ENTITY_DEFAULTS.task.many,
     recordLabel: ENTITY_DEFAULTS.task.one,
+    entity: 'task',
     icon: ListChecks,
     iconName: 'ListChecks',
     path: 'activities',

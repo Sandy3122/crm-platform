@@ -668,13 +668,44 @@ Named gaps (not built, on purpose):
 - `.claude/rules/frontend.md` line 8 still says "Patients / Enquiries / Bookings" and contradicts decision #24 and the updated `docs/ui/DESIGN_SYSTEM.md` §6. It is under `.claude/`, so the owner needs to change it.
 Found, a pre-existing ceiling (not a code failure): the full test suite peaks at 101 connections on the local PostgreSQL (`max_connections` 100, 97 usable), so `npm test` fails 1 to 10 tests at random ("remaining connection slots are reserved"). Measured: `main` in a scratch worktree failed 1 of 3 runs (peak 101); this branch failed in most runs in the same session (peak 101), and its suite has 3 more test files, none of which touch the database. Green runs exist on both. So the ceiling is pre-existing and this branch hit it more often here; I did not find a cause on the branch side. A higher `max_connections` in the local setup, or fewer test workers, would fix it; that is the owner's call. Also named in `docs/status/STAGE17.md`.
 
-### M1-18b Contact, Company, Inquiry, Deal and Task screens
-Status: todo · Depends on: M1-18a
-Steps: list and detail screens for each record type, built on the M1-18a kit, each with every designed state. Use `frontend-builder`.
+Owner decision 2026-11-11: M1-18b is cut into three slices, each its own branch and pull request, merged to `main` before the next starts: M1-18b (read-only lists, details, tabs), M1-18c (create and edit forms), M1-18d (dev sign-in, synthetic seed, real-API demo). Full scope (create and edit for all five types) and the seed script were the owner's choice; sign-in is wired into `src/app/main.ts` with a dev-only mailer.
+
+### M1-18b Contact, Company, Lead, Deal and Activity screens (read-only)
+Status: done 2026-11-12 (Claude Code) · Depends on: M1-18a · Branch: `m1-18b-record-screens`
+Steps: list and detail screens, with their tabs, for each record type, built on the M1-18a kit, each with every designed state; date, money and Location helpers; Playwright mocks with synthetic records. Use `frontend-builder`.
 Acceptance:
-- [ ] Each record type has an API and a UI demo (c14 exit).
-- [ ] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA).
-Reviewers: `ui-reviewer` with screenshots in light, dark and right-to-left.
+- [x] Each record type has a list and a detail screen (and its tabs) on the real routes, with loading, empty, error, not permitted and not found states, plus erased (410) and merged (301) where the API defines them. Proof: `apps/web/tests/records-contacts.spec.ts`, `records-companies.spec.ts`, `records-leads.spec.ts`, `records-deals.spec.ts`, `records-activities.spec.ts` and `records-review-fixes.spec.ts`; `src/nav/screens.test.ts` fails if a route of a record module has no screen. Only Contact can be merged: every 301 in `api/openapi.yaml` is under `/v1/contacts`, so the other four have no merge handling and no merge test. No Deal read lists 410, so there is no Deal erased test.
+- [x] No personal data in URLs, titles or browser storage; every string through i18n; screens pass axe (WCAG 2.2 AA) in light, dark and right-to-left. Proof: the same specs (ids only in addresses, fixed `document.title`, storage holds only `crm-locale`, same-origin requests only, axe with no serious or critical violation in three schemes on every list, detail and tab, loaded and empty). `src/records/words.test.ts` fails if a message hand-writes a record word. Strings still use the local `t()` ids that `lingui extract` cannot collect (S10, unchanged).
+- [x] A merge keeps the tab (`tests/records-contacts.spec.ts`: `/contacts/:old/deals` lands on `/contacts/:survivor/deals`, real 301 from a real HTTP server); `useRecord` derives the screen path from the navigation config (`entity` key, `nav/paths.ts`); dates and times use the Location time zone (`lib/format.ts`, 3 tests added for the zone suffix) and show a short zone name when it differs from the viewer's.
+Reviewers: `ui-reviewer` with screenshots in light, dark, right-to-left and a 390 px phone, three rounds. Round 1: no high, 7 medium and 11 low findings; all medium and 10 of the 11 lows fixed (the end-edge scroll cue on list tables was skipped on purpose; Lead and Deal reason shows as "Closed by" because the API field is an enum). Round 2: all fixed, 2 new medium (long names cut off in the record header; Deal amount off-screen on a phone) and 3 low, all fixed. Round 3: SHIP, no open high or medium finding. Open lows: in Arabic `Intl.ListFormat` puts "و" before every part of a link name (use one translatable separator in the translation pass); list tables on a phone scroll sideways and cut off the last column (Location, Due).
+Shared pieces built: `lib/format.ts` (dates and money in the Location zone), `lib/code-label.ts`, `records/` (`lookups.ts` with one stages hook, `load-more-table.tsx`, `display.tsx`, `filters.tsx`, `link-name.ts`, `contact-name.ts`, `activity-title.ts`, `close-reason.ts`), `screens/<type>/` (lazy modules and one `routes.ts` each), `nav/paths.ts`. `DataTable` got `showPagination` and `meta.hideBelowSm`; `RecordHeader` titles wrap instead of being cut off.
+Evidence: `npm run ci`: 12 of 13 gates pass on the final commit; the web gate passed 510 Playwright tests (two clean full runs after the last fix); the database gate failed 4 of 1239 tests in that run (3 with the connection-slot message, 1 in `contact.test.ts` that I did not trace) and failed other tests at random in two further runs with the default worker count, the known connection-slot ceiling (STAGE17.md); `npx vitest run --maxWorkers=4` passed 81 files and 1239 tests. `npx vitest run apps/web`: 16 files, 122 tests. Bundle (gzip): entry chunk 130.0 of 150 kB, all JS 279.8 of 300 kB, CSS 11.1 of 50 kB. I read the screenshots myself and `ui-reviewer` read 395 more (light, dark, right-to-left, phone). Branch changes outside `apps/web` and `docs`: five test files with a lint-only change (comma operator), no backend, migration or OpenAPI change, so `isolation-auditor` and `oasdiff` were not needed.
+Owner decisions this session: bundle gate became two budgets (entry chunk 150 kB, all chunks 300 kB; `apps/web/package.json`); full scope and a seed script, cut into M1-18b, c and d.
+Found: (1) specs that opened a record route without mocking the API called the dev proxy on port 3000 and depended on whatever answers there (two other Node servers listen on it on this machine): `tests/fixtures.ts` now answers any unmocked `/v1` call with a fixed 500, and `nav.spec.ts` and `session.spec.ts` mock the record calls. (2) `npm run typecheck` does not cover `apps/web/tests`; `tsc -b` in `apps/web` (part of the web build) caught a type error the root check missed. (3) `npm run db:local` is the Linux cloud script; on this Mac the database starts with `docker compose up -d`.
+Named gaps (not built, on purpose):
+- No search or server-side sort on any list (the API has none; `.claude/rules/api-and-privacy.md` mentions `POST /v1/search`, which does not exist). The custom-field filter on Leads is not built.
+- Rows carry ids only: Company contacts, Deal parties and Deal linked records show a role and a record word, never a name (API gap: the link needs a display name). Several rows with the same role read alike. No assignee or referrer names (no staff list; a referrer cannot be read by id).
+- Custom-field labels are raw keys (no definitions endpoint); Task `type_code`, source category and company `role` are free codes shown through `codeLabel`.
+- Stage history is shown newest first; the API sends oldest first (reversed on the client on purpose).
+- Hiding by permission still waits for a permissions endpoint; a screen the person may not open shows the not-permitted state.
+- Strings are English only; the Arabic and Hindi catalogues are empty (S10). A native speaker should check the joined link names once translated.
+- `tests/screenshots.spec.ts` baselines exist only for Linux and were not run here.
+- `.claude/rules/frontend.md` line 8 still says "Patients / Enquiries / Bookings" (the owner's file).
+- For the owner's decision list: add a display name to the company link in the API; fewer test workers or a higher `max_connections` for the local database suite.
+
+### M1-18c Create and edit forms for the five record types
+Status: todo · Depends on: M1-18b
+Steps: create and edit (merge patch with `If-Match`, 412 "reload and reapply", 428, idempotency key per submit, field errors under the field), lookups and pickers, status actions (stage change, deal close and reopen, task complete, reopen and cancel, company link and unlink). `useRecord` returns the etag. API gaps to record, not fill: no list of staff (assignee), task types, custom-field definitions or contact-point routes.
+Acceptance:
+- [ ] Every record type can be created and edited from the UI against the API contract, with the designed error states; axe clean in light, dark and right-to-left.
+Reviewers: `ui-reviewer`.
+
+### M1-18d Dev sign-in, synthetic seed and real-API demo
+Status: todo · Depends on: M1-18c · Needs: owner check of PADR-071 (login) status before `src/app/main.ts` is changed
+Steps: wire the e-mail-code provider into `src/app/main.ts` with stable dev keys and a dev-only mailer (the code goes to a git-ignored local file, never to logs); `tools/dev-seed.ts` (`npm run seed:dev`): one synthetic tenant with Locations, a staff user with permissions and a few records of each type through the module commands. `tools/checks`, `.github`, `infra` and `.claude` are not touched.
+Acceptance:
+- [ ] A person can sign in on the dev web app against `npm run start:api` and see every record screen with seeded synthetic data. `isolation-auditor` finds no high or medium issue.
+Reviewers: `isolation-auditor`, `ui-reviewer`.
 
 ## M1-19 Two-tenant demo: UAE and India packs
 Status: todo · Depends on: M1-18b · Context: Q-053 (08b 60-67), `src/platform/locale`

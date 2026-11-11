@@ -123,7 +123,12 @@ let seq = 0;
 const logLines: string[] = [];
 const engineLog = createLogger({
   clock,
-  destination: { write: (l: string) => (logLines.push(l), true) } as never,
+  destination: {
+    write: (l: string) => {
+      logLines.push(l);
+      return true;
+    },
+  } as never,
 }).with({ tenantId: 'platform', correlationId: 'a4-engine' });
 
 beforeAll(async () => {

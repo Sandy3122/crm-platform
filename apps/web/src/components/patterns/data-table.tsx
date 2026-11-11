@@ -51,6 +51,8 @@ declare module '@tanstack/react-table' {
     align?: 'start' | 'end';
     /** Translated label used in the column-visibility menu when the header is not a plain string. */
     label?: string;
+    /** The column is not drawn below the `sm` breakpoint (640px), so a phone keeps the columns that matter. */
+    hideBelowSm?: boolean;
   }
 }
 
@@ -279,6 +281,11 @@ export interface DataTableProps<TData> {
     onPageChange: (page: number) => void;
     onPageSizeChange?: (size: number) => void;
   };
+  /**
+   * Set false for a list that is loaded in steps ("Load more"): the footer would show "1-40 of 40", a total the
+   * caller does not have. The caller then says how many rows are loaded itself (records/load-more-table.tsx).
+   */
+  showPagination?: boolean;
   /** Stable row id (an ID, never personal data) so selection survives re-sorting and refetching. */
   getRowId?: (row: TData, index: number) => string;
   onSelectionChange?: (rows: TData[]) => void;
@@ -302,6 +309,7 @@ export function DataTable<TData>({
   filters,
   pageSize: initialPageSize = 25,
   pagination,
+  showPagination = true,
   getRowId,
   onSelectionChange,
   className,
@@ -484,6 +492,7 @@ export function DataTable<TData>({
                           className={cn(
                             'sticky top-0 z-10 bg-[var(--color-surface)] whitespace-nowrap',
                             end && 'text-end',
+                            column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                           )}
                           style={
                             column.id === SELECT_COLUMN_ID ? { inlineSize: column.getSize() } : undefined
@@ -587,6 +596,7 @@ export function DataTable<TData>({
                                 className={cn(
                                   'truncate',
                                   cell.column.columnDef.meta?.align === 'end' && 'text-end tabular-nums',
+                                  cell.column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                                 )}
                                 onClick={isSelect ? (e) => e.stopPropagation() : undefined}
                               >
@@ -610,7 +620,7 @@ export function DataTable<TData>({
         )}
       </div>
 
-      {!isLoading && total > 0 ? (
+      {showPagination && !isLoading && total > 0 ? (
         <DataTablePagination
           pageIndex={pageState.pageIndex}
           pageSize={pageState.pageSize}

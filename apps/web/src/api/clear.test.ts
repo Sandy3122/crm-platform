@@ -20,6 +20,8 @@ afterAll(() => vi.unstubAllGlobals());
 describe('clearClientState', () => {
   it('forgets cached records, the session and drafts, and tells the other tabs', () => {
     queryClient.setQueryData(['patients', 'p-1'], { id: 'p-1' });
+    queryClient.setQueryData(['locations'], []); // lookups of records/lookups.ts live in the same cache
+    queryClient.setQueryData(['inquiry-stages'], []);
     sessionStore.set({ tenantId: 't', expiresAt: '', csrfToken: 'tok' });
     const draft = new Map([['note', 'synthetic draft']]);
     const unregister = registerClearable(() => draft.clear());

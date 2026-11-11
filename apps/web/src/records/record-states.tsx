@@ -144,26 +144,20 @@ export function RecordList({
   empty,
   children,
   rows = 5,
+  padded = true,
 }: {
   query: QueryLike;
   isEmpty: boolean;
   empty: ReactNode;
   children: ReactNode;
   rows?: number;
+  /** false when the list sits inside a page or section that already has its own padding (the real screens) */
+  padded?: boolean;
 }) {
-  if (query.status === 'pending') {
-    return (
-      <div className="p-6">
-        <LoadingState variant="table" rows={rows} />
-      </div>
-    );
-  }
+  const wrap = (node: ReactNode) => (padded ? <div className="p-6">{node}</div> : node);
+  if (query.status === 'pending') return wrap(<LoadingState variant="table" rows={rows} />);
   if (query.status === 'error') {
-    return (
-      <div className="p-6">
-        <RecordProblem error={query.error} onRetry={() => void query.refetch()} />
-      </div>
-    );
+    return wrap(<RecordProblem error={query.error} onRetry={() => void query.refetch()} />);
   }
-  return isEmpty ? <div className="p-6">{empty}</div> : children;
+  return isEmpty ? wrap(empty) : children;
 }

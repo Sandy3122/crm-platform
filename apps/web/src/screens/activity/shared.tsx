@@ -1,0 +1,29 @@
+// Pieces shared by the Activity screens (API name: task; UI word via entityLabel('task')). Same folder
+// conventions as screens/contact/shared.tsx. Message ids: `activities.<screen>.<part>`.
+import { api } from '@/api/client';
+import type { components } from '@/api/schema.gen';
+import { useRecord } from '@/records/hooks';
+import { t } from '@/records/t';
+
+export type Activity = components['schemas']['Task'];
+
+/** The states the list API accepts for `state` (enum of GET /v1/tasks). */
+export const STATES = ['open', 'done', 'cancelled'] as const;
+export type ActivityState = (typeof STATES)[number];
+
+/** The activity in the address (`:id`). A task cannot be merged: the merge branch of useRecord never fires. */
+export function useActivityRecord(id: string) {
+  return useRecord<Activity>({
+    apiResource: 'tasks',
+    entity: 'task',
+    id,
+    fetcher: (taskId) => api().GET('/v1/tasks/{id}', { params: { path: { id: taskId } } }),
+  });
+}
+
+/**
+ * A task with no Location (`location_id: null`) is tenant-wide: it belongs to every Location. Its times use the
+ * zone fallback of records/lookups.ts (first Location's zone, else UTC), and this word stands where a Location
+ * name would be.
+ */
+export const tenantWide = (): string => t('activities.location.tenantWide', 'All Locations');

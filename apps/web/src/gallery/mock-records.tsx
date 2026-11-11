@@ -1,6 +1,6 @@
 // Dev-only demo of the shared record-screen kit (M1-18a). It mounts RecordList and RecordDetail against the real
 // contacts endpoints so every designed state can be exercised and screenshotted (tests/record-states.spec.ts
-// answers the API with synthetic data). The real record screens arrive in M1-18b. Not part of the production build:
+// answers the API with synthetic data). The real record screens (src/screens) now exist; a merged record here is sent to the real `/contacts/:id`. Not part of the production build:
 // the routes exist only when import.meta.env.DEV is true (router.tsx).
 import { Link, useParams } from 'react-router';
 import { api } from '@/api/client';
@@ -12,7 +12,7 @@ import { RecordDetail, RecordList } from '@/records/record-states';
 function DemoDetail({ id }: { id: string }) {
   const query = useRecord({
     apiResource: 'contacts',
-    screenPath: '_mock/records/contacts',
+    entity: 'contact',
     id,
     fetcher: (contactId) => api().GET('/v1/contacts/{id}', { params: { path: { id: contactId } } }),
   });

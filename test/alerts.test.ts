@@ -38,7 +38,12 @@ const capture = (clock: TestClock) => {
   const lines: string[] = [];
   const log = createLogger({
     clock,
-    destination: { write: (l: string) => (lines.push(l), true) } as never,
+    destination: {
+      write: (l: string) => {
+        lines.push(l);
+        return true;
+      },
+    } as never,
   }).with({
     tenantId: 'platform',
     correlationId: 'alerts-test',

@@ -6,15 +6,19 @@ decided (05f §7.1); owner actions with dates are in 05f §7.3. History: IN PROG
 proofs not run; dependency audit red, S17-20).
 Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proof results: `docs/status/PROOFS.md`.
 **Active task file: `docs/build/TASKS-M1.md`** (run `/next-task`; first task M1-01, the own-words check). Stage 17 tasks: `docs/build/TASKS-S17.md` (all done or carried into milestones). How the agentic build runs: `docs/build/WORKFLOW.md`.
-**M1 progress (2026-11-10):** M1-01 to M1-17 done and merged into `main`. M1-18 was split by the owner into M1-18a
-(navigation framework and shared record-screen kit: done on branch `m1-18a-nav-framework`, pull request pending the
-owner's approval, see `docs/build/TASKS-M1.md`) and M1-18b (the five record screens: next). No proof row changes in M1-18a
-(UI only), so `docs/status/PROOFS.md` is intentionally untouched.
+**M1 progress (2026-11-12):** M1-01 to M1-18a done and merged into `main` (M1-18a: pull request #61). On 2026-11-11 the
+owner cut the rest of M1-18 into three slices, each its own branch and pull request: **M1-18b** (read-only lists, details and
+tabs for Contact, Company, Lead, Deal and Activity: done on branch `m1-18b-record-screens`, see `docs/build/TASKS-M1.md`),
+**M1-18c** (create and edit forms: next) and **M1-18d** (dev sign-in in `src/app/main.ts` with a dev-only mailer, a synthetic
+seed and the real-API demo; check PADR-071 first). No proof row changes in M1-18a or M1-18b (UI only), so
+`docs/status/PROOFS.md` is intentionally untouched. The web bundle gate is now two budgets (owner decision 2026-11-11): the
+entry chunk 150 kB and all JavaScript chunks 300 kB, gzip (was one 250 kB total; now 130.0 and 279.8 kB).
 **Known intermittent red (not a code failure):** the full test suite peaks at 101 connections on the local PostgreSQL
 (`max_connections` 100), so `npm test` fails 1 to 10 tests at random ("remaining connection slots are reserved for roles
-with the SUPERUSER attribute"). Seen on `main` (1 of 3 runs in a scratch worktree) and on the M1-18a branch (most runs
-in the same session, where the suite has 3 more test files). Green runs exist on both. Fix is the owner's call: a higher
-`max_connections` in the local setup, or fewer test workers.
+with the SUPERUSER attribute"). Seen on `main` (1 of 3 runs in a scratch worktree), on the M1-18a branch and on the M1-18b
+branch (3 of 5 full runs). Measured on the M1-18b branch: `npx vitest run --maxWorkers=4` passed 81 files and 1239 tests; the
+default (11 workers on a 12-core machine) fails at random. Fix is the owner's call: a higher `max_connections` in the local
+setup, or fewer test workers in `vitest.config.ts`.
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, accepted 2026-11-03). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).
