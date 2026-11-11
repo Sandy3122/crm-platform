@@ -1,7 +1,9 @@
 // The one API client (PADR-070 §1): typed from api/openapi.yaml with openapi-fetch, same-origin only. One
 // middleware adds what PADR-013 and 039 require of a staff client on every request:
-// - Idempotency-Key on creates and actions (POST), kept across retries so the server runs the write once;
-// - If-Match on PATCH and DELETE (a missing one is a programming error, caught here before the request);
+// - Idempotency-Key on every create, edit, action and unlink (POST, PATCH, DELETE), kept across retries so the
+//   server runs the write once; a caller that submits a form picks one key per submit (a different body under
+//   the same key is 422 idempotency_key_reused);
+// - If-Match on PATCH (a missing one is a programming error, caught here before the request; no DELETE takes one);
 // - X-CSRF-Token on every state change made with the session cookie.
 // Retries (PADR-013): only 409 request_in_progress and 429, after Retry-After, and only for reads and keyed
 // writes; a network failure of a keyed write is retried with the same key, because a timeout means "unknown",
@@ -74,9 +76,11 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     onRequest({ request, schemaPath }) {
       const method = request.method;
       if (SAFE.has(method)) return request;
-      if (method === 'POST' && !NO_KEY.has(schemaPath) && !request.headers.has(IDEMPOTENCY_HEADER))
+      // every create, edit, action and unlink is one idempotent write on the server, so each carries a key
+      if (!NO_KEY.has(schemaPath) && !request.headers.has(IDEMPOTENCY_HEADER))
         request.headers.set(IDEMPOTENCY_HEADER, crypto.randomUUID());
-      if ((method === 'PATCH' || method === 'DELETE') && !request.headers.has('If-Match'))
+      // only an edit (merge patch) is version-checked; no DELETE in api/openapi.yaml takes If-Match
+      if (method === 'PATCH' && !request.headers.has('If-Match'))
         throw new Error(`${method} ${schemaPath} needs If-Match: pass the version the person was editing`);
       const csrf = sessionStore.get()?.csrfToken;
       if (csrf) request.headers.set(CSRF_HEADER, csrf);
