@@ -44,7 +44,7 @@ function SubjectsOfDeal({ dealId }: { dealId: string }) {
       >
         <ul className="flex flex-col divide-y divide-[var(--color-line)]">
           {list.rows.map((link) => (
-            <li key={link.id} className="flex flex-col gap-0.5 px-2 py-3">
+            <li key={link.id} className="flex flex-col gap-0.5 py-3">
               <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
                 {codeLabel(link.subject_type)}
               </span>

@@ -1,6 +1,6 @@
 // /deals/:id/parties: the Contacts and Companies on a Deal. The API's row is `{ contact_id | company_id, role,
 // visibility }`: there is NO name, so a row cannot say who the party is. It shows the role as words with the record
-// word (Contact or Company) under it, and links to that record's own screen. API gap: when the row carries a display
+// word (Contact or Company) under it (role first, like a Company's Contacts), and links to that record's own screen. API gap: when the row carries a display
 // name, show it as `primary`. No per-row read (it would be up to a page of requests). `visibility` is a rule about
 // what the party may see, not something to show here. The list is not paged. Read-only: adding and removing
 // parties is M1-18c.
@@ -40,6 +40,7 @@ function PartiesOfDeal({ dealId }: { dealId: string }) {
       to={(p) => partyPath(p) ?? ''}
       primary={(p) => codeLabel(p.role)}
       secondary={(p) => (p.contact_id ? entityLabel('contact', 'one') : entityLabel('company', 'one'))}
+      paged={false}
       empty={
         <EmptyPlace
           icon={Users}

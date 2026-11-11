@@ -7,8 +7,12 @@ import type { components } from '@/api/schema.gen';
 import { RecordHeader, RecordPage } from '@/components/patterns/record-page';
 import { formatMoney } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
+import { useContactName } from '@/records/contact-name';
+import { statusVariant } from '@/records/display';
+import { outcomeWord } from '@/records/filters';
 import { useRecord } from '@/records/hooks';
 import { RecordDetail } from '@/records/record-states';
+import { t } from '@/records/t';
 
 export type Deal = components['schemas']['Deal'];
 
@@ -34,9 +38,26 @@ export function amountOf(deal: Deal): string | undefined {
   return amount === undefined || currency === undefined ? undefined : formatMoney(amount, currency);
 }
 
-/** A deal has no name of its own, so the heading is the record word; the amount is the first detail below. */
-export function DealHeader() {
-  return <RecordHeader title={entityLabel('deal', 'one')} />;
+/**
+ * A deal has no name of its own, so the heading says what it is worth and whose it is: "AED 1,200.00 · Test
+ * Contact One". The amount is left out when the API omitted it, the name until the contact read answers (and for
+ * good if it is refused); with neither, the heading is the record word. The name is page content only (never the
+ * document title or the address). The outcome sits beside it.
+ */
+export function DealHeader({ deal }: { deal: Deal }) {
+  const name = useContactName(deal.primary_contact_id);
+  const amount = amountOf(deal);
+  const word = entityLabel('deal', 'one');
+  const title =
+    amount && name
+      ? t('deals.header.title', '{amount} · {name}', { amount, name })
+      : (amount ?? (name ? t('deals.header.titleNoAmount', '{deal} · {name}', { deal: word, name }) : word));
+  return (
+    <RecordHeader
+      title={title}
+      status={{ label: outcomeWord(deal.outcome), variant: statusVariant(deal.outcome) }}
+    />
+  );
 }
 
 /** Frame of the Parties and Linked records tabs: reads the deal first, then renders `children` once it has loaded. */
@@ -47,7 +68,7 @@ export function DealTab({ children }: { children: (deal: Deal) => ReactNode }) {
     <RecordDetail query={query}>
       {(deal) => (
         <RecordPage>
-          <DealHeader />
+          <DealHeader deal={deal} />
           {children(deal)}
         </RecordPage>
       )}
