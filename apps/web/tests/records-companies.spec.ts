@@ -56,13 +56,13 @@ test.describe('company list', () => {
     await expect(page.getByRole('heading', { name: 'Test Company 1', level: 1 })).toBeVisible();
   });
 
-  test('empty: says what the place is for, no create button', async ({ page }) => {
+  test('empty: says what the place is for; the header still offers "New company"', async ({ page }) => {
     await mockApi(page, { '/v1/companies': page1([]) });
     await page.goto('/companies');
     await expect(page.getByRole('heading', { name: 'Companies', level: 1 })).toBeVisible();
     await expect(page.locator('[data-state="empty"]')).toContainText('No companies yet');
     await expect(page.locator('[data-state="empty"]')).toContainText('Companies you add or import will appear here');
-    await expect(page.getByRole('main').getByRole('button', { name: /add|new|create/i })).toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('button', { name: 'New company' })).toBeVisible();
   });
 
   test('loading: a table skeleton, then the rows', async ({ page }) => {
