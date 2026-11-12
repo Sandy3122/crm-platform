@@ -7,8 +7,10 @@ import { useMemo } from 'react';
 import { api } from '@/api/client';
 import type { ColumnDef } from '@/components/patterns/data-table';
 import { RecordPage } from '@/components/patterns/record-page';
+import { Badge } from '@/components/ui/badge';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { minorBadge } from '@/records/age-group';
 import { EmptyPlace, ListHeader } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
@@ -30,7 +32,15 @@ export function Component() {
         id: 'name',
         accessorFn: (c) => c.name,
         header: t('contacts.list.col.name', 'Name'),
-        cell: ({ row }) => <RowLink to={recordPath('contact', row.original.id)}>{row.original.name}</RowLink>,
+        cell: ({ row }) => (
+          <span className="inline-flex items-center gap-2">
+            <RowLink to={recordPath('contact', row.original.id)}>{row.original.name}</RowLink>
+            {(() => {
+              const minor = minorBadge(row.original.is_minor);
+              return minor ? <Badge variant={minor.variant}>{minor.label}</Badge> : null;
+            })()}
+          </span>
+        ),
       },
       {
         id: 'contact_point',

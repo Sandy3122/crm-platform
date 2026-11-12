@@ -3384,12 +3384,18 @@ components:
         shared: { type: boolean, description: 'More than one active Contact uses this point (worked out, never stored).' }
     Contact:
       type: object
-      required: [id, name, date_of_birth, preferred_language, location_id, contact_points, custom_fields, version]
+      required: [id, name, date_of_birth, is_minor, preferred_language, location_id, contact_points, custom_fields, version]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         date_of_birth: { type: [string, 'null'], format: date }
+        is_minor:
+          type: [boolean, 'null']
+          description: >
+            True when the Contact is under the age of majority of their Location on that Location's calendar day,
+            false when at or over it. Null when it cannot be known (no date of birth, no Location, or no readable
+            rules): never read null as adult.
         preferred_language: { type: [string, 'null'] }
         location_id: { type: [string, 'null'], format: uuid }
         contact_points:
@@ -3918,7 +3924,7 @@ components:
         custom_fields: { type: object, additionalProperties: true }
     Location:
       type: object
-      required: [id, name, country_code, time_zone, phone_country, created_at]
+      required: [id, name, country_code, time_zone, phone_country, format_locale, currency, age_of_majority, created_at]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -3926,6 +3932,15 @@ components:
         country_code: { type: string, minLength: 2, maxLength: 2 }
         time_zone: { type: string }
         phone_country: { type: string, minLength: 2, maxLength: 2 }
+        format_locale:
+          type: [string, 'null']
+          description: BCP 47 tag of the Location's date and number formats (for example en-IN). Null only when neither the Location nor its country pack has a value.
+        currency:
+          type: [string, 'null']
+          description: ISO 4217 code of the Location's default currency. Null only when neither the Location nor its country pack has a value.
+        age_of_majority:
+          type: [integer, 'null']
+          description: Age in years at which a person is an adult at this Location (guardian rules, minor flag). Null only when neither the Location nor its country pack has a value.
         created_at: { type: string, format: date-time }
     LocationPage:
       type: object

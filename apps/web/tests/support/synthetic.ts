@@ -166,6 +166,11 @@ export function location(over: Partial<S['Location']> = {}): S['Location'] {
     country_code: 'AE',
     time_zone: 'Asia/Dubai',
     phone_country: 'AE',
+    // no regional format by default: the older specs read dates in the language's own form. The two-country spec
+    // (two-countries.spec.ts) sets these the way the packs do.
+    format_locale: null,
+    currency: null,
+    age_of_majority: null,
     created_at: '2030-01-01T00:00:00.000Z',
     ...over,
   };
@@ -191,6 +196,7 @@ export function contact(n = 1, over: Partial<S['Contact']> = {}): S['Contact'] {
     id: id('contact', n),
     name: `Test Contact ${names[n - 1] ?? n}`,
     date_of_birth: '1990-03-10',
+    is_minor: false,
     preferred_language: 'en',
     location_id: id('location', 1),
     contact_points: [

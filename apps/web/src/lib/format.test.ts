@@ -9,6 +9,7 @@ import {
   formatDateTime,
   formatMoney,
   instantToZonedInput,
+  localeFor,
   moneyInputValue,
   parseMoneyInput,
   safeZone,
@@ -214,5 +215,60 @@ describe('zoneLabel: whose clock a time field is on, in words', () => {
   it('a bad zone reads as UTC, never throws', () => {
     expect(zoneLabel('Not/AZone')).toMatch(/UTC|Universal/);
     expect(zoneLabel(null)).toMatch(/UTC|Universal/);
+  });
+});
+
+describe('a Location gives the region of the formats, not the language (M1-19)', () => {
+  const dubai = { timeZone: 'Asia/Dubai', formatLocale: 'en-AE' };
+  const kolkata = { timeZone: 'Asia/Kolkata', formatLocale: 'en-IN' };
+
+  it('English in India and the UAE writes the day first; a bare zone keeps the language format', () => {
+    expect(formatDate(LATE, kolkata)).toBe('11 Mar 2030');
+    expect(formatDate(LATE, dubai)).toBe('11 Mar 2030');
+    expect(formatDate(LATE, 'Asia/Kolkata')).toBe('Mar 11, 2030'); // the string form is unchanged
+  });
+
+  it('the zone of a place still decides the day', () => {
+    expect(formatDate(BOUNDARY, dubai)).toBe('10 Mar 2030');
+    expect(formatDate(BOUNDARY, kolkata)).toBe('11 Mar 2030');
+  });
+
+  it('date and time: 24-hour clock in the place zone', () => {
+    expect(formatDateTime(BOUNDARY, kolkata, 'Asia/Kolkata')).toMatch(/^11 Mar 2030.*00:30$/);
+    expect(formatDateTime(BOUNDARY, dubai, 'Asia/Dubai')).toMatch(/^10 Mar 2030.*23:00$/);
+  });
+
+  it('a time seen from another zone carries a GMT offset, never an ambiguous letters code (IST, GST)', () => {
+    expect(formatDateTime(BOUNDARY, kolkata, 'Asia/Dubai')).toMatch(/00:30 GMT\+5:30$/);
+    expect(formatDateTime(BOUNDARY, dubai, 'Asia/Kolkata')).toMatch(/23:00 GMT\+4$/);
+    expect(formatDateTime(BOUNDARY, kolkata, 'Asia/Dubai')).not.toMatch(/IST|GST/);
+  });
+
+  it('a date of birth keeps its day and takes the place format', () => {
+    expect(formatDateOnly('2006-03-01', kolkata)).toBe('1 Mar 2006');
+    expect(formatDateOnly('2006-03-01')).toBe('Mar 1, 2006');
+  });
+
+  it('rupees group in lakhs in India, and the same amount in dirhams groups in thousands', () => {
+    expect(formatMoney(12_000_000, 'INR', kolkata)).toMatch(/1,20,000\.00/);
+    expect(formatMoney(12_000_000, 'AED', dubai)).toMatch(/120,000\.00/);
+  });
+
+  it('the language is kept: Arabic with a UAE place reads as ar-AE, never English', () => {
+    i18n.load('ar', {});
+    i18n.activate('ar');
+    try {
+      expect(localeFor(dubai)).toBe('ar-AE');
+      expect(localeFor(kolkata)).toBe('ar-IN');
+    } finally {
+      i18n.activate('en');
+    }
+  });
+
+  it('a missing or unreadable format tag changes nothing', () => {
+    expect(localeFor(undefined)).toBe('en');
+    expect(localeFor({ timeZone: 'Asia/Dubai' })).toBe('en');
+    expect(localeFor({ formatLocale: 'not a tag' })).toBe('en');
+    expect(localeFor({ formatLocale: 'en' })).toBe('en'); // no region to take
   });
 });

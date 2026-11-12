@@ -1,5 +1,5 @@
 // M1-18d: the dev seed and the dev sign-in, run through the SAME composition the API process uses (`composeApi`).
-// One synthetic tenant is seeded, the seeded person signs in with a code read from the dev mail file, every record
+// Two synthetic tenants (UAE, India) are seeded, the seeded person signs in with a code read from the dev mail file, every record
 // list answers with data, a second seed changes nothing, and another tenant sees none of it. Synthetic data only.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -12,7 +12,14 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
-import { SEED_PERMISSIONS, SEED_STAFF_EMAIL, seedDemo } from '../tools/dev/seed.ts';
+import {
+  MARKET_IN,
+  SEED_PERMISSIONS,
+  SEED_STAFF_EMAIL,
+  SEED_STAFF_EMAIL_IN,
+  seedAllDemos,
+  seedDemo,
+} from '../tools/dev/seed.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, post } from './support/identity.ts';
@@ -185,5 +192,80 @@ describe('seed and sign-in through the API composition', () => {
     expect(all).not.toContain(code);
     expect(all).not.toContain('example.invalid');
     expect(all).not.toContain(SEED_STAFF_EMAIL);
+  });
+});
+
+describe('the India tenant of the two-tenant demo (M1-19)', () => {
+  let cookieIn: string;
+  let cookieAe: string;
+
+  it('seedAllDemos adds the India tenant next to the UAE one, and a repeat changes nothing', async () => {
+    const results = await seedAllDemos({ db: t.db, clock, keys });
+    expect(results.map((r) => [r.market, r.seeded])).toEqual([
+      ['ae', false], // seeded by the first describe
+      ['in', true],
+    ]);
+    expect(results[1]?.counts).toMatchObject({ locations: 3, companies: 3, contacts: 8, leads: 7, deals: 3 });
+    const again = await seedAllDemos({ db: t.db, clock, keys });
+    expect(again.map((r) => r.seeded)).toEqual([false, false]);
+    expect((await seedDemo({ db: t.db, clock, keys }, MARKET_IN)).seeded).toBe(false);
+  });
+
+  it('the India person signs in and sees Indian Locations, numbers and rupees; the UAE person sees dirhams', async () => {
+    cookieIn = await signIn(SEED_STAFF_EMAIL_IN);
+    cookieAe = await signIn(SEED_STAFF_EMAIL);
+    const locIn = (await get(cookieIn, '/v1/locations')).body.data as Record<string, unknown>[];
+    const locAe = (await get(cookieAe, '/v1/locations')).body.data as Record<string, unknown>[];
+    expect(locIn).toHaveLength(3);
+    expect(locIn.every((l) => l.country_code === 'IN' && l.time_zone === 'Asia/Kolkata')).toBe(true);
+    expect(
+      locIn.every((l) => l.currency === 'INR' && l.age_of_majority === 18 && l.format_locale === 'en-IN'),
+    ).toBe(true);
+    expect(locAe.every((l) => l.country_code === 'AE' && l.time_zone === 'Asia/Dubai')).toBe(true);
+    expect(
+      locAe.every((l) => l.currency === 'AED' && l.age_of_majority === 21 && l.format_locale === 'en-AE'),
+    ).toBe(true);
+    const dealsIn = (await get(cookieIn, '/v1/deals')).body.data as { currency: string }[];
+    const dealsAe = (await get(cookieAe, '/v1/deals')).body.data as { currency: string }[];
+    expect(new Set(dealsIn.map((d) => d.currency))).toEqual(new Set(['INR']));
+    expect(new Set(dealsAe.map((d) => d.currency))).toEqual(new Set(['AED']));
+  });
+
+  it("phones show in each country's own form", async () => {
+    type C = { name: string; contact_points: { kind: string; display: string }[] };
+    const phones = async (cookie: string) =>
+      ((await get(cookie, '/v1/contacts')).body.data as C[]).flatMap((c) =>
+        c.contact_points.filter((p) => p.kind === 'phone').map((p) => p.display),
+      );
+    const inPhones = await phones(cookieIn);
+    const aePhones = await phones(cookieAe);
+    expect(inPhones).toHaveLength(7);
+    expect(inPhones.every((p) => /^098765 435\d\d$/.test(p))).toBe(true);
+    expect(aePhones.every((p) => /^050 123 45\d\d$/.test(p))).toBe(true);
+  });
+
+  it('the person who is 19 and a half is a minor in the UAE tenant and an adult in the India tenant; a 16-year-old is a minor in both', async () => {
+    type C = { name: string; is_minor: boolean | null };
+    const byName = async (cookie: string) =>
+      new Map(((await get(cookie, '/v1/contacts')).body.data as C[]).map((c) => [c.name, c.is_minor]));
+    const ae = await byName(cookieAe);
+    const inn = await byName(cookieIn);
+    expect(ae.get('Mei Tanaka')).toBe(true);
+    expect(inn.get('Meera Iyer')).toBe(false);
+    expect(ae.get('Priya Nair')).toBe(true);
+    expect(inn.get('Priya Nair')).toBe(true);
+    expect(ae.get('Amira Haddad')).toBe(false);
+    expect(ae.get('Hana Suleiman')).toBeNull(); // no date of birth: unknown, never adult
+    expect(inn.get('Hana Suleiman')).toBeNull();
+  });
+
+  it("the two tenants share nothing: each sees 8 of its own Contacts and the other's id answers 404", async () => {
+    const idsIn = ((await get(cookieIn, '/v1/contacts')).body.data as { id: string }[]).map((c) => c.id);
+    const idsAe = ((await get(cookieAe, '/v1/contacts')).body.data as { id: string }[]).map((c) => c.id);
+    expect(idsIn).toHaveLength(8);
+    expect(idsAe).toHaveLength(8);
+    expect(idsIn.some((id) => idsAe.includes(id))).toBe(false);
+    const cross = await fetch(`${base}/v1/contacts/${idsAe[0]}`, { headers: { cookie: cookieIn } });
+    expect(cross.status).toBe(404);
   });
 });

@@ -19,7 +19,7 @@ import { type Activity, tenantWide, useActivityRecord } from './shared';
 
 function Overview({ activity }: { activity: Activity }) {
   const locations = useLocations();
-  const zone = locations.zoneFor(activity.location_id);
+  const zone = locations.placeFor(activity.location_id);
   const contactName = useContactName(activity.contact_id);
   const { actions, banner } = useActivityActions(activity);
   return (

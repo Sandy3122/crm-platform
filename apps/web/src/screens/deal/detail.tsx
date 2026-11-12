@@ -24,7 +24,7 @@ function Overview({ deal }: { deal: Deal }) {
   const locations = useLocations();
   const reasons = useLostReasons(Boolean(deal.lost_reason));
   const contactName = useContactName(deal.primary_contact_id);
-  const zone = locations.zoneFor(deal.location_id);
+  const zone = locations.placeFor(deal.location_id);
   const contact = lower(entityLabel('contact', 'one'));
   const lead = lower(entityLabel('inquiry', 'one'));
   const { actions, banner } = useDealActions(deal);

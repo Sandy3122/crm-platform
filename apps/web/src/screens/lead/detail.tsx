@@ -25,7 +25,7 @@ function Overview({ lead }: { lead: Lead }) {
   const stages = useStages();
   const reasons = useLostReasons(Boolean(lead.lost_reason_id));
   const contactName = useContactName(lead.contact_id);
-  const zone = locations.zoneFor(lead.location_id);
+  const zone = locations.placeFor(lead.location_id);
   return (
     <RecordPage>
       <LeadHeader lead={lead} actions={<LeadActions lead={lead} />} />

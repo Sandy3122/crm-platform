@@ -16,6 +16,7 @@ import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { RecordHeader, RecordPage } from '@/components/patterns/record-page';
 import { entityLabel } from '@/nav/labels';
+import { minorBadge } from '@/records/age-group';
 import { useRecord } from '@/records/hooks';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
@@ -40,7 +41,7 @@ export function primaryPoint(contact: Contact) {
 
 /** The name on the record page is page content (never the document title or the address). */
 export function ContactHeader({ contact }: { contact: Contact }) {
-  return <RecordHeader title={contact.name} />;
+  return <RecordHeader title={contact.name} status={minorBadge(contact.is_minor)} />;
 }
 
 /**

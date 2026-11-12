@@ -29,6 +29,7 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
+import { minorStatus } from './relationships.ts';
 import { assertHeldVisible, heldVisibleTo } from './retention.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -52,6 +53,7 @@ const contactSchema = {
     'id',
     'name',
     'date_of_birth',
+    'is_minor',
     'preferred_language',
     'location_id',
     'contact_points',
@@ -62,6 +64,7 @@ const contactSchema = {
     id: { type: 'string' },
     name: { type: 'string' },
     date_of_birth: { type: ['string', 'null'] },
+    is_minor: { type: ['boolean', 'null'] },
     preferred_language: { type: ['string', 'null'] },
     location_id: { type: ['string', 'null'] },
     contact_points: { type: 'array', items: pointSchema },
@@ -145,14 +148,22 @@ export function registerContactRoutes(
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'contact');
     const points = await listContactPointsFor(p.tx, records);
+    const minors = await minorStatus(p.tx, clock, records);
     return records.map((r) =>
-      one(r, points.get(r.id) ?? [], defs, projectCustomValues(defs, { grants, catalogue }, r.customValues)),
+      one(
+        r,
+        points.get(r.id) ?? [],
+        minors.get(r.id) ?? null,
+        defs,
+        projectCustomValues(defs, { grants, catalogue }, r.customValues),
+      ),
     );
   }
 
   function one(
     r: ContactRecord,
     points: ContactPointView[],
+    isMinor: boolean | null,
     defs: FieldDefinition[],
     custom: Record<string, unknown>,
   ) {
@@ -161,6 +172,8 @@ export function registerContactRoutes(
       id: r.id,
       name: r.name,
       date_of_birth: r.dateOfBirth,
+      // derived from date_of_birth: if a caller can ever be denied the date of birth, this must be omitted with it
+      is_minor: isMinor,
       preferred_language: r.preferredLanguage,
       location_id: r.locationId,
       contact_points: points.map((x) => ({

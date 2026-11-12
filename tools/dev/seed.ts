@@ -1,7 +1,9 @@
-// Development seed (M1-18d): one SYNTHETIC tenant with three Locations, one staff user who can sign in, and a few
-// records of every type, all made through the modules' own commands (so the rules, versions, audit rows and feed
-// entries are the real ones). Every name, address and number here is invented; nothing is copied from a clinic.
-// Safe to repeat: when the tenant is already there, it does nothing. Not atomic (provisioning, the person and the role
+// Development seed (M1-18d, M1-19): two SYNTHETIC tenants, one in the UAE and one in India. Each has three Locations,
+// one staff user who can sign in, and a few records of every type, all made through the modules' own commands (so the
+// rules, versions, audit rows and feed entries are the real ones). Every name, address and number here is invented;
+// nothing is copied from a clinic. The two tenants have the same shape on purpose, so the same screen can be compared
+// across countries: the person who is 19 years and 6 months old is a minor in the UAE (21) and an adult in India (18).
+// Safe to repeat: a tenant that is already there is left alone. Not atomic (provisioning, the person and the role
 // are separate transactions): if a run stops half-way, reset the dev database. Development databases only.
 import { composeRuntime } from '../../src/app/compose.ts';
 import { inactivity } from '../../src/app/inquiry-config.ts';
@@ -26,9 +28,127 @@ import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/pl
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { provisionTenant } from '../../src/platform/tenancy/index.ts';
 
+/** One demo person: every market lists exactly eight, in the same order (the records below refer to them by place). */
+export interface DemoPerson {
+  name: string;
+  /** which of the market's three Locations (0, 1 or 2) */
+  location: 0 | 1 | 2;
+  /** a calendar day, or a number of years: that many years and six months before the seed's clock */
+  dob?: string | { yearsAndHalfAgo: number };
+  language?: string;
+  /** as a person would type it in that country */
+  phone?: string;
+  email?: string;
+}
+
+export interface DemoMarket {
+  key: 'ae' | 'in';
+  tenantName: string;
+  /** reserved test domain: no mail can ever reach it, and the dev mail file holds the code anyway */
+  staffEmail: string;
+  countryCode: 'AE' | 'IN';
+  locations: [string, string, string];
+  currency: 'AED' | 'INR';
+  companies: [string, string, string];
+  /** amounts in minor units (fils or paise) for the three deals */
+  dealAmounts: [number, number, number];
+  people: [DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson];
+}
+
 export const SEED_TENANT_NAME = 'Demo Dental Group (synthetic)';
 /** reserved test domain: no mail can ever reach it, and the dev mail file holds the code anyway */
 export const SEED_STAFF_EMAIL = 'dev.staff@example.invalid';
+export const SEED_STAFF_EMAIL_IN = 'dev.staff.india@example.invalid';
+
+/** The UAE tenant (the original M1-18d seed): Dubai clinics, 050 numbers, AED, age of majority 21. */
+export const MARKET_AE: DemoMarket = {
+  key: 'ae',
+  tenantName: SEED_TENANT_NAME,
+  staffEmail: SEED_STAFF_EMAIL,
+  countryCode: 'AE',
+  locations: ['Marina clinic', 'Downtown clinic', 'Jumeirah clinic'],
+  currency: 'AED',
+  companies: ['Harbour Health Insurance', 'Al Noor Corporate Wellness', 'Palm Coast Dental Supplies'],
+  dealAmounts: [450_000, 1_200_000, 280_000],
+  people: [
+    {
+      name: 'Amira Haddad',
+      location: 0,
+      dob: '1988-03-14',
+      language: 'ar',
+      phone: '050 123 4501',
+      email: 'amira.haddad@example.invalid',
+    },
+    { name: 'Rohan Mehta', location: 0, dob: '1992-11-02', language: 'en', phone: '050 123 4502' },
+    {
+      name: 'Layla Farouk',
+      location: 1,
+      dob: '1979-07-23',
+      language: 'ar',
+      phone: '050 123 4503',
+      email: 'layla.farouk@example.invalid',
+    },
+    { name: 'Tomas Berg', location: 1, dob: '1985-01-30', language: 'en', phone: '050 123 4504' },
+    // a minor in both countries, so the age-of-majority rules show on a real record
+    { name: 'Priya Nair', location: 2, dob: '2010-05-09', language: 'en', phone: '050 123 4505' },
+    { name: 'Yusuf Karim', location: 2, dob: '1967-09-18', language: 'ar', phone: '050 123 4506' },
+    // 19 years and 6 months old: a minor here (21), an adult in the India tenant (18)
+    {
+      name: 'Mei Tanaka',
+      location: 0,
+      dob: { yearsAndHalfAgo: 19 },
+      language: 'en',
+      email: 'mei.tanaka@example.invalid',
+    },
+    { name: 'Hana Suleiman', location: 1, language: 'ar', phone: '050 123 4508' },
+  ],
+};
+
+/** The India tenant: Indian clinics, mobile numbers in the national form, INR, age of majority 18. */
+export const MARKET_IN: DemoMarket = {
+  key: 'in',
+  tenantName: 'Demo Dental Group India (synthetic)',
+  staffEmail: SEED_STAFF_EMAIL_IN,
+  countryCode: 'IN',
+  locations: ['Bandra clinic', 'Banjara Hills clinic', 'Indiranagar clinic'],
+  currency: 'INR',
+  companies: ['Bharat Health Insurance', 'Kaveri Corporate Wellness', 'Deccan Dental Supplies'],
+  dealAmounts: [4_500_000, 12_000_000, 2_800_000],
+  people: [
+    {
+      name: 'Ananya Kulkarni',
+      location: 0,
+      dob: '1988-03-14',
+      language: 'en',
+      phone: '98765 43501',
+      email: 'ananya.kulkarni@example.invalid',
+    },
+    { name: 'Rohan Mehta', location: 0, dob: '1992-11-02', language: 'en', phone: '98765 43502' },
+    {
+      name: 'Lakshmi Reddy',
+      location: 1,
+      dob: '1979-07-23',
+      language: 'te',
+      phone: '98765 43503',
+      email: 'lakshmi.reddy@example.invalid',
+    },
+    { name: 'Tomas Berg', location: 1, dob: '1985-01-30', language: 'en', phone: '98765 43504' },
+    { name: 'Priya Nair', location: 2, dob: '2010-05-09', language: 'en', phone: '98765 43505' },
+    { name: 'Imran Qureshi', location: 2, dob: '1967-09-18', language: 'hi', phone: '98765 43506' },
+    // 19 years and 6 months old: an adult here (18), a minor in the UAE tenant (21)
+    {
+      name: 'Meera Iyer',
+      location: 0,
+      dob: { yearsAndHalfAgo: 19 },
+      language: 'en',
+      email: 'meera.iyer@example.invalid',
+    },
+    { name: 'Hana Suleiman', location: 1, language: 'hi', phone: '98765 43508' },
+  ],
+};
+
+export const DEMO_MARKETS = [MARKET_AE, MARKET_IN] as const;
+
 /**
  * What the seeded person may do: look at and change the five record types, and see Locations. Not roles, retention,
  * erasure or any other admin key (an admin needs the stronger sign-in of 05f 7.2, which does not exist yet).
@@ -55,34 +175,52 @@ export interface SeedResult {
 
 const DAY = 86_400_000;
 
-export async function seedDemo(deps: {
+/** The calendar day that was `years` years and six months before `now` (UTC day: this is demo data, not a rule). */
+function yearsAndHalfAgo(now: Date, years: number): string {
+  const d = new Date(now);
+  d.setUTCFullYear(d.getUTCFullYear() - years);
+  d.setUTCMonth(d.getUTCMonth() - 6);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Both demo tenants, UAE first. Each is skipped when it is already there. */
+export async function seedAllDemos(deps: {
   db: Database;
   clock: Clock;
   keys: IdentityKeys;
-}): Promise<SeedResult> {
+}): Promise<(SeedResult & { market: DemoMarket['key'] })[]> {
+  const out: (SeedResult & { market: DemoMarket['key'] })[] = [];
+  for (const market of DEMO_MARKETS) out.push({ ...(await seedDemo(deps, market)), market: market.key });
+  return out;
+}
+
+export async function seedDemo(
+  deps: {
+    db: Database;
+    clock: Clock;
+    keys: IdentityKeys;
+  },
+  market: DemoMarket = MARKET_AE,
+): Promise<SeedResult> {
   const { db, clock, keys } = deps;
 
   // The seeded person's address belongs to the demo tenant only, so "can already sign in somewhere" means "seeded".
-  const [existing] = await tenantsForEmail(db, keys, SEED_STAFF_EMAIL);
+  const [existing] = await tenantsForEmail(db, keys, market.staffEmail);
   if (existing) return { seeded: false, tenantId: existing, counts: {} };
 
   const { tenantId, locationIds } = await provisionTenant(
     db,
     {
-      name: SEED_TENANT_NAME,
-      countryCode: 'AE',
-      locations: [
-        { name: 'Marina clinic', countryCode: 'AE' },
-        { name: 'Downtown clinic', countryCode: 'AE' },
-        { name: 'Jumeirah clinic', countryCode: 'AE' },
-      ],
+      name: market.tenantName,
+      countryCode: market.countryCode,
+      locations: market.locations.map((name) => ({ name, countryCode: market.countryCode })),
     },
     clock,
   );
-  const [marina, downtown, jumeirah] = locationIds as [string, string, string];
+  const places = locationIds as [string, string, string];
 
   // the person who signs in: a real identity with an e-mail row (the sign-in provider finds it by the address)
-  const staff = await addStaffMember(db, keys, { tenantId, email: SEED_STAFF_EMAIL });
+  const staff = await addStaffMember(db, keys, { tenantId, email: market.staffEmail });
   // Nobody holds `roles.manage` in a new tenant, so the first role is written directly, here and only here (dev data:
   // unlike createRole it writes no audit row).
   await db.withTenant(tenantId, async ({ db: tx }) => {
@@ -149,72 +287,50 @@ export async function seedDemo(deps: {
 
   // ---- companies ---------------------------------------------------------------------------------------------------
   const company = (name: string) => run((c) => createCompany(c, { name }));
-  const harbour = await company('Harbour Health Insurance');
-  const alNoor = await company('Al Noor Corporate Wellness');
-  const palm = await company('Palm Coast Dental Supplies');
+  const [harbour, alNoor, palm] = [
+    await company(market.companies[0]),
+    await company(market.companies[1]),
+    await company(market.companies[2]),
+  ];
 
-  // ---- contacts (invented people; phones in the 050 123 xxxx style the tests use) ------------------------------------
-  const person = async (
-    name: string,
-    locationId: string,
-    extra: { dob?: string; language?: string; phone?: string; email?: string } = {},
-  ) => {
+  // ---- contacts (invented people; phones typed the way people write them in that country) ----------------------------
+  const person = async (spec: DemoPerson) => {
     const p = await run((c) =>
       createContact(c, {
-        name,
-        locationId,
-        ...(extra.dob ? { dateOfBirth: extra.dob } : {}),
-        ...(extra.language ? { preferredLanguage: extra.language } : {}),
+        name: spec.name,
+        locationId: places[spec.location],
+        ...(spec.dob
+          ? {
+              dateOfBirth:
+                typeof spec.dob === 'string'
+                  ? spec.dob
+                  : yearsAndHalfAgo(clock.now(), spec.dob.yearsAndHalfAgo),
+            }
+          : {}),
+        ...(spec.language ? { preferredLanguage: spec.language } : {}),
       }),
     );
-    if (extra.phone)
+    if (spec.phone)
       await run((c) =>
-        addContactPoint(c, p.id, { kind: 'phone', value: extra.phone as string, primary: true }),
+        addContactPoint(c, p.id, { kind: 'phone', value: spec.phone as string, primary: true }),
       );
-    if (extra.email)
+    if (spec.email)
       await run((c) =>
-        addContactPoint(c, p.id, { kind: 'email', value: extra.email as string, primary: true }),
+        addContactPoint(c, p.id, { kind: 'email', value: spec.email as string, primary: true }),
       );
     return p;
   };
-  const amira = await person('Amira Haddad', marina, {
-    dob: '1988-03-14',
-    language: 'ar',
-    phone: '050 123 4501',
-    email: 'amira.haddad@example.invalid',
-  });
-  const rohan = await person('Rohan Mehta', marina, {
-    dob: '1992-11-02',
-    language: 'en',
-    phone: '050 123 4502',
-  });
-  const layla = await person('Layla Farouk', downtown, {
-    dob: '1979-07-23',
-    language: 'ar',
-    phone: '050 123 4503',
-    email: 'layla.farouk@example.invalid',
-  });
-  const tomas = await person('Tomas Berg', downtown, {
-    dob: '1985-01-30',
-    language: 'en',
-    phone: '050 123 4504',
-  });
-  const priya = await person('Priya Nair', jumeirah, {
-    dob: '2010-05-09', // a minor, so the age-of-majority rules show on a real record
-    language: 'en',
-    phone: '050 123 4505',
-  });
-  const yusuf = await person('Yusuf Karim', jumeirah, {
-    dob: '1967-09-18',
-    language: 'ar',
-    phone: '050 123 4506',
-  });
-  const mei = await person('Mei Tanaka', marina, {
-    dob: '1995-12-05',
-    language: 'en',
-    email: 'mei.tanaka@example.invalid',
-  });
-  const hana = await person('Hana Suleiman', downtown, { language: 'ar', phone: '050 123 4508' });
+  const [amira, rohan, layla, tomas, priya, yusuf, mei, hana] = [
+    await person(market.people[0]),
+    await person(market.people[1]),
+    await person(market.people[2]),
+    await person(market.people[3]),
+    await person(market.people[4]),
+    await person(market.people[5]),
+    await person(market.people[6]),
+    await person(market.people[7]),
+  ];
+  const where = (spec: DemoPerson) => places[spec.location];
 
   // ---- company links -----------------------------------------------------------------------------------------------
   await run((c) => linkContact(c, harbour.id, amira.id, 'member'));
@@ -236,13 +352,13 @@ export async function seedDemo(deps: {
       }),
     );
   };
-  const leadAmira = await lead(amira.id, marina, 'whatsapp_ad');
-  const leadRohan = await lead(rohan.id, marina, 'website');
-  const leadLayla = await lead(layla.id, downtown, 'meta_ads');
-  const leadTomas = await lead(tomas.id, downtown, 'referral');
-  const leadPriya = await lead(priya.id, jumeirah, 'walk_in');
-  const leadYusuf = await lead(yusuf.id, jumeirah, 'phone');
-  await lead(hana.id, downtown, 'unknown'); // stays "New"
+  const leadAmira = await lead(amira.id, where(market.people[0]), 'whatsapp_ad');
+  const leadRohan = await lead(rohan.id, where(market.people[1]), 'website');
+  const leadLayla = await lead(layla.id, where(market.people[2]), 'meta_ads');
+  const leadTomas = await lead(tomas.id, where(market.people[3]), 'referral');
+  const leadPriya = await lead(priya.id, where(market.people[4]), 'walk_in');
+  const leadYusuf = await lead(yusuf.id, where(market.people[5]), 'phone');
+  await lead(hana.id, where(market.people[7]), 'unknown'); // stays "New"
 
   await run((c) => moveStage(c, leadAmira.id, { stageId: stage('contacted') }));
   await run((c) => moveStage(c, leadAmira.id, { stageId: stage('booked') }));
@@ -257,10 +373,10 @@ export async function seedDemo(deps: {
 
   // ---- deals ---------------------------------------------------------------------------------------------------------
   const deal = (inquiryId: string, amountMinor: number) =>
-    run((c) => createDeal(c, { inquiryId, amountMinor, currency: 'AED' }));
-  await deal(leadAmira.id, 450_000); // stays open
-  const dealLayla = await deal(leadLayla.id, 1_200_000);
-  const dealYusuf = await deal(leadYusuf.id, 280_000);
+    run((c) => createDeal(c, { inquiryId, amountMinor, currency: market.currency }));
+  await deal(leadAmira.id, market.dealAmounts[0]); // stays open
+  const dealLayla = await deal(leadLayla.id, market.dealAmounts[1]);
+  const dealYusuf = await deal(leadYusuf.id, market.dealAmounts[2]);
   await run((c) => closeDeal(c, dealLayla.id, { outcome: 'won' }));
   await run((c) => closeDeal(c, dealYusuf.id, { outcome: 'lost', lostReason: 'price' }));
 

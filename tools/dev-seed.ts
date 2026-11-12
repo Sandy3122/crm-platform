@@ -1,10 +1,10 @@
-// Seeds the development database with one synthetic tenant:  npm run seed:dev
+// Seeds the development database with two synthetic tenants (UAE and India):  npm run seed:dev
 // Needs the dev sign-in settings from `npm run setup:dev` (the seed and the API must share the same keys).
 // Development only: it runs only when NODE_ENV is development or test (`npm run seed:dev` sets it).
 import { systemClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { Database } from '../src/platform/db/index.ts';
-import { SEED_PERMISSIONS, SEED_STAFF_EMAIL, seedDemo } from './dev/seed.ts';
+import { DEMO_MARKETS, SEED_PERMISSIONS, seedAllDemos } from './dev/seed.ts';
 
 if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
   console.error(
@@ -19,21 +19,26 @@ if (!config.identity) {
 }
 const db = new Database(config.db);
 try {
-  const result = await seedDemo({ db, clock: systemClock, keys: config.identity });
-  if (!result.seeded) {
-    console.log(
-      'The demo tenant is already there; nothing was changed. (If an earlier run stopped half-way, reset the dev database and run it again.)',
-    );
-  } else {
-    console.log('Seeded one synthetic tenant:');
-    for (const [name, n] of Object.entries(result.counts)) console.log(`  ${n} ${name}`);
+  const results = await seedAllDemos({ db, clock: systemClock, keys: config.identity });
+  for (const result of results) {
+    const market = DEMO_MARKETS.find((m) => m.key === result.market);
+    if (!market) continue;
+    if (!result.seeded) {
+      console.log(
+        `The ${market.countryCode} demo tenant is already there; nothing was changed. (If an earlier run stopped half-way, reset the dev database and run it again.)`,
+      );
+    } else {
+      console.log(`Seeded the ${market.countryCode} synthetic tenant "${market.tenantName}":`);
+      for (const [name, n] of Object.entries(result.counts)) console.log(`  ${n} ${name}`);
+    }
   }
   console.log(`
-Sign in on the dev web app as ${SEED_STAFF_EMAIL}
+Sign in on the dev web app as one of these (each belongs to one tenant, so the two countries never mix):
+${DEMO_MARKETS.map((m) => `  ${m.countryCode}: ${m.staffEmail}`).join('\n')}
   1. npm run dev:api   (the API; set CRM_HTTP_PORT if port 3000 is taken, and CRM_API_ORIGIN for the web app)
   2. npm run dev -w apps/web
   3. Ask for a code on the sign-in page; it is written to ${config.devMailFile ?? '(set CRM_DEV_MAIL_FILE)'} (never e-mailed).
-The person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, and view Locations.`);
+Each person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, and view Locations.`);
 } finally {
   await db.close();
 }

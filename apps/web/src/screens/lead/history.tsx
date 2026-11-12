@@ -35,7 +35,7 @@ function StageHistory({ lead }: { lead: Lead }) {
   const stages = useStages();
   const hasReason = list.rows.some((m) => m.lost_reason_id);
   const reasons = useLostReasons(hasReason);
-  const zone = locations.zoneFor(lead.location_id);
+  const zone = locations.placeFor(lead.location_id);
   const newestFirst = [...list.rows].reverse();
   // wait for the stages (and the reasons, when a move has one) so no row flashes "Unknown stage"
   const gate = {
