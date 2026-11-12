@@ -7,6 +7,7 @@ import { routes as companyRoutes } from '../screens/company/routes';
 import { routes as contactRoutes } from '../screens/contact/routes';
 import { routes as dealRoutes } from '../screens/deal/routes';
 import { routes as leadRoutes } from '../screens/lead/routes';
+import { routes as settingsRoutes } from '../screens/settings/routes';
 import { NAV, type NavItem, type NavRoute, navRoutes } from './config';
 import type { Msg } from './entities';
 import { ComingSoon, NotFoundPage, ScreenFrame } from './frame';
@@ -34,6 +35,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...leadRoutes,
   ...dealRoutes,
   ...activityRoutes,
+  ...settingsRoutes,
 };
 
 export const NOT_FOUND_TITLE: Msg[] = [{ id: 'title.notFound', message: 'Page not found' }];

@@ -35,9 +35,11 @@ test.describe('sidebar', () => {
   test('a group opens under its module with the open page marked; the module redirects to its first page', async ({ page }) => {
     await page.goto('/settings', { waitUntil: 'networkidle' });
     await expect(page).toHaveURL(/\/settings\/workspace\/locations$/);
-    const nav = page.getByRole('navigation', { name: 'Main' }).first();
+    // Settings is a module with `subNav: 'sidebar'`: its groups and pages are the secondary panel beside the screen
+    const nav = page.getByRole('navigation', { name: 'Settings', exact: true });
     await expect(nav.getByText('Workspace', { exact: true })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Locations', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: 'Locations', exact: true })).toHaveCount(0);
     await nav.getByRole('link', { name: 'Team', exact: true }).click();
     await expect(page).toHaveURL(/\/settings\/workspace\/team$/);
     await page.goto('/settings/workspace', { waitUntil: 'networkidle' });
