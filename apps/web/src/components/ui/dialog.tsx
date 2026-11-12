@@ -6,13 +6,23 @@ function DialogContent({
   className,
   children,
   isDismissable = true,
+  isOpen,
+  onOpenChange,
+  isKeyboardDismissDisabled,
+  role,
   ...props
 }: Omit<ComponentProps<typeof Modal>, 'children' | 'className'> & {
   className?: string;
+  /** `alertdialog` for a question that must be answered (the confirm dialog): it is announced as an alert */
+  role?: 'dialog' | 'alertdialog';
   children: ComponentProps<typeof Dialog>['children'];
 }) {
   return (
+    // `isOpen` and `onOpenChange` make it controlled without a DialogTrigger (same as SheetContent)
     <ModalOverlay
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      isKeyboardDismissDisabled={isKeyboardDismissDisabled}
       isDismissable={isDismissable}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm transition-opacity duration-[var(--duration-normal)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
     >
@@ -21,6 +31,7 @@ function DialogContent({
         className="w-full max-w-lg transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0"
       >
         <Dialog
+          {...(role ? { role } : {})}
           className={cn(
             'max-h-[85vh] overflow-auto rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] outline-none',
             className,
