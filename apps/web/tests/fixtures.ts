@@ -1,6 +1,7 @@
 // Shared Playwright fixture: the staff screens need a session (router.tsx requireSession), so every page
 // starts signed in against a mocked GET /v1/auth/session. Synthetic values only; no backend runs in these tests.
-import { type BrowserContext, test as base, expect } from '@playwright/test';
+import { type BrowserContext, test as base, expect, type Route } from '@playwright/test';
+import type { Answer } from './support/synthetic';
 
 export const SESSION = {
   tenant_id: '01900000-0000-7000-8000-00000000a001',
@@ -32,3 +33,72 @@ export const test = base.extend({
 });
 
 export { expect };
+
+/* ---- writes (M1-18c1): what the browser actually sent is what the tests assert ---- */
+
+/** A record read with its version as the strong ETag header, like the real API (`"3"`). */
+export const etagged =
+  (body: unknown, etag: string): Answer =>
+  (route) =>
+    route.fulfill({ status: 200, json: body, headers: { etag } });
+
+/** One write the browser sent. Header names are lower-case (Playwright's own). */
+export interface Sent {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  /** the parsed JSON body, or undefined when there was none */
+  body: unknown;
+}
+
+/** Answers by HTTP method (a path such as /v1/companies has a GET list and a POST create). */
+export const byMethod =
+  (answers: Partial<Record<'GET' | 'POST' | 'PATCH' | 'DELETE', Answer>>): Answer =>
+  (route) => {
+    const answer = answers[route.request().method() as 'GET'];
+    return answer ? answer(route) : route.fulfill({ status: 405, body: '' });
+  };
+
+/**
+ * Wraps an answer so every non-GET request it sees is kept in `sent`, in order. `replies` (optional) answers the
+ * 1st, 2nd... write in turn; after the last one `answer` is used.
+ */
+export function recordWrites(answer: Answer, replies: Answer[] = []): Answer & { sent: Sent[] } {
+  const sent: Sent[] = [];
+  const wrapped = (route: Route) => {
+    const req = route.request();
+    if (req.method() === 'GET') return answer(route);
+    let body: unknown;
+    try {
+      body = req.postDataJSON();
+    } catch {
+      body = undefined;
+    }
+    sent.push({ method: req.method(), path: new URL(req.url()).pathname, headers: req.headers(), body });
+    return (replies[sent.length - 1] ?? answer)(route);
+  };
+  return Object.assign(wrapped, { sent });
+}
+
+const UUID_V = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The contract of one write: method, path, a UUID Idempotency-Key, the CSRF token of the session, `If-Match` on a
+ * PATCH (and on nothing else), a JSON body of exactly this shape. Returns the key for tests that compare keys.
+ */
+export function expectWrite(
+  sent: Sent | undefined,
+  want: { method: 'POST' | 'PATCH'; path: string; ifMatch?: string; body: unknown },
+): string {
+  expect(sent, `a ${want.method} ${want.path} was sent`).toBeDefined();
+  if (!sent) return '';
+  expect(`${sent.method} ${sent.path}`).toBe(`${want.method} ${want.path}`);
+  const key = sent.headers['idempotency-key'] ?? '';
+  expect(key, 'Idempotency-Key is a UUID').toMatch(UUID_V);
+  expect(sent.headers['x-csrf-token']).toBe(SESSION.csrf_token);
+  if (want.method === 'PATCH') expect(sent.headers['if-match']).toBe(want.ifMatch);
+  else expect(sent.headers['if-match'], 'a create sends no If-Match').toBeUndefined();
+  expect(sent.headers['content-type']).toContain('application/json');
+  expect(sent.body).toEqual(want.body);
+  return key;
+}

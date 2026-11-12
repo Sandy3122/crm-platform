@@ -108,7 +108,10 @@ describe('headers', () => {
     const opts = { params: { path: { id: 'x' } }, body: {}, headers: { 'If-Match': '"3"' } };
     await c.PATCH('/v1/patients/{id}', opts);
     await c.PATCH('/v1/patients/{id}', opts);
-    await c.PATCH('/v1/patients/{id}', { ...opts, headers: { ...opts.headers, [IDEMPOTENCY_HEADER]: 'k-9' } });
+    await c.PATCH('/v1/patients/{id}', {
+      ...opts,
+      headers: { ...opts.headers, [IDEMPOTENCY_HEADER]: 'k-9' },
+    });
     const keys = seen.map((r) => r.headers.get(IDEMPOTENCY_HEADER));
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys[2]).toBe('k-9');
