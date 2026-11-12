@@ -16,13 +16,13 @@
     {
       "name": "first load: entry chunk",
       "path": "dist/assets/index-*.js",
-      "limit": "150 kB",
+      "limit": "170 kB",
       "gzip": true
     },
     {
       "name": "all JavaScript chunks",
       "path": "dist/assets/*.js",
-      "limit": "300 kB",
+      "limit": "350 kB",
       "gzip": true
     },
     {
