@@ -157,14 +157,19 @@ export function registerCompanyRoutes(
    * 404 like an unknown one (a holder's read is audited); a merged Contact answers 409, an erased one 410 during the
    * erasure lag and 404 after it.
    */
-  async function seen(p: PipelineContext, req: FastifyRequest, id: string) {
+  async function seen(
+    p: PipelineContext,
+    req: FastifyRequest,
+    id: string,
+    opts: { mergedMayRedirect?: boolean } = {},
+  ) {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
     const rec = isUuid(id) ? await getContact(p.tx, id) : undefined;
     if (!rec || !grants.has('contacts.view', rec.locationId ?? undefined))
       throw new ProblemError('not_found');
     await assertHeldVisible(p.tx, grants, rec, actorOf(req, p));
-    if (rec.status === 'merged') throw new ProblemError('record_merged');
+    if (rec.status === 'merged' && !opts.mergedMayRedirect) throw new ProblemError('record_merged');
     if (rec.status === 'erased') throw await erasedProblem(p.tx, clock, rec.id);
     return rec;
   }
@@ -442,12 +447,33 @@ export function registerCompanyRoutes(
         },
       },
     },
-    async (req) =>
-      pipeline.run(req, async (p) => {
-        if (!(await p.access.grants()).hasAny('companies.view')) throw new ProblemError('forbidden');
-        const rec = await seen(p, req, req.params.id);
+    async (req, reply) => {
+      const result = await pipeline.run(req, async (p) => {
+        const grants = await p.access.grants();
+        if (!grants.hasAny('companies.view')) throw new ProblemError('forbidden');
+        const rec = await seen(p, req, req.params.id, { mergedMayRedirect: true });
+        if (rec.status === 'merged') {
+          const survivor = rec.mergedInto ? await getContact(p.tx, rec.mergedInto) : undefined;
+          // a survivor the caller cannot see is not shown: the record answers like one outside their scope
+          if (
+            !survivor ||
+            !grants.has('contacts.view', survivor.locationId ?? undefined) ||
+            !(await heldVisibleTo(p.tx, grants, survivor))
+          )
+            throw new ProblemError('not_found');
+          return { mergedInto: survivor.id };
+        }
         const defs = await listFieldDefinitions(p.tx, 'company');
-        return { data: await present(p, defs, await listCompaniesOfContact(p.tx, rec.id)) };
-      }),
+        return { body: { data: await present(p, defs, await listCompaniesOfContact(p.tx, rec.id)) } };
+      });
+      if ('mergedInto' in result)
+        return reply
+          .code(301)
+          .header('location', `/v1/contacts/${result.mergedInto}/companies`)
+          .header('cache-control', 'no-store')
+          .type(PROBLEM_CONTENT_TYPE)
+          .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
+      return result.body;
+    },
   );
 }
