@@ -1445,6 +1445,8 @@ export interface components {
             name: string;
             /** Format: date */
             date_of_birth: string | null;
+            /** @description True when the Contact is under the age of majority of their Location on that Location's calendar day, false when at or over it. Null when it cannot be known (no date of birth, no Location, or no readable rules): never read null as adult. */
+            is_minor: boolean | null;
             preferred_language: string | null;
             /** Format: uuid */
             location_id: string | null;
@@ -1932,6 +1934,12 @@ export interface components {
             country_code: string;
             time_zone: string;
             phone_country: string;
+            /** @description BCP 47 tag of the Location's date and number formats (for example en-IN). Null only when neither the Location nor its country pack has a value. */
+            format_locale: string | null;
+            /** @description ISO 4217 code of the Location's default currency. Null only when neither the Location nor its country pack has a value. */
+            currency: string | null;
+            /** @description Age in years at which a person is an adult at this Location (guardian rules, minor flag). Null only when neither the Location nor its country pack has a value. */
+            age_of_majority: number | null;
             /** Format: date-time */
             created_at: string;
         };
