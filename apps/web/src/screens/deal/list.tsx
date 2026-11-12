@@ -46,14 +46,14 @@ export function Component() {
   const locations = useLocations();
   const things = entityLabel('deal', 'many');
   const deal = entityLabel('deal', 'one');
-  const showAmount = list.rows.some((d) => amountOf(d) !== undefined);
+  const showAmount = list.rows.some((d) => amountOf(d, locations.placeFor(d.location_id)) !== undefined);
   const columns = useMemo<ColumnDef<Deal>[]>(() => {
     const created: ColumnDef<Deal> = {
       id: 'created',
       accessorFn: (d) => d.created_at,
       header: t('deals.list.col.created', 'Created'),
       cell: ({ row }) => {
-        const zone = locations.zoneFor(row.original.location_id);
+        const zone = locations.placeFor(row.original.location_id);
         const date = formatDate(row.original.created_at, zone);
         return (
           // the date is the visible text and starts the row; the name starts with it and adds the amount and Location
@@ -62,7 +62,11 @@ export function Component() {
             className="tabular-nums"
             aria-label={linkName(
               [date],
-              [lower(deal), amountOf(row.original), locations.nameOf(row.original.location_id)],
+              [
+                lower(deal),
+                amountOf(row.original, locations.placeFor(row.original.location_id)),
+                locations.nameOf(row.original.location_id),
+              ],
             )}
           >
             {date}
@@ -91,7 +95,11 @@ export function Component() {
       accessorFn: (d) => (d as { amount_minor?: number }).amount_minor ?? 0,
       header: t('deals.list.col.amount', 'Amount'),
       meta: { align: 'end' },
-      cell: ({ row }) => <span className="tabular-nums">{amountOf(row.original)}</span>,
+      cell: ({ row }) => (
+        <span className="tabular-nums">
+          {amountOf(row.original, locations.placeFor(row.original.location_id))}
+        </span>
+      ),
     };
     return showAmount ? [created, outcomeColumn, location, amount] : [created, outcomeColumn, location];
   }, [locations, showAmount, deal]);
