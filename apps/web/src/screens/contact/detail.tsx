@@ -13,7 +13,8 @@ import { FieldList } from '@/records/display';
 import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import { type Contact, ContactHeader, useContactRecord } from './shared';
+import { ContactRecordHeader } from './actions';
+import { type Contact, useContactRecord } from './shared';
 
 /** "en" -> "English" in the active language; an unknown code is shown as it is. */
 function languageName(code: string): string {
@@ -36,7 +37,7 @@ function Overview({ contact }: { contact: Contact }) {
   const points = contact.contact_points ?? [];
   return (
     <RecordPage>
-      <ContactHeader contact={contact} />
+      <ContactRecordHeader contact={contact} />
       <RecordBody>
         <RecordSection title={t('contacts.detail.details', 'Details')}>
           <FieldList
