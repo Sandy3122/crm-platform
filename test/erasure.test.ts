@@ -581,7 +581,11 @@ describe('what the erasure work must not delete, and what it must also clear', (
       expect(['ok', 'record_erased', 'not_found', 'record_merged', 'merge_not_open']).toContain(merged);
       if (merged === 'merge_not_open') {
         const req = await t.db.withTenant(A.tenantId, (tx) =>
-          tx.db.selectFrom('contact.merge_request').select('status').where('id', '=', p.id).executeTakeFirstOrThrow(),
+          tx.db
+            .selectFrom('contact.merge_request')
+            .select('status')
+            .where('id', '=', p.id)
+            .executeTakeFirstOrThrow(),
         );
         expect(req.status).toBe('superseded');
       }
