@@ -73,6 +73,15 @@ const kind = (): ChoiceKind<Stage> => {
       ],
     },
     extraColumns,
+    cardDetail: (s) => (
+      <>
+        <Badge variant={statusVariant(s.category)}>{outcomeWord(s.category)}</Badge>
+        {s.is_initial ? <Badge variant="outline">{t('settings.stages.initial', 'First stage')}</Badge> : null}
+        {s.is_inactivity_target ? (
+          <Badge variant="outline">{t('settings.stages.inactivity', 'Inactivity close')}</Badge>
+        ) : null}
+      </>
+    ),
     fetch: () => readRows(() => api().GET('/v1/inquiry-stages')) as Promise<Stage[]>,
     create: (body, h) =>
       api().POST('/v1/inquiry-stages', {
