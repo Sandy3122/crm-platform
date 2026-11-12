@@ -24,8 +24,11 @@ import { FilterPanel, loadedPill, OutcomeTabs } from '@/records/list-controls';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
+import { useSavedViews } from '@/records/saved-views';
 import { lower, t } from '@/records/t';
+import { SaveViewButton } from './save-view';
 import { type Lead, SOURCE_CATEGORIES, type SourceCategory, sourceLabel } from './shared';
+import { fromView, sameFilters } from './views';
 
 const ALL = 'all';
 
@@ -44,6 +47,19 @@ export function Component() {
   const [panelOpen, setPanelOpen] = useState(false);
   const { stageId, source } = applied;
   const filtersRef = useRef<HTMLDivElement>(null);
+  // saved views (UI1-07): a view is "selected" while the applied filters equal its filters, so it needs no state of its own
+  const views = useSavedViews('inquiry');
+  const current = { stageId, source, outcome };
+  const savedViews = views.data ?? [];
+  const matching = savedViews.find((v) => sameFilters(fromView(v), current));
+  const pickView = (viewId: string | null) => {
+    const view = savedViews.find((v) => v.id === viewId);
+    const f = view ? fromView(view) : { stageId: null, source: null, outcome: null };
+    const next = { stageId: f.stageId, source: f.source };
+    setOutcome(f.outcome);
+    setApplied(next);
+    setDraft(next);
+  };
   const list = useCursorList({
     key: ['inquiries', 'list', { stage: stageId ?? ALL, outcome: outcome ?? ALL, source: source ?? ALL }],
     fetcher: (cursor) =>
@@ -156,6 +172,20 @@ export function Component() {
               setPanelOpen(open);
             }}
             appliedCount={appliedCount}
+            actions={
+              <div className="flex flex-wrap items-end gap-3">
+                {savedViews.length > 0 ? (
+                  <FilterSelect
+                    label={t('leads.views.pick', 'View')}
+                    allLabel={t('leads.views.all', 'All {leads}', { leads: lower(things) })}
+                    value={matching?.id ?? null}
+                    options={savedViews.map((v) => ({ id: v.id, label: v.name }))}
+                    onChange={pickView}
+                  />
+                ) : null}
+                {filtered && !matching ? <SaveViewButton filters={current} /> : null}
+              </div>
+            }
             onApply={() => {
               setApplied(draft);
               setPanelOpen(false);
