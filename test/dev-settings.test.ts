@@ -34,7 +34,7 @@ describe('loadConfig: sign-in keys and the dev mail file', () => {
       /exactly 32/,
     );
   });
-  it('the dev mail file is read in development and refused when NODE_ENV is production', () => {
+  it('the dev mail file is read when NODE_ENV is development or test', () => {
     for (const NODE_ENV of ['development', 'test'])
       expect(loadConfig({ CRM_DEV_MAIL_FILE: '.local/m.txt', NODE_ENV }).devMailFile).toBe('.local/m.txt');
     expect(loadConfig({ CRM_DEV_MAIL_FILE: '' }).devMailFile).toBeUndefined();
