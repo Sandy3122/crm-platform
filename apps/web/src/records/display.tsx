@@ -174,6 +174,8 @@ export function RelatedList<T>({
   linkName,
   paged = true,
   empty,
+  action,
+  rowAction,
 }: {
   /** the section heading, usually the tab's own word from entityLabel() */
   title: string;
@@ -193,18 +195,25 @@ export function RelatedList<T>({
   /** false for a list the API does not page: no "N loaded" (the count only means something where more can come) */
   paged?: boolean;
   empty: ReactNode;
+  /** the section's own action beside its heading, for example "New lead" */
+  action?: ReactNode;
+  /** a button after each row, beside the link (never inside it), for example "Unlink" */
+  rowAction?: (row: T) => ReactNode;
 }) {
   return (
-    <RecordSection title={title} description={description}>
+    <RecordSection title={title} description={description} action={action}>
       <RecordList query={list} isEmpty={list.rows.length === 0} empty={empty} padded={false}>
         <ul className="flex flex-col divide-y divide-[var(--color-line)]">
           {list.rows.map((row) => (
-            <li key={rowKey(row)}>
+            <li key={rowKey(row)} className={rowAction ? 'flex items-center gap-2' : undefined}>
               <Link
                 to={to(row)}
                 aria-label={linkName?.(row)}
                 // -mx-2 px-2: the hover area reaches 8px past the text, so the text lines up with the heading
-                className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-3 outline-none hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+                className={cn(
+                  '-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-3 outline-none hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)]',
+                  rowAction && 'min-w-0 flex-1',
+                )}
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--color-accent)]">
@@ -218,6 +227,7 @@ export function RelatedList<T>({
                 </span>
                 {trailing ? <span className="shrink-0">{trailing(row)}</span> : null}
               </Link>
+              {rowAction ? rowAction(row) : null}
             </li>
           ))}
         </ul>
