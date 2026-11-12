@@ -239,6 +239,24 @@ describe('retention holds over HTTP', () => {
     expect((await post(managerNoView, `/v1/contacts/${uuidv7()}/retention-hold`, HOLD)).status).toBe(403);
   });
 
+  // M1-21: the hold history is keyed by a Contact, so a merged Contact answers 301 and an erased one 410
+  it('GET /v1/contacts/{id}/retention-holds: merged answers 301 to the survivor (erased 410: test/m1-exit-contract.test.ts)', async () => {
+    const loser = await contact(staffA, A, 'Http Holds Merged Away');
+    const survivor = await contact(staffA, A, 'Http Holds Survivor');
+    const p = await (
+      await post(records, '/v1/contact-merges', { loser_id: loser, survivor_id: survivor })
+    ).json();
+    expect((await post(records, `/v1/contact-merges/${p.id}/confirm`)).status).toBe(200);
+    const moved = await fetch(url(`/v1/contacts/${loser}/retention-holds`), {
+      ...withSession(records),
+      redirect: 'manual',
+    });
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get('location')).toBe(`/v1/contacts/${survivor}/retention-holds`);
+    expect((await moved.json()).merged_into).toBe(survivor);
+    expect((await read(records, `/v1/contacts/${survivor}/retention-holds`)).status).toBe(200);
+  });
+
   it('a merged Contact does not reveal a held survivor (no redirect, no merged_into)', async () => {
     const loser = await contact(staffA, A, 'Http Merged Away');
     const survivor = await contact(staffA, A, 'Http Held Survivor');

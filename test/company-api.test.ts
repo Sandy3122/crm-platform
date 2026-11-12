@@ -311,6 +311,32 @@ describe('Contacts of a Company', () => {
     expect(erased.status).toBe(410);
   });
 
+  // M1-21: a merged Contact answers 301 to the survivor's list on every GET that is keyed by the Contact
+  it('GET /v1/contacts/{id}/companies on a merged Contact answers 301 to the survivor, never 409', async () => {
+    const co = await company('Redirect Co');
+    const keep = await contact(A, 'Redirect Keep');
+    const dup = await contact(A, 'Redirect Dup');
+    expect((await post(manager, `/v1/companies/${co}/contacts`, { contact_id: keep })).status).toBe(201);
+    const prop = await (
+      await post(manager, '/v1/contact-merges', { loser_id: dup, survivor_id: keep })
+    ).json();
+    expect((await post(manager, `/v1/contact-merges/${prop.id}/confirm`)).status).toBe(200);
+    const res = await read(manager, `/v1/contacts/${dup}/companies`);
+    expect(res.status).toBe(301);
+    expect(res.headers.get('location')).toBe(`/v1/contacts/${keep}/companies`);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = await res.json();
+    expect(body.code).toBe('record_merged');
+    expect(body.merged_into).toBe(keep);
+    // the survivor's own list is a normal 200
+    const own = await read(manager, `/v1/contacts/${keep}/companies`);
+    expect(own.status).toBe(200);
+    expect((await own.json()).data.map((c: { id: string }) => c.id)).toEqual([co]);
+    // a caller who cannot see the survivor is not told where it went: the record answers like an unknown one
+    const unknown = await capture(url(`/v1/contacts/${uuidv7()}/companies`), withSession(manager));
+    expect(unknown.status).toBe(404);
+  });
+
   it('a held Contact is hidden from the Company’s list and cannot be linked by a caller who may not see held records', async () => {
     const co = await company('Http Held Co');
     const p = await contact(A, 'Http Held Member');
