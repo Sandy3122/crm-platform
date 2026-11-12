@@ -27,7 +27,7 @@ function ActivitiesOfContact({ contact }: { contact: Contact }) {
   const due = (a: { due_at: string | null; location_id: string | null }) =>
     a.due_at
       ? t('contacts.activities.due', 'Due {date}', {
-          date: formatDateTime(a.due_at, locations.zoneFor(a.location_id)),
+          date: formatDateTime(a.due_at, locations.placeFor(a.location_id)),
         })
       : undefined;
   return (

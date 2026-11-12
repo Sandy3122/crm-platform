@@ -76,7 +76,7 @@ export function Component() {
           row.original.due_at ? (
             // in the Location's zone; a tenant-wide task (no Location) gets the lookup's fallback zone
             <span className="tabular-nums">
-              {formatDateTime(row.original.due_at, locations.zoneFor(row.original.location_id))}
+              {formatDateTime(row.original.due_at, locations.placeFor(row.original.location_id))}
             </span>
           ) : (
             <span className="text-[var(--color-muted)]">{t('activities.due.none', 'No due date')}</span>
