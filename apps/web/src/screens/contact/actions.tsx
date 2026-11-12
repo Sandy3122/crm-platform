@@ -10,6 +10,7 @@ import { Icon } from '@/components/ui/icon';
 import { toast } from '@/components/ui/toast';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { minorBadge } from '@/records/age-group';
 import { FormSheet } from '@/records/form-sheet';
 import { lower, t } from '@/records/t';
 import { type Contact, useContactRecord } from './shared';
@@ -59,6 +60,7 @@ export function ContactRecordHeader({ contact }: { contact: Contact }) {
   return (
     <RecordHeader
       title={contact.name}
+      status={minorBadge(contact.is_minor)}
       actions={
         <>
           <Button variant="outline" onPress={() => setEditing(true)}>
