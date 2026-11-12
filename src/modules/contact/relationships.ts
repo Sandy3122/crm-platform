@@ -110,6 +110,31 @@ async function wardRules(
   return loc && pack ? validRules(pack.defaults.ageOfMajority, loc.time_zone) : null;
 }
 
+/**
+ * Whether each Contact is under the age of majority of their own Location, on that Location's calendar day (M1-19).
+ * `null` means unknown, never "adult": no date of birth, no Location, or no readable rules (fail closed, the same
+ * rule the guardian check uses). One lookup per distinct Location, not per Contact.
+ */
+export async function minorStatus(
+  tx: TenantTx,
+  clock: Clock,
+  contacts: { id: string; dateOfBirth: string | null; locationId: string | null }[],
+): Promise<Map<string, boolean | null>> {
+  const out = new Map<string, boolean | null>();
+  const rulesByLocation = new Map<string, Awaited<ReturnType<typeof wardRules>>>();
+  for (const c of contacts) {
+    if (!c.dateOfBirth || !c.locationId) {
+      out.set(c.id, null);
+      continue;
+    }
+    if (!rulesByLocation.has(c.locationId))
+      rulesByLocation.set(c.locationId, await wardRules(tx, c.locationId));
+    const rules = rulesByLocation.get(c.locationId);
+    out.set(c.id, rules ? ageOn(c.dateOfBirth, dayIn(clock, rules.timeZone)) < rules.majority : null);
+  }
+  return out;
+}
+
 interface Row {
   id: string;
   from_contact_id: string;

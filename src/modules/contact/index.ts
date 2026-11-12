@@ -65,6 +65,7 @@ export {
   createRelationship,
   getRelationship,
   listRelationships,
+  minorStatus,
   type RelationshipAccess,
   type RelationshipRecord,
   type RelationshipScope,
