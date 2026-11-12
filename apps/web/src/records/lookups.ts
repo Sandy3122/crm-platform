@@ -65,3 +65,76 @@ export function useStages() {
 
 /** The words of a row whose stage id the lookup does not know (a refused lookup, or a stage that is gone). */
 export const unknownStage = (): string => t('leads.stage.unknown', 'Unknown stage');
+
+/** A lost reason or a source as the API lists it (the label is the tenant's own words). */
+export interface ChoiceInfo {
+  id: string;
+  key: string;
+  label: string;
+  retired: boolean;
+}
+
+/**
+ * GET /v1/inquiry-lost-reasons (retired ones included), only when `enabled`, so a screen that has no use for it
+ * never makes the call. Key `['inquiry-lost-reasons']`. The ONE lost-reasons hook: the Lead's details and history
+ * (`nameOf`), the stage form and the deal-close dialog (`reasons`, retired ones left out) all share its one cache
+ * entry. Needs `inquiries.view`; if it is refused or fails, `nameOf` returns undefined (the screen says "Unknown
+ * reason") and `reasons` is empty with `isError` set (a form says so in words). No retry: a refusal is final.
+ */
+export function useLostReasons(enabled = true) {
+  const query = useQuery({
+    queryKey: ['inquiry-lost-reasons'],
+    enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: async () => unwrap(await api().GET('/v1/inquiry-lost-reasons')).then((r) => r.data),
+  });
+  const byId = useMemo(() => new Map((query.data ?? []).map((r) => [r.id, r.label])), [query.data]);
+  // a Deal stores the reason's KEY (a code), retired reasons included: it is looked up here for its label
+  const byKey = useMemo(() => new Map((query.data ?? []).map((r) => [r.key, r.label])), [query.data]);
+  const reasons = useMemo<ChoiceInfo[]>(
+    () =>
+      (query.data ?? [])
+        .filter((r) => !r.retired_at)
+        .map((r) => ({ id: r.id, key: r.key, label: r.label, retired: false })),
+    [query.data],
+  );
+  return {
+    /** true only while the call is in flight */
+    isLoading: enabled && query.isPending,
+    isError: enabled && query.isError,
+    nameOf: (reasonId: string | null | undefined): string | undefined =>
+      reasonId ? byId.get(reasonId) : undefined,
+    /** the tenant's label for a reason's key (what a Deal stores), or undefined when unknown or not loaded */
+    labelOfKey: (key: string | null | undefined): string | undefined => (key ? byKey.get(key) : undefined),
+    /** the reasons a person can pick now */
+    reasons,
+  };
+}
+
+export interface SourceInfo extends ChoiceInfo {
+  category: string;
+}
+
+/**
+ * GET /v1/inquiry-sources, only when `enabled` (a form that offers a source). Key `['inquiry-sources']`. Retired
+ * sources are left out of what a person can pick. If the call is refused or fails the form offers no source
+ * (the source category can still be chosen) and says so.
+ */
+export function useSources(enabled = true) {
+  const query = useQuery({
+    queryKey: ['inquiry-sources'],
+    enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: async () => unwrap(await api().GET('/v1/inquiry-sources')).then((r) => r.data),
+  });
+  const sources = useMemo<SourceInfo[]>(
+    () =>
+      (query.data ?? [])
+        .filter((s) => !s.retired_at)
+        .map((s) => ({ id: s.id, key: s.key, label: s.label, category: s.category, retired: false })),
+    [query.data],
+  );
+  return { sources, isLoading: enabled && query.isPending, isError: enabled && query.isError };
+}
