@@ -14,15 +14,18 @@ import { RowLink } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { useActivityActions } from './actions';
 import { type Activity, tenantWide, useActivityRecord } from './shared';
 
 function Overview({ activity }: { activity: Activity }) {
   const locations = useLocations();
   const zone = locations.zoneFor(activity.location_id);
   const contactName = useContactName(activity.contact_id);
+  const { actions, banner } = useActivityActions(activity);
   return (
     <RecordPage>
-      <RecordHeader title={activityTitle(activity)} />
+      <RecordHeader title={activityTitle(activity)} actions={actions} />
+      {banner}
       <RecordBody>
         <RecordSection title={t('activities.detail.details', 'Details')}>
           <FieldList

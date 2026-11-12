@@ -19,6 +19,7 @@ import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { NewActivityButton } from './actions';
 import { type Activity, type ActivityState, STATES, tenantWide } from './shared';
 
 const ALL = 'all';
@@ -96,6 +97,7 @@ export function Component() {
   return (
     <RecordPage>
       <ListHeader
+        actions={<NewActivityButton />}
         title={things}
         description={t('activities.list.description', 'Calls and follow-ups across your Locations.')}
       />
