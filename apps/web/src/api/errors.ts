@@ -106,6 +106,7 @@ export function fieldMessage(code: string): string {
     case 'minLength':
       return t('api.field.minLength', 'Enter at least one character.');
     case 'maxLength':
+    case 'too_long':
       return t('api.field.maxLength', 'This is too long. Use a shorter value.');
     case 'enum':
       return t('api.field.enum', 'Pick one of the choices offered.');
@@ -121,6 +122,14 @@ export function fieldMessage(code: string): string {
       );
     case 'invalid_email':
       return t('api.field.invalidEmail', 'Enter a valid e-mail address.');
+    // an action the record's current state does not allow (the screen reads the record again at once)
+    case 'invalid_transition':
+      return t(
+        'api.field.invalidTransition',
+        'This cannot be done in its current state. The page now shows the latest state.',
+      );
+    case 'already_open':
+      return t('api.field.alreadyOpen', 'It is already open. The page now shows the latest state.');
     case 'invalid':
     case 'type':
       return t('api.field.invalidValue', 'This value is not valid. Check it and try again.');
@@ -190,6 +199,11 @@ export function problemMessage(e: ApiError): string {
       );
     case 'inquiry_stage_retired':
       return t('api.problem.stageRetired', 'This stage is retired. Pick another stage.');
+    case 'task_subject_mismatch':
+      return t(
+        'api.problem.subjectMismatch',
+        'The records chosen do not belong together. Close this form and start again from the record’s own page.',
+      );
     case 'request_in_progress':
       return t(
         'api.problem.inProgress',
