@@ -30,6 +30,18 @@ export function isUnknownOutcome(error: unknown): boolean {
   return error.status === 409 && error.code === 'request_in_progress';
 }
 
+/**
+ * A 400 that says the record is not in the state the action needs (a task that is not open, a deal that is already
+ * open): the screen was out of date, so it reads the record again, like after a 409.
+ */
+export function isWrongState(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 400 &&
+    error.fieldErrors.some((f) => f.code === 'invalid_transition' || f.code === 'already_open')
+  );
+}
+
 export type Outcome = 'known' | 'unknown';
 
 export interface KeyKeeper {
