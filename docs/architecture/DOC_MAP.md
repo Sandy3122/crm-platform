@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (78 KB, 574 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (89 KB, 781 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -994,6 +994,33 @@
     - 528: 7.2 Recorded change to PADR-071: stronger sign-in for tenant admins and operator support access
     - 557: 7.3 Owner actions and facts (not decisions; none blocks M1)
     - 570: 7.4 Knowledge snapshot follow-up
+  - 577: 8. PADR-074 — A2: a running handler finishes, but its result is withheld from a removed member (AMENDMENT, ACCEPTED)
+    - 586: Exact text that changes
+    - 603: Decision
+    - 627: Problem/Context
+    - 633: Alternatives (strongest case for each)
+    - 643: Reason
+    - 648: Trade-offs
+    - 655: Risks
+    - 663: Operational Impact
+    - 669: Security/Scalability Impact
+    - 675: Future Migration Path
+    - 680: Sources (read 2026-11-12)
+    - 687: Classification
+    - 693: Follow-ups (not done here)
+  - 699: 9. PADR-075 — A11: Keycloak events leave the criterion while no external identity provider is used (AMENDMENT, ACCEPTED)
+    - 705: Exact text that changes
+    - 716: Decision
+    - 728: Problem/Context
+    - 734: Alternatives (strongest case for each)
+    - 743: Reason
+    - 748: Trade-offs
+    - 752: Risks
+    - 757: Operational Impact
+    - 762: Security/Scalability Impact
+    - 766: Future Migration Path
+    - 771: Sources (read 2026-11-12)
+    - 776: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
