@@ -578,4 +578,68 @@ describe('races (5 rounds each; each fails if its lock is removed or taken in th
       expect(['stale', 'deal_closed']).toContain(versioned.find((r) => r !== 'ok'));
     }
   });
+
+  // M1-21: updateDeal, closeDeal, reopenDeal and the subject-link changes lock the primary Contact FOR SHARE and then
+  // the Deal (the order of the Deal Party code), so they cannot deadlock with a merge (Contact FOR UPDATE, then the
+  // ON UPDATE CASCADE onto the Deal) or an erasure (Contact FOR UPDATE).
+  it('updateDeal racing a confirmed merge of the Deal’s primary Contact: no deadlock, no 5xx; the Deal ends on the survivor', async () => {
+    for (let round = 0; round < 5; round++) {
+      const dup = await dealOf(A, `Race Update Dup ${round}`);
+      const keep = await person(A, `Race Update Keep ${round}`);
+      const p = await propose(A, dup.p.id, keep.id);
+      const [one, two, merged] = await Promise.all([
+        code(run(A, (c) => updateDeal(c, dup.d.id, { amountMinor: 111_000 } as never))),
+        code(run(A, (c) => updateDeal(c, dup.d.id, { amountMinor: 222_000 } as never))),
+        code(confirm(A, p.id)),
+      ]);
+      expect(merged, `round ${round}`).toBe('ok');
+      for (const r of [one, two])
+        expect(['ok', 'record_merged'], `round ${round}: ${[one, two]}`).toContain(r);
+      expect(await primaryOf(A, dup.d.id), `round ${round}`).toBe(keep.id);
+      const row = await q<{ amount_minor: number; version: number }>(
+        A,
+        sql`select amount_minor, version from deal.deal where id = ${dup.d.id}`,
+      );
+      const wrote = [one === 'ok' ? 111_000 : null, two === 'ok' ? 222_000 : null].filter((x) => x !== null);
+      // an update that answered ok is in the row (the last one to commit wins); none ok leaves the original amount
+      expect(wrote.length === 0 ? [90_000] : wrote, `round ${round}: ${[one, two]}`).toContain(
+        Number(row[0]?.amount_minor),
+      );
+      // after the merge the Deal is reachable only through the survivor: the loser's Deal list is empty
+      const own = await q<{ n: number }>(
+        A,
+        sql`select count(*)::int as n from deal.deal where primary_contact_id = ${dup.p.id}`,
+      );
+      expect(own[0]?.n, `round ${round}`).toBe(0);
+    }
+  });
+
+  it('closeDeal racing an erasure of the Deal’s primary Contact: no deadlock, no 5xx; a lost race leaves the Deal exactly as it was', async () => {
+    for (let round = 0; round < 5; round++) {
+      const { p, d } = await dealOf(A, `Race Erase Close Lead ${round}`);
+      const [closed, erased] = await Promise.all([
+        code(run(A, (c) => closeDeal(c, d.id, { outcome: 'won' } as never))),
+        code(erase(A, p.id)),
+      ]);
+      expect(erased, `round ${round}`).toBe('ok');
+      expect(['ok', 'record_erased', 'not_found'], `round ${round}: ${closed}`).toContain(closed);
+      await drainD();
+      const row = await q<{ outcome: string; version: number; primary_contact_id: string }>(
+        A,
+        sql`select outcome, version, primary_contact_id from deal.deal where id = ${d.id}`,
+      );
+      // the Deal is never deleted or re-pointed by an erasure (amendment E)
+      expect(row[0]?.primary_contact_id, `round ${round}`).toBe(p.id);
+      if (closed === 'ok') expect(row[0], `round ${round}`).toMatchObject({ outcome: 'won', version: 2 });
+      else expect(row[0], `round ${round}: ${closed}`).toMatchObject({ outcome: 'open', version: 1 });
+      // a close after the erasure has committed is refused (410 during the lag, then 404): an erased Contact's Deal
+      // is not changed. This is what fails when the Contact lock is missing, because then the close always wins.
+      const settled = await dealOf(A, `Race Erase Settled Lead ${round}`);
+      expect(await code(erase(A, settled.p.id)), `round ${round}`).toBe('ok');
+      const after = await code(run(A, (c) => closeDeal(c, settled.d.id, { outcome: 'won' } as never)));
+      expect(['record_erased', 'not_found'], `round ${round}: ${after}`).toContain(after);
+      const kept = await q(A, sql`select outcome, version from deal.deal where id = ${settled.d.id}`);
+      expect(kept, `round ${round}`).toEqual([{ outcome: 'open', version: 1 }]);
+    }
+  });
 });
