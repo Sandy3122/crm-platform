@@ -177,18 +177,26 @@ export async function lockDeal(
  * Contact moved: a retry succeeds).
  */
 export async function lockDealAndContact(c: DealCtx, id: string, expectedVersion?: number): Promise<DealRow> {
-  const seen = isUuid(id)
-    ? await c.tx.db
-        .selectFrom('deal.deal')
-        .select('primary_contact_id')
-        .where('id', '=', id)
-        .executeTakeFirst()
-    : undefined;
-  if (!seen) throw new ProblemError('not_found');
-  await lockContactShared(c, seen.primary_contact_id);
-  const cur = await lockDeal(c, id, expectedVersion);
-  if (cur.primary_contact_id !== seen.primary_contact_id) throw new ProblemError('record_merged');
-  return cur;
+  for (let attempt = 0; ; attempt++) {
+    const seen = isUuid(id)
+      ? await c.tx.db
+          .selectFrom('deal.deal')
+          .select('primary_contact_id')
+          .where('id', '=', id)
+          .executeTakeFirst()
+      : undefined;
+    if (!seen) throw new ProblemError('not_found');
+    try {
+      await lockContactShared(c, seen.primary_contact_id);
+    } catch (e) {
+      // a merge moved the Deal to the survivor since the read: read it once more before refusing
+      if (attempt === 0 && e instanceof ProblemError && e.code === 'record_merged') continue;
+      throw e;
+    }
+    const cur = await lockDeal(c, id, expectedVersion);
+    if (cur.primary_contact_id !== seen.primary_contact_id) throw new ProblemError('record_merged');
+    return cur;
+  }
 }
 
 function checkAmount(amount: unknown): number {
