@@ -210,7 +210,17 @@ export const NAV: NavItem[] = [
           page('stages', 'stages', m('nav.stages', 'Stages'), 'inquiries.view'),
           page('sources', 'sources', m('nav.sources', 'Sources'), 'inquiries.view'),
           page('lost-reasons', 'lost-reasons', m('nav.lostReasons', 'Lost reasons'), 'inquiries.view'),
+          page('referrers', 'referrers', m('nav.referrers', 'Referrers'), 'inquiries.view'),
+          page('inactivity', 'inactivity', m('nav.inactivity', 'Inactivity rule'), 'inquiry_settings.manage'),
         ],
+      },
+      {
+        id: 'data',
+        label: m('nav.data', 'Data'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'data',
+        children: [page('saved-views', 'saved-views', m('nav.savedViews', 'Saved views'), 'inquiries.view')],
       },
       {
         id: 'customisation',
@@ -218,7 +228,18 @@ export const NAV: NavItem[] = [
         icon: Settings,
         iconName: 'Settings',
         path: 'customisation',
-        children: [page('custom-fields', 'custom-fields', m('nav.customFields', 'Custom fields'))],
+        children: [
+          page('words', 'words', m('nav.words', 'Words')),
+          page('custom-fields', 'custom-fields', m('nav.customFields', 'Custom fields')),
+        ],
+      },
+      {
+        id: 'account',
+        label: m('nav.account', 'Account'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'account',
+        children: [page('profile', 'profile', m('nav.profile', 'Profile'))],
       },
       {
         id: 'integrations',

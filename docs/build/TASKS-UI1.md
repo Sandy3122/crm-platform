@@ -46,11 +46,19 @@ Acceptance:
       never "Connected"; `integrations-catalogue.test.ts`).
 
 ## UI1-04 Inactivity rule page
-Status: planned · Depends on: UI1-02 · API: `/v1/inquiry-settings/inactivity` (+ `/preview`, `/changes/{id}`)
-- [ ] Shows the rule, the preview count before applying, the pending change; applying needs `inquiry_settings.manage`.
+Status: done (2026-11-13; Claude Code, branch `ui1-settings-rest`) · Depends on: UI1-02 · API: `/v1/inquiry-settings/inactivity` (+ `/preview`, `/changes/{id}`)
+- [x] `/settings/lead-settings/inactivity` (`inquiry_settings.manage`): shows the rule and the tenant's range; changing the
+      number is two steps, PREVIEW (how many open Leads would close now) then APPLY "from now on only" or "also close the
+      waiting ones" (the page follows the background close until it ends). A changed number hides the old preview.
+      Out-of-range input is caught in the form (nothing sent); 409 codes show in words; 403 shows not-permitted.
+- Evidence: `tests/settings-inactivity.spec.ts` (12 tests: exact requests, progress, refusals, storage, four looks).
 
 ## UI1-05 Locations and Referrers pages (read, then manage where the API allows)
-Status: planned · Depends on: UI1-02
+Status: done (2026-11-13; Locations in UI1-03, Referrers on `ui1-settings-rest`) · Depends on: UI1-02
+- [x] Referrers: list (active first), Retire and Reactivate (PATCH with If-Match). The list API carries ids only and a
+      screen never reads one record per row, so a row says "Contact" or "Company" and links to the record.
+      **Not built:** "Add referrer" (needs a way to pick a Contact or Company: no search yet).
+- Evidence: `tests/settings-referrers.spec.ts` (9 tests).
 
 ## UI1-06 Lead and Contact list upgrade (the Leadsaka list feel)
 Status: done (2026-11-13; Claude Code, branch `ui1-06-list-upgrade`) · Depends on: UI1-01
@@ -75,16 +83,38 @@ Status: done (2026-11-13; Claude Code, branch `ui1-06-list-upgrade`) · Depends 
   with the panel open in light, dark, LTR, RTL). Screenshots looked at in light, dark, RTL and at 375px.
 
 ## UI1-07 Saved views and column chooser
-Status: planned · Depends on: UI1-06 · API: `/v1/saved-views` (check that columns can be stored; if not, contract task first)
-- [ ] Visible / Hidden columns with order, per user; "Save view", share, set default; Settings > Data > Saved views lists them.
+Status: done in part (2026-11-13; Claude Code, branch `ui1-settings-rest`) · Depends on: UI1-06 · API: `/v1/saved-views`
+- [x] Checked the API: a view stores a name, `shared` and FILTERS only. For Leads the allowed filters are `stage_id`,
+      `outcome`, `source_category` (+ `contact_id`, `referrer_id`, one custom field); Contacts, Companies, Tasks, Deals have
+      none. **Columns (visible, hidden, order) and a default view cannot be stored: contract task first (below).**
+- [x] Leads list: pick a saved view (it sets the tabs and the Filters), "Save view" when filters are applied (name, share).
+      Settings > Data > Saved views: list, rename, share or unshare, delete (with a confirmation); the buttons show for
+      everyone because the client does not know the owner, and a refusal is said in words.
+- [ ] **Needs a contract change first (owner):** `columns` (ordered, with hidden ones) and `is_default` on a saved view, per
+      user; then the column chooser. Until then DataTable's own column toggle is in-memory only.
+- Evidence: `tests/saved-views.spec.ts` (14 tests), `screens/lead/views.test.ts` (unit).
 
 ## UI1-08 Account profile page
-Status: planned · Depends on: UI1-01 · API: `/v1/auth/session` (read only until a profile route exists)
+Status: done (2026-11-13; Claude Code, branch `ui1-settings-rest`) · Depends on: UI1-01 · API: `/v1/auth/session` (read only until a profile route exists)
+- [x] Read only: when this sign-in ends (viewer's time zone), Sign out, and a plain note that name, e-mail and language are
+      not available yet (the session read gives only the tenant, the expiry and the CSRF token). No secret on the page.
+- Evidence: `tests/settings-profile.spec.ts` (7 tests).
 
 ## UI1-09 Words page (rename record types)
-Status: planned · Depends on: UI1-01 · Context: `nav/label-overrides.ts`; needs a tenant-config API to persist (M9)
+Status: done in part (2026-11-13; Claude Code, branch `ui1-settings-rest`) · Depends on: UI1-01 · Context: `nav/label-overrides.ts`
+- [x] Read only: the five record types with the standard word and the word in use (one and many), from the same helper
+      every screen uses. **Renaming is not built:** there is no stored tenant setting yet (tenant-config API, M9), so the
+      page says so and offers no box that cannot save.
+- Evidence: `tests/settings-words.spec.ts` (6 tests).
 
 ## Slice 2 — Needs backend first (each is a contract + migration + review, then UI)
+
+**Not started, on purpose (2026-11-13):** each of UI1-10 to UI1-14 needs a new API (contract, migration, isolation review)
+or a later milestone, and a migration commit is the owner's decision (AGENTS.md). No screen ships before its endpoint
+(`LEADSAKA_ADAPTATION.md` §5), and the UI must never fake one. What each is waiting for: UI1-10 bulk route + work kind;
+UI1-11 connector config APIs (M3 Unite, M4 WhatsApp, M5 Meta, M11 API keys); UI1-12 custom-field routes (migration 000014
+has the tables, no route); UI1-13 members list and role routes; UI1-14 routing rules, hosted forms, import/export, an
+activity-log route. Recommended order for the owner: UI1-13 (Team, most asked) then UI1-12, then UI1-10.
 
 ## UI1-10 Bulk operations
 Status: planned · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
@@ -116,6 +146,7 @@ Status: done (2026-11-12, branch `ui1-responsive-audit`) · Depends on: UI1-01
       phone reaches every Settings page through More. 120 checks pass.
 - [x] Found by looking at the screenshots (the tests passed): on a phone the Settings tables scrolled sideways and Rename
       and Retire were off-screen. Below `md` the managed lists are now cards (`ChoiceList`), tested at 390 wide.
+- [x] The five Settings pages added in UI1-04, 05, 07, 08 and 09 are in the audit too (161 checks pass).
 - [ ] Open: record lists (Leads, Contacts...) still scroll sideways inside their box on a phone. That is normal for a data
       table and rows open on tap, but a card layout for lists is a design decision for UI1-06.
 

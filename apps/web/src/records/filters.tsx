@@ -6,11 +6,10 @@ import { useId } from 'react';
 import type { Key } from 'react-aria-components';
 import { Button } from '@/components/ui/button';
 import { Select, SelectItem } from '@/components/ui/select';
+import { OUTCOMES, type Outcome } from './outcome-values';
 import { t } from './t';
 
-/** The outcomes the list APIs accept for `outcome` (enum of GET /v1/inquiries and GET /v1/deals). */
-export const OUTCOMES = ['open', 'won', 'lost'] as const;
-export type Outcome = (typeof OUTCOMES)[number];
+export { OUTCOMES, type Outcome } from './outcome-values';
 
 export function outcomeWord(outcome: Outcome): string {
   switch (outcome) {
