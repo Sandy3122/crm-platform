@@ -5,6 +5,7 @@
 import { SearchX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, useLocation, useParams } from 'react-router';
+import { SubNav } from '@/components/layout/sidebar';
 import { RecordBreadcrumbs } from '@/components/patterns/record-page';
 import {
   EmptyState,
@@ -24,8 +25,8 @@ const FOCUS =
 export function ScreenFrame({ item, children }: { item: NavItem; children: ReactNode }) {
   const { pathname } = useLocation();
   const crumbs = breadcrumbs(pathname, NAV).map((c) => ({ label: label(c.label), to: c.to }));
-  return (
-    <div className="flex min-h-full flex-col">
+  const body = (
+    <div className="flex min-h-full min-w-0 flex-1 flex-col">
       {crumbs.length > 1 ? (
         <div className="px-6 pt-4">
           <RecordBreadcrumbs items={crumbs} />
@@ -34,6 +35,37 @@ export function ScreenFrame({ item, children }: { item: NavItem; children: React
       <TabStrip item={item} />
       {children}
     </div>
+  );
+  // A module with `subNav: 'sidebar'` (Settings) shows its groups and pages as a panel beside the screen, the way
+  // a settings area is read: all the groups at once, the open page marked.
+  // (a page's route is framed with its own item, so the module is found from the first segment of the address)
+  const owner = NAV.find((m) => m.path === pathname.split('/')[1]);
+  if (owner?.subNav === 'sidebar' && owner.children?.length) {
+    return (
+      // the top bar is 3rem: the panel runs the full height of the window even on a short page
+      <div className="flex min-h-[calc(100dvh-3rem)]">
+        <SettingsNav item={owner} />
+        {body}
+      </div>
+    );
+  }
+  return body;
+}
+
+/** The pages of a module as a secondary panel (desktop; on a phone the More sheet lists the same pages). */
+function SettingsNav({ item }: { item: NavItem }) {
+  return (
+    <nav
+      aria-label={label(item.label)}
+      className="hidden w-60 shrink-0 border-e border-[var(--color-line)] bg-[var(--color-surface)] md:block"
+    >
+      <div className="sticky top-0 max-h-[calc(100dvh-3rem)] overflow-y-auto px-2 py-4">
+        <h2 className="px-2.5 pb-2 text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
+          {label(item.label)}
+        </h2>
+        <SubNav items={item.children ?? []} base={`/${item.path}`} depth={0} />
+      </div>
+    </nav>
   );
 }
 
