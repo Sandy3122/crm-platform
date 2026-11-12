@@ -65,8 +65,13 @@ const filtered =
 /** The two filter selects, found by their labels (a column header button has no listbox popup). */
 const stageSelect = (page: Page) =>
   page.locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Stage$/ }));
-const outcomeSelect = (page: Page) =>
-  page.locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ }));
+const sourceSelect = (page: Page) =>
+  page.locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Source$/ }));
+/** The outcome is a row of tabs (UI1-06). */
+const outcomeTab = (page: Page, name: string) => page.getByRole('tab', { name: new RegExp(`^${name}`) });
+/** The stage and source selects live in the Filters panel: open it, change the draft, then Apply. */
+const openFilters = (page: Page) => page.getByRole('button', { name: /^Filters/ }).click();
+const applyFilters = (page: Page) => page.getByRole('button', { name: 'Apply', exact: true }).click();
 
 const rowOf = (page: Page, n: number) =>
   page.getByRole('row').filter({ has: page.locator(`a[href="/leads/${id('inquiry', n)}"]`) });
@@ -117,8 +122,10 @@ test.describe('lead list', () => {
     await mockApi(page, { '/v1/inquiries': page1([ONE]), '/v1/inquiry-stages': forbidden });
     await page.goto('/leads');
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toHaveText('Unknown stage');
+    await openFilters(page);
     await expect(stageSelect(page)).toHaveCount(0);
-    await expect(outcomeSelect(page)).toBeVisible();
+    await expect(sourceSelect(page)).toBeVisible();
+    await expect(outcomeTab(page, 'Open')).toBeVisible();
     await expect(page.locator('[data-state="error"]')).toHaveCount(0);
   });
 
@@ -195,10 +202,14 @@ test.describe('lead list', () => {
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
     expect(answer.queries[0]).not.toContain('stage_id');
     expect(answer.queries[0]).not.toContain('outcome');
+    await openFilters(page);
     await expect(stageSelect(page)).toContainText('All stages');
     await stageSelect(page).click();
     await expect(page.getByRole('option')).toHaveText(['All stages', 'Test stage 1', 'Test stage 2']);
     await page.getByRole('option', { name: 'Test stage 2' }).click();
+    // a choice in the panel is only a draft: nothing is asked of the API until Apply
+    expect(answer.queries.at(-1)).toBe('');
+    await applyFilters(page);
     await expect(page.locator(`a[href="/leads/${TWO.id}"]`)).toBeVisible();
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toHaveCount(0);
     expect(answer.queries.at(-1)).toBe(`?stage_id=${id('stage', 2)}`);
@@ -208,41 +219,67 @@ test.describe('lead list', () => {
       session: Object.keys(sessionStorage),
     }));
     expect(stored).toEqual({ local: [], session: [] });
+    await openFilters(page);
     await stageSelect(page).click();
     await page.getByRole('option', { name: 'All stages' }).click();
+    await applyFilters(page);
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
     expect(answer.queries.every((q) => q === '' || q === `?stage_id=${id('stage', 2)}`)).toBe(true);
   });
 
-  test('outcome filter offers the API outcomes and sends `outcome=won`; with a stage it sends both', async ({ page }) => {
+  test('outcome tabs: All, Open, Won, Lost; Won sends `outcome=won`, a count pill sits on the selected tab only, and with a stage it sends both', async ({ page }) => {
     const answer = recording(filtered([ONE, TWO]));
     await mockApi(page, { '/v1/inquiries': answer });
     await page.goto('/leads');
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
-    await expect(outcomeSelect(page)).toContainText('All outcomes');
-    await outcomeSelect(page).click();
-    await expect(page.getByRole('option')).toHaveText(['All outcomes', 'Open', 'Won', 'Lost']);
-    await page.getByRole('option', { name: 'Won' }).click();
+    await expect(page.getByRole('tab')).toHaveText(['All2', 'Open', 'Won', 'Lost']);
+    await expect(outcomeTab(page, 'All')).toHaveAttribute('aria-selected', 'true');
+    await outcomeTab(page, 'Won').click();
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toHaveCount(0);
     await expect(page.locator(`a[href="/leads/${TWO.id}"]`)).toBeVisible();
     expect(answer.queries.at(-1)).toBe('?outcome=won');
+    await expect(page.getByRole('tab')).toHaveText(['All', 'Open', 'Won1', 'Lost']);
+    await openFilters(page);
     await stageSelect(page).click();
     await page.getByRole('option', { name: 'Test stage 2' }).click();
+    await applyFilters(page);
     await expect.poll(() => answer.queries.at(-1)).toContain('outcome=won');
     expect(answer.queries.at(-1)).toContain(`stage_id=${id('stage', 2)}`);
     expect(new URL(page.url()).search).toBe('');
   });
 
-  test('a filter with no rows says so, keeps both selects so it can be undone, and never offers a create button', async ({ page }) => {
+  test('source filter sends `source_category`, Reset clears every filter and the tab, and the button counts what is applied', async ({ page }) => {
+    const answer = recording(filtered([ONE, TWO]));
+    await mockApi(page, { '/v1/inquiries': answer });
+    await page.goto('/leads');
+    await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
+    await openFilters(page);
+    await sourceSelect(page).click();
+    await expect(page.getByRole('option')).toHaveCount(11); // All sources + the ten API categories
+    await page.getByRole('option', { name: 'WhatsApp ad' }).click();
+    await applyFilters(page);
+    await expect.poll(() => answer.queries.at(-1)).toBe('?source_category=whatsapp_ad');
+    await expect(page.getByRole('button', { name: /^Filters/ })).toContainText('1');
+    await expect(page.getByRole('region', { name: 'Filters' })).toHaveCount(0); // Apply closes the panel
+    await outcomeTab(page, 'Won').click();
+    await openFilters(page);
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    // the unfiltered list is already in the query cache, so Reset shows both rows again without a new request
+    await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
+    await expect(page.locator(`a[href="/leads/${TWO.id}"]`)).toBeVisible();
+    await expect(outcomeTab(page, 'All')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: /^Filters/ })).not.toContainText('1');
+    expect(new URL(page.url()).search).toBe('');
+  });
+
+  test('a filter with no rows says so, keeps the tabs and the Filters button so it can be undone, and never offers a create button', async ({ page }) => {
     await mockApi(page, { '/v1/inquiries': filtered([ONE]) });
     await page.goto('/leads');
-    await outcomeSelect(page).click();
-    await page.getByRole('option', { name: 'Lost' }).click();
+    await outcomeTab(page, 'Lost').click();
     await expect(page.locator('[data-state="empty"]')).toContainText('No leads match these filters');
     await expect(page.locator('[data-state="empty"]')).not.toContainText('No leads yet');
-    await expect(stageSelect(page)).toBeVisible();
-    await outcomeSelect(page).click();
-    await page.getByRole('option', { name: 'All outcomes' }).click();
+    await expect(page.getByRole('button', { name: /^Filters/ })).toBeVisible();
+    await outcomeTab(page, 'All').click();
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
   });
 
@@ -267,10 +304,14 @@ test.describe('lead list', () => {
     const answer = recording(filtered([ONE, TWO]));
     await mockApi(page, { '/v1/inquiries': answer });
     await page.goto('/leads');
+    await page.getByRole('button', { name: /^Filters/ }).focus();
+    await page.keyboard.press('Enter');
     await stageSelect(page).focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Apply', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => answer.queries.at(-1)).toContain('stage_id=');
   });
@@ -555,8 +596,7 @@ test.describe('privacy and words', () => {
     });
     await page.goto('/leads');
     await page.getByRole('button', { name: 'Load more' }).click();
-    await outcomeSelect(page).click();
-    await page.getByRole('option', { name: 'Open' }).click();
+    await outcomeTab(page, 'Open').click();
     await page.locator(`a[href="/leads/${ONE.id}"]`).click();
     await expect(page.getByRole('heading', { name: 'Lead', level: 1 })).toBeVisible();
     await page.getByRole('navigation', { name: SECTIONS.name }).getByRole('link', { name: 'Stage history' }).click();
@@ -640,5 +680,27 @@ for (const scheme of ['light', 'dark'] as const) {
         await context.close();
       });
     }
+  }
+}
+
+// UI1-06: the Filters panel opened, in the four looks (the loaded list above is checked without it)
+for (const scheme of ['light', 'dark'] as const) {
+  for (const dir of ['ltr', 'rtl'] as const) {
+    test(`a11y ${scheme} ${dir}: list with the Filters panel open has no serious or critical violations`, async ({ browser }) => {
+      const context = await browser.newContext({ colorScheme: scheme });
+      if (dir === 'rtl') await context.addInitScript(() => localStorage.setItem('crm-locale', 'ar'));
+      await mockSignedIn(context);
+      const page = await context.newPage();
+      await mockApi(page, { '/v1/inquiries': page1([ONE, TWO]) });
+      await page.goto('/leads', { waitUntil: 'networkidle' });
+      await expect(page.locator('html')).toHaveAttribute('dir', dir);
+      await expect(page.locator('[data-state="loading"]')).toHaveCount(0);
+      await page.locator('button[aria-expanded="false"][aria-controls]').click();
+      await expect(page.locator('section[id]')).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+      const serious = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+      expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 120)).join(' | ')}`)).toEqual([]);
+      await context.close();
+    });
   }
 }

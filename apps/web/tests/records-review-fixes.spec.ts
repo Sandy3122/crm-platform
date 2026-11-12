@@ -439,13 +439,12 @@ test.describe('empty states', () => {
     };
     await mockApi(page, { '/v1/inquiries': byOutcome });
     await page.goto('/leads');
-    await main(page).locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ })).click();
-    await page.getByRole('option', { name: 'Lost' }).click();
+    await main(page).getByRole('tab', { name: /^Lost/ }).click();
     await expect(page.locator('[data-state="empty"]')).toContainText('No leads match these filters');
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(main(page).getByRole('table')).toBeVisible();
-    await expect(main(page).locator('button[aria-haspopup="listbox"]').first()).toBeFocused();
-    await expect(main(page).locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ }))).toContainText('All outcomes');
+    await expect(main(page).getByRole('button', { name: /^Filters/ })).toBeFocused();
+    await expect(main(page).getByRole('tab', { name: /^All/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('Deals and Activities have one filter, so the button says "Clear filter", and it resets it and keeps focus', async ({ page }) => {
@@ -595,15 +594,14 @@ test.describe('review 2: long names, the Amount column on a phone, link names', 
     }
   });
 
-  test('the Leads list has two filters and says "Clear filters"', async ({ page }) => {
+  test('the Leads list has several filters (tabs, Stage, Source) and says "Clear filters"', async ({ page }) => {
     const none = (route: import('@playwright/test').Route) => {
       const outcome = new URL(route.request().url()).searchParams.get('outcome');
       return page1(outcome ? [] : [inquiry(1)])(route);
     };
     await mockApi(page, { '/v1/inquiries': none });
     await page.goto('/leads');
-    await main(page).locator('button[aria-haspopup="listbox"]').and(page.getByRole('button', { name: /Outcome$/ })).click();
-    await page.getByRole('option', { name: 'Lost' }).click();
+    await main(page).getByRole('tab', { name: /^Lost/ }).click();
     await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
   });
 });

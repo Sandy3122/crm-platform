@@ -69,6 +69,21 @@ export const unknownReason = (): string => t('leads.lostReason.unknown', 'Unknow
 
 export { useLostReasons } from '@/records/lookups';
 
+/** The source categories the list API's `source_category` filter accepts, in the order a person scans them. */
+export const SOURCE_CATEGORIES = [
+  'meta_ads',
+  'whatsapp_ad',
+  'google_ads',
+  'website',
+  'referral',
+  'walk_in',
+  'phone',
+  'organic_social',
+  'other',
+  'unknown',
+] as const;
+export type SourceCategory = (typeof SOURCE_CATEGORIES)[number];
+
 /** The source categories the API can send (enum of the Inquiry's first touch), in the words a person uses. */
 export function sourceLabel(category: string): string {
   switch (category) {

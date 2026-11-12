@@ -102,6 +102,7 @@ export function LoadMoreTable<T>({
   getRowId,
   rowHref,
   filters,
+  density = 'compact',
 }: {
   /** the table's accessible name, for example `contacts.list.table` "Contacts" */
   label: string;
@@ -111,6 +112,8 @@ export function LoadMoreTable<T>({
   /** where Enter or a click on the row goes: the record's detail path (nav/paths.ts `recordPath`) */
   rowHref: (row: T) => string;
   filters?: ReactNode;
+  /** record lists are compact by default (UI1-06); a list that needs air can ask for `comfortable` */
+  density?: 'comfortable' | 'compact';
 }) {
   const navigate = useNavigate();
   const count = Math.max(list.rows.length, 1);
@@ -128,6 +131,7 @@ export function LoadMoreTable<T>({
         pagination={{ pageIndex: 0, pageSize: count, total: list.rows.length, onPageChange: () => {} }}
         showPagination={false}
         maxBodyHeight="65vh"
+        density={density}
       />
       <LoadMoreFooter list={list} />
     </div>

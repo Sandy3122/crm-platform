@@ -53,10 +53,26 @@ Status: planned · Depends on: UI1-02 · API: `/v1/inquiry-settings/inactivity` 
 Status: planned · Depends on: UI1-02
 
 ## UI1-06 Lead and Contact list upgrade (the Leadsaka list feel)
-Status: planned · Depends on: UI1-01
-- [ ] Compact density default, sticky header, count-pill tabs (All / Open / Won / Lost), multi-select column filters with
-      Reset and Apply, "Create" button. No search text in the address (rule stays).
-- [ ] Server-side search only when the API has it (M8); until then no search box.
+Status: done (2026-11-13; Claude Code, branch `ui1-06-list-upgrade`) · Depends on: UI1-01
+- [x] Compact density default (`DataTable` `density`, 36px rows, `LoadMoreTable` defaults to compact, so every record list
+      has it), sticky header (already in `DataTable`, kept; test checks `position: sticky`), count-pill tabs
+      (All / Open / Won / Lost = the API `outcome` query), filters in a Filters panel with Reset and Apply
+      (`records/list-controls.tsx`: Stage and Source on Leads; the panel edits a draft, nothing is sent until Apply).
+      No search text in the address (test: address stays empty, storage stays empty).
+      **Differences from the wording of the task, for the owner to confirm:**
+      1. *Count pill* shows the rows loaded so far ("4", or "4+" while more can load) and only on the selected tab. The
+         API gives no totals, so the other tabs show no number rather than an invented one. Real counts need an API
+         change (a count route or a `total` in the page), not built.
+      2. *Multi-select* is not built: each list filter takes ONE id or category (`stage_id`, `source_category`), so the
+         selects are single choice. Multi-select needs the API to accept lists.
+      3. *"Create" button*: Contacts already has "New contact". Leads has none on purpose: a Lead needs a `contact_id` and
+         there is no contact search to pick one, so a Lead is created from its Contact (`NewLeadButton`). Needs a contact
+         picker design (and the M8 search) first.
+      4. Contacts get density only: the Contact API has no outcome or status filter, so no tabs there.
+- [x] Server-side search only when the API has it (M8); until then no search box (none added).
+- Evidence: `npx playwright test tests/records-leads.spec.ts tests/records-contacts.spec.ts tests/records-review-fixes.spec.ts`
+  (187 tests; leads tests rewritten for tabs, Filters, Apply, Reset and Source; new Contacts density test; new axe test
+  with the panel open in light, dark, LTR, RTL). Screenshots looked at in light, dark, RTL and at 375px.
 
 ## UI1-07 Saved views and column chooser
 Status: planned · Depends on: UI1-06 · API: `/v1/saved-views` (check that columns can be stored; if not, contract task first)

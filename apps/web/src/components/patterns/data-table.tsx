@@ -57,7 +57,8 @@ declare module '@tanstack/react-table' {
 }
 
 export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
-const ROW_HEIGHT = 44; // matches --row-height
+const ROW_HEIGHT = 44; // matches --row-height of the comfortable density
+const COMPACT_ROW_HEIGHT = 36; // the compact density (UI1-06): still well above the 24px target size of WCAG 2.2 AA
 const SELECT_COLUMN_ID = 'select';
 
 /* ------------------------------------------------------------------ */
@@ -292,6 +293,8 @@ export interface DataTableProps<TData> {
   className?: string;
   /** Height of the scrolling body; rows are virtualised inside it. */
   maxBodyHeight?: string;
+  /** Row height: lists use `compact` (UI1-06); the default stays comfortable. */
+  density?: 'comfortable' | 'compact';
 }
 
 const OVERSCAN = 8;
@@ -314,7 +317,9 @@ export function DataTable<TData>({
   onSelectionChange,
   className,
   maxBodyHeight = '70vh',
+  density = 'comfortable',
 }: DataTableProps<TData>) {
+  const rowHeight = density === 'compact' ? COMPACT_ROW_HEIGHT : ROW_HEIGHT;
   const [sorting, setSorting] = useState<SortingState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
@@ -372,7 +377,7 @@ export function DataTable<TData>({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => rowHeight,
     overscan: OVERSCAN,
   });
   const virtualItems = virtualizer.getVirtualItems();
@@ -469,7 +474,12 @@ export function DataTable<TData>({
             {emptyState.action}
           </EmptyState>
         ) : (
-          <div ref={scrollRef} className="overflow-auto" style={{ maxBlockSize: maxBodyHeight }}>
+          <div
+            ref={scrollRef}
+            data-density={density}
+            className="overflow-auto"
+            style={{ maxBlockSize: maxBodyHeight }}
+          >
             <Table aria-label={ariaLabel} aria-rowcount={total} className="border-separate border-spacing-0">
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (
@@ -491,6 +501,7 @@ export function DataTable<TData>({
                           }
                           className={cn(
                             'sticky top-0 z-10 bg-[var(--color-surface)] whitespace-nowrap',
+                            density === 'compact' && 'h-9',
                             end && 'text-end',
                             column.columnDef.meta?.hideBelowSm && 'hidden sm:table-cell',
                           )}
@@ -548,7 +559,7 @@ export function DataTable<TData>({
                 {isLoading ? (
                   Array.from({ length: skeletonRows }, (_, r) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder rows
-                    <TableRow key={r} style={{ blockSize: ROW_HEIGHT }}>
+                    <TableRow key={r} style={{ blockSize: rowHeight }}>
                       {leafColumns.map((column) => (
                         <TableCell key={column.id}>
                           <Skeleton className={cn('h-4', column.id === SELECT_COLUMN_ID ? 'w-4' : 'w-3/4')} />
@@ -580,7 +591,7 @@ export function DataTable<TData>({
                           }}
                           onKeyDown={(e) => onRowKeyDown(e, row, item.index)}
                           onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-                          style={{ blockSize: ROW_HEIGHT }}
+                          style={{ blockSize: rowHeight }}
                           className={cn(
                             'outline-none transition-colors duration-[var(--duration-fast)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)]',
                             onRowClick && 'cursor-pointer',
