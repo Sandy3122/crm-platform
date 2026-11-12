@@ -22,13 +22,13 @@ function DealsOfContact({ contactId }: { contactId: string }) {
   });
   const locations = useLocations();
   // amount and currency are left out by the API when the caller may not read revenue: the row then names the record
-  const amount = (d: { amount_minor?: number; currency?: string }) =>
+  const amount = (d: { amount_minor?: number; currency?: string; location_id: string | null }) =>
     d.amount_minor === undefined || d.currency === undefined
       ? undefined
-      : formatMoney(d.amount_minor, d.currency);
+      : formatMoney(d.amount_minor, d.currency, locations.placeFor(d.location_id));
   const created = (d: { created_at: string; location_id: string }) =>
     t('contacts.deals.created', 'Created {date}', {
-      date: formatDate(d.created_at, locations.zoneFor(d.location_id)),
+      date: formatDate(d.created_at, locations.placeFor(d.location_id)),
     });
   return (
     <RelatedList

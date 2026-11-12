@@ -69,7 +69,7 @@ export function Component() {
                 [
                   lower(lead),
                   createdDetail(
-                    formatDate(row.original.created_at, locations.zoneFor(row.original.location_id)),
+                    formatDate(row.original.created_at, locations.placeFor(row.original.location_id)),
                   ),
                   locations.nameOf(row.original.location_id),
                 ],
@@ -105,7 +105,7 @@ export function Component() {
         header: t('leads.list.col.created', 'Created'),
         cell: ({ row }) => (
           <span className="tabular-nums">
-            {formatDate(row.original.created_at, locations.zoneFor(row.original.location_id))}
+            {formatDate(row.original.created_at, locations.placeFor(row.original.location_id))}
           </span>
         ),
       },

@@ -27,7 +27,7 @@ function LeadsOfContact({ contact }: { contact: Contact }) {
   const lead = entityLabel('inquiry', 'one');
   const created = (i: { created_at: string; location_id: string }) =>
     t('contacts.leads.created', 'Created {date}', {
-      date: formatDate(i.created_at, locations.zoneFor(i.location_id)),
+      date: formatDate(i.created_at, locations.placeFor(i.location_id)),
     });
   // hold the rows back until the stages answer, so "Unknown stage" never flashes
   const gate = {
