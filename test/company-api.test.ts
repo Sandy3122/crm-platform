@@ -491,3 +491,104 @@ describe('Location scope and the erasure lag', () => {
     expect((await read(later, `/v1/contacts/${gone}/companies`)).status).toBe(404);
   });
 });
+
+// M1-21 (isolation audit): the 301 to a survivor is shown only to a caller who may see the survivor; otherwise the
+// merged Contact answers like an unknown one (404, no Location, no merged_into). Each case has a control that
+// still gets the 301, so it cannot pass by seeing nothing.
+describe('GET /v1/contacts/{id}/companies on a merged Contact: a survivor the caller cannot see is not revealed', () => {
+  const HOLD = { reason: 'legal_request', review_on: '2027-06-01' };
+  // earlier tests move the platform clock past the sessions made in beforeAll: this block signs in afresh
+  let manager: string;
+  let viewer: string;
+  beforeAll(async () => {
+    const all = [...CONTACTS, ...RETENTION, 'companies.view', 'companies.manage'];
+    manager = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, api.clock.now(), all);
+    viewer = await member(A.tenantId, [...CONTACTS, 'companies.view']);
+  });
+  const manual = (cookie: string) => ({ ...withSession(cookie), redirect: 'manual' as const });
+  const merge = async (loser: string, survivor: string) => {
+    const p = await (
+      await post(manager, '/v1/contact-merges', { loser_id: loser, survivor_id: survivor })
+    ).json();
+    expect((await post(manager, `/v1/contact-merges/${p.id}/confirm`)).status).toBe(200);
+  };
+  const noReveal = async (cookie: string, loser: string) => {
+    const hidden = await capture(url(`/v1/contacts/${loser}/companies`), manual(cookie));
+    const unknown = await capture(url(`/v1/contacts/${uuidv7()}/companies`), manual(cookie));
+    expect(hidden.status).toBe(404);
+    expect(stable(hidden)).toEqual(stable(unknown));
+    expect(hidden.headers.map(([k]) => k)).not.toContain('location');
+    expect(hidden.body).not.toContain('merged_into');
+  };
+
+  it('a survivor in a Location the caller has no contacts.view in: 404 like an unknown id; the same caller still gets 301 to a survivor in their own Location', async () => {
+    const loc2 = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('platform.location')
+        .values({
+          name: 'Redirect second place',
+          country_code: 'AE',
+          time_zone: 'Asia/Dubai',
+          phone_country: 'AE',
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const mk = async (name: string, locationId: string) => {
+      const res = await post(manager, '/v1/contacts', { name, location_id: locationId });
+      expect(res.status).toBe(201);
+      return (await res.json()).id as string;
+    };
+    const here = A.locationIds[0] as string;
+    const loserThere = await mk('Redirect Scope Loser One', here);
+    const survivorThere = await mk('Redirect Scope Survivor Elsewhere', loc2.id);
+    const loserHere = await mk('Redirect Scope Loser Two', here);
+    const survivorHere = await mk('Redirect Scope Survivor Local', here);
+    await merge(loserThere, survivorThere);
+    await merge(loserHere, survivorHere);
+
+    const identityId = uuidv7();
+    await t.db.withPlatform(async (tx) => {
+      await tx.db
+        .insertInto('iam.identity')
+        .values({ id: identityId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${identityId}` })
+        .execute();
+    });
+    const membershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+      const row = await tx.db
+        .insertInto('iam.membership')
+        .values({ identity_id: identityId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const actor = { kind: 'membership' as const, id: membershipId };
+    await grantPermissions(t.db, A.tenantId, actor, ['companies.view']);
+    await grantPermissions(t.db, A.tenantId, actor, CONTACTS, here);
+    const limited = await makeSession(t.db, A.tenantId, membershipId, api.clock.now(), []);
+
+    await noReveal(limited, loserThere);
+    // control: the survivor in the caller's own Location is shown, with the right Location
+    const ok = await fetch(url(`/v1/contacts/${loserHere}/companies`), manual(limited));
+    expect(ok.status).toBe(301);
+    expect(ok.headers.get('location')).toBe(`/v1/contacts/${survivorHere}/companies`);
+    expect((await ok.json()).merged_into).toBe(survivorHere);
+    // control: a caller with every Location sees the redirect to the far survivor
+    const all = await fetch(url(`/v1/contacts/${loserThere}/companies`), manual(manager));
+    expect(all.status).toBe(301);
+    expect(all.headers.get('location')).toBe(`/v1/contacts/${survivorThere}/companies`);
+  });
+
+  it('a survivor under a retention hold, for a caller without retention_hold.view: 404 like an unknown id; a holder still gets 301', async () => {
+    const loser = await contact(A, 'Redirect Held Loser', manager);
+    const survivor = await contact(A, 'Redirect Held Survivor', manager);
+    await merge(loser, survivor);
+    expect((await read(viewer, `/v1/contacts/${loser}/companies`)).status).toBe(301); // before the hold: visible
+    expect((await post(manager, `/v1/contacts/${survivor}/retention-hold`, HOLD)).status).toBe(201);
+
+    await noReveal(viewer, loser);
+    const holder = await fetch(url(`/v1/contacts/${loser}/companies`), manual(manager));
+    expect(holder.status).toBe(301);
+    expect(holder.headers.get('location')).toBe(`/v1/contacts/${survivor}/companies`);
+  });
+});
