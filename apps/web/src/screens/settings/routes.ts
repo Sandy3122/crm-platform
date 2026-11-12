@@ -1,0 +1,12 @@
+// The Settings screens (UI1), by route pattern (the patterns come from nav/config.ts, Settings module). Each is a
+// lazy module that exports `Component`. Pages the config lists but nobody has built (Team, Custom fields) are not
+// here: they show ComingSoon until their API exists (docs/build/TASKS-UI1.md).
+import type { RouteObject } from 'react-router';
+
+export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
+  '/settings/workspace/locations': () => import('./locations.tsx'),
+  '/settings/lead-settings/stages': () => import('./stages.tsx'),
+  '/settings/lead-settings/sources': () => import('./sources.tsx'),
+  '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
+  '/settings/integrations/overview': () => import('./integrations.tsx'),
+};
