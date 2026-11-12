@@ -44,7 +44,7 @@ export function amountOf(deal: Deal): string | undefined {
  * good if it is refused); with neither, the heading is the record word. The name is page content only (never the
  * document title or the address). The outcome sits beside it.
  */
-export function DealHeader({ deal }: { deal: Deal }) {
+export function DealHeader({ deal, actions }: { deal: Deal; actions?: ReactNode }) {
   const name = useContactName(deal.primary_contact_id);
   const amount = amountOf(deal);
   const word = entityLabel('deal', 'one');
@@ -56,6 +56,7 @@ export function DealHeader({ deal }: { deal: Deal }) {
     <RecordHeader
       title={title}
       status={{ label: outcomeWord(deal.outcome), variant: statusVariant(deal.outcome) }}
+      actions={actions}
     />
   );
 }
