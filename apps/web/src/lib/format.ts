@@ -14,6 +14,39 @@ import { i18n } from '@lingui/core';
 const FALLBACK_LOCALE = 'en';
 const locale = (): string => i18n.locale || FALLBACK_LOCALE;
 
+/**
+ * Where a record belongs: its Location's IANA zone and its regional formats (M1-19). A formatter that is given a
+ * place writes the day first in India and the UAE and groups lakhs in India; given only a zone string, it keeps the
+ * active language's own format, as before.
+ */
+export interface Place {
+  timeZone?: string | null;
+  /** BCP 47 tag from the Location's locale settings (en-IN, en-AE). Only its REGION is used, never its language. */
+  formatLocale?: string | null;
+}
+export type ZoneArg = string | Place | null | undefined;
+
+const zoneOf = (arg: ZoneArg): string | null | undefined =>
+  typeof arg === 'object' && arg ? arg.timeZone : arg;
+
+/**
+ * The language stays the one the person chose (an Arabic screen stays Arabic); the region comes from the Location,
+ * so "en" + a Location in India reads as en-IN and "ar" + a Location in the UAE as ar-AE. A missing or unreadable
+ * format tag changes nothing. Checked for English only (the other catalogues are empty): other languages may group
+ * digits by their own rule (hi-AE groups lakhs), so look again when one ships.
+ */
+export function localeFor(arg: ZoneArg | Place): string {
+  const base = locale();
+  const tag = typeof arg === 'object' && arg ? arg.formatLocale : null;
+  if (!tag) return base;
+  try {
+    const region = new Intl.Locale(tag).region;
+    return region ? new Intl.Locale(base, { region }).toString() : base;
+  } catch {
+    return base;
+  }
+}
+
 /** The zone if the runtime knows it, else UTC (a bad or missing Location zone must not crash a screen). */
 export function safeZone(zone: string | null | undefined): string {
   if (!zone) return 'UTC';
@@ -31,14 +64,14 @@ function toDate(iso: string): Date | null {
 }
 
 /** An instant as a date in `zone`, for example "10 Mar 2030". Empty string if the value is unreadable. */
-export function formatDate(iso: string, zone: string | null | undefined): string {
+export function formatDate(iso: string, zone: ZoneArg): string {
   const d = toDate(iso);
   if (!d) return '';
-  return new Intl.DateTimeFormat(locale(), {
+  return new Intl.DateTimeFormat(localeFor(zone), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    timeZone: safeZone(zone),
+    timeZone: safeZone(zoneOf(zone)),
   }).format(d);
 }
 
@@ -58,23 +91,20 @@ function browserZone(): string {
  * agent in another city never reads a clinic time as their own (DESIGN_SYSTEM.md section 7); in the viewer's
  * zone there is no suffix. The viewer zone is the browser's unless a caller passes one (tests do).
  */
-export function formatDateTime(
-  iso: string,
-  zone: string | null | undefined,
-  viewerZone: string = browserZone(),
-): string {
+export function formatDateTime(iso: string, zone: ZoneArg, viewerZone: string = browserZone()): string {
   const d = toDate(iso);
   if (!d) return '';
-  const timeZone = safeZone(zone);
+  const timeZone = safeZone(zoneOf(zone));
   const foreign = canonicalZone(timeZone) !== canonicalZone(safeZone(viewerZone));
-  return new Intl.DateTimeFormat(locale(), {
+  return new Intl.DateTimeFormat(localeFor(zone), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-    ...(foreign ? { timeZoneName: 'short' as const } : {}),
+    // a GMT offset, not the abbreviation: IST and GST each name more than one zone. UTC keeps its own name.
+    ...(foreign ? { timeZoneName: timeZone === 'UTC' ? ('short' as const) : ('shortOffset' as const) } : {}),
     timeZone,
   }).format(d);
 }
@@ -82,13 +112,13 @@ export function formatDateTime(
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** A calendar date (YYYY-MM-DD) with no time zone: formatted as UTC so the day can never move. */
-export function formatDateOnly(value: string): string {
+export function formatDateOnly(value: string, place?: Place | null): string {
   const m = DATE_ONLY.exec(value);
   if (!m) return '';
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const date = new Date(Date.UTC(y, mo - 1, d));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return '';
-  return new Intl.DateTimeFormat(locale(), {
+  return new Intl.DateTimeFormat(localeFor(place), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -97,14 +127,15 @@ export function formatDateOnly(value: string): string {
 }
 
 /** An amount in minor units (fils, paise, cents) as money in its currency, with the currency's own decimals. */
-export function formatMoney(amountMinor: number, currency: string): string {
+export function formatMoney(amountMinor: number, currency: string, place?: Place | null): string {
   let code = currency.toUpperCase();
   let nf: Intl.NumberFormat;
+  const tag = localeFor(place);
   try {
-    nf = new Intl.NumberFormat(locale(), { style: 'currency', currency: code });
+    nf = new Intl.NumberFormat(tag, { style: 'currency', currency: code });
   } catch {
     // not an ISO code the runtime knows: show the number with 2 decimals and the code beside it
-    return `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountMinor / 100)} ${code}`;
+    return `${new Intl.NumberFormat(tag, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountMinor / 100)} ${code}`;
   }
   const digits = nf.resolvedOptions().maximumFractionDigits ?? 2;
   code = nf.resolvedOptions().currency ?? code;
