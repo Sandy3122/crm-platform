@@ -1,6 +1,6 @@
 // /companies/:id: the Company overview (M1-18b), copied from screens/contact/detail.tsx: useRecord inside
 // RecordDetail (loading, error, 403, 404, 410), a header, then sections. The API sends name, status and custom
-// fields only (no Location, no dates). Custom fields have no definitions API yet, so their key is their label.
+// fields only (no Location, no dates). The header carries Edit, Archive and Restore (actions.tsx). Custom fields have no definitions API yet, so their key is their label.
 import type { ReactNode } from 'react';
 import { useParams } from 'react-router';
 import { RecordBody, RecordPage, RecordSection } from '@/components/patterns/record-page';
@@ -8,7 +8,8 @@ import { entityLabel } from '@/nav/labels';
 import { FieldList, StatusBadge } from '@/records/display';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
-import { type Company, CompanyHeader, useCompanyRecord } from './shared';
+import { CompanyRecordHeader } from './actions';
+import { type Company, useCompanyRecord } from './shared';
 
 function displayValue(value: unknown): ReactNode | null {
   if (value === null || value === '') return null;
@@ -21,7 +22,7 @@ function Overview({ company }: { company: Company }) {
   const customFields = Object.entries(company.custom_fields ?? {});
   return (
     <RecordPage>
-      <CompanyHeader company={company} />
+      <CompanyRecordHeader company={company} />
       <RecordBody>
         <RecordSection title={t('companies.detail.details', 'Details')}>
           <FieldList
