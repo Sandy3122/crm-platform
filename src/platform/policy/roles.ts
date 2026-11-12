@@ -1,16 +1,22 @@
 // Role administration with the escalation rule (PADR-040): nobody can give out more than they hold. Blocked on
 // every route: granting a permission you lack, adding one to a role you hold yourself, creating a role with
-// more than you hold, assigning a role to yourself. A denied attempt is written to the audit log; the caller
-// must RETURN the denial (not throw), or the transaction rolls the audit entry back. Telling the other
-// admins is a follow-up (needs messaging).
+// more than you hold, assigning a role to yourself. Its mirror (UI1-13): nobody can take away what they could not
+// give (removing a Membership or replacing its roles needs the right to grant every assignment that goes). A
+// denied attempt is written to the audit log; the caller must RETURN the denial (not throw), or the transaction
+// rolls the audit entry back. Telling the other admins is a follow-up (needs messaging).
+//
+// The last-admin guard lives here too: a tenant always keeps one active staff Membership that holds both
+// `roles.manage` and `members.manage` tenant-wide. Lock order for the callers: lockTenantAdmins FIRST, then any
+// Membership row lock (FOR UPDATE), so two changes in one tenant queue on the advisory lock and never deadlock
+// on each other's rows.
 import { audit } from '../audit/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import type { PermissionCatalogue } from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
 
 export type RoleDecision = { ok: true } | { ok: false; reason: 'not_allowed' | 'escalation' | 'self_assign' };
 
-interface Ctx {
+export interface RoleCtx {
   tx: TenantTx;
   catalogue: PermissionCatalogue;
   actor: Actor;
@@ -22,15 +28,19 @@ const covers = (g: Grants, permission: string, scope: GrantScope) =>
   scope.type === 'tenant' ? g.has(permission) : g.has(permission, scope.locationId);
 
 async function deny(
-  c: Ctx,
+  c: RoleCtx,
   reason: 'escalation' | 'self_assign' | 'not_allowed',
   action: string,
   permissions: string[],
+  /** the Membership or service client the attempt was about (ids only) */
+  target?: Actor,
 ) {
   await audit(c.tx, {
     actorType: c.actor.kind,
     actorId: c.actor.id,
     action: 'access.escalation_denied',
+    entityType: target?.kind,
+    entityId: target?.id,
     correlationId: c.correlationId,
     data: { attempted: action, reason, permissions },
   });
@@ -47,7 +57,7 @@ async function permissionsOf(tx: TenantTx, roleId: string): Promise<string[]> {
 }
 
 export async function createRole(
-  c: Ctx,
+  c: RoleCtx,
   name: string,
   permissions: string[],
 ): Promise<RoleDecision & { roleId?: string }> {
@@ -69,7 +79,11 @@ export async function createRole(
   return { ok: true, roleId: role.id };
 }
 
-export async function addPermissionToRole(c: Ctx, roleId: string, permission: string): Promise<RoleDecision> {
+export async function addPermissionToRole(
+  c: RoleCtx,
+  roleId: string,
+  permission: string,
+): Promise<RoleDecision> {
   if (!c.catalogue.has(permission)) throw new Error(`unknown permission "${permission}"`);
   if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'add_permission', [permission]);
   if (!c.actorGrants.has(permission)) return deny(c, 'escalation', 'add_permission', [permission]);
@@ -89,19 +103,26 @@ export async function addPermissionToRole(c: Ctx, roleId: string, permission: st
   return { ok: true };
 }
 
-export async function assignRole(
-  c: Ctx,
+/** The escalation rule for one assignment (PADR-040): null when allowed, else the reason. Writes nothing. */
+async function assignDenial(
+  c: RoleCtx,
+  target: Actor,
+  permissions: string[],
+  scope: GrantScope,
+): Promise<'not_allowed' | 'self_assign' | 'escalation' | null> {
+  if (!c.actorGrants.has('roles.manage')) return 'not_allowed';
+  if (target.kind === c.actor.kind && target.id === c.actor.id) return 'self_assign';
+  if (permissions.some((p) => !covers(c.actorGrants, p, scope))) return 'escalation';
+  return null;
+}
+
+async function insertAssignment(
+  c: RoleCtx,
   target: Actor,
   roleId: string,
   scope: GrantScope,
   expiresAt?: Date,
-): Promise<RoleDecision> {
-  const permissions = await permissionsOf(c.tx, roleId);
-  if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'assign_role', permissions);
-  if (target.kind === c.actor.kind && target.id === c.actor.id)
-    return deny(c, 'self_assign', 'assign_role', permissions);
-  if (permissions.some((p) => !covers(c.actorGrants, p, scope)))
-    return deny(c, 'escalation', 'assign_role', permissions);
+): Promise<void> {
   await c.tx.db
     .insertInto('iam.role_assignment')
     .values({
@@ -113,5 +134,137 @@ export async function assignRole(
       expires_at: expiresAt ?? null,
     })
     .execute();
+}
+
+export async function assignRole(
+  c: RoleCtx,
+  target: Actor,
+  roleId: string,
+  scope: GrantScope,
+  expiresAt?: Date,
+): Promise<RoleDecision> {
+  const permissions = await permissionsOf(c.tx, roleId);
+  const denial = await assignDenial(c, target, permissions, scope);
+  if (denial) return deny(c, denial, 'assign_role', permissions);
+  await insertAssignment(c, target, roleId, scope, expiresAt);
   return { ok: true };
+}
+
+/**
+ * Replaces the whole set of a target's role assignments (UI1-13). Every new assignment is checked against the
+ * escalation rule BEFORE anything is written, so a denial changes nothing; the first denial is audited and
+ * returned (the caller must return it, not throw, so the audit row commits). The roles and Locations must
+ * already have been checked to belong to the tenant.
+ */
+export async function replaceAssignments(
+  c: RoleCtx,
+  target: Actor,
+  assignments: readonly { roleId: string; scope: GrantScope }[],
+): Promise<RoleDecision> {
+  const checked: { roleId: string; scope: GrantScope }[] = [];
+  for (const a of assignments) {
+    const permissions = await permissionsOf(c.tx, a.roleId);
+    const denial = await assignDenial(c, target, permissions, a.scope);
+    if (denial) return deny(c, denial, 'assign_role', permissions, target);
+    checked.push(a);
+  }
+  // an empty new set is still a change of roles: the caller needs roles.manage and may not clear its own
+  const emptyDenial = assignments.length === 0 ? await assignDenial(c, target, [], { type: 'tenant' }) : null;
+  if (emptyDenial) return deny(c, emptyDenial, 'assign_role', [], target);
+  await c.tx.db
+    .deleteFrom('iam.role_assignment')
+    .where(target.kind === 'membership' ? 'membership_id' : 'service_client_id', '=', target.id)
+    .execute();
+  for (const a of checked) await insertAssignment(c, target, a.roleId, a.scope);
+  return { ok: true };
+}
+
+const scopeKey = (roleId: string, scope: GrantScope) =>
+  `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : '*'}`;
+
+/**
+ * "You may only take away what you could give" (UI1-13, the mirror of PADR-040): the caller must be allowed to
+ * GRANT every live assignment of the target that the change removes, by the same escalation rule as assignRole.
+ * `keep` is the target's new set (null for a removal: everything goes). A target with nothing to lose needs no
+ * grant right at all. The first denial is audited with the target as its entity and returned (return it, do not
+ * throw, so the audit row commits). Writes nothing on success.
+ */
+export async function takeAwayDecision(
+  c: RoleCtx,
+  target: Actor,
+  keep: readonly { roleId: string; scope: GrantScope }[] | null,
+  now: Date,
+): Promise<RoleDecision> {
+  const kept = new Set((keep ?? []).map((a) => scopeKey(a.roleId, a.scope)));
+  const rows = await c.tx.db
+    .selectFrom('iam.role_assignment')
+    .select(['role_id', 'scope_type', 'location_id'])
+    .where(target.kind === 'membership' ? 'membership_id' : 'service_client_id', '=', target.id)
+    .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', now)]))
+    .orderBy('id')
+    .execute();
+  for (const r of rows) {
+    // an assignment in a scope that grants nothing today (fails closed in loadGrants) is checked as tenant-wide
+    const scope: GrantScope =
+      r.scope_type === 'location' && r.location_id
+        ? { type: 'location', locationId: r.location_id }
+        : { type: 'tenant' };
+    if (kept.has(scopeKey(r.role_id, scope))) continue;
+    const permissions = await permissionsOf(c.tx, r.role_id);
+    const denial = await assignDenial(c, target, permissions, scope);
+    if (denial)
+      return deny(c, denial, keep === null ? 'remove_member' : 'unassign_role', permissions, target);
+  }
+  return { ok: true };
+}
+
+const ADMIN_PERMISSIONS = ['roles.manage', 'members.manage'] as const;
+
+/**
+ * Serialises every change that can take admin rights away in the caller's tenant (a transaction-scoped advisory
+ * lock, keyed on the tenant from the session, released at commit). Take it BEFORE any Membership row lock.
+ */
+export async function lockTenantAdmins(tx: TenantTx): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended('tenant-admins:' || platform.current_tenant_id()::text, 0))`.execute(
+    tx.db,
+  );
+}
+
+/**
+ * The last-admin guard (UI1-13): true when the change would take admin rights (both `roles.manage` and
+ * `members.manage` tenant-wide) from the target while no OTHER active, unexpired staff Membership holds them.
+ * `keep` is the target's new set of assignments (null for a removal). Call it after lockTenantAdmins, inside the
+ * write transaction. Only staff Memberships count (not service clients or platform support), only live tenant-wide
+ * assignments, only active Memberships (a removed one with a leftover assignment does not count).
+ */
+export async function wouldRemoveLastAdmin(
+  tx: TenantTx,
+  membershipId: string,
+  keep: readonly { roleId: string; scope: GrantScope }[] | null,
+  now: Date,
+): Promise<boolean> {
+  const admins = await sql<{ id: string }>`
+    select m.id
+      from iam.membership m
+      join iam.role_assignment a on a.membership_id = m.id and a.tenant_id = m.tenant_id
+      join iam.role_permission p on p.role_id = a.role_id and p.tenant_id = a.tenant_id
+     where m.kind = 'staff' and m.status = 'active' and m.removed_at is null
+       and (m.expires_at is null or m.expires_at > ${now})
+       and a.scope_type = 'tenant' and (a.expires_at is null or a.expires_at > ${now})
+       and p.permission in (${sql.join([...ADMIN_PERMISSIONS])})
+     group by m.id
+    having count(distinct p.permission) = ${ADMIN_PERMISSIONS.length}`.execute(tx.db);
+  const ids = admins.rows.map((r) => r.id);
+  if (!ids.includes(membershipId)) return false; // the target is not an admin now: nothing to lose
+  if (ids.some((id) => id !== membershipId)) return false; // another admin remains
+  if (keep === null) return true;
+  const roleIds = [...new Set(keep.filter((a) => a.scope.type === 'tenant').map((a) => a.roleId))];
+  if (roleIds.length === 0) return true;
+  const held = await tx.db
+    .selectFrom('iam.role_permission')
+    .select('permission')
+    .where('role_id', 'in', roleIds)
+    .where('permission', 'in', [...ADMIN_PERMISSIONS])
+    .execute();
+  return new Set(held.map((h) => h.permission)).size < ADMIN_PERMISSIONS.length;
 }

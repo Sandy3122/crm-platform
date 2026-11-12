@@ -15,4 +15,14 @@ export {
   type LocationFilter,
   loadGrants,
 } from './grants.ts';
-export { addPermissionToRole, assignRole, createRole, type RoleDecision } from './roles.ts';
+export {
+  addPermissionToRole,
+  assignRole,
+  createRole,
+  lockTenantAdmins,
+  type RoleCtx,
+  type RoleDecision,
+  replaceAssignments,
+  takeAwayDecision,
+  wouldRemoveLastAdmin,
+} from './roles.ts';
