@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { formatDateOnly } from '@/lib/format';
 import { i18n } from '@/lib/i18n';
 import { entityLabel } from '@/nav/labels';
+import { ageGroupText } from '@/records/age-group';
 import { FieldList } from '@/records/display';
 import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
@@ -45,7 +46,21 @@ function Overview({ contact }: { contact: Contact }) {
               {
                 key: 'dob',
                 label: t('contacts.detail.dob', 'Date of birth'),
-                value: dob === undefined ? undefined : dob === null ? null : formatDateOnly(dob),
+                value:
+                  dob === undefined
+                    ? undefined
+                    : dob === null
+                      ? null
+                      : formatDateOnly(dob, locations.placeFor(contact.location_id)),
+              },
+              {
+                key: 'age',
+                label: t('contacts.detail.age', 'Age group'),
+                value: ageGroupText(
+                  contact.is_minor,
+                  locations.ageOfMajorityFor(contact.location_id),
+                  typeof dob === 'string',
+                ),
               },
               {
                 key: 'language',
