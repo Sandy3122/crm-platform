@@ -132,8 +132,33 @@ Status: planned · Depends on: migration 000014 + `src/platform/fields`; needs r
       visibility classes from `src/platform/policy/fields.ts`.
 
 ## UI1-13 Team, roles and permissions
-Status: planned · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
-- [ ] Staff list, invite, deactivate; roles matrix (module × view-scope × permissions) with Location scope.
+Status: in progress (Claude Code, branch `ui1-13-team-roles`, 2026-11-13) · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
+Backend first, NO migration (the existing tables serve it: `iam.membership`, `iam.role`, `iam.role_permission`, `iam.role_assignment`),
+NO new Problem code (the oasdiff gate), then the UI. Design choices made here (recommended answers; none changes an accepted decision):
+PADR-007/040 (roles, escalation blocked on every route), PADR-039/074 (a removed member loses access at the next request; work
+already running may finish but its result is withheld).
+- [ ] `GET /v1/roles` (`roles.manage`): every role with its permissions (`key`, `module`, `description` from the code
+      catalogue) and a count of active members; plus the whole catalogue so the matrix can show what a role does NOT hold.
+      Read only (editing what a role holds is a later task).
+- [ ] `GET /v1/members` (`members.manage`): staff Memberships only (never `operator`), cursor paged by id, `status`
+      filter (`active`|`removed`), each with `id`, `status`, `created_at`, `removed_at`, `etag`, the sign-in e-mail
+      (read through one reviewed identity helper; `Cache-Control: no-store`; never logged, never in audit data) and its
+      role assignments (`role_id`, `role_name`, `scope_type`, `location_id`). Another tenant's id answers 404.
+- [ ] `PATCH /v1/members/{id}` (`members.manage`; role changes also need `roles.manage`): JSON merge patch with
+      `status` (`removed` calls `removeMembership`; `active` reactivates a removed staff Membership with NO roles, as
+      PADR-039 says) and `role_assignments` (the whole new set: role + tenant or Location scope, through `assignRole`, so the
+      escalation rule applies and a denial is audited). `If-Match` is required (428 without, 412 when stale): the ETag is
+      derived from status and assignments (no version column, no migration). `Idempotency-Key` required. A caller cannot
+      change its OWN Membership (403 `forbidden`), which also means the last admin cannot remove themselves.
+      Audit rows hold ids and codes only.
+- [ ] Tests first: contract coverage in `api/openapi.yaml`, permission and 404 cases, isolation (another tenant's member and
+      role answer like unknown), escalation (cannot grant more than you hold), self-change refused, reactivation returns
+      no roles, removed member's sessions end, e-mail never in logs or audit data, Location-scoped assignment.
+- [ ] UI (after the backend): Settings > Workspace > Team (list, status, roles, deactivate, reactivate, change role with
+      Location scope) and Settings > Workspace > Roles (read-only matrix: permissions by module x roles), through `useWrite`;
+      invite uses the existing `POST /v1/memberships/invites` (needs a UI for the e-mail and role).
+- Not decided here, for the owner: the invite route does not yet use Idempotency-Key or If-Match (found by the scout); the
+  change feed does not cover memberships; no notification to other admins on a denied escalation (PADR-040 asks for it).
 
 ## UI1-14 Lead distribution, lead forms, import/export, activity log
 Status: planned · Depends on: M5, M12, M7
