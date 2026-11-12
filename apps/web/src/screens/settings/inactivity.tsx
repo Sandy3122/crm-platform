@@ -132,7 +132,7 @@ function Rule({ setting, lead }: { setting: Setting; lead: string }) {
           {t('settings.inactivity.current', 'Current rule')}
         </p>
         <p className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
-          {t('settings.inactivity.current.value', 'Close after {days} days without activity', {
+          {t('settings.inactivity.current.value', 'Close after {days} days of inactivity', {
             days: num(setting.days),
           })}
         </p>
@@ -155,7 +155,7 @@ function Rule({ setting, lead }: { setting: Setting; lead: string }) {
         >
           <FormField
             name="days"
-            label={t('settings.inactivity.days', 'Days without activity')}
+            label={t('settings.inactivity.days', 'Days of inactivity')}
             description={t(
               'settings.inactivity.days.help',
               'Between {min} and {max}. You will see how many open {lead}s this closes before anything changes.',

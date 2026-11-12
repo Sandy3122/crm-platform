@@ -132,8 +132,12 @@ export function Component() {
       title={t('settings.referrers.title', 'Referrers')}
       description={t(
         'settings.referrers.description',
-        'People and companies that send you a {lead}. A retired referrer gets no new credit.',
-        { lead },
+        '{contacts} and {companies} that send you a {lead}. A retired referrer gets no new credit.',
+        {
+          contacts: entityLabel('contact', 'many'),
+          companies: lower(entityLabel('company', 'many')),
+          lead,
+        },
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: rows.length } : {})}
     >

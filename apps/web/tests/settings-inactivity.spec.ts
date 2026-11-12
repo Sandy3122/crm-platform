@@ -30,9 +30,9 @@ test.describe('inactivity rule', () => {
     await mockApi(page, { '/v1/inquiry-settings/inactivity': rule() });
     await page.goto(PAGE);
     await expect(page.getByRole('heading', { name: 'Inactivity rule', level: 1 })).toBeVisible();
-    await expect(page.getByText('Close after 30 days without activity')).toBeVisible();
+    await expect(page.getByText('Close after 30 days of inactivity')).toBeVisible();
     await expect(page.getByText(/Your range is 7 to 90 days/)).toBeVisible();
-    await expect(page.getByLabel('Days without activity')).toHaveValue('30');
+    await expect(page.getByLabel('Days of inactivity')).toHaveValue('30');
   });
 
   test('preview sends only the days, shows the count, and Apply "from now on" sends the preview id and mode', async ({ page }) => {
@@ -43,7 +43,7 @@ test.describe('inactivity rule', () => {
       '/v1/inquiry-settings/inactivity/preview': previewing,
     });
     await page.goto(PAGE);
-    await page.getByLabel('Days without activity').fill('60');
+    await page.getByLabel('Days of inactivity').fill('60');
     await page.getByRole('button', { name: 'Preview what this closes' }).click();
     await expect(page.getByText('4 open leads would close now.')).toBeVisible();
     expect(previewing.sent).toHaveLength(1);
@@ -97,7 +97,7 @@ test.describe('inactivity rule', () => {
     await page.goto(PAGE);
     await page.getByRole('button', { name: 'Preview what this closes' }).click();
     await expect(page.getByRole('button', { name: 'Apply', exact: true })).toBeVisible();
-    await page.getByLabel('Days without activity').fill('45');
+    await page.getByLabel('Days of inactivity').fill('45');
     await expect(page.getByRole('button', { name: 'Apply', exact: true })).toHaveCount(0);
   });
 
@@ -109,7 +109,7 @@ test.describe('inactivity rule', () => {
     });
     await page.goto(PAGE);
     for (const bad of ['3', '120', 'abc', '']) {
-      await page.getByLabel('Days without activity').fill(bad);
+      await page.getByLabel('Days of inactivity').fill(bad);
       await page.getByRole('button', { name: 'Preview what this closes' }).click();
       await expect(page.getByText('Enter a whole number from 7 to 90.').first()).toBeVisible();
     }
@@ -137,7 +137,7 @@ test.describe('inactivity rule', () => {
   test('keeps nothing typed in browser storage or the address', async ({ page }) => {
     await mockApi(page, { '/v1/inquiry-settings/inactivity': rule(), '/v1/inquiry-settings/inactivity/preview': preview() });
     await page.goto(PAGE);
-    await page.getByLabel('Days without activity').fill('61');
+    await page.getByLabel('Days of inactivity').fill('61');
     await page.getByRole('button', { name: 'Preview what this closes' }).click();
     expect(new URL(page.url()).search).toBe('');
     const stored = await page.evaluate(() => ({
