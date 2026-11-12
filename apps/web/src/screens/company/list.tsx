@@ -16,6 +16,7 @@ import { useCursorList } from '@/records/hooks';
 import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { NewCompanyButton } from './actions';
 import type { Company } from './shared';
 
 export function Component() {
@@ -50,6 +51,7 @@ export function Component() {
   return (
     <RecordPage>
       <ListHeader
+        actions={<NewCompanyButton />}
         title={things}
         description={t('companies.list.description', 'Organisations your {contacts} belong to.', {
           contacts: lower(entityLabel('contact', 'many')),

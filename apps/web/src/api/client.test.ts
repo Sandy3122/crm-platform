@@ -68,14 +68,11 @@ describe('headers', () => {
     expect(seen[1]?.headers.has(CSRF_HEADER)).toBe(false);
   });
 
-  it('PATCH and DELETE without If-Match are refused before any request is sent', async () => {
+  it('PATCH without If-Match is refused before any request is sent', async () => {
     const { client, seen } = fake([]);
     // biome-ignore lint/suspicious/noExplicitAny: edit routes the contract does not have yet
     const c = client as any;
     await expect(c.PATCH('/v1/patients/{id}', { params: { path: { id: 'x' } }, body: {} })).rejects.toThrow(
-      /If-Match/,
-    );
-    await expect(c.DELETE('/v1/patients/{id}', { params: { path: { id: 'x' } } })).rejects.toThrow(
       /If-Match/,
     );
     expect(seen).toHaveLength(0);
@@ -85,6 +82,52 @@ describe('headers', () => {
       headers: { 'If-Match': '"3"' },
     });
     expect(seen[0]?.headers.get('If-Match')).toBe('"3"');
+  });
+
+  // The server runs every create, edit, action and unlink through one pipeline that requires an Idempotency-Key
+  // (src/platform/http/idempotency.ts readKey), and no DELETE in api/openapi.yaml takes If-Match (M1-18c1).
+  it('an edit (PATCH) and an unlink (DELETE) get an Idempotency-Key, and a DELETE needs no If-Match', async () => {
+    const { client, seen } = fake([]);
+    // biome-ignore lint/suspicious/noExplicitAny: routes the contract does not have under these names
+    const c = client as any;
+    await c.PATCH('/v1/patients/{id}', {
+      params: { path: { id: 'x' } },
+      body: {},
+      headers: { 'If-Match': '"3"' },
+    });
+    await c.DELETE('/v1/patients/{id}/links/{linkId}', { params: { path: { id: 'x', linkId: 'y' } } });
+    expect(seen.map((r) => r.method)).toEqual(['PATCH', 'DELETE']);
+    for (const r of seen) expect(r.headers.get(IDEMPOTENCY_HEADER)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen[1]?.headers.has('If-Match')).toBe(false);
+  });
+
+  it('two edits get two different keys, and a key the caller chose is kept on an edit too', async () => {
+    const { client, seen } = fake([]);
+    // biome-ignore lint/suspicious/noExplicitAny: routes the contract does not have under these names
+    const c = client as any;
+    const opts = { params: { path: { id: 'x' } }, body: {}, headers: { 'If-Match': '"3"' } };
+    await c.PATCH('/v1/patients/{id}', opts);
+    await c.PATCH('/v1/patients/{id}', opts);
+    await c.PATCH('/v1/patients/{id}', {
+      ...opts,
+      headers: { ...opts.headers, [IDEMPOTENCY_HEADER]: 'k-9' },
+    });
+    const keys = seen.map((r) => r.headers.get(IDEMPOTENCY_HEADER));
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[2]).toBe('k-9');
+  });
+
+  it('an edit that fails on the network is retried with the same key and the same If-Match', async () => {
+    const { client, seen } = fake([new TypeError('network'), { status: 200, body: {} }]);
+    // biome-ignore lint/suspicious/noExplicitAny: routes the contract does not have under these names
+    await (client as any).PATCH('/v1/patients/{id}', {
+      params: { path: { id: 'x' } },
+      body: { a: 1 },
+      headers: { 'If-Match': '"3"' },
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.headers.get(IDEMPOTENCY_HEADER)).toBe(seen[1]?.headers.get(IDEMPOTENCY_HEADER));
+    expect(seen[1]?.headers.get('If-Match')).toBe('"3"');
   });
 
   it('every request goes to the app’s own origin', async () => {

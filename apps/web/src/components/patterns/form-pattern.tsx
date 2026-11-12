@@ -3,6 +3,7 @@ import {
   createContext,
   type HTMLAttributes,
   type ReactNode,
+  type Ref,
   useCallback,
   useContext,
   useMemo,
@@ -54,10 +55,14 @@ export function useFormErrors() {
       setState({
         fieldErrors: {},
         isConflict: true,
-        formError: i18n._({
-          id: 'form.conflict',
-          message: 'Record was modified by someone else. Reload and reapply your changes.',
-        }),
+        // the same sentence as api/errors.ts (CONFLICT), which callers pass as the title
+        formError:
+          problem?.title ??
+          i18n._({
+            id: 'api.problem.preconditionFailed',
+            message:
+              'Someone else saved this record first. Reload to see the latest version. What you typed stays, so check it and save again.',
+          }),
       });
       return;
     }
@@ -88,30 +93,50 @@ export function FormErrorsProvider({ errors, children }: { errors: FormErrors; c
   return <FormErrorsContext.Provider value={errors}>{children}</FormErrorsContext.Provider>;
 }
 
+/**
+ * The server's errors for one field, for controls that are not a text field (a select, a date picker): they
+ * show `error` under the control and call `clear` when the person changes it. `FormField` does the same for text.
+ */
+export function useFieldError(name: string): { error: string | undefined; clear: () => void } {
+  const ctx = useContext(FormErrorsContext);
+  const error = ctx?.fieldErrors[name]?.join(' ');
+  const clearField = ctx?.clearField;
+  return { error, clear: useCallback(() => clearField?.(name), [clearField, name]) };
+}
+
 /* ---- Form-level summary ---- */
 
 export function FormErrorSummary({
   message,
   action,
   className,
+  ref,
 }: {
   message: string | null;
   /** e.g. a "Reload" button for version conflicts. */
   action?: ReactNode;
   className?: string;
+  /** so a screen can move focus here when the message appears (keyboard and screen-reader users land on it) */
+  ref?: Ref<HTMLDivElement>;
 }) {
   if (!message) return null;
   return (
     <div
+      ref={ref}
       role="alert"
+      tabIndex={-1}
       className={cn(
-        'flex items-start gap-2 rounded-[var(--radius-control)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3 text-[length:var(--text-sm)] text-[var(--color-danger)]',
+        'flex flex-col gap-2 rounded-[var(--radius-control)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3 text-[length:var(--text-sm)] text-[var(--color-danger)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]',
         className,
       )}
     >
-      <Icon icon={CircleAlert} name="CircleAlert" className="mt-0.5 size-4 shrink-0" />
-      <span className="flex-1">{message}</span>
-      {action}
+      <div className="flex items-start gap-2">
+        <Icon icon={CircleAlert} name="CircleAlert" className="mt-0.5 size-4 shrink-0" />
+        <span className="min-w-0 flex-1">{message}</span>
+      </div>
+      {/* the action (Reload, a link to the merged record) sits under the message, in line with its text, so a
+          narrow sheet never squeezes the sentence into a column */}
+      {action ? <div className="ps-6">{action}</div> : null}
     </div>
   );
 }

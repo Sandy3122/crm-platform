@@ -15,6 +15,7 @@ import { LoadMoreTable, RowLink } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { NewContactButton } from './actions';
 import { type Contact, primaryPoint } from './shared';
 
 export function Component() {
@@ -52,6 +53,7 @@ export function Component() {
   return (
     <RecordPage>
       <ListHeader
+        actions={<NewContactButton />}
         title={things}
         description={t('contacts.list.description', 'People you work with, across your Locations.')}
       />

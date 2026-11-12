@@ -8,15 +8,11 @@ import { unwrap } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type { EntityKey } from '@/nav/entities';
 import { listPath } from '@/nav/paths';
-import { resolveSurvivor } from './outcome';
+import { type RecordRead, readRecord } from './read';
 
 type ApiResult<T> = { data?: T; error?: unknown; response: Response };
 
-export interface RecordRead<T> {
-  record: T;
-  /** set when the id asked for was merged: the id of the record the browser was sent to (301) */
-  survivorId: string | null;
-}
+export type { RecordRead };
 
 /**
  * Reads one record. If it was merged, the API answers 301 and the browser follows to the survivor; this notices
@@ -26,6 +22,8 @@ export interface RecordRead<T> {
  * `apiResource` is the name in the API path (`contacts`, `inquiries`); `entity` is the record type, from which the
  * screen's path comes out of the navigation config (nav/paths.ts: `contact` is `/contacts`, `inquiry` is `/leads`),
  * so there is no path string to keep in step by hand.
+ *
+ * The data also holds `etag`, the version the next edit sends as `If-Match` (read.ts).
  */
 export function useRecord<T>(opts: {
   apiResource: string;
@@ -39,11 +37,7 @@ export function useRecord<T>(opts: {
   const { pathname } = useLocation();
   const query = useQuery<RecordRead<T>>({
     queryKey: [apiResource, id],
-    queryFn: async () => {
-      const result = await fetcher(id);
-      const survivorId = resolveSurvivor(result.response, apiResource, id);
-      return { record: await unwrap(result), survivorId };
-    },
+    queryFn: () => readRecord(apiResource, id, fetcher),
   });
   const survivorId = query.data?.survivorId ?? null;
   useEffect(() => {

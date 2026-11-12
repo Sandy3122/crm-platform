@@ -17,6 +17,8 @@ function SheetContent({
   className,
   children,
   isDismissable = true,
+  isOpen,
+  onOpenChange,
   ...props
 }: Omit<ComponentProps<typeof Modal>, 'children' | 'className'> & {
   side?: Side;
@@ -24,7 +26,11 @@ function SheetContent({
   children: ComponentProps<typeof Dialog>['children'];
 }) {
   return (
+    // `isOpen` and `onOpenChange` here make the sheet controlled without a DialogTrigger (a trigger-less
+    // DialogTrigger warns: "a PressResponder was rendered without a pressable child")
     <ModalOverlay
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
       isDismissable={isDismissable}
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm transition-opacity duration-[var(--duration-normal)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
     >

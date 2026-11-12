@@ -20,7 +20,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
 - Adaptations: design tokens, logical properties, data-invalid for error state
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/screens/{company,contact}/form.tsx`
 
 ### Textarea
 - Source: project (React Aria base)
@@ -38,7 +38,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
 - Adaptations: design tokens, logical properties, popover with shadow-float
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/records/form-fields.tsx` (record forms), `src/records/filters.tsx`
 
 ### ComboBox
 - Source: project (React Aria base)
@@ -65,7 +65,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, vertical layout, accent dot
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/screens/contact/form.tsx` (primary phone or e-mail)
 
 ### Switch
 - Source: project (React Aria base)
@@ -108,9 +108,9 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - URL: n/a · Version / date pulled: 2026-10-25
 - Licence: MIT (react-aria-components, checked 2026-10-25)
 - Dependencies added: none (shared) · Bundle cost: ~0.6 KB gzip
-- Adaptations: design tokens, logical sides (start/end), slide animation
+- Adaptations: design tokens, logical sides (start/end), slide animation; `SheetContent` also takes `isOpen` and `onOpenChange` (controlled, no trigger)
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/records/form-sheet.tsx` (every record form)
 
 ### Popover
 - Source: project (React Aria base)
@@ -314,7 +314,7 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Gallery: pending · Tests: pending
 - Used in: —
 
-### FormPattern (FormSection, FormField, FormActions, FormErrorSummary, FormErrorsProvider, useFormErrors)
+### FormPattern (FormSection, FormField, FormActions, FormErrorSummary, FormErrorsProvider, useFormErrors, useFieldError)
 - Source: project
 - URL: n/a · Version / date pulled: 2026-10-25
 - Licence: project code (wraps ui/Field, react-aria-components MIT)
@@ -351,6 +351,20 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - DataTable change: new prop `showPagination` (default true) so a list loaded in steps does not show a made-up "1-40 of 40"
 - Tests: `tests/records-contacts.spec.ts`, `records-companies.spec.ts`, `records-leads.spec.ts`, `records-deals.spec.ts`, `records-activities.spec.ts` (Playwright, with axe in light, dark and right-to-left); `src/lib/*.test.ts`, `src/nav/screens.test.ts`
 - Used in: `src/screens/{contact,company,lead,deal,activity}/*`
+
+### Record forms (M1-18c1)
+- Source: project (built on the registered Sheet, Select, RadioGroup, Input, Button, Skeleton and FormPattern; nothing new imported)
+- Licence: project code
+- Bundle cost: the form chunks (Contact form 6.1, Company form 1.1, form-sheet 1.5, the two actions files 2.8, about 10 kB gzip together) load only when a sheet opens; the entry chunk is unchanged by this code; real first load (entry plus the chunks it imports) 209.7 kB gzip against 208 kB at the start of M1-18c1
+- `src/records/form-sheet.tsx`: `FormSheet` (the side sheet every record form opens in: no route, a click outside does not close it, Escape and Cancel do, the lazy form is mounted only while open, a skeleton sized to the form while its chunk loads; it uses `SheetContent` with `isOpen` and `onOpenChange` and no DialogTrigger, which avoided a "PressResponder without a pressable child" warning) and `SheetForm` (one summary for what is not tied to a field with the Reload button after a 412, the fields, and the actions whose main button names the exact action; disabled while sending; focus goes to the first invalid field)
+- `src/records/form-fields.tsx`: `SelectField` (labelled select whose server error sits under it, through `useFieldError`), `FieldErrorText`, `NONE`
+- `src/records/write.ts` + `write-rules.ts`: `useWrite` (one submit path: Idempotency-Key per submit, kept only for an identical re-send after an unknown outcome; If-Match on an edit; errors in words; records re-read after a save; one request on a double press) and its pure rules
+- `src/records/read.ts`: `readRecord` (the record, the survivor of a merge, and the ETag); `useRecord` returns them
+- `src/screens/{company,contact}/{form,actions}.tsx`: the Company and Contact forms (lazy chunks), "New", "Edit", Archive and Restore
+- Native `<input type="date">` is used for the date of birth (sends YYYY-MM-DD, no time zone; avoids the date-picker's bundle cost); `index.css` sets its `color-scheme` from the theme
+- Tests: `src/records/{read,write-rules}.test.ts`, `src/api/errors.test.ts`; `tests/forms-companies.spec.ts`, `tests/forms-contacts.spec.ts` (every submit asserts the request sent; axe in light, dark and right-to-left)
+- Used in: `src/screens/company/*`, `src/screens/contact/*`
+- Named gaps (API): no list of languages (a short built-in list is used; an existing value outside it is kept), no staff list (no assignee field), no custom-field definitions (custom fields are not in the forms and never sent), no contact-point edit routes
 
 ---
 
