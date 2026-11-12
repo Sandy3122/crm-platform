@@ -321,12 +321,14 @@ describe('the catalogue', () => {
   });
 
   it('the API and the worker processes both register the task action and the guards', () => {
-    for (const entry of ['src/app/main.ts', 'src/app/worker.ts']) {
+    // the API's composition is src/app/compose.ts (main.ts only starts it); the worker registers its own set
+    expect(readFileSync('src/app/main.ts', 'utf8')).toMatch(/composeApi\(/);
+    for (const entry of ['src/app/compose.ts', 'src/app/worker.ts']) {
       const text = readFileSync(entry, 'utf8');
       expect(text, entry).toMatch(/registerTaskAutomation\(/);
       expect(text, entry).toMatch(/registerContactGuards\((runtime\.)?automation\)/);
     }
-    const main = readFileSync('src/app/main.ts', 'utf8');
+    const main = readFileSync('src/app/compose.ts', 'utf8');
     for (const name of ['registerTaskPermissions', 'registerTaskRoutes', 'taskMergeMover', 'taskErasureHook'])
       expect(main, name).toContain(name);
   });

@@ -1343,10 +1343,12 @@ describe('a change whose work item is gone is reconciled to failed (audit H1)', 
 });
 
 describe('composition root wiring (audit M1, M2; source checks: the app entry points cannot be started in a test)', () => {
-  const main = readFileSync('src/app/main.ts', 'utf8');
+  // the API's composition is src/app/compose.ts (main.ts only starts it: checked below)
+  const main = readFileSync('src/app/compose.ts', 'utf8');
   const worker = readFileSync('src/app/worker.ts', 'utf8');
 
   it('the API and the worker both register the inactivity kinds; the worker arms the sweeps', () => {
+    expect(readFileSync('src/app/main.ts', 'utf8')).toMatch(/composeApi\(/);
     expect(main).toMatch(/registerInquiryKinds\(/);
     expect(worker).toMatch(/registerInquiryKinds\(/);
     expect(worker).toMatch(/ensureInactivitySweep\b/);
