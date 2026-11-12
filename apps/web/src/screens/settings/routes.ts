@@ -8,5 +8,6 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/stages': () => import('./stages.tsx'),
   '/settings/lead-settings/sources': () => import('./sources.tsx'),
   '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
+  '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/integrations/overview': () => import('./integrations.tsx'),
 };
