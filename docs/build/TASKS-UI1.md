@@ -1,0 +1,96 @@
+# Tasks — UI1: Leadsaka-style settings, lists and integrations (proposed 2026-11-12)
+
+Runs alongside M2. Read `docs/ui/LEADSAKA_ADAPTATION.md` (why, IA, specs) and `docs/ui/DESIGN_SYSTEM.md` first. Use
+`/next-task UI1-NN`. One branch per task. Synthetic data only. Every string through i18n, tokens only, logical CSS,
+every screen with loading / empty / error / not-permitted states, WCAG 2.2 AA, `ui-reviewer` with light, dark and
+right-to-left screenshots after any change under `apps/web`. A task that needs an API change is split: contract and
+backend first (`isolation-auditor`, `migration-reviewer`), UI after.
+
+Owner inputs: PADR-074 (look and feel, `LEADSAKA_ADAPTATION.md` §3); whether the tenant accent for the first customer is
+`#295FB2`; which connectors come first (recommended order in §6).
+
+## Slice 1 — Settings on the backend that exists (no migration, no contract change)
+
+## UI1-01 Settings navigation and page frame
+Status: done (2026-11-12, branch `ui1-settings-hub`) · Depends on: — · Context: TASKS-UI0.md:164-202
+Acceptance:
+- [x] `nav/config.ts` Settings module has the groups Workspace, Lead settings, Customisation, Integrations. Pages whose API
+      does not exist (Team, Custom fields) show `ComingSoon`. Data and Account groups are added with UI1-07 and UI1-08.
+- [x] `config.test.ts` still passes (depth ≤ 4, real permission keys); breadcrumbs and titles work for every new page.
+- [x] `SettingsPage` pattern (`screens/settings/frame.tsx`): title, purpose line, count pill, header action slot.
+- [x] **Design change, owner to confirm:** a module with `subNav: 'sidebar'` (Settings) now shows its groups and pages as a
+      secondary panel beside the screen (`nav/frame.tsx` `SettingsNav`) instead of expanding inside the main sidebar, which
+      stays short. The phone "More" sheet still lists the same pages. `tests/nav.spec.ts` was updated to match.
+- [x] The scrolling `<main>` is keyboard-focusable (axe `scrollable-region-focusable`), found by the Integrations page,
+      which has nothing else to focus.
+
+## UI1-02 Settings pattern: managed list with sheet form
+Status: done (2026-11-12) · Depends on: UI1-01
+Acceptance:
+- [x] One reusable pattern (`screens/settings/choice-list.tsx`) for "list of tenant choices with add, rename, retire".
+      Reorder (`position`) is NOT built: the API accepts it, but a drag or arrow control needs its own design (open).
+- [x] Writes use `useWrite` (Idempotency-Key, `If-Match` from the row version); a 412 offers Reload; a 403 shows the
+      not-permitted state; Retire runs at once and says a refusal under the button.
+
+## UI1-03 Stages, Sources, Lost reasons pages
+Status: done (2026-11-12) · Depends on: UI1-02
+Acceptance:
+- [x] `/settings/lead-settings/stages|sources|lost-reasons`: table with name, code, category, order, status pill
+      (Active / Retired), first-stage and inactivity-close marks; add, rename, retire. **Not built:** changing the order,
+      and changing which stage is first or the inactivity target (the API allows both; needs a design).
+- [x] Category and key are fixed after creation (the API says so); the form explains it before saving.
+- [x] Tests: `choice-rules.test.ts` (plain node) and `tests/settings.spec.ts` (browser; every write asserts method, path,
+      `If-Match`, Idempotency-Key, CSRF and body; light, dark, right-to-left, axe; nothing typed in storage).
+- [x] Also built from UI1-05: Locations page, read only (the API has no Location write). Referrers not built.
+- [x] Also built from UI1-11: the Integrations overview, honest ("Not available yet", milestone named, no secrets,
+      never "Connected"; `integrations-catalogue.test.ts`).
+
+## UI1-04 Inactivity rule page
+Status: planned · Depends on: UI1-02 · API: `/v1/inquiry-settings/inactivity` (+ `/preview`, `/changes/{id}`)
+- [ ] Shows the rule, the preview count before applying, the pending change; applying needs `inquiry_settings.manage`.
+
+## UI1-05 Locations and Referrers pages (read, then manage where the API allows)
+Status: planned · Depends on: UI1-02
+
+## UI1-06 Lead and Contact list upgrade (the Leadsaka list feel)
+Status: planned · Depends on: UI1-01
+- [ ] Compact density default, sticky header, count-pill tabs (All / Open / Won / Lost), multi-select column filters with
+      Reset and Apply, "Create" button. No search text in the address (rule stays).
+- [ ] Server-side search only when the API has it (M8); until then no search box.
+
+## UI1-07 Saved views and column chooser
+Status: planned · Depends on: UI1-06 · API: `/v1/saved-views` (check that columns can be stored; if not, contract task first)
+- [ ] Visible / Hidden columns with order, per user; "Save view", share, set default; Settings > Data > Saved views lists them.
+
+## UI1-08 Account profile page
+Status: planned · Depends on: UI1-01 · API: `/v1/auth/session` (read only until a profile route exists)
+
+## UI1-09 Words page (rename record types)
+Status: planned · Depends on: UI1-01 · Context: `nav/label-overrides.ts`; needs a tenant-config API to persist (M9)
+
+## Slice 2 — Needs backend first (each is a contract + migration + review, then UI)
+
+## UI1-10 Bulk operations
+Status: planned · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
+- [ ] Contract (`POST /v1/inquiries/bulk` and the same for contacts), work kind, per-record audit, result list; then UI.
+
+## UI1-11 Integrations hub and connector pages
+Status: planned · Depends on: M3 (Unite), M4 (WhatsApp, inbound), M5 (Meta, forms), M11 (API keys) · see §6
+- [ ] Hub with honest status; Unite EMR first (simulator), then WhatsApp, Meta Lead Ads, Google lead forms, telephony, email,
+      inbound webhook (with test and execution history), API keys, AI providers (off).
+- [ ] Secrets write-only; "Test connection" server-side; event log per connector.
+
+## UI1-12 Custom fields (typed)
+Status: planned · Depends on: migration 000014 + `src/platform/fields`; needs routes · see §4
+- [ ] Define / order / require / retire fields per record type; types limited to text, number, date, choice, yes/no; field
+      visibility classes from `src/platform/policy/fields.ts`.
+
+## UI1-13 Team, roles and permissions
+Status: planned · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
+- [ ] Staff list, invite, deactivate; roles matrix (module × view-scope × permissions) with Location scope.
+
+## UI1-14 Lead distribution, lead forms, import/export, activity log
+Status: planned · Depends on: M5, M12, M7
+
+## Close UI1
+- [ ] `npm run ci` green; `ui-reviewer` clean; `docs/status/STAGE17.md` and this file match git; owner decision on PADR-074.
