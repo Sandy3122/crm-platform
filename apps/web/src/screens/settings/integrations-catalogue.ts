@@ -84,7 +84,8 @@ export const CONNECTORS: Connector[] = [
     name: 'Inbound webhook',
     summary: {
       id: 'integrations.webhook.summary',
-      message: 'Let another system send a new person or a message to the CRM, with a test before it goes live.',
+      message:
+        'Let another system send a new person or a message to the CRM, with a test before it goes live.',
     },
     milestone: 'M4',
   },
