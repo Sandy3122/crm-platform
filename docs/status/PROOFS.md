@@ -82,7 +82,7 @@ fields and the typed index. Spot-checked by the independent reviewer with a real
 `iam.membership_invite`, `erasure_fingerprint`, `first_touch_identifier`, `field_definition`, `company_contact`. A1 coverage grows each milestone, so
 the open row stays "every milestone exit" (next: M2 exit).
 
-**M1-21 (2026-11-12), exit re-check.** `npm run ci` green with 93 files and 1406 tests. The exit audit of merged and erased answers added `test/m1-exit-contract.test.ts` (20 tests) and found three product defects, all fixed (Deal writes on an erased Contact, the Company list and the hold history of a merged Contact); the tenant-isolation audit (`isolation-auditor`) found no leak, and its two test gaps were closed (hidden survivor on both 301 routes, Deal lock order raced against merge and erasure). No proof label changes in M1-21.
+**M1-21 (2026-11-12), exit re-check.** `npm run ci` green with 93 files and 1406 tests. The exit audit of merged and erased answers added `test/m1-exit-contract.test.ts` (20 tests) and found four product defects, all fixed (Deal writes, parties and subject links on an erased Contact, the Company list and the hold history of a merged Contact); the tenant-isolation audit (`isolation-auditor`) found no leak, and its two test gaps were closed (hidden survivor on both 301 routes, Deal lock order raced against merge and erasure). No proof label changes in M1-21.
 
 | Proof | Label after M1-20 | Remaining gap and where it closes |
 |---|---|---|
