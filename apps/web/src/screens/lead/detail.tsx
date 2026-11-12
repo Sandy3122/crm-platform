@@ -17,6 +17,7 @@ import { RowLink } from '@/records/load-more-table';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { LeadActions } from './actions';
 import { type Lead, LeadHeader, sourceLabel, unknownReason, useLeadRecord, useLostReasons } from './shared';
 
 function Overview({ lead }: { lead: Lead }) {
@@ -27,7 +28,7 @@ function Overview({ lead }: { lead: Lead }) {
   const zone = locations.zoneFor(lead.location_id);
   return (
     <RecordPage>
-      <LeadHeader lead={lead} />
+      <LeadHeader lead={lead} actions={<LeadActions lead={lead} />} />
       <RecordBody>
         <RecordSection title={t('leads.detail.details', 'Details')}>
           <FieldList

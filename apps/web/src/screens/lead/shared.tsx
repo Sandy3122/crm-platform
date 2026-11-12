@@ -1,10 +1,8 @@
 // Pieces shared by the Lead screens (API name: inquiry; UI word via entityLabel('inquiry')). Same folder
 // conventions as screens/contact/shared.tsx. Message ids: `leads.<screen>.<part>`.
-import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
 import { useParams } from 'react-router';
-import { api, unwrap } from '@/api/client';
+import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { RecordHeader, RecordPage } from '@/components/patterns/record-page';
 import { codeLabel } from '@/lib/code-label';
@@ -39,13 +37,14 @@ export function useLeadRecord(id: string) {
  * refused, the heading is the record word alone. The stage is in the details, where a refused stages lookup can
  * say "Unknown stage" without a header flashing it.
  */
-export function LeadHeader({ lead }: { lead: Lead }) {
+export function LeadHeader({ lead, actions }: { lead: Lead; actions?: ReactNode }) {
   const name = useContactName(lead.contact_id);
   const word = entityLabel('inquiry', 'one');
   return (
     <RecordHeader
       title={name ? t('leads.header.title', '{lead} · {name}', { lead: word, name }) : word}
       status={{ label: outcomeWord(lead.outcome), variant: statusVariant(lead.outcome) }}
+      actions={actions}
     />
   );
 }
@@ -68,27 +67,7 @@ export function LeadTab({ children }: { children: (lead: Lead) => ReactNode }) {
 
 export const unknownReason = (): string => t('leads.lostReason.unknown', 'Unknown reason');
 
-/**
- * GET /v1/inquiry-lost-reasons, only when `enabled` (a lead or a move that has a lost reason), so a screen with
- * none never makes the call. Needs `inquiries.view`; if it is refused or fails, `nameOf` returns undefined and the
- * screen says "Unknown reason". No retry: a refusal is final. Key `['inquiry-lost-reasons']`, in memory only.
- */
-export function useLostReasons(enabled: boolean) {
-  const query = useQuery({
-    queryKey: ['inquiry-lost-reasons'],
-    enabled,
-    retry: false,
-    staleTime: 5 * 60_000,
-    queryFn: async () => unwrap(await api().GET('/v1/inquiry-lost-reasons')).then((r) => r.data),
-  });
-  const byId = useMemo(() => new Map((query.data ?? []).map((r) => [r.id, r.label])), [query.data]);
-  return {
-    /** true only while the call is in flight */
-    isLoading: enabled && query.isPending,
-    nameOf: (reasonId: string | null | undefined): string | undefined =>
-      reasonId ? byId.get(reasonId) : undefined,
-  };
-}
+export { useLostReasons } from '@/records/lookups';
 
 /** The source categories the API can send (enum of the Inquiry's first touch), in the words a person uses. */
 export function sourceLabel(category: string): string {
