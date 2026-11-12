@@ -21,6 +21,7 @@ describe('problemMessage: the codes the forms can meet', () => {
     [422, 'idempotency_key_reused'],
     [428, 'precondition_required'],
     [412, 'precondition_failed'],
+    [422, 'task_subject_mismatch'],
   ];
 
   it('each known code has its own words, not the generic fallback', () => {
@@ -155,5 +156,19 @@ describe('apiErrorFrom: where a merged record went', () => {
   it('is null when the server says nothing', async () => {
     const e = await apiErrorFrom(reply({ code: 'record_merged', status: 409 }));
     expect(e.mergedInto).toBeNull();
+  });
+});
+
+describe('fieldMessage: the wrong-state and length codes of the actions (M1-18c2)', () => {
+  const generic = fieldMessage('some_unknown_code');
+  it('each has its own words', () => {
+    for (const code of ['invalid_transition', 'already_open', 'too_long']) {
+      expect(fieldMessage(code)).not.toBe(generic);
+      expect(fieldMessage(code)).not.toContain(code);
+    }
+  });
+  it('a wrong-state refusal tells the person to look at the current state', () => {
+    expect(fieldMessage('invalid_transition')).toMatch(/state|already/i);
+    expect(fieldMessage('already_open')).toMatch(/open/i);
   });
 });
