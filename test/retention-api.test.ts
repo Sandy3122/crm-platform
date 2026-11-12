@@ -18,7 +18,15 @@ import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
-import { type ApiHarness, capture, makeSession, stable, startApi, withSession } from './support/api.ts';
+import {
+  type ApiHarness,
+  capture,
+  grantPermissions,
+  makeSession,
+  stable,
+  startApi,
+  withSession,
+} from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 declare global {
@@ -239,6 +247,24 @@ describe('retention holds over HTTP', () => {
     expect((await post(managerNoView, `/v1/contacts/${uuidv7()}/retention-hold`, HOLD)).status).toBe(403);
   });
 
+  // M1-21: the hold history is keyed by a Contact, so a merged Contact answers 301 and an erased one 410
+  it('GET /v1/contacts/{id}/retention-holds: merged answers 301 to the survivor (erased 410: test/m1-exit-contract.test.ts)', async () => {
+    const loser = await contact(staffA, A, 'Http Holds Merged Away');
+    const survivor = await contact(staffA, A, 'Http Holds Survivor');
+    const p = await (
+      await post(records, '/v1/contact-merges', { loser_id: loser, survivor_id: survivor })
+    ).json();
+    expect((await post(records, `/v1/contact-merges/${p.id}/confirm`)).status).toBe(200);
+    const moved = await fetch(url(`/v1/contacts/${loser}/retention-holds`), {
+      ...withSession(records),
+      redirect: 'manual',
+    });
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get('location')).toBe(`/v1/contacts/${survivor}/retention-holds`);
+    expect((await moved.json()).merged_into).toBe(survivor);
+    expect((await read(records, `/v1/contacts/${survivor}/retention-holds`)).status).toBe(200);
+  });
+
   it('a merged Contact does not reveal a held survivor (no redirect, no merged_into)', async () => {
     const loser = await contact(staffA, A, 'Http Merged Away');
     const survivor = await contact(staffA, A, 'Http Held Survivor');
@@ -268,5 +294,99 @@ describe('retention holds over HTTP', () => {
     expect(pb.merged_into).toBeUndefined();
     // a holder still gets the redirect
     expect((await read(records, `/v1/contacts/${loser}`)).status).toBe(301);
+  });
+
+  // M1-21 (isolation audit): the 301 to a survivor is shown only to a caller who passes the same three permissions
+  // in the survivor's Location; otherwise the merged Contact answers like an unknown one. (A caller without
+  // retention_hold.view at all never gets that far: 403 before any lookup, covered above; so the reachable hidden
+  // survivors are the ones in a Location where the caller lacks one of the three.)
+  describe('GET /v1/contacts/{id}/retention-holds on a merged Contact: a survivor the caller cannot see is not revealed', () => {
+    const NEEDED = ['contacts.view', 'retention.manage', 'retention_hold.view'];
+    const merge = async (loser: string, survivor: string) => {
+      const p = await (
+        await post(records, '/v1/contact-merges', { loser_id: loser, survivor_id: survivor })
+      ).json();
+      expect((await post(records, `/v1/contact-merges/${p.id}/confirm`)).status).toBe(200);
+    };
+    const manual = (cookie: string) => ({ ...withSession(cookie), redirect: 'manual' as const });
+    const noReveal = async (cookie: string, loser: string) => {
+      const hidden = await capture(url(`/v1/contacts/${loser}/retention-holds`), manual(cookie));
+      const unknown = await capture(url(`/v1/contacts/${uuidv7()}/retention-holds`), manual(cookie));
+      expect(hidden.status).toBe(404);
+      expect(stable(hidden)).toEqual(stable(unknown));
+      expect(hidden.headers.map(([k]) => k)).not.toContain('location');
+      expect(hidden.body).not.toContain('merged_into');
+    };
+    const scoped = async (grant: (actor: { kind: 'membership'; id: string }) => Promise<void>) => {
+      const identityId = uuidv7();
+      await t.db.withPlatform(async (tx) => {
+        await tx.db
+          .insertInto('iam.identity')
+          .values({
+            id: identityId,
+            issuer: 'https://id.test.invalid/realms/crm',
+            subject: `s-${identityId}`,
+          })
+          .execute();
+      });
+      const membershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+        const row = await tx.db
+          .insertInto('iam.membership')
+          .values({ identity_id: identityId })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        return row.id;
+      });
+      await grant({ kind: 'membership', id: membershipId });
+      return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), []);
+    };
+
+    it('a survivor in a Location where the caller lacks contacts.view, retention.manage or retention_hold.view: 404 like an unknown id; the same callers still get 301 to a survivor in their own Location', async () => {
+      const loc2 = await t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .insertInto('platform.location')
+          .values({
+            name: 'Holds second place',
+            country_code: 'AE',
+            time_zone: 'Asia/Dubai',
+            phone_country: 'AE',
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow(),
+      );
+      const here = A.locationIds[0] as string;
+      const mk = async (name: string, locationId: string) => {
+        const res = await post(records, '/v1/contacts', { name, location_id: locationId });
+        expect(res.status).toBe(201);
+        return (await res.json()).id as string;
+      };
+      const loserFar = await mk('Http Holds Loser Far', here);
+      const survivorFar = await mk('Http Holds Survivor Far', loc2.id);
+      const loserNear = await mk('Http Holds Loser Near', here);
+      const survivorNear = await mk('Http Holds Survivor Near', here);
+      await merge(loserFar, survivorFar);
+      await merge(loserNear, survivorNear);
+
+      // (a) every permission, but only in the first Location
+      const onlyHere = await scoped((actor) => grantPermissions(t.db, A.tenantId, actor, NEEDED, here));
+      // (b) contacts.view and retention.manage everywhere, retention_hold.view only in the first Location
+      const holdsHere = await scoped(async (actor) => {
+        await grantPermissions(t.db, A.tenantId, actor, ['contacts.view', 'retention.manage']);
+        await grantPermissions(t.db, A.tenantId, actor, ['retention_hold.view'], here);
+      });
+      for (const cookie of [onlyHere, holdsHere]) {
+        await noReveal(cookie, loserFar);
+        const ok = await fetch(url(`/v1/contacts/${loserNear}/retention-holds`), manual(cookie));
+        expect(ok.status).toBe(301);
+        expect(ok.headers.get('location')).toBe(`/v1/contacts/${survivorNear}/retention-holds`);
+        expect((await ok.json()).merged_into).toBe(survivorNear);
+      }
+      // control: a caller with every Location is sent to the far survivor
+      const all = await fetch(url(`/v1/contacts/${loserFar}/retention-holds`), manual(records));
+      expect(all.status).toBe(301);
+      expect(all.headers.get('location')).toBe(`/v1/contacts/${survivorFar}/retention-holds`);
+      // and a caller with no retention_hold.view anywhere is refused before the lookup, merged or not
+      expect((await read(managerNoView, `/v1/contacts/${loserFar}/retention-holds`)).status).toBe(403);
+    });
   });
 });

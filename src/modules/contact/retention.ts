@@ -16,7 +16,7 @@ import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
-import { ProblemError } from '../../platform/http/problems.ts';
+import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
 import {
@@ -32,7 +32,7 @@ import {
 } from '../../platform/retention/index.ts';
 import { setHeld } from '../../platform/search/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { type Actor, type ContactCtx, type ContactRecord, getContact } from './commands.ts';
+import { type Actor, type ContactCtx, type ContactRecord, erasedProblem, getContact } from './commands.ts';
 
 const ENTITY = 'contact';
 /** what the hold routes need, all in the Contact's Location (deciding on holds means seeing the held Contact) */
@@ -302,21 +302,45 @@ export function registerRetentionRoutes(
         },
       },
     },
-    async (req) =>
-      pipeline.run(req, async (p) => {
+    async (req, reply) => {
+      const result = await pipeline.run(req, async (p) => {
         const rec = await subject(p, req.params.id);
+        // keyed by a Contact: a merged one answers 301 to the survivor's history, an erased one 410 during the lag
+        // (then 404), like every other list of a Contact (M1-21)
+        if (rec.status === 'erased') throw await erasedProblem(p.tx, clock, rec.id);
+        if (rec.status === 'merged') {
+          const grants = await p.access.grants();
+          const survivor = rec.mergedInto ? await getContact(p.tx, rec.mergedInto) : undefined;
+          // a survivor the caller cannot see is not shown: the record answers like one outside their scope. NEEDED
+          // includes retention_hold.view in the survivor's Location, which makes a held survivor safe here: do not
+          // trim NEEDED without calling heldVisibleTo on the survivor instead.
+          if (!survivor || !NEEDED.every((perm) => grants.has(perm, survivor.locationId ?? undefined)))
+            throw new ProblemError('not_found');
+          return { mergedInto: survivor.id };
+        }
         const holds = await holdHistory(p.tx, ENTITY, rec.id);
         return {
-          data: holds.map((h) => ({
-            id: h.id,
-            reason: h.reason,
-            review_on: h.reviewOn,
-            placed_at: h.placedAt.toISOString(),
-            released_at: h.releasedAt ? h.releasedAt.toISOString() : null,
-            release_reason: h.releaseReason,
-            version: h.version,
-          })),
+          body: {
+            data: holds.map((h) => ({
+              id: h.id,
+              reason: h.reason,
+              review_on: h.reviewOn,
+              placed_at: h.placedAt.toISOString(),
+              released_at: h.releasedAt ? h.releasedAt.toISOString() : null,
+              release_reason: h.releaseReason,
+              version: h.version,
+            })),
+          },
         };
-      }),
+      });
+      if ('mergedInto' in result)
+        return reply
+          .code(301)
+          .header('location', `/v1/contacts/${result.mergedInto}/retention-holds`)
+          .header('cache-control', 'no-store')
+          .type(PROBLEM_CONTENT_TYPE)
+          .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
+      return result.body;
+    },
   );
 }
