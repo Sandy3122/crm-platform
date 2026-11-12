@@ -762,11 +762,14 @@ Named gaps (not built, on purpose):
 - Known intermittent reds, not from this task: the connection-slot failure of the full suite (STAGE17.md), and `tests/forms-contacts.spec.ts` "409 record_merged ... read again" once under load (passes 3 of 3 alone). The four `screenshots.spec.ts` tests need macOS baselines that do not exist; the gate leaves them out (`--grep-invert screenshots`).
 
 ## M1-20 Proof re-runs and PADR-073 closure
-Status: todo · Depends on: M1-09, M1-12, M1-15, M1-16, M1-17 · Context: PADR-073 points 3 and 6, `docs/status/PROOFS.md`
+Status: done, one criterion PARTIAL (A2 and A11 wait for the owner's decision), on branch `m1-20-proof-reruns` (Claude Code, 2026-11-12) · Depends on: M1-09, M1-12, M1-15, M1-16, M1-17 · Context: PADR-073 points 3 and 6, `docs/status/PROOFS.md`
 Steps: re-run A1 (every new table), A5, A7; bring A2, A3, A5 and A11 to PASS, or tie each remaining gap to a named task in a later milestone.
 Acceptance:
-- [ ] `PROOFS.md` shows PASS, or PARTIAL with each remaining gap named to a later task, for A2, A3, A5, A11; evidence listed.
-Reviewers: `proof-runner`, then `independent-reviewer`.
+- [~] PARTIAL: `PROOFS.md` shows PARTIAL with each remaining gap named to a later task for A3 and A5; A2 and A11 each keep one gap that needs the owner (an amendment or a task), so they are not closed. Evidence listed.
+  Evidence: section "M1-20 re-run and labels (2026-11-12)" in `docs/status/PROOFS.md`. `npx vitest run --maxWorkers=4`: 92 files, 1381 tests passed; proof files 12 files, 225 tests; A5 five runs of 13 tests, all green. A1: the 36 tables of migrations 000013-000028 each checked against `test/` (catalog check plus a cross-tenant test). No proof is PASS: A3, A5 and A7 are "PARTIAL – criteria met except milestone-bound gaps" with each gap tied to an exit item (M3, M8, M10, M11, M14); A2 and A11 stay PARTIAL (owner decision): the A2 test shows a running handler still delivers, and the Keycloak part of A11 has no amendment or task.
+Reviewers: `independent-reviewer` (round 1: one high, three medium, four low; the label of A11 went back to plain PARTIAL, the A2 and A5 text, the stale A2 C3 cell and the counts were fixed). No code changed; only status files.
+Owner actions this task leaves (none blocks M1-21, but A2 and A11 are not closed until you decide): (1) A2: record an amendment narrowing "a job started before removal delivers nothing" to queued and new items, or ask for a task that cuts a running handler off. (2) A11: record an amendment for the Keycloak events while Keycloak is unused, or bind them to a task. (3) A1: confirm the `ROUTER_COLUMNS` change to `tools/checks/db-catalog.ts` (S17-24) was approved.
+Note: the default 11-worker full run failed two tests (`contact.test.ts` feed numbering, `erasure.test.ts` merge race); both passed at 4 workers (the known load flake, STAGE17.md).
 
 ## M1-21 Exit verification and stage close
 Status: todo · Depends on: all above · Context: c14 119, `/stage-close`
