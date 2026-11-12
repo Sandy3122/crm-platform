@@ -182,6 +182,34 @@ test.describe('stages', () => {
   });
 });
 
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('the stages are cards and Rename and Retire are inside the window, not scrolled away', async ({ page }) => {
+    const api = stagesApi();
+    await mockApi(page, { '/v1/inquiry-stages': api, '/v1/inquiry-stages/:id': api });
+    await page.goto(STAGES);
+    await expect(page.getByRole('table')).toHaveCount(0);
+    const cards = page.getByRole('list', { name: 'Stages' }).getByRole('listitem');
+    await expect(cards).toHaveCount(3);
+    for (const name of ['Rename Test new', 'Retire Test new']) {
+      const box = await page.getByRole('button', { name }).boundingBox();
+      expect(box, name).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 0), `${name} is inside the window`).toBeLessThanOrEqual(390);
+    }
+    await page.getByRole('button', { name: 'Rename Test booked' }).click();
+    await page.getByRole('dialog', { name: 'Rename stage' }).getByLabel('Name').fill('Test phone rename');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Stage renamed')).toBeVisible();
+    expectWrite(api.sent[0], {
+      method: 'PATCH',
+      path: `/v1/inquiry-stages/${id('stage', 2)}`,
+      ifMatch: '"4"',
+      body: { label: 'Test phone rename' },
+    });
+  });
+});
+
 test.describe('sources and lost reasons', () => {
   test('a source is created with its category', async ({ page }) => {
     const api = recordWrites(

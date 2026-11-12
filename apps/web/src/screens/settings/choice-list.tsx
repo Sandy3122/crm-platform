@@ -65,6 +65,8 @@ export interface ChoiceKind<R extends ChoiceRow> {
   category?: { label: string; description: string; options: SelectOption[] };
   /** extra columns after the label and the key (the stage's marks, for example) */
   extraColumns?: ColumnDef<R>[];
+  /** the same extras as one line for the phone's card (below `md` the table becomes a list of cards) */
+  cardDetail?: (row: R) => ReactNode;
   fetch: () => Promise<R[]>;
   create: (body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
   update: (row: R, body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
@@ -118,15 +120,7 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
         cell: ({ row }) =>
           row.original.retired_at ? null : (
             <div className="flex items-start justify-end gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                onPress={() => setEditingId(row.original.id)}
-                aria-label={t('settings.choice.rename.named', 'Rename {name}', { name: row.original.label })}
-              >
-                <Icon icon={Pencil} name="Pencil" className="size-4" />
-                {t('settings.choice.rename', 'Rename')}
-              </Button>
+              <RenameButton row={row.original} onPress={() => setEditingId(row.original.id)} />
               <RetireButton kind={kind} row={row.original} />
             </div>
           ),
@@ -167,20 +161,48 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
           />
         }
       >
-        <DataTable
-          aria-label={kind.title}
-          columns={columns}
-          data={rows}
-          getRowId={(r) => r.id}
-          pagination={{
-            pageIndex: 0,
-            pageSize: Math.max(rows.length, 1),
-            total: rows.length,
-            onPageChange: () => {},
-          }}
-          showPagination={false}
-          maxBodyHeight="65vh"
-        />
+        {/* from `md` up a table; below it a list of cards, so Rename and Retire are never off-screen to the right */}
+        <div className="hidden md:block">
+          <DataTable
+            aria-label={kind.title}
+            columns={columns}
+            data={rows}
+            getRowId={(r) => r.id}
+            pagination={{
+              pageIndex: 0,
+              pageSize: Math.max(rows.length, 1),
+              total: rows.length,
+              onPageChange: () => {},
+            }}
+            showPagination={false}
+            maxBodyHeight="65vh"
+          />
+        </div>
+        <ul aria-label={kind.title} className="flex flex-col gap-3 md:hidden">
+          {rows.map((row) => (
+            <li
+              key={row.id}
+              className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <span className="min-w-0 break-words font-medium text-[var(--color-ink)]">{row.label}</span>
+                {row.retired_at ? (
+                  <Badge variant="secondary">{t('settings.choice.retired', 'Retired')}</Badge>
+                ) : (
+                  <Badge variant="success">{t('status.active', 'Active')}</Badge>
+                )}
+              </div>
+              <code className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{row.key}</code>
+              {kind.cardDetail ? <div className="flex flex-wrap gap-1">{kind.cardDetail(row)}</div> : null}
+              {row.retired_at ? null : (
+                <div className="flex items-start justify-end gap-1">
+                  <RenameButton row={row} onPress={() => setEditingId(row.id)} />
+                  <RetireButton kind={kind} row={row} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
         <p className={`${QUIET} mt-3`}>
           {t(
             'settings.choice.retireHelp',
@@ -233,6 +255,20 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
 }
 
 const capital = (word: string): string => word.charAt(0).toLocaleUpperCase() + word.slice(1);
+
+function RenameButton({ row, onPress }: { row: ChoiceRow; onPress: () => void }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onPress={onPress}
+      aria-label={t('settings.choice.rename.named', 'Rename {name}', { name: row.label })}
+    >
+      <Icon icon={Pencil} name="Pencil" className="size-4" />
+      {t('settings.choice.rename', 'Rename')}
+    </Button>
+  );
+}
 
 /** Retire: a status change that runs at once; the refusal (for example the initial stage) is said under the button. */
 function RetireButton<R extends ChoiceRow>({ kind, row }: { kind: ChoiceKind<R>; row: R }) {

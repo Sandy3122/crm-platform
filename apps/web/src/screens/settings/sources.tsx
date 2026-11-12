@@ -4,6 +4,7 @@ import { Megaphone } from 'lucide-react';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import type { ColumnDef } from '@/components/patterns/data-table';
+import { Badge } from '@/components/ui/badge';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { sourceLabel } from '../lead/shared';
@@ -58,6 +59,7 @@ const kind = (): ChoiceKind<Source> => ({
     options: CATEGORIES.map((c) => ({ id: c, label: sourceLabel(c) })),
   },
   extraColumns,
+  cardDetail: (s) => <Badge variant="outline">{sourceLabel(s.category)}</Badge>,
   fetch: () => readRows(() => api().GET('/v1/inquiry-sources')) as Promise<Source[]>,
   create: (body, h) =>
     api().POST('/v1/inquiry-sources', {

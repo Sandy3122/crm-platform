@@ -92,5 +92,16 @@ Status: planned · Depends on: members list and role routes (none today) · `rol
 ## UI1-14 Lead distribution, lead forms, import/export, activity log
 Status: planned · Depends on: M5, M12, M7
 
+## UI1-15 Responsive and states audit of every main screen
+Status: done (2026-11-12, branch `ui1-responsive-audit`) · Depends on: UI1-01
+- [x] `tests/responsive.spec.ts`: the 15 main screens (Today, five record lists, Inbox, Calendar, Reports, six Settings
+      pages) at phone 390, tablet 768, laptop 1280 and desktop 1920, in light and dark: heading drawn, no sideways page
+      scroll, no serious axe violation, navigation reachable (sidebar from `md`, bottom bar and More sheet below), and the
+      phone reaches every Settings page through More. 120 checks pass.
+- [x] Found by looking at the screenshots (the tests passed): on a phone the Settings tables scrolled sideways and Rename
+      and Retire were off-screen. Below `md` the managed lists are now cards (`ChoiceList`), tested at 390 wide.
+- [ ] Open: record lists (Leads, Contacts...) still scroll sideways inside their box on a phone. That is normal for a data
+      table and rows open on tap, but a card layout for lists is a design decision for UI1-06.
+
 ## Close UI1
 - [ ] `npm run ci` green; `ui-reviewer` clean; `docs/status/STAGE17.md` and this file match git; owner decision on PADR-076.
