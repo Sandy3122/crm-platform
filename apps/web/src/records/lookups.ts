@@ -16,9 +16,9 @@ import { t } from './t';
 const MAX_PAGES = 5;
 const EMPTY = buildLocationLookup([]);
 
-/** GET /v1/locations, all pages up to the cap. Key `['locations']`. */
-export function useLocations(): LocationLookup & { isLoading: boolean; isError: boolean } {
-  const query = useQuery({
+/** The Locations query itself (rows, status and the real error): the Settings page needs the refusal in words. */
+export function useLocationsQuery() {
+  return useQuery({
     queryKey: ['locations'],
     staleTime: 5 * 60_000,
     queryFn: async () => {
@@ -37,6 +37,11 @@ export function useLocations(): LocationLookup & { isLoading: boolean; isError: 
       return all;
     },
   });
+}
+
+/** GET /v1/locations, all pages up to the cap. Key `['locations']`. */
+export function useLocations(): LocationLookup & { isLoading: boolean; isError: boolean } {
+  const query = useLocationsQuery();
   const lookup = useMemo(() => (query.data ? buildLocationLookup(query.data) : EMPTY), [query.data]);
   return { ...lookup, isLoading: query.isPending, isError: query.isError };
 }

@@ -1,0 +1,418 @@
+// ChoiceList (UI1-02): the one pattern for a Settings page that lists a tenant's own choices (stages, sources, lost
+// reasons) and lets a person add one, rename one and retire one. Each page gives it a `kind`: the API resource, the
+// words, the extra columns and the three calls; the table, the sheet form and the designed states are here once.
+//
+// - Reads: the API's own list (retired items included, so history stays readable). It uses the SAME query key and
+//   the same data shape as the lookups in records/lookups.ts, so one request serves both and a save refreshes both.
+// - Writes go through useWrite (records/write.ts): one Idempotency-Key per submit, `If-Match` on an edit (the list
+//   carries each row's version, which the API accepts as the strong ETag), refusals in words under the field or in
+//   the form message, a 412 offers Reload. Retire is a status, not a deletion, so it runs at once without a dialog
+//   (DESIGN_SYSTEM.md, "Confirming an action"); the item stays in the list as "Retired".
+// - The key is a code: chosen once at creation, never changed (the API never reuses one). The category of a stage or
+//   source is also fixed at creation; the form says so before it is saved, not after.
+// - Not permitted (403) and the other failures use the shared states; the buttons show for everyone because the
+//   client has no permissions source: a refusal is shown in words (same rule as the record screens).
+import { useQuery } from '@tanstack/react-query';
+import { type LucideIcon, Pencil, Plus } from 'lucide-react';
+import { type ReactNode, useMemo, useState } from 'react';
+import { unwrap } from '@/api/client';
+import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
+import { FormField } from '@/components/patterns/form-pattern';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Input } from '@/components/ui/input';
+import { toast } from '@/components/ui/toast';
+import { EmptyPlace } from '@/records/display';
+import { NONE, SelectField, type SelectOption } from '@/records/form-fields';
+import { FormSheet, SheetForm } from '@/records/form-sheet';
+import { RecordList } from '@/records/record-states';
+import { t } from '@/records/t';
+import { useWrite, type WriteHeaders } from '@/records/write';
+import { activeFirst, checkKey, checkLabel, etagOfVersion, LABEL_MAX, suggestKey } from './choice-rules';
+import { SettingsPage } from './frame';
+
+export interface ChoiceRow {
+  id: string;
+  key: string;
+  label: string;
+  retired_at: string | null;
+  version: number;
+}
+
+type Written = { id: string; version: number };
+type ApiResult<W> = { data?: W; error?: unknown; response: Response };
+
+export interface ChoiceBody {
+  key?: string;
+  label?: string;
+  category?: string;
+  retired?: boolean;
+}
+
+export interface ChoiceKind<R extends ChoiceRow> {
+  /** the API resource and the query key root, for example `inquiry-stages` (shared with records/lookups.ts) */
+  resource: 'inquiry-stages' | 'inquiry-sources' | 'inquiry-lost-reasons';
+  /** the page's words, already translated */
+  title: string;
+  description: string;
+  /** singular and plural, lower case, for sentences ("Add a stage", "No stages yet") */
+  thing: string;
+  things: string;
+  icon: LucideIcon;
+  iconName: string;
+  /** a fixed-at-creation choice (a stage's category, a source's category), or none */
+  category?: { label: string; description: string; options: SelectOption[] };
+  /** extra columns after the label and the key (the stage's marks, for example) */
+  extraColumns?: ColumnDef<R>[];
+  fetch: () => Promise<R[]>;
+  create: (body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
+  update: (row: R, body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
+}
+
+const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+
+export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> }) {
+  const query = useQuery({
+    queryKey: [kind.resource],
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: kind.fetch,
+  });
+  const rows = useMemo(() => activeFirst(query.data ?? []), [query.data]);
+  const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // the live row, so a Reload after a 412 puts the new version into the form
+  const editing = rows.find((r) => r.id === editingId);
+
+  const columns = useMemo<ColumnDef<R>[]>(
+    () => [
+      {
+        id: 'label',
+        accessorFn: (r) => r.label,
+        header: t('settings.choice.col.label', 'Name'),
+        cell: ({ row }) => <span className="font-medium text-[var(--color-ink)]">{row.original.label}</span>,
+      },
+      {
+        id: 'key',
+        accessorFn: (r) => r.key,
+        header: t('settings.choice.col.key', 'Code'),
+        cell: ({ row }) => <code className="text-[length:var(--text-sm)]">{row.original.key}</code>,
+      },
+      ...(kind.extraColumns ?? []),
+      {
+        id: 'status',
+        accessorFn: (r) => (r.retired_at ? 'retired' : 'active'),
+        header: t('settings.choice.col.status', 'Status'),
+        cell: ({ row }) =>
+          row.original.retired_at ? (
+            <Badge variant="secondary">{t('settings.choice.retired', 'Retired')}</Badge>
+          ) : (
+            <Badge variant="success">{t('status.active', 'Active')}</Badge>
+          ),
+      },
+      {
+        id: 'actions',
+        header: () => <span className="sr-only">{t('settings.choice.col.actions', 'Actions')}</span>,
+        enableSorting: false,
+        cell: ({ row }) =>
+          row.original.retired_at ? null : (
+            <div className="flex items-start justify-end gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={() => setEditingId(row.original.id)}
+                aria-label={t('settings.choice.rename.named', 'Rename {name}', { name: row.original.label })}
+              >
+                <Icon icon={Pencil} name="Pencil" className="size-4" />
+                {t('settings.choice.rename', 'Rename')}
+              </Button>
+              <RetireButton kind={kind} row={row.original} />
+            </div>
+          ),
+      },
+    ],
+    [kind],
+  );
+
+  const add = t('settings.choice.add', 'Add {thing}', { thing: kind.thing });
+  return (
+    <SettingsPage
+      title={kind.title}
+      description={kind.description}
+      {...(query.status === 'success' ? { count: rows.length } : {})}
+      actions={
+        <Button onPress={() => setCreating(true)}>
+          <Icon icon={Plus} name="Plus" className="size-4" />
+          {add}
+        </Button>
+      }
+    >
+      <RecordList
+        query={query}
+        isEmpty={rows.length === 0}
+        padded={false}
+        empty={
+          <EmptyPlace
+            icon={kind.icon}
+            iconName={kind.iconName}
+            title={t('settings.choice.empty.title', 'No {things} yet', { things: kind.things })}
+            description={t('settings.choice.empty.description', 'Add the first one to start using it.')}
+            action={
+              <Button onPress={() => setCreating(true)}>
+                <Icon icon={Plus} name="Plus" className="size-4" />
+                {add}
+              </Button>
+            }
+          />
+        }
+      >
+        <DataTable
+          aria-label={kind.title}
+          columns={columns}
+          data={rows}
+          getRowId={(r) => r.id}
+          pagination={{
+            pageIndex: 0,
+            pageSize: Math.max(rows.length, 1),
+            total: rows.length,
+            onPageChange: () => {},
+          }}
+          showPagination={false}
+          maxBodyHeight="65vh"
+        />
+        <p className={`${QUIET} mt-3`}>
+          {t(
+            'settings.choice.retireHelp',
+            'Retiring keeps an item on the records that already use it, but it can no longer be picked.',
+          )}
+        </p>
+      </RecordList>
+      <FormSheet
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={add}
+        description={t(
+          'settings.choice.create.description',
+          'Choose a name people will see and a code the system keeps. The code cannot be changed later.',
+        )}
+        fields={kind.category ? 3 : 2}
+      >
+        <ChoiceForm
+          kind={kind}
+          onClose={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            toast(t('settings.choice.created', '{thing} added', { thing: capital(kind.thing) }));
+          }}
+        />
+      </FormSheet>
+      <FormSheet
+        open={editing !== undefined}
+        onClose={() => setEditingId(null)}
+        title={t('settings.choice.rename.title', 'Rename {thing}', { thing: kind.thing })}
+        description={t(
+          'settings.choice.rename.description',
+          'Only the name changes. The code and the records that use it stay as they are.',
+        )}
+      >
+        {editing ? (
+          <ChoiceForm
+            kind={kind}
+            row={editing}
+            onClose={() => setEditingId(null)}
+            onSaved={() => {
+              setEditingId(null);
+              toast(t('settings.choice.renamed', '{thing} renamed', { thing: capital(kind.thing) }));
+            }}
+          />
+        ) : null}
+      </FormSheet>
+    </SettingsPage>
+  );
+}
+
+const capital = (word: string): string => word.charAt(0).toLocaleUpperCase() + word.slice(1);
+
+/** Retire: a status change that runs at once; the refusal (for example the initial stage) is said under the button. */
+function RetireButton<R extends ChoiceRow>({ kind, row }: { kind: ChoiceKind<R>; row: R }) {
+  const write = useWrite<ChoiceBody, Written>({
+    resource: kind.resource,
+    recordId: row.id,
+    etag: etagOfVersion(row.version),
+    place: () => null,
+    send: (body, h) => kind.update(row, body, h),
+  });
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        isPending={write.pending}
+        onPress={() => void write.submit({ retired: true })}
+        aria-label={t('settings.choice.retire.named', 'Retire {name}', { name: row.label })}
+      >
+        {write.pending ? t('settings.choice.retiring', 'Retiring…') : t('settings.choice.retire', 'Retire')}
+      </Button>
+      {write.message ? (
+        <p role="alert" className="max-w-64 text-end text-[length:var(--text-xs)] text-[var(--color-danger)]">
+          {write.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ChoiceForm<R extends ChoiceRow>({
+  kind,
+  row,
+  onClose,
+  onSaved,
+}: {
+  kind: ChoiceKind<R>;
+  /** set for a rename; a create has none */
+  row?: R;
+  onClose: () => void;
+  onSaved: () => void;
+}): ReactNode {
+  const edit = row !== undefined;
+  const [label, setLabel] = useState(row?.label ?? '');
+  const [key, setKey] = useState('');
+  const [keyTouched, setKeyTouched] = useState(false);
+  const [category, setCategory] = useState(NONE);
+  const [nothing, setNothing] = useState(false);
+
+  const write = useWrite<ChoiceBody, Written>({
+    resource: kind.resource,
+    ...(row ? { recordId: row.id, etag: etagOfVersion(row.version) } : {}),
+    deferRefresh: true,
+    place: (field) => (field === 'label' || field === 'key' || field === 'category' ? field : null),
+    send: (body, h) => (row ? kind.update(row, body, h) : kind.create(body, h)),
+  });
+
+  const problem = (field: string, message: string) =>
+    write.errors.applyProblem({ errors: { [field]: [message] } }, 400);
+
+  const submit = async () => {
+    setNothing(false);
+    const labelProblem = checkLabel(label);
+    if (labelProblem) {
+      problem(
+        'label',
+        labelProblem === 'required'
+          ? t('settings.choice.label.required', 'Enter a name.')
+          : t('settings.choice.label.tooLong', 'Use {max} characters or fewer.', { max: String(LABEL_MAX) }),
+      );
+      return;
+    }
+    const trimmed = label.trim();
+    if (row) {
+      if (trimmed === row.label) {
+        setNothing(true);
+        return;
+      }
+      const done = await write.submit({ label: trimmed });
+      if (done) onSaved();
+      return;
+    }
+    const keyProblem = checkKey(key);
+    if (keyProblem) {
+      problem(
+        'key',
+        keyProblem === 'required'
+          ? t('settings.choice.key.required', 'Enter a code.')
+          : t(
+              'settings.choice.key.pattern',
+              'Start with a lower-case letter, then use lower-case letters, digits and underscores (up to 64).',
+            ),
+      );
+      return;
+    }
+    if (kind.category && category === NONE) {
+      problem('category', t('settings.choice.category.required', 'Pick one.'));
+      return;
+    }
+    const done = await write.submit({
+      key,
+      label: trimmed,
+      ...(kind.category ? { category } : {}),
+    });
+    if (done) onSaved();
+  };
+
+  return (
+    <SheetForm
+      write={{
+        ...write,
+        message:
+          write.message ??
+          (nothing ? t('form.nothingChanged', 'Nothing has changed yet. Change a field first.') : null),
+      }}
+      submitLabel={edit ? t('form.save', 'Save changes') : t('settings.choice.create', 'Add')}
+      pendingLabel={edit ? t('form.saving', 'Saving…') : t('form.creating', 'Creating…')}
+      onSubmit={() => void submit()}
+      onCancel={onClose}
+      // the list is read again; the live row (and its version) reaches this form through its parent
+      onReload={() => void write.refresh().then(() => write.reload())}
+    >
+      <FormField
+        name="label"
+        label={t('settings.choice.label', 'Name')}
+        value={label}
+        onChange={(value) => {
+          setLabel(value);
+          setNothing(false);
+          if (!edit && !keyTouched) setKey(suggestKey(value));
+        }}
+        autoFocus
+        isRequired
+        validationBehavior="aria"
+      >
+        <Input />
+      </FormField>
+      {edit ? (
+        <p className={QUIET}>
+          {t('settings.choice.key.fixed', 'Code: {key}. It is fixed and cannot be changed.', {
+            key: row.key,
+          })}
+        </p>
+      ) : (
+        <>
+          <FormField
+            name="key"
+            label={t('settings.choice.key', 'Code')}
+            description={t(
+              'settings.choice.key.help',
+              'Used by the system and by imports. It is filled in from the name and cannot be changed after you save.',
+            )}
+            value={key}
+            onChange={(value) => {
+              setKey(value);
+              setKeyTouched(true);
+            }}
+            isRequired
+            validationBehavior="aria"
+          >
+            <Input />
+          </FormField>
+          {kind.category ? (
+            <SelectField
+              name="category"
+              label={kind.category.label}
+              description={kind.category.description}
+              value={category}
+              options={kind.category.options}
+              placeholder={t('settings.choice.category.placeholder', 'Pick one')}
+              onChange={setCategory}
+            />
+          ) : null}
+        </>
+      )}
+    </SheetForm>
+  );
+}
+
+/** Reads a list endpoint's `{data}` into rows (the same shape the lookups in records/lookups.ts cache). */
+export async function readRows<R>(call: () => Promise<ApiResult<{ data: R[] }>>): Promise<R[]> {
+  return (await unwrap(await call())).data;
+}

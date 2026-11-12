@@ -1,0 +1,86 @@
+// Settings > Integrations > Overview (UI1-11, first slice). The hub: one card per connector, grouped, in the layout
+// of a connector hub (name, what it does, status, one action). No connector has a configuration API yet, so every
+// card says "Not available yet" and names the milestone that builds it; it offers no button that would do nothing
+// and never shows "Connected". When the server reports a state per connector, that state replaces the badge here.
+// Secrets will be write-only on the connector pages (shown as "Set", never returned): see LEADSAKA_ADAPTATION.md §6.
+import { Plug } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Icon } from '@/components/ui/icon';
+import { t } from '@/records/t';
+import { SettingsPage } from './frame';
+import { CONNECTORS, type ConnectorGroup, groupedConnectors } from './integrations-catalogue';
+
+function groupWord(group: ConnectorGroup): string {
+  switch (group) {
+    case 'clinic':
+      return t('integrations.group.clinic', 'Clinic systems');
+    case 'messaging':
+      return t('integrations.group.messaging', 'Messaging');
+    case 'capture':
+      return t('integrations.group.capture', 'Forms and ads');
+    case 'calls':
+      return t('integrations.group.calls', 'Calls');
+    case 'email':
+      return t('integrations.group.email', 'Email');
+    case 'developer':
+      return t('integrations.group.developer', 'For developers');
+    case 'ai':
+      return t('integrations.group.ai', 'AI');
+  }
+}
+
+export function Component() {
+  return (
+    <SettingsPage
+      title={t('integrations.title', 'Integrations')}
+      description={t(
+        'integrations.description',
+        'Connect the systems your clinic already uses. Each one is set up here, and its keys stay on the server.',
+      )}
+      count={CONNECTORS.length}
+    >
+      <div className="flex flex-col gap-8">
+        {groupedConnectors().map(({ group, items }) => (
+          <section key={group} aria-labelledby={`group-${group}`} className="flex flex-col gap-3">
+            <h2
+              id={`group-${group}`}
+              className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]"
+            >
+              {groupWord(group)}
+            </h2>
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3">
+              {items.map((c) => (
+                <li
+                  key={c.id}
+                  className="flex flex-col gap-3 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent)]">
+                        <Icon icon={Plug} name="Plug" className="size-4" />
+                      </span>
+                      <h3 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{c.name}</h3>
+                    </div>
+                    <Badge variant="secondary">
+                      {t('integrations.status.unavailable', 'Not available yet')}
+                    </Badge>
+                  </div>
+                  <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                    {t(c.summary.id, c.summary.message)}
+                  </p>
+                  <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
+                    {c.milestone
+                      ? t('integrations.planned', 'Planned: milestone {milestone}', {
+                          milestone: c.milestone,
+                        })
+                      : t('integrations.notScheduled', 'Not scheduled yet')}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </SettingsPage>
+  );
+}

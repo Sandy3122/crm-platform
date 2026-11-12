@@ -101,10 +101,18 @@ export function Sidebar() {
   );
 }
 
-/** One module. A module with children (a group of pages) opens its list under it while one of its pages is open. */
+/**
+ * One module. A module with children (a group of pages) opens its list under it while one of its pages is open,
+ * except a `subNav: 'sidebar'` module (Settings): its pages are a secondary panel beside the screen (SettingsNav in
+ * nav/frame.tsx), so the main sidebar stays short.
+ */
 function SidebarItem({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   const { pathname } = useLocation();
-  const open = !collapsed && (item.children?.length ?? 0) > 0 && pathname.startsWith(`${toPath(item)}/`);
+  const open =
+    !collapsed &&
+    item.subNav !== 'sidebar' &&
+    (item.children?.length ?? 0) > 0 &&
+    pathname.startsWith(`${toPath(item)}/`);
   return (
     <>
       <SidebarLink item={item} collapsed={collapsed} />
@@ -114,7 +122,7 @@ function SidebarItem({ item, collapsed }: { item: NavItem; collapsed: boolean })
 }
 
 /** The pages (and groups of pages) under a module; the group with the open page is always expanded. */
-function SubNav({
+export function SubNav({
   items,
   base,
   depth,

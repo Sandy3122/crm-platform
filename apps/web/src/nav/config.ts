@@ -60,6 +60,16 @@ export interface NavItem {
 
 const m = (id: string, message: string): Msg => ({ id, message });
 
+/** A Settings page: a leaf under a group, with the small icon the sidebar list does not draw. */
+const page = (id: string, path: string, label: Msg, permission?: string): NavItem => ({
+  id,
+  label,
+  icon: Settings,
+  iconName: 'Settings',
+  path,
+  ...(permission ? { permission } : {}),
+});
+
 const OVERVIEW: NavTab = { id: 'overview', path: '', label: m('nav.tab.overview', 'Overview') };
 
 export const NAV: NavItem[] = [
@@ -186,22 +196,43 @@ export const NAV: NavItem[] = [
         iconName: 'Settings',
         path: 'workspace',
         children: [
-          {
-            id: 'locations',
-            label: m('nav.locations', 'Locations'),
-            icon: Settings,
-            iconName: 'Settings',
-            path: 'locations',
-            permission: 'locations.view',
-          },
-          {
-            id: 'team',
-            label: m('nav.team', 'Team'),
-            icon: Settings,
-            iconName: 'Settings',
-            path: 'team',
-            permission: 'members.manage',
-          },
+          page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
+          page('team', 'team', m('nav.team', 'Team'), 'members.manage'),
+        ],
+      },
+      {
+        id: 'lead-settings',
+        label: m('nav.leadSettings', 'Lead settings'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'lead-settings',
+        children: [
+          page('stages', 'stages', m('nav.stages', 'Stages'), 'inquiries.view'),
+          page('sources', 'sources', m('nav.sources', 'Sources'), 'inquiries.view'),
+          page('lost-reasons', 'lost-reasons', m('nav.lostReasons', 'Lost reasons'), 'inquiries.view'),
+        ],
+      },
+      {
+        id: 'customisation',
+        label: m('nav.customisation', 'Customisation'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'customisation',
+        children: [page('custom-fields', 'custom-fields', m('nav.customFields', 'Custom fields'))],
+      },
+      {
+        id: 'integrations',
+        label: m('nav.integrations', 'Integrations'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'integrations',
+        children: [
+          page(
+            'integrations-overview',
+            'overview',
+            m('nav.integrationsOverview', 'Overview'),
+            'integrations.manage',
+          ),
         ],
       },
     ],

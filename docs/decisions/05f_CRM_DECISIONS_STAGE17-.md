@@ -571,3 +571,210 @@ Sources: PADR-071 recommendation text (section 4); PADR-039; owner list item 10.
 
 `docs/knowledge/` is not edited. At the next `/sync-knowledge` the owner refreshes: claude/14 line 79, line 114 and
 §2c (PADR-073); 05_CRM_DECISIONS_INDEX rows 069-073 (accepted); 08b Q-054 (done), Q-056 (decided).
+
+---
+
+## 8. PADR-074 — A2: a running handler finishes, but its result is withheld from a removed member (AMENDMENT, ACCEPTED)
+
+Status: ACCEPTED (2026-11-12, owner's choice: option (c) of `docs/status/M1-CLOSE.md` §6 item 1). One point waits for the
+owner's confirmation: naming the build task now as M6 exit item **A2-F** (Decision 5), so the gap meets PADR-073
+point 6 today. Amends the A2 pass criterion in claude/14 §2(a) (line 44) and its copy in claude/15 (lines 946-947).
+Refines, does not change, PADR-039 (05c line 124) and PADR-049 (05d line 27): both already say user-started work
+re-checks the Membership and permission at delivery; this record says where that check sits and what "delivers nothing"
+means for a handler that is already running. Under 05f > 05e > Part 2 it governs.
+
+### Exact text that changes
+
+- claude/14 line 44, A2 criterion: "a job started before removal delivers nothing" becomes "a queued or new job of a
+  removed member is dropped before it runs; a job already running when the Membership is removed may finish, but its
+  result is never handed to, or made readable by, the removed member (Membership and permission checked again at the
+  completion and delivery fence, PADR-074)".
+- claude/15 lines 946-947: the same words replace "a job started before removal delivers nothing (Membership re-check
+  at delivery)".
+- claude/14 §4 M6 Exit (line 144), add: "A2 delivery fence on product code (PADR-074, M6 exit item A2-F)".
+- PADR-039 (05c line 124): no text change. Reading recorded here: "before delivering or committing a result" means the
+  result meant for the person; the job's own platform records (its state, attempt, audit, and the record of any
+  external effect already made) still commit, fenced by attempt as today.
+- `src/platform/work/index.ts` line 297, the comment "A removed person's work delivers nothing", is corrected in the M6
+  task (it is true only for work that has not started).
+
+These snapshot lines are changed at the next `/sync-knowledge`; `docs/knowledge/` is not edited.
+
+### Decision
+
+1. Unchanged: a queued or new user-started work item whose Membership is gone is dropped before its handler runs
+   (`dropped`, `membership_removed`), as built in S17-09.
+2. A handler already running when the Membership is removed is not cut off. It finishes its work.
+3. At the completion and delivery fence (the step that hands a result to the person: a file, a download link, a
+   notification, an in-app message), the platform checks the Membership and the kind's permission again, in the same
+   transaction that records completion. If either is gone:
+   - nothing is handed to the person and nothing is made readable by them;
+   - a result that holds patient data is deleted (PADR-039, unchanged);
+   - the item still ends with its work recorded, with `membership_removed` as the reason; the exact state name is
+     chosen in the M6 task (no new state is decided here);
+   - external effects already made stay recorded through the PADR-005 states; nothing is undone silently.
+4. Scope: only work items that carry a Membership ID (user-started). System work is unchanged: workflow runs act as the
+   tenant's automation actor (05d line 136; 05f §7.1 #14: no publisher re-check at delivery).
+5. Where it is built: M6 exit item **A2-F "delivery fence"**. Until then A2 is "PARTIAL – criteria met except
+   milestone-bound gaps", with this one gap. Rule until the fence exists: no user-started work kind that hands a result
+   to a person ships before A2-F. If one is needed earlier, A2-F moves to that milestone.
+6. Layers:
+   - Core platform capability: the check, in `src/platform/work` (one place, like today's pre-run check).
+   - Domain logic: each kind marks which step is its "delivery".
+   - Tenant configuration: none. No tenant can turn the fence off.
+   - Reusable platform capability and vertical module: none.
+
+### Problem/Context
+
+The A2 criterion says "a job started before removal delivers nothing". The S17-24 test (`test/proofs/a2-identity.test.ts`
+214-250) shows a handler already running when the Membership is removed finishes and delivers. Read word for word, that
+is a gap, and PADR-073 point 6 blocks the M1 exit on it. Three readings were put to the owner (M1-CLOSE §6 item 1).
+
+### Alternatives (strongest case for each)
+
+- (a) Narrow the criterion to queued and new items only. Strongest case: A2 can be PASS now with no new code. Cost: the
+  result of a running export may reach a removed member, which is exactly the patient-data exposure A2 exists to stop.
+- (b) Cut the running handler off at removal. Strongest case: nothing at all happens after removal. Cost: half-done
+  external calls, which fencing, `submitting` and `outcome_unknown` (PADR-005, 049) exist to avoid. It also needs
+  cancellation inside every handler.
+- (c) Chosen: finish the work, check again at the fence, withhold the result. Strongest case: it closes the exposure
+  without breaking external calls, and it is what PADR-039 and PADR-049 already ask for.
+
+### Reason
+
+The risk is a removed person getting patient data, not the work being done. Checking at the moment of hand-over closes
+that risk at one point in the platform, keeps the at-least-once rules intact, and needs no change in handlers.
+
+### Trade-offs
+
+- Work is done whose result nobody receives (wasted compute; small).
+- A2 stays PARTIAL until M6.
+- The window between the fence check and the person opening the result is not covered by this fence. It is covered by
+  the existing rule that links point into the app, which checks access again (PADR-039).
+
+### Risks
+
+- A kind that hands over its result outside the fence (a handler that sends mail itself). Mitigation in A2-F: delivery
+  only through the platform step, plus a repo rule or test that fails on a direct send from a user-started kind.
+- A user-started kind with a deliverable ships before M6 without the fence. Mitigation: Decision 5's rule.
+- Membership removed after the fence but before the person reads the result. Mitigation: in-app links re-check at use
+  (already built for e-mailed links, M1-16).
+
+### Operational Impact
+
+- One more database read per completion of a user-started item.
+- Withheld results are visible as items with reason `membership_removed`.
+- No new runbook.
+
+### Security/Scalability Impact
+
+- Closes the last A2 exposure path for user-started work.
+- Isolation unchanged (tenant from the work item, PADR-019).
+- The cost is one small indexed read per item.
+
+### Future Migration Path
+
+If background jobs ever become long (hours), add lease-time Membership checks so they stop early. That would be a
+saving, not a security need, since the fence already protects the result.
+
+### Sources (read 2026-11-12)
+
+No outside facts used. Repository only: claude/14 lines 44 and 141-144; claude/15 lines 946-947; 05c line 124
+(PADR-039); 05d lines 14-27 and 136 (PADR-049, PADR-051); 05a line 206 (PADR-005 Stage 08 note); 05f §7.1 #14;
+`src/platform/work/index.ts` 290-324; `test/proofs/a2-identity.test.ts` 214-275; `docs/status/PROOFS.md` lines 12 and
+90; `docs/status/M1-CLOSE.md` §6 item 1.
+
+### Classification
+
+- Build for launch: the fence (M6 exit item A2-F), before any user-started kind with a deliverable.
+- Design the seam now: the "delivery step" marker on work kinds.
+- Not needed until measurements justify: lease-time checks for long jobs.
+
+### Follow-ups (not done here)
+
+- M6 task A2-F, with its test change: `a2-identity.test.ts` line 242 (`delivered` contains `mid`) flips. The test must
+  separate "handler ran" from "result handed over" and add a permission-removed case.
+- At `/sync-knowledge`: claude/14 lines 44 and 144, claude/15 lines 946-947, 05_CRM_DECISIONS_INDEX rows 074-075.
+
+## 9. PADR-075 — A11: Keycloak events leave the criterion while no external identity provider is used (AMENDMENT, ACCEPTED)
+
+Status: ACCEPTED (2026-11-12, owner's choice: `docs/status/M1-CLOSE.md` §6 item 2). Amends the A11 criterion
+(claude/14 line 53) and suspends the Keycloak part of 05e §2.7 fix 4 (05e line 52). Follows PADR-071 (own e-mail
+one-time-code sign-in at launch; Keycloak later, 05f §4). Under 05f > 05e > Part 2 it governs.
+
+### Exact text that changes
+
+- claude/14 line 53: "PostgreSQL logs (`log_error_verbosity = terse`) and Keycloak events (redacted)" becomes
+  "PostgreSQL logs (`log_error_verbosity = terse`) and, when an external identity provider is in use, its events
+  (redacted) (PADR-075)".
+- 05e line 52 (§2.7 fix 4): "Keycloak event redaction" and the Keycloak part of "the privacy test scans these log
+  groups too" are suspended while no external identity provider is used. The PostgreSQL, load-balancer, WAF and
+  search-URL parts are unchanged.
+- Blueprint 09 line 412 "Keycloak events redacted (05e §2.7)": already overtaken by PADR-071; at the next refresh read it
+  as "an external identity provider's events redacted, when one is added".
+
+### Decision
+
+1. The A11 criterion does not include Keycloak events while the platform uses no external identity provider.
+2. The scanner keeps its Keycloak source ready (PADR-071 Operational Impact, 05f line 276). It stays out of
+   `PRIVACY_SCAN_REQUIRE` until then.
+3. The criterion comes back, for that provider's events, when an external identity provider (Keycloak or another
+   OpenID Connect issuer) is added (PADR-071 Future Migration Path step 2). Adding the provider and putting its events
+   into the A11 criterion and `PRIVACY_SCAN_REQUIRE` are one task.
+4. Unchanged: load-balancer and WAF logs stay in the criterion, bound to M14 exit (list (b), B12).
+5. Layers: core platform capability (the privacy scan, a release gate). No tenant configuration, domain logic or
+   vertical part.
+
+### Problem/Context
+
+A11 lists "Keycloak events (redacted)", added by 05e §2.7 fix 4 when Keycloak was the identity provider. PADR-071
+removed Keycloak from launch, so there are no Keycloak events to scan. The criterion cannot be met, and PADR-073 point 6
+blocks the M1 exit on it.
+
+### Alternatives (strongest case for each)
+
+- Keep the criterion and bind it to a named task. Strongest case: the text never changes. But there is nothing to
+  scan until a provider exists, so the task would sit open with no date.
+- Run a Keycloak container in CI only to scan its events. Strongest case: the scanner is proven now. But it tests a
+  system the product does not use, at the cost of the CI container PADR-071 removed.
+- Chosen: drop it while unused, bring it back with the provider. The scan covers what exists, and the trigger to
+  restore it is clear.
+
+### Reason
+
+A release gate should test the running system. The sign-in path that does exist logs through the one logger and the
+mail helper, and those app logs are already scanned.
+
+### Trade-offs
+
+- The Keycloak scanner source is not proven against real Keycloak events until a provider is added.
+
+### Risks
+
+- An external provider is added later and its events are never scanned. Mitigation: Decision 3 ties the two in one
+  task; the PADR-071 migration path names this record.
+
+### Operational Impact
+
+None now. A11 takes "PARTIAL – criteria met except milestone-bound gaps" (the only gap left is load-balancer and WAF
+logs, M14).
+
+### Security/Scalability Impact
+
+No change at runtime. Identity personal data (staff e-mail) stays covered through the app-log scan (PADR-071 Risks).
+
+### Future Migration Path
+
+When a provider is added, restore the criterion text for that provider and add its source to `PRIVACY_SCAN_REQUIRE`
+(a `tools/checks/` change, owner approval).
+
+### Sources (read 2026-11-12)
+
+No outside facts used. Repository only: claude/14 line 53; 05e lines 47 and 52; 05f lines 187-216 and 272-289
+(PADR-071); blueprint 09 line 412; `docs/status/PROOFS.md` lines 21, 33 and 94; `docs/status/M1-CLOSE.md` §6 item 2.
+
+### Classification
+
+- Build for launch: nothing new.
+- Design the seam now: the ready scanner source.
+- Restored with the external identity provider (not on a measurement trigger).
