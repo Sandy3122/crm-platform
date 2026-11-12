@@ -18,12 +18,15 @@ on 2026-11-12** (M1-18c1) to 170 and 350 kB (now 159.5 and 295.5 kB); the real f
 the lazy form chunks made the bundler regroup shared code into the entry chunk. The web client now sends an `Idempotency-Key` on
 every write (the server requires it) and asks `If-Match` on PATCH only. M1-18c1 changes no proof row (UI only), so
 `docs/status/PROOFS.md` stays untouched.
+**M1-19 done 2026-11-12 on branch `m1-19-two-tenant-demo`** (two-tenant demo, UAE and India): the Location API now carries `format_locale`, `currency`, `age_of_majority`; the Contact API carries `is_minor`; `npm run seed:dev` seeds both tenants (the India sign-in is `dev.staff.india@example.invalid`); the screens take the Location's region for dates, times, money and date of birth, and show the age group and a "Minor" badge. Additive API change only (oasdiff clean). No proof row changes, so `docs/status/PROOFS.md` is untouched. Details and named gaps: `docs/build/TASKS-M1.md`.
 **Known intermittent red (not a code failure):** the full test suite peaks at 101 connections on the local PostgreSQL
 (`max_connections` 100), so `npm test` fails 1 to 10 tests at random ("remaining connection slots are reserved for roles
 with the SUPERUSER attribute"). Seen on `main` (1 of 3 runs in a scratch worktree), on the M1-18a branch and on the M1-18b
 branch (3 of 5 full runs). Measured on the M1-18b branch: `npx vitest run --maxWorkers=4` passed 81 files and 1239 tests; the
 default (11 workers on a 12-core machine) fails at random. Fix is the owner's call: a higher `max_connections` in the local
 setup, or fewer test workers in `vitest.config.ts`.
+Seen again on the M1-19 branch (2026-11-12): in one of two full `npm run ci` runs the A5 late-commit proof ("under concurrent writers, every committed entry is numbered once", 15 of 51 entries), `test/contact.test.ts` "the feed can be numbered and read" and the A8 mutation check failed; all three pass at `--maxWorkers=4` and in the next full run. A5 is a list (a) proof: M1-20 re-runs it, so treat a red there under load as this known flake first, then confirm at 4 workers.
+
 **Parallel track: `docs/build/TASKS-UI0.md`** — staff UI foundation (PADR-070, accepted 2026-11-03). UI0-01 through
 UI0-11 done (2026-10-25); UI0-09 (API client, session, caches) done 2026-11-02 with the backend CSRF token,
 `__Host-` cookie and `GET /v1/auth/session` it needed (open items in the task file).

@@ -741,10 +741,25 @@ Named gaps (not built, on purpose):
 - `.claude/rules/frontend.md` line 8 and the other earlier gaps stay as in M1-18b.
 
 ## M1-19 Two-tenant demo: UAE and India packs
-Status: todo · Depends on: M1-18b · Context: Q-053 (08b 60-67), `src/platform/locale`
+Status: done on branch `m1-19-two-tenant-demo` (Claude Code, 2026-11-12) · Depends on: M1-18b · Context: Q-053 (08b 60-67), `src/platform/locale`
 Acceptance:
-- [ ] Two synthetic tenants (UAE and India) show correct phones, dates and age of majority on every M1 screen and API response.
-Reviewers: `ui-reviewer`.
+- [x] Two synthetic tenants (UAE and India) show correct phones, dates and age of majority on every M1 screen and API response.
+  Evidence: `test/two-tenant-demo.test.ts` (13 tests, real API, real PostgreSQL: Locations carry 21/en-AE/AED and 18/en-IN/INR; the same number reads `050 123 4567` in the UAE tenant and `098765 43210` in the India tenant, the other country's number in international form; a person aged 20 is a minor in the UAE and an adult in India; the 21st and 18th birthday on 13 November counts at 20:30 UTC on 12 November because the Location day is used; no date of birth or no Location gives `is_minor: null`; another tenant's Location and Contact answer a byte-identical 404). `test/dev-seed.test.ts` (12 tests: both tenants seeded through the API composition, rupees and dirhams, phones, 19-and-a-half-year-old is a minor only in the UAE tenant). `apps/web/tests/two-countries.spec.ts` (16 browser tests, both countries, light and dark, right-to-left, axe). Web unit tests (225 in `apps/web/src`) cover day-first dates, GMT offsets, lakh grouping and the age words. Real-API demo by hand: `npm run seed:dev`, `dev:api` on 3100, web on 5199, both people signed in; screenshots in `.local/shots/m1-19-*.png` (git-ignored).
+Reviewers: `ui-reviewer` (round 1: two medium, six low; both medium fixed, see below), `isolation-auditor` (no high or medium).
+What changed:
+- API, additive only (`oasdiff breaking` exit 0): `Location` gets `format_locale`, `currency`, `age_of_majority` (from its locale settings, else its country pack, so the numbers match the guardian rules; null only without both). `Contact` gets `is_minor` (true under the age of majority on the Location's own calendar day, false at or over it, null when it cannot be known: never adult by default). One helper, `minorStatus` in `src/modules/contact/relationships.ts`, uses the same rules as the guardian check.
+- Seed: `tools/dev/seed.ts` is now data-driven (`MARKET_AE`, `MARKET_IN`); `npm run seed:dev` seeds both tenants (sign in as `dev.staff@example.invalid` for the UAE, `dev.staff.india@example.invalid` for India); a tenant already there is left alone. The same-age contrast person (19 years and 6 months, relative to the clock) is in both tenants.
+- Web: `Place` (zone plus the Location's REGION) in `lib/format.ts`; `formatDate`, `formatDateTime`, `formatDateOnly` and `formatMoney` take it, `locations.placeFor()` gives it. The language stays the user's (an Arabic screen stays Arabic). Day first for India and the UAE in English, lakh grouping for rupees, a GMT offset (never IST or GST) when the viewer is in another zone. Contact detail shows an "Age group" line; a "Minor" badge sits beside the name in the list and in the record header.
+Decisions made by the builder, for the owner to confirm: (1) the minor flag is derived on the server from the Location's own values, not on the client; (2) a Location without a settings row shows its pack's values (the same fallback `relationships.ts` already used); (3) the screens take the Location's region for formats but keep the user's language; (4) 18 (India) and 21 (UAE) stay the pack values marked `owner-confirm` in `packs.ts`: the owner's team confirms them, nothing here changes that.
+Named gaps (not built, on purpose):
+- `is_minor` is not tied to field visibility of `date_of_birth` in code (the date is never hidden from a caller who can read the Contact today); a comment in `src/modules/contact/routes.ts` says it must be omitted with the date if that ever changes.
+- The Region applies to English only; with Hindi or Arabic catalogues (empty today) the grouping of digits for other language and region pairs needs a look (`hi-AE` groups lakhs).
+- The Contact forms (date of birth input, deal currency list) still use the browser's date input and the small country map of M1-18c2; they do not read `format_locale` or `currency` from the Location yet.
+- The "Minor" badge colour is 4.15:1 on a selected and hovered table row (AA is 4.5). Contacts have no row selection yet, so it cannot show today; give the badge its own background before selection is turned on.
+- The app shell shows a placeholder user label ("Marina") for every tenant (existing, not part of this task).
+- Seed phone numbers (`050 123 45xx`, `98765 435xx`) are in valid mobile ranges: harmless today, but make the dev outbound channel a no-op, or use numbers that cannot be delivered, before messaging runs in dev.
+- No test pages `/v1/locations` with a cursor as a Location-scoped caller after the join change (the existing A1 API proof covers the basics).
+- Known intermittent reds, not from this task: the connection-slot failure of the full suite (STAGE17.md), and `tests/forms-contacts.spec.ts` "409 record_merged ... read again" once under load (passes 3 of 3 alone). The four `screenshots.spec.ts` tests need macOS baselines that do not exist; the gate leaves them out (`--grep-invert screenshots`).
 
 ## M1-20 Proof re-runs and PADR-073 closure
 Status: todo · Depends on: M1-09, M1-12, M1-15, M1-16, M1-17 · Context: PADR-073 points 3 and 6, `docs/status/PROOFS.md`
