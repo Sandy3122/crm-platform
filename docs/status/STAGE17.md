@@ -9,10 +9,15 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 **M1 progress (2026-11-12):** M1-01 to M1-18a done and merged into `main` (M1-18a: pull request #61). On 2026-11-11 the
 owner cut the rest of M1-18 into three slices, each its own branch and pull request: **M1-18b** (read-only lists, details and
 tabs for Contact, Company, Lead, Deal and Activity: done on branch `m1-18b-record-screens`, see `docs/build/TASKS-M1.md`),
-**M1-18c** (create and edit forms: next) and **M1-18d** (dev sign-in in `src/app/main.ts` with a dev-only mailer, a synthetic
+**M1-18c** (create and edit forms; cut in two on 2026-11-12: **M1-18c1** client fix, form kit, Company and Contact forms: done on
+branch `m1-18c1-form-kit`; **M1-18c2** Lead, Deal and Activity forms, status actions, company link and unlink: next) and **M1-18d** (dev sign-in in `src/app/main.ts` with a dev-only mailer, a synthetic
 seed and the real-API demo; check PADR-071 first). No proof row changes in M1-18a or M1-18b (UI only), so
 `docs/status/PROOFS.md` is intentionally untouched. The web bundle gate is now two budgets (owner decision 2026-11-11): the
-entry chunk 150 kB and all JavaScript chunks 300 kB, gzip (was one 250 kB total; now 130.0 and 279.8 kB).
+entry chunk 150 kB and all JavaScript chunks 300 kB, gzip (was one 250 kB total; now 130.0 and 279.8 kB). **Raised again by the owner
+on 2026-11-12** (M1-18c1) to 170 and 350 kB (now 159.5 and 295.5 kB); the real first load stayed at 209.7 kB against 208 kB, because
+the lazy form chunks made the bundler regroup shared code into the entry chunk. The web client now sends an `Idempotency-Key` on
+every write (the server requires it) and asks `If-Match` on PATCH only. M1-18c1 changes no proof row (UI only), so
+`docs/status/PROOFS.md` stays untouched.
 **Known intermittent red (not a code failure):** the full test suite peaks at 101 connections on the local PostgreSQL
 (`max_connections` 100), so `npm test` fails 1 to 10 tests at random ("remaining connection slots are reserved for roles
 with the SUPERUSER attribute"). Seen on `main` (1 of 3 runs in a scratch worktree), on the M1-18a branch and on the M1-18b
