@@ -6,13 +6,13 @@ every screen with loading / empty / error / not-permitted states, WCAG 2.2 AA, `
 right-to-left screenshots after any change under `apps/web`. A task that needs an API change is split: contract and
 backend first (`isolation-auditor`, `migration-reviewer`), UI after.
 
-Owner inputs: PADR-074 (look and feel, `LEADSAKA_ADAPTATION.md` §3); whether the tenant accent for the first customer is
+Owner inputs: PADR-076 (look and feel, `LEADSAKA_ADAPTATION.md` §3); whether the tenant accent for the first customer is
 `#295FB2`; which connectors come first (recommended order in §6).
 
 ## Slice 1 — Settings on the backend that exists (no migration, no contract change)
 
 ## UI1-01 Settings navigation and page frame
-Status: done (2026-11-12, branch `ui1-settings-hub`) · Depends on: — · Context: TASKS-UI0.md:164-202
+Status: done (2026-11-12; merged to `main` in pull request #69) · Depends on: — · Context: TASKS-UI0.md:164-202
 Acceptance:
 - [x] `nav/config.ts` Settings module has the groups Workspace, Lead settings, Customisation, Integrations. Pages whose API
       does not exist (Team, Custom fields) show `ComingSoon`. Data and Account groups are added with UI1-07 and UI1-08.
@@ -93,4 +93,4 @@ Status: planned · Depends on: members list and role routes (none today) · `rol
 Status: planned · Depends on: M5, M12, M7
 
 ## Close UI1
-- [ ] `npm run ci` green; `ui-reviewer` clean; `docs/status/STAGE17.md` and this file match git; owner decision on PADR-074.
+- [ ] `npm run ci` green; `ui-reviewer` clean; `docs/status/STAGE17.md` and this file match git; owner decision on PADR-076.

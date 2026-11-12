@@ -45,7 +45,7 @@ shell, page-only select-all with no "all N matching" (we add it), the typos and 
 
 Keep ours: the Today dashboard design (owner decision), the calm teal surface, IBM Plex.
 
-## 3. Look and feel: decision to record (draft PADR-074, needs the owner)
+## 3. Look and feel: decision to record (draft PADR-076, needs the owner)
 
 Problem: the Leadsaka frame feels "SaaS-professional" because of a confident coloured frame, dense tables and breadth of
 settings, not because of one colour. Changing the look of Leads and Contacts only, while Today stays as it is, would
@@ -57,7 +57,7 @@ Proposal (recommended): keep PADR-070 tokens; add three things through tokens, n
 3. **Tenant accent:** Leadsaka's blue `#295FB2` is a valid tenant accent through the existing contrast-checked accent
    mechanism (UI0-04); no second palette. The owner may set it per tenant.
 Alternatives rejected: copy Leadsaka's palette globally (breaks the accepted decision and the AA test); restyle only Leads
-(two looks in one product). To be recorded with `/record-decision` as PADR-074 and put on the owner-decision list.
+(two looks in one product). To be recorded with `/record-decision` as PADR-076 and put on the owner-decision list.
 
 ## 4. Settings information architecture
 
