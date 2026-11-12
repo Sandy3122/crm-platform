@@ -157,7 +157,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a proposed merge and run it
-         * @description Needs `contacts.manage` for both Contacts. Moves contact points, relationships, bookings and consent (a withdrawal on either Contact wins) to the survivor; the loser then answers 301 (read) and 409 (write). 409 `merge_not_open` when the request is already closed; 409 `record_merged` or 410 when a Contact changed state since the proposal.
+         * @description Needs `contacts.manage` for both Contacts. Moves contact points, relationships, bookings and consent (a withdrawal on either Contact wins) to the survivor; the loser then answers 301 (read) and 409 (write). 409 `merge_not_open` when the request is already closed, which includes a request closed because one of its Contacts was erased or merged elsewhere since the proposal (a merge or an erasure supersedes every open request that names the Contact).
          */
         post: operations["confirmContactMerge"];
         delete?: never;
@@ -367,7 +367,7 @@ export interface paths {
         };
         /**
          * The Companies a Contact belongs to
-         * @description Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies.
+         * @description Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies. A merged Contact answers 301 to the survivor's list (never to a survivor the caller cannot see); an erased Contact answers 410 during the erasure lag, then 404.
          */
         get: operations["listContactCompanies"];
         put?: never;
@@ -2533,9 +2533,19 @@ export interface operations {
                     };
                 };
             };
+            /** @description The Contact was merged; the Location header points to the survivor's hold history. */
+            301: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -2826,6 +2836,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyList"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the survivor's list. */
+            301: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             401: components["responses"]["Problem"];
@@ -4260,6 +4279,7 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
@@ -4296,6 +4316,7 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

@@ -346,7 +346,7 @@ paths:
       tags: [Contacts]
       summary: Confirm a proposed merge and run it
       description: >
-        Needs `contacts.manage` for both Contacts. Moves contact points, relationships, bookings and consent (a withdrawal on either Contact wins) to the survivor; the loser then answers 301 (read) and 409 (write). 409 `merge_not_open` when the request is already closed; 409 `record_merged` or 410 when a Contact changed state since the proposal.
+        Needs `contacts.manage` for both Contacts. Moves contact points, relationships, bookings and consent (a withdrawal on either Contact wins) to the survivor; the loser then answers 301 (read) and 409 (write). 409 `merge_not_open` when the request is already closed, which includes a request closed because one of its Contacts was erased or merged elsewhere since the proposal (a merge or an erasure supersedes every open request that names the Contact).
       parameters:
         - name: id
           in: path
@@ -543,9 +543,15 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/RetentionHold' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's hold history.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/companies:
@@ -799,7 +805,7 @@ paths:
       operationId: listContactCompanies
       tags: [Companies]
       summary: The Companies a Contact belongs to
-      description: Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies.
+      description: Needs `companies.view` and the Contact visible to the caller. A Contact can belong to several Companies. A merged Contact answers 301 to the survivor's list (never to a survivor the caller cannot see); an erased Contact answers 410 during the erasure lag, then 404.
       parameters:
         - name: id
           in: path
@@ -811,6 +817,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CompanyList' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's list.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2203,6 +2214,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
@@ -2234,6 +2246,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/deals:
