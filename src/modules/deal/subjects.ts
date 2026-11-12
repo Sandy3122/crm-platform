@@ -10,7 +10,7 @@
 import type { TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
-import { bad, bumpDealVersion, CODE, type DealCtx, lockDeal, logDeal } from './commands.ts';
+import { bad, bumpDealVersion, CODE, type DealCtx, lockDealAndContact, logDeal } from './commands.ts';
 
 /** True when the subject exists in the caller's tenant (it runs in the caller's tenant transaction). */
 export type SubjectValidator = (c: DealCtx, subjectId: string) => Promise<boolean>;
@@ -70,7 +70,7 @@ export async function addSubjectLink(
 ): Promise<SubjectLinkRecord> {
   if (typeof input.subjectType !== 'string' || !CODE.test(input.subjectType)) bad('subject_type', 'invalid');
   if (typeof input.role !== 'string' || !CODE.test(input.role)) bad('role', 'invalid');
-  const deal = await lockDeal(c, dealId);
+  const deal = await lockDealAndContact(c, dealId);
   if (deal.outcome !== 'open') throw new ProblemError('deal_closed');
   const validator = validators.get(input.subjectType);
   if (!validator) throw new ProblemError('subject_type_unknown');
@@ -115,7 +115,7 @@ export async function addSubjectLink(
 
 /** Remove a subject link; false when the Deal has no such link. A closed Deal: 409 deal_closed. */
 export async function removeSubjectLink(c: DealCtx, dealId: string, linkId: string): Promise<boolean> {
-  const deal = await lockDeal(c, dealId);
+  const deal = await lockDealAndContact(c, dealId);
   if (!isUuid(linkId)) return false;
   const target = await c.tx.db
     .selectFrom('deal.subject_link')

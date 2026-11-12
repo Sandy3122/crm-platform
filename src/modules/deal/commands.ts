@@ -169,6 +169,27 @@ export async function lockDeal(
   return cur as DealRow;
 }
 
+/**
+ * The Deal locked for a change, after its primary Contact (FOR SHARE, the same order as the Deal Party code: Contact
+ * first, then the Deal). A Deal of an erased Contact answers 410 during the lag, then 404, like an Inquiry or a Task
+ * of that Contact (M1-21). A merge moves the Deal to the survivor in its own transaction: if that happened between
+ * the read and the lock, the caller reads again (409 `record_merged`).
+ */
+export async function lockDealAndContact(c: DealCtx, id: string, expectedVersion?: number): Promise<DealRow> {
+  const seen = isUuid(id)
+    ? await c.tx.db
+        .selectFrom('deal.deal')
+        .select('primary_contact_id')
+        .where('id', '=', id)
+        .executeTakeFirst()
+    : undefined;
+  if (!seen) throw new ProblemError('not_found');
+  await lockContactShared(c, seen.primary_contact_id);
+  const cur = await lockDeal(c, id, expectedVersion);
+  if (cur.primary_contact_id !== seen.primary_contact_id) throw new ProblemError('record_merged');
+  return cur;
+}
+
 function checkAmount(amount: unknown): number {
   if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0)
     return bad('amount_minor', 'invalid');
@@ -285,7 +306,7 @@ export interface UpdateDealInput {
 export async function updateDeal(c: DealCtx, id: string, input: UpdateDealInput): Promise<DealRecord> {
   const amount = input.amountMinor !== undefined ? checkAmount(input.amountMinor) : undefined;
   const currency = input.currency !== undefined ? checkCurrency(input.currency) : undefined;
-  const cur = await lockDeal(c, id, input.expectedVersion);
+  const cur = await lockDealAndContact(c, id, input.expectedVersion);
   const locationId = input.locationId !== undefined ? await assertLocation(c, input.locationId) : undefined;
   await assertMembership(c, input.assigneeMembershipId);
   const custom = input.custom
@@ -338,7 +359,7 @@ export async function closeDeal(c: DealCtx, id: string, input: CloseDealInput): 
     bad('lost_reason', 'invalid');
   if (input.outcome === 'lost' && lostReason === null) throw new ProblemError('lost_reason_required');
   if (input.outcome === 'won' && lostReason !== null) throw new ProblemError('lost_reason_not_allowed');
-  const cur = await lockDeal(c, id, input.expectedVersion);
+  const cur = await lockDealAndContact(c, id, input.expectedVersion);
   if (cur.outcome !== 'open') throw new ProblemError('deal_closed');
   const version = cur.version + 1;
   const now = c.clock.now();
@@ -367,7 +388,7 @@ export async function reopenDeal(
   id: string,
   opts: { expectedVersion?: number } = {},
 ): Promise<DealRecord> {
-  const cur = await lockDeal(c, id, opts.expectedVersion);
+  const cur = await lockDealAndContact(c, id, opts.expectedVersion);
   if (cur.outcome === 'open') bad('outcome', 'already_open');
   const version = cur.version + 1;
   await c.tx.db
