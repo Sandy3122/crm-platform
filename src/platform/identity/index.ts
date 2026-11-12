@@ -330,6 +330,25 @@ export async function ensureIdentity(
   }
 }
 
+/**
+ * The tenants an address can sign in to (empty when the address is unknown). Used by setup tooling that must stay
+ * repeatable (the dev seed asks it before creating a tenant); the sign-in itself never answers this to a caller.
+ * TOOLS AND TESTS ONLY: never call it from a route or a module (it would let anyone learn which tenants an address
+ * belongs to, which sign-in is built to hide).
+ */
+export async function tenantsForEmail(db: Database, keys: IdentityKeys, rawEmail: string): Promise<string[]> {
+  const emailH = emailHash(keys, normalizeEmail(rawEmail));
+  return db.withPlatform(async ({ db: tx }) => {
+    const rows = await tx
+      .selectFrom('iam.identity_email')
+      .innerJoin('iam.identity_tenant', 'iam.identity_tenant.identity_id', 'iam.identity_email.identity_id')
+      .select('iam.identity_tenant.sign_in_tenant')
+      .where('iam.identity_email.email_hash', '=', emailH)
+      .execute();
+    return rows.map((r) => r.sign_in_tenant);
+  });
+}
+
 export type JoinOutcome = 'created' | 'reactivated' | 'existing';
 
 /**

@@ -12,3 +12,4 @@ docs/knowledge-updates/
 test-output/
 .orchestration/
 *.tsbuildinfo
+.local/

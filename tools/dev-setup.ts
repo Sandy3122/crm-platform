@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { checkCatalog } from './checks/db-catalog.ts';
 import { bootstrapRoles, ensureDatabase } from './db/bootstrap.ts';
-import { ENV_FILE, loadLocalEnv } from './env.ts';
+import { ENV_FILE, ensureDevSignInSettings, loadLocalEnv } from './env.ts';
 
 const ok = (m: string) => console.log(`  ok   ${m}`);
 const fail = (m: string, fix: string): never => {
@@ -33,6 +33,8 @@ if (!existsSync(ENV_FILE)) {
     'created .env.local from .env.docker.example (Docker settings; edit it if you run PostgreSQL another way)',
   );
 } else ok('.env.local found');
+const added = ensureDevSignInSettings();
+if (added.length) ok(`added dev sign-in settings to .env.local (${added.join(', ')})`);
 loadLocalEnv();
 
 const root = process.env.ROOT_DATABASE_URL;

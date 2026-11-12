@@ -723,7 +723,9 @@ describe('automation guard: no merge in progress', () => {
   });
 
   it('the API and the worker processes both register the guard (the platform cannot import the module)', () => {
-    for (const entry of ['src/app/main.ts', 'src/app/worker.ts'])
+    // the API's composition is src/app/compose.ts (main.ts only starts it); the worker registers its own set
+    for (const entry of ['src/app/compose.ts', 'src/app/worker.ts'])
       expect(readFileSync(entry, 'utf8')).toMatch(/registerContactGuards\((runtime\.)?automation\)/);
+    expect(readFileSync('src/app/main.ts', 'utf8')).toMatch(/composeApi\(/);
   });
 });

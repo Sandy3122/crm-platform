@@ -1,0 +1,39 @@
+// Seeds the development database with one synthetic tenant:  npm run seed:dev
+// Needs the dev sign-in settings from `npm run setup:dev` (the seed and the API must share the same keys).
+// Development only: it runs only when NODE_ENV is development or test (`npm run seed:dev` sets it).
+import { systemClock } from '../src/platform/clock/index.ts';
+import { loadConfig } from '../src/platform/config/index.ts';
+import { Database } from '../src/platform/db/index.ts';
+import { SEED_PERMISSIONS, SEED_STAFF_EMAIL, seedDemo } from './dev/seed.ts';
+
+if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
+  console.error(
+    'seed:dev is for development databases only: run it with `npm run seed:dev` (it sets NODE_ENV=development).',
+  );
+  process.exit(1);
+}
+const config = loadConfig();
+if (!config.identity) {
+  console.error('The sign-in keys are missing from .env.local. Run:  npm run setup:dev');
+  process.exit(1);
+}
+const db = new Database(config.db);
+try {
+  const result = await seedDemo({ db, clock: systemClock, keys: config.identity });
+  if (!result.seeded) {
+    console.log(
+      'The demo tenant is already there; nothing was changed. (If an earlier run stopped half-way, reset the dev database and run it again.)',
+    );
+  } else {
+    console.log('Seeded one synthetic tenant:');
+    for (const [name, n] of Object.entries(result.counts)) console.log(`  ${n} ${name}`);
+  }
+  console.log(`
+Sign in on the dev web app as ${SEED_STAFF_EMAIL}
+  1. npm run dev:api   (the API; set CRM_HTTP_PORT if port 3000 is taken, and CRM_API_ORIGIN for the web app)
+  2. npm run dev -w apps/web
+  3. Ask for a code on the sign-in page; it is written to ${config.devMailFile ?? '(set CRM_DEV_MAIL_FILE)'} (never e-mailed).
+The person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, and view Locations.`);
+} finally {
+  await db.close();
+}

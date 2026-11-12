@@ -7,6 +7,16 @@ export interface DbRoleConfig {
 }
 
 export interface Config {
+  /**
+   * Keys of the platform's own e-mail-code sign-in (PADR-071). Absent = the /v1/auth routes are not served.
+   * PADR-041 moves the real ones into the key service; until then they come from the environment.
+   */
+  identity: { hmacKey: Buffer; encryptionKey: Buffer } | undefined;
+  /**
+   * DEVELOPMENT ONLY: the file a sign-in code is written to instead of an e-mail (git-ignored, local, mode 0600).
+   * Accepted only when NODE_ENV is `development` or `test`; every other value (unset, production, staging) refuses it.
+   */
+  devMailFile: string | undefined;
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -59,9 +69,34 @@ function key(value: string | undefined, name: string): Buffer | undefined {
   return b;
 }
 
+function identityKeys(env: NodeJS.ProcessEnv): Config['identity'] {
+  const hmacKey = key(env.CRM_IDENTITY_HMAC_KEY, 'CRM_IDENTITY_HMAC_KEY');
+  const encryptionKey = key(env.CRM_IDENTITY_ENCRYPTION_KEY, 'CRM_IDENTITY_ENCRYPTION_KEY');
+  if (!hmacKey && !encryptionKey) return undefined;
+  if (!hmacKey || !encryptionKey)
+    throw new Error('CRM_IDENTITY_HMAC_KEY and CRM_IDENTITY_ENCRYPTION_KEY must be set together');
+  // AES-256-GCM takes exactly 32 bytes
+  if (encryptionKey.length !== 32)
+    throw new Error('CRM_IDENTITY_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  return { hmacKey, encryptionKey };
+}
+
+function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
+  const file = env.CRM_DEV_MAIL_FILE;
+  if (file === undefined || file === '') return undefined;
+  // an allow-list: a host with NODE_ENV unset or misspelt must fail closed, never write real sign-in codes to a file
+  if (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+    throw new Error(
+      'CRM_DEV_MAIL_FILE is a development setting and is refused unless NODE_ENV is development or test',
+    );
+  return file;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
+    identity: identityKeys(env),
+    devMailFile: devMailFile(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',

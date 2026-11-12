@@ -32,7 +32,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/v1': {
-        target: 'http://localhost:3000',
+        // the API on this machine; set CRM_API_ORIGIN when port 3000 is taken (npm run start:api uses CRM_HTTP_PORT)
+        target: process.env.CRM_API_ORIGIN ?? 'http://localhost:3000',
         changeOrigin: true,
       },
     },
