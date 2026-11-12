@@ -76,13 +76,25 @@ export function FieldList({
 /* ---- ListHeader ---- */
 
 /** The heading of a list screen: always drawn, also when the list is empty or refused, so the page has its h1. */
-export function ListHeader({ title, description }: { title: string; description?: string }) {
+export function ListHeader({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  /** the list's primary action, for example "New contact" */
+  actions?: ReactNode;
+}) {
   return (
-    <header>
-      <h1 className="text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">{title}</h1>
-      {description ? (
-        <p className="mt-0.5 text-[length:var(--text-sm)] text-[var(--color-muted)]">{description}</p>
-      ) : null}
+    <header className="flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">{title}</h1>
+        {description ? (
+          <p className="mt-0.5 text-[length:var(--text-sm)] text-[var(--color-muted)]">{description}</p>
+        ) : null}
+      </div>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }

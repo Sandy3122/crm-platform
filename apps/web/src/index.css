@@ -151,3 +151,16 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The native date input (record forms): its calendar icon and picker follow the theme, like the tokens above. */
+input[type="date"] {
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) input[type="date"] {
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] input[type="date"] {
+  color-scheme: dark;
+}
