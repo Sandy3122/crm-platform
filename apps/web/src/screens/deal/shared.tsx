@@ -5,12 +5,13 @@ import { useParams } from 'react-router';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { RecordHeader, RecordPage } from '@/components/patterns/record-page';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, type Place } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { useContactName } from '@/records/contact-name';
 import { statusVariant } from '@/records/display';
 import { outcomeWord } from '@/records/filters';
 import { useRecord } from '@/records/hooks';
+import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { t } from '@/records/t';
 
@@ -33,9 +34,9 @@ export function useDealRecord(id: string) {
  * The amount as money, or undefined when the API left it out (a caller who may not read revenue gets neither
  * `amount_minor` nor `currency`). Never 0 and never blank for an omitted amount.
  */
-export function amountOf(deal: Deal): string | undefined {
+export function amountOf(deal: Deal, place?: Place | null): string | undefined {
   const { amount_minor: amount, currency } = deal as { amount_minor?: number; currency?: string };
-  return amount === undefined || currency === undefined ? undefined : formatMoney(amount, currency);
+  return amount === undefined || currency === undefined ? undefined : formatMoney(amount, currency, place);
 }
 
 /**
@@ -46,7 +47,8 @@ export function amountOf(deal: Deal): string | undefined {
  */
 export function DealHeader({ deal, actions }: { deal: Deal; actions?: ReactNode }) {
   const name = useContactName(deal.primary_contact_id);
-  const amount = amountOf(deal);
+  const locations = useLocations();
+  const amount = amountOf(deal, locations.placeFor(deal.location_id));
   const word = entityLabel('deal', 'one');
   const title =
     amount && name

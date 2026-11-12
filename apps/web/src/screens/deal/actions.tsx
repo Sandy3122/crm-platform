@@ -22,7 +22,7 @@ import { useRecordAction } from '@/records/action';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { FieldErrorText, NONE, SelectField } from '@/records/form-fields';
 import { FormSheet } from '@/records/form-sheet';
-import { useLostReasons } from '@/records/lookups';
+import { useLocations, useLostReasons } from '@/records/lookups';
 import { closeDealBody, isDealReasonCode } from '@/records/status-rules';
 import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
@@ -214,6 +214,7 @@ export function useDealActions(deal: Deal): { actions: ReactNode; banner: ReactN
   const [editing, setEditing] = useState(false);
   const [closing, setClosing] = useState(false);
   const read = useDealRecord(deal.id);
+  const locations = useLocations();
   const etag = read.data?.etag ?? null;
   const deal1 = lower(entityLabel('deal', 'one'));
   const closed = deal.outcome !== 'open';
@@ -284,11 +285,11 @@ export function useDealActions(deal: Deal): { actions: ReactNode; banner: ReactN
         title={t('deals.edit', 'Edit {deal}', { deal: deal1 })}
         // the amount comes from the loaded record (left out when the viewer may not read revenue), never from the form
         description={
-          amountOf(deal)
+          amountOf(deal, locations.placeFor(deal.location_id))
             ? t(
                 'deals.form.edit.description.named',
                 'Change the amount, currency or Location of the {deal} worth {amount}.',
-                { deal: deal1, amount: amountOf(deal) },
+                { deal: deal1, amount: amountOf(deal, locations.placeFor(deal.location_id)) },
               )
             : t('deals.form.edit.description', 'Change the Location of this {deal}.', { deal: deal1 })
         }
