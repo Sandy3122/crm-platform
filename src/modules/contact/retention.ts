@@ -311,7 +311,9 @@ export function registerRetentionRoutes(
         if (rec.status === 'merged') {
           const grants = await p.access.grants();
           const survivor = rec.mergedInto ? await getContact(p.tx, rec.mergedInto) : undefined;
-          // a survivor the caller cannot see is not shown: the record answers like one outside their scope
+          // a survivor the caller cannot see is not shown: the record answers like one outside their scope. NEEDED
+          // includes retention_hold.view in the survivor's Location, which makes a held survivor safe here: do not
+          // trim NEEDED without calling heldVisibleTo on the survivor instead.
           if (!survivor || !NEEDED.every((perm) => grants.has(perm, survivor.locationId ?? undefined)))
             throw new ProblemError('not_found');
           return { mergedInto: survivor.id };

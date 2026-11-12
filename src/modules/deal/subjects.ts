@@ -70,6 +70,8 @@ export async function addSubjectLink(
 ): Promise<SubjectLinkRecord> {
   if (typeof input.subjectType !== 'string' || !CODE.test(input.subjectType)) bad('subject_type', 'invalid');
   if (typeof input.role !== 'string' || !CODE.test(input.role)) bad('role', 'invalid');
+  // Lock order: Contact, then Deal (lockDealAndContact). A subject validator runs after both locks, so it must
+  // never take a row lock on a Contact (that would invert the order against a merge); it may only read.
   const deal = await lockDealAndContact(c, dealId);
   if (deal.outcome !== 'open') throw new ProblemError('deal_closed');
   const validator = validators.get(input.subjectType);

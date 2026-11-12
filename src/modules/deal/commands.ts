@@ -173,7 +173,8 @@ export async function lockDeal(
  * The Deal locked for a change, after its primary Contact (FOR SHARE, the same order as the Deal Party code: Contact
  * first, then the Deal). A Deal of an erased Contact answers 410 during the lag, then 404, like an Inquiry or a Task
  * of that Contact (M1-21). A merge moves the Deal to the survivor in its own transaction: if that happened between
- * the read and the lock, the caller reads again (409 `record_merged`).
+ * the read and the lock, the caller reads again (409 `record_merged`; the Deal itself is not merged, the id of its
+ * Contact moved: a retry succeeds).
  */
 export async function lockDealAndContact(c: DealCtx, id: string, expectedVersion?: number): Promise<DealRow> {
   const seen = isUuid(id)
