@@ -210,6 +210,7 @@ export const NAV: NavItem[] = [
           page('stages', 'stages', m('nav.stages', 'Stages'), 'inquiries.view'),
           page('sources', 'sources', m('nav.sources', 'Sources'), 'inquiries.view'),
           page('lost-reasons', 'lost-reasons', m('nav.lostReasons', 'Lost reasons'), 'inquiries.view'),
+          page('referrers', 'referrers', m('nav.referrers', 'Referrers'), 'inquiries.view'),
           page('inactivity', 'inactivity', m('nav.inactivity', 'Inactivity rule'), 'inquiry_settings.manage'),
         ],
       },
