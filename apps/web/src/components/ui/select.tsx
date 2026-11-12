@@ -36,12 +36,12 @@ export function Select<T extends object>({
   return (
     <AriaSelect
       className={(values) =>
-        cn('flex w-full flex-col', typeof className === 'function' ? className(values) : className)
+        cn('group flex w-full flex-col', typeof className === 'function' ? className(values) : className)
       }
       placeholder={placeholder}
       {...props}
     >
-      <Button className="flex h-[var(--row-height)] w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-start text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none transition-colors duration-[var(--duration-fast)] data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-1 data-[focus-visible]:outline-[color:var(--color-focus)] data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50">
+      <Button className="flex h-[var(--row-height)] w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-start text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none transition-colors duration-[var(--duration-fast)] data-[focused]:outline-2 data-[focused]:outline-offset-1 data-[focused]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50">
         <SelectValue className="truncate data-[placeholder]:text-[color:var(--color-muted)]" />
         <Icon
           icon={ChevronDown}

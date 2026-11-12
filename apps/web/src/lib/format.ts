@@ -110,3 +110,126 @@ export function formatMoney(amountMinor: number, currency: string): string {
   code = nf.resolvedOptions().currency ?? code;
   return nf.format(amountMinor / 10 ** digits);
 }
+
+/* ---- what a person types (forms, M1-18c2): the reverse of formatMoney and formatDateTime ---- */
+
+/** How many decimals the currency has (the ISO 4217 exponent: AED and INR 2, JPY 0, KWD 3), as formatMoney shows it. */
+export function currencyDigits(currency: string): number {
+  try {
+    return (
+      new Intl.NumberFormat(locale(), {
+        style: 'currency',
+        currency: currency.toUpperCase(),
+      }).resolvedOptions().maximumFractionDigits ?? 2
+    );
+  } catch {
+    return 2; // an unknown code is shown with 2 decimals (formatMoney), so it is typed with 2
+  }
+}
+
+const ARABIC_INDIC = /[٠-٩۰-۹]/g;
+const MAX_MINOR = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** The active language's own decimal and grouping characters (a person types in them). */
+function numberSeparators(): { decimal: string; group: string } {
+  const parts = new Intl.NumberFormat(locale()).formatToParts(1234567.5);
+  return {
+    decimal: parts.find((p) => p.type === 'decimal')?.value ?? '.',
+    group: parts.find((p) => p.type === 'group')?.value ?? ',',
+  };
+}
+
+export type MoneyInput =
+  | { ok: true; minor: number }
+  | { ok: false; reason: 'empty' | 'format' | 'negative' | 'decimals' | 'too_big' };
+
+/**
+ * An amount typed in major units ("2,500.50") as whole minor units (250050) for the API's `amount_minor`. Done on
+ * the digits as text, never by multiplying a float (1.15 * 100 is 114.99999999999999). Reads the active language's
+ * decimal and grouping characters and Arabic-Indic digits. More decimals than the currency has is refused, not
+ * rounded (trailing zeros past the exponent are fine). Anything the API cannot hold (negative, above the largest
+ * safe integer) is refused.
+ */
+export function parseMoneyInput(text: string, currency: string): MoneyInput {
+  const trimmed = text
+    .replace(ARABIC_INDIC, (ch) => String(ch.charCodeAt(0) - (ch.charCodeAt(0) >= 0x06f0 ? 0x06f0 : 0x0660)))
+    .trim();
+  if (trimmed === '') return { ok: false, reason: 'empty' };
+  if (/^[-−]/.test(trimmed)) return { ok: false, reason: 'negative' };
+  const { decimal, group } = numberSeparators();
+  let plain = trimmed.replace(/[\s  ]/g, '');
+  if (group !== decimal) plain = plain.replaceAll(group, '');
+  if (decimal !== '.') plain = plain.replaceAll(decimal, '.');
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(plain);
+  if (!m || ((m[1] ?? '') === '' && (m[2] ?? '') === '')) return { ok: false, reason: 'format' };
+  const digits = currencyDigits(currency);
+  const whole = m[1] ?? '';
+  let fraction = m[2] ?? '';
+  if (fraction.length > digits) {
+    if (/[1-9]/.test(fraction.slice(digits))) return { ok: false, reason: 'decimals' };
+    fraction = fraction.slice(0, digits);
+  }
+  const minor = BigInt(`${whole || '0'}${fraction.padEnd(digits, '0')}`);
+  if (minor > MAX_MINOR) return { ok: false, reason: 'too_big' };
+  return { ok: true, minor: Number(minor) };
+}
+
+/** Minor units as the text of an amount field: the currency's decimals, the active language's decimal character, no grouping. */
+export function moneyInputValue(amountMinor: number, currency: string): string {
+  const digits = currencyDigits(currency);
+  if (digits === 0) return String(amountMinor);
+  const padded = String(amountMinor).padStart(digits + 1, '0');
+  return `${padded.slice(0, -digits)}${numberSeparators().decimal}${padded.slice(-digits)}`;
+}
+
+const LOCAL_INPUT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+/** The clock of `zone` at an instant, as UTC milliseconds of the same wall time (so the difference is the zone's offset). */
+function wallClockAsUtc(ms: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(ms));
+  const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second'));
+}
+
+/** An instant as the value of a `datetime-local` field ("2030-03-11T10:30", no seconds) on the clock of `zone`. */
+export function instantToZonedInput(iso: string, zone: string | null | undefined): string {
+  const d = toDate(iso);
+  if (!d) return '';
+  return new Date(wallClockAsUtc(d.getTime(), safeZone(zone))).toISOString().slice(0, 16);
+}
+
+/**
+ * What a person typed in a `datetime-local` field, read on the clock of `zone` (the Location's, never the
+ * browser's), as the ISO instant the API takes. Null for nothing, something unreadable, or a time that does not
+ * exist in that zone (the hour clocks skip forward).
+ */
+export function zonedInputToInstant(local: string, zone: string | null | undefined): string | null {
+  const m = LOCAL_INPUT.exec(local);
+  if (!m) return null;
+  const tz = safeZone(zone);
+  const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  // the offset at the guess, then at the answer: right even when the two sides of a clock change differ
+  const first = wall - (wallClockAsUtc(wall, tz) - wall);
+  const instant = wall - (wallClockAsUtc(first, tz) - first);
+  const iso = new Date(instant).toISOString();
+  // a date that rolled over (30 February) or a time in the skipped hour does not read back as what was typed
+  return instantToZonedInput(iso, tz) === local ? iso : null;
+}
+
+/** The zone's name in words ("Gulf Standard Time"), for a form that says whose clock a time is on. */
+export function zoneLabel(zone: string | null | undefined, at: Date = new Date()): string {
+  const tz = safeZone(zone);
+  const name = new Intl.DateTimeFormat(locale(), { timeZone: tz, timeZoneName: 'long' })
+    .formatToParts(at)
+    .find((p) => p.type === 'timeZoneName')?.value;
+  return name ?? tz;
+}

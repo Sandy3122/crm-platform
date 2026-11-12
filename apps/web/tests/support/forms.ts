@@ -54,3 +54,47 @@ export async function shot(page: Page, name: string): Promise<void> {
 export async function storageText(page: Page): Promise<string> {
   return page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
 }
+
+/** A 400 or 422 problem with field errors (field and code only, as the real API sends them). */
+export const fieldProblem =
+  (status: number, errors: { field: string; code: string }[], code = status === 400 ? 'bad_request' : 'parameter_out_of_bounds') =>
+  (route: import('@playwright/test').Route) =>
+    route.fulfill({
+      status,
+      contentType: 'application/problem+json',
+      headers: { 'x-correlation-id': 'corr-0001' },
+      body: JSON.stringify({ type: 'about:blank', title: 'x', status, code, errors }),
+    });
+
+/** 429 with Retry-After: 1, the way the real API refuses. */
+export const tooMany = (route: import('@playwright/test').Route) =>
+  route.fulfill({
+    status: 429,
+    contentType: 'application/problem+json',
+    headers: { 'retry-after': '1' },
+    body: JSON.stringify({ title: 'Too many requests', status: 429, code: 'rate_limited' }),
+  });
+
+/** A radio or a select option is chosen by pressing its label (the input itself is visually hidden). */
+export const pickRadio = (scope: import('@playwright/test').Locator, name: string) =>
+  scope.locator('label').filter({ hasText: name }).first().click();
+
+/** Chooses an option of a react-aria select by its visible label. */
+export async function chooseOption(
+  page: import('@playwright/test').Page,
+  scope: import('@playwright/test').Locator,
+  label: string,
+  option: string,
+) {
+  await scope.getByRole('button', { name: new RegExp(`${label}$`) }).click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
+
+/** 409 record_merged with the survivor's id, the way the real API names where a Contact went. */
+export const mergedRefusal = (survivorId: string) => (route: import('@playwright/test').Route) =>
+  route.fulfill({
+    status: 409,
+    contentType: 'application/problem+json',
+    headers: { 'x-correlation-id': 'corr-0001' },
+    body: JSON.stringify({ title: 'Merged', status: 409, code: 'record_merged', merged_into: survivorId }),
+  });

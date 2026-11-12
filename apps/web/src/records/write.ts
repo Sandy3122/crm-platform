@@ -13,7 +13,7 @@ import { ApiError, problemMessage } from '@/api/errors';
 import { useFormErrors } from '@/components/patterns/form-pattern';
 import { msg } from '@/nav/labels';
 import type { RecordRead } from './read';
-import { createKeyKeeper, isUnknownOutcome, placeFieldErrors } from './write-rules';
+import { createKeyKeeper, isUnknownOutcome, isWrongState, placeFieldErrors } from './write-rules';
 
 type ApiResult<W> = { data?: W; error?: unknown; response: Response };
 
@@ -26,10 +26,18 @@ export interface WriteHeaders {
 export interface WriteOptions<B, W> {
   /** the name in the API path (`contacts`, `companies`): its cached reads are read again after a save */
   resource: string;
-  /** an edit: the record's id. A create has none. */
+  /** an edit or an action: the record's id (it is what "Reload" reads again). A create has none. */
   recordId?: string;
   /** an edit: the live ETag from useRecord */
   etag?: string | null;
+  /**
+   * `if-match` (the default when there is a record id): an edit, which sends the ETag as If-Match and sends nothing
+   * without one. `none`: an action on a record (stage change, complete, close...), which the contract does not fence
+   * with If-Match: it sends no If-Match (and some carry `expected_version` in the body, from the caller).
+   */
+  precondition?: 'if-match' | 'none';
+  /** other query keys to read again after a save (a Contact's lists live under `['contacts', id, ...]`) */
+  also?: readonly (readonly unknown[])[];
   /** which rendered field a server field name belongs to (null: the form shows no such field) */
   place: (serverField: string) => string | null;
   send: (body: B, headers: WriteHeaders) => Promise<ApiResult<W>>;
@@ -89,6 +97,10 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
       });
       return;
     }
+    if (isWrongState(error)) {
+      if (latest.current.deferRefresh) setStale(true);
+      else void refresh();
+    }
     if (error.fieldErrors.length > 0) {
       const { placed, unplaced } = placeFieldErrors(error.fieldErrors, latest.current.place);
       if (Object.keys(placed).length > 0) {
@@ -116,7 +128,7 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
   const submit = async (body: B): Promise<W | null> => {
     if (inFlight.current) return null;
     const { resource, recordId, etag, send } = latest.current;
-    const edit = recordId !== undefined;
+    const edit = recordId !== undefined && latest.current.precondition !== 'none';
     errors.clear();
     setNotice(null);
     setReloaded(false);
@@ -143,7 +155,12 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
       }
       keys.settle('known');
       // the record and every list of this resource are read again: the write answered `{id, version}` only
-      await queryClient.invalidateQueries({ queryKey: [resource] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [resource] }),
+        ...(latest.current.also ?? []).map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey: [...queryKey] }),
+        ),
+      ]);
       return written;
     } finally {
       inFlight.current = false;
@@ -171,8 +188,18 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
     }
   };
 
+  /** Forget the last refusal (a dialog that is opened again for another record starts clean). */
+  const reset = () => {
+    errors.clear();
+    setNotice(null);
+    setReloaded(false);
+    setLocked(false);
+    setMergedInto(null);
+  };
+
   return {
     errors,
+    reset,
     /** the message for the whole form (a refusal not tied to a field) */
     message: errors.formError ?? notice,
     /** 412: show the Reload button */

@@ -14,20 +14,24 @@ import { closedByLabel, closeReasonLabel } from '@/records/close-reason';
 import { useContactName } from '@/records/contact-name';
 import { FieldList } from '@/records/display';
 import { RowLink } from '@/records/load-more-table';
-import { useLocations } from '@/records/lookups';
+import { useLocations, useLostReasons } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { useDealActions } from './actions';
 import { type Deal, DealHeader, useDealRecord } from './shared';
 
 function Overview({ deal }: { deal: Deal }) {
   const locations = useLocations();
+  const reasons = useLostReasons(Boolean(deal.lost_reason));
   const contactName = useContactName(deal.primary_contact_id);
   const zone = locations.zoneFor(deal.location_id);
   const contact = lower(entityLabel('contact', 'one'));
   const lead = lower(entityLabel('inquiry', 'one'));
+  const { actions, banner } = useDealActions(deal);
   return (
     <RecordPage>
-      <DealHeader deal={deal} />
+      <DealHeader deal={deal} actions={actions} />
+      {banner}
       <RecordBody>
         <RecordSection title={t('deals.detail.details', 'Details')}>
           <FieldList
@@ -35,7 +39,10 @@ function Overview({ deal }: { deal: Deal }) {
               {
                 key: 'reason',
                 label: t('deals.detail.lostReason', 'Lost reason'),
-                value: deal.lost_reason ? codeLabel(deal.lost_reason) : undefined,
+                // the tenant's own label; the code in words while it loads or if the key is unknown
+                value: deal.lost_reason
+                  ? (reasons.labelOfKey(deal.lost_reason) ?? codeLabel(deal.lost_reason))
+                  : undefined,
               },
               {
                 key: 'closedBy',

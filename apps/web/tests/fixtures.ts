@@ -70,7 +70,7 @@ export function recordWrites(answer: Answer, replies: Answer[] = []): Answer & {
     if (req.method() === 'GET') return answer(route);
     let body: unknown;
     try {
-      body = req.postDataJSON();
+      body = req.postDataJSON() ?? undefined; // no body is null in Playwright
     } catch {
       body = undefined;
     }
@@ -88,7 +88,7 @@ const UUID_V = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  */
 export function expectWrite(
   sent: Sent | undefined,
-  want: { method: 'POST' | 'PATCH'; path: string; ifMatch?: string; body: unknown },
+  want: { method: 'POST' | 'PATCH' | 'DELETE'; path: string; ifMatch?: string; body?: unknown },
 ): string {
   expect(sent, `a ${want.method} ${want.path} was sent`).toBeDefined();
   if (!sent) return '';
@@ -97,8 +97,14 @@ export function expectWrite(
   expect(key, 'Idempotency-Key is a UUID').toMatch(UUID_V);
   expect(sent.headers['x-csrf-token']).toBe(SESSION.csrf_token);
   if (want.method === 'PATCH') expect(sent.headers['if-match']).toBe(want.ifMatch);
-  else expect(sent.headers['if-match'], 'a create sends no If-Match').toBeUndefined();
-  expect(sent.headers['content-type']).toContain('application/json');
-  expect(sent.body).toEqual(want.body);
+  else expect(sent.headers['if-match'], `a ${want.method} sends no If-Match`).toBeUndefined();
+  if ('body' in want) {
+    expect(sent.headers['content-type']).toContain('application/json');
+    expect(sent.body).toEqual(want.body);
+  } else {
+    // an action with no body (reopen a deal) and an unlink send none, and so no JSON content type
+    expect(sent.body, `${want.method} ${want.path} sends no body`).toBeUndefined();
+    expect(sent.headers['content-type'] ?? '').not.toContain('application/json');
+  }
   return key;
 }

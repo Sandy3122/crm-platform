@@ -10,9 +10,11 @@ import { useCursorList } from '@/records/hooks';
 import { linkName } from '@/records/link-name';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { lower, t } from '@/records/t';
-import { ContactTab, emptyTitle } from './shared';
+import { NewLeadButton } from '../lead/actions';
+import { type Contact, ContactTab, emptyTitle } from './shared';
 
-function LeadsOfContact({ contactId }: { contactId: string }) {
+function LeadsOfContact({ contact }: { contact: Contact }) {
+  const contactId = contact.id;
   const list = useCursorList({
     key: ['contacts', contactId, 'inquiries'],
     fetcher: (cursor) =>
@@ -36,6 +38,7 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
     <RelatedList
       title={entityLabel('inquiry', 'many')}
       list={gate}
+      action={<NewLeadButton contact={{ id: contactId, location_id: contact.location_id ?? null }} />}
       rowKey={(i) => i.id}
       to={(i) => recordPath('inquiry', i.id)}
       primary={(i) => stages.nameOf(i.stage_id) ?? unknownStage()}
@@ -65,5 +68,5 @@ function LeadsOfContact({ contactId }: { contactId: string }) {
 }
 
 export function Component() {
-  return <ContactTab>{(contact) => <LeadsOfContact contactId={contact.id} />}</ContactTab>;
+  return <ContactTab>{(contact) => <LeadsOfContact contact={contact} />}</ContactTab>;
 }

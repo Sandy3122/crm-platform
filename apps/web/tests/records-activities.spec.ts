@@ -89,13 +89,13 @@ test.describe('activity list', () => {
     expect(await page.getByText(/\b(null|undefined|NaN|Invalid Date)\b/).allInnerTexts()).toEqual([]);
   });
 
-  test('empty: says what the place is for, no create button', async ({ page }) => {
+  test('empty: says what the place is for, and the header offers New activity (M1-18c2)', async ({ page }) => {
     await mockApi(page, { '/v1/tasks': page1([]) });
     await page.goto('/activities');
     await expect(page.getByRole('heading', { name: 'Activities', level: 1 })).toBeVisible();
     await expect(page.locator('[data-state="empty"]')).toContainText('No activities yet');
     await expect(page.locator('[data-state="empty"]')).toContainText('Calls and follow-ups');
-    await expect(page.getByRole('main').getByRole('button', { name: /add|new|create/i })).toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('button', { name: 'New activity' })).toBeVisible();
   });
 
   test('loading: a table skeleton, then the rows', async ({ page }) => {

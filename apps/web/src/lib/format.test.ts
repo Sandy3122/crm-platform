@@ -2,7 +2,19 @@
 // (the Location's IANA zone); the browser's own zone is never used silently.
 import { i18n } from '@lingui/core';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { formatDate, formatDateOnly, formatDateTime, formatMoney, safeZone } from './format';
+import {
+  currencyDigits,
+  formatDate,
+  formatDateOnly,
+  formatDateTime,
+  formatMoney,
+  instantToZonedInput,
+  moneyInputValue,
+  parseMoneyInput,
+  safeZone,
+  zonedInputToInstant,
+  zoneLabel,
+} from './format';
 
 beforeAll(() => {
   i18n.load('en', {});
@@ -93,5 +105,114 @@ describe('formatMoney uses the currency minor-unit exponent', () => {
   });
   it('an unknown currency code still gives a readable amount (2 decimals, the code beside it)', () => {
     expect(formatMoney(100, 'ZZZ')).toContain('ZZZ');
+  });
+});
+
+describe('currencyDigits', () => {
+  it('is the currency exponent: AED 2, JPY 0, KWD 3', () => {
+    expect(currencyDigits('AED')).toBe(2);
+    expect(currencyDigits('JPY')).toBe(0);
+    expect(currencyDigits('KWD')).toBe(3);
+  });
+  it('an unknown code is 2, as formatMoney shows it', () => {
+    expect(currencyDigits('ZZZ')).toBe(2);
+  });
+});
+
+describe('parseMoneyInput: what a person types becomes whole minor units, by string, never by multiplying a float', () => {
+  const ok = (text: string, currency: string) => {
+    const r = parseMoneyInput(text, currency);
+    return r.ok ? r.minor : r;
+  };
+  it('converts with the currency exponent', () => {
+    expect(ok('2500', 'AED')).toBe(250000);
+    expect(ok('2,500.50', 'AED')).toBe(250050);
+    expect(ok('2500.5', 'AED')).toBe(250050);
+    expect(ok('5000', 'JPY')).toBe(5000);
+    expect(ok('1.234', 'KWD')).toBe(1234);
+    expect(ok('0', 'AED')).toBe(0);
+    expect(ok(' 12.00 ', 'AED')).toBe(1200);
+  });
+  it('is exact where a float is not (1.15 and 0.07 times 100 are off in floating point)', () => {
+    expect(ok('1.15', 'AED')).toBe(115);
+    expect(ok('0.07', 'AED')).toBe(7);
+    expect(ok('4.35', 'AED')).toBe(435);
+    expect(ok('9007199254740.99', 'AED')).toBe(900719925474099);
+  });
+  it('refuses more decimals than the currency has, instead of rounding', () => {
+    expect(ok('1.234', 'AED')).toEqual({ ok: false, reason: 'decimals' });
+    expect(ok('1.5', 'JPY')).toEqual({ ok: false, reason: 'decimals' });
+  });
+  it('refuses empty, negative, words and a number the API cannot hold', () => {
+    expect(ok('', 'AED')).toEqual({ ok: false, reason: 'empty' });
+    expect(ok('   ', 'AED')).toEqual({ ok: false, reason: 'empty' });
+    expect(ok('-5', 'AED')).toEqual({ ok: false, reason: 'negative' });
+    expect(ok('abc', 'AED')).toEqual({ ok: false, reason: 'format' });
+    expect(ok('1.2.3', 'AED')).toEqual({ ok: false, reason: 'format' });
+    expect(ok('1e5', 'AED')).toEqual({ ok: false, reason: 'format' });
+    expect(ok('90071992547409.92', 'AED')).toEqual({ ok: false, reason: 'too_big' });
+  });
+  it('reads Arabic-Indic digits', () => {
+    expect(ok('٢٥٠٠', 'AED')).toBe(250000);
+  });
+});
+
+describe('moneyInputValue: minor units back into a field, without grouping', () => {
+  it('uses the currency decimals', () => {
+    expect(moneyInputValue(250050, 'AED')).toBe('2500.50');
+    expect(moneyInputValue(5000, 'JPY')).toBe('5000');
+    expect(moneyInputValue(1234, 'KWD')).toBe('1.234');
+  });
+  it('round-trips through parseMoneyInput', () => {
+    for (const [minor, cur] of [
+      [0, 'AED'],
+      [7, 'AED'],
+      [115, 'AED'],
+      [999999999, 'INR'],
+      [1234, 'KWD'],
+    ] as const) {
+      const r = parseMoneyInput(moneyInputValue(minor, cur), cur);
+      expect(r.ok && r.minor).toBe(minor);
+    }
+  });
+});
+
+describe('zonedInputToInstant / instantToZonedInput: a clock time typed in the Location zone', () => {
+  it('Dubai (UTC+4, no daylight saving)', () => {
+    expect(zonedInputToInstant('2030-03-11T10:30', 'Asia/Dubai')).toBe('2030-03-11T06:30:00.000Z');
+    expect(instantToZonedInput('2030-03-11T06:30:00.000Z', 'Asia/Dubai')).toBe('2030-03-11T10:30');
+  });
+  it('Kolkata (UTC+5:30)', () => {
+    expect(zonedInputToInstant('2030-03-11T10:30', 'Asia/Kolkata')).toBe('2030-03-11T05:00:00.000Z');
+  });
+  it('a zone with daylight saving: winter and summer offsets differ (Europe/London)', () => {
+    expect(zonedInputToInstant('2030-01-15T09:00', 'Europe/London')).toBe('2030-01-15T09:00:00.000Z');
+    expect(zonedInputToInstant('2030-07-15T09:00', 'Europe/London')).toBe('2030-07-15T08:00:00.000Z');
+  });
+  it('right after a change of clocks the offset is the new one (New York, 2030-03-10 is the day clocks go forward)', () => {
+    expect(zonedInputToInstant('2030-03-10T12:00', 'America/New_York')).toBe('2030-03-10T16:00:00.000Z');
+    expect(zonedInputToInstant('2030-03-09T12:00', 'America/New_York')).toBe('2030-03-09T17:00:00.000Z');
+  });
+  it('round-trips and drops the seconds on the way out', () => {
+    const local = '2030-07-15T09:45';
+    const iso = zonedInputToInstant(local, 'Europe/London') ?? '';
+    expect(instantToZonedInput(iso, 'Europe/London')).toBe(local);
+    expect(instantToZonedInput('2030-03-11T06:30:45.000Z', 'Asia/Dubai')).toBe('2030-03-11T10:30');
+  });
+  it('nothing typed, or something unreadable, is null', () => {
+    expect(zonedInputToInstant('', 'Asia/Dubai')).toBeNull();
+    expect(zonedInputToInstant('tomorrow', 'Asia/Dubai')).toBeNull();
+    expect(instantToZonedInput('nope', 'Asia/Dubai')).toBe('');
+  });
+});
+
+describe('zoneLabel: whose clock a time field is on, in words', () => {
+  it('names the zone in the active language, not its id', () => {
+    expect(zoneLabel('Asia/Dubai')).toMatch(/Gulf/);
+    expect(zoneLabel('Asia/Kolkata')).toMatch(/India/);
+  });
+  it('a bad zone reads as UTC, never throws', () => {
+    expect(zoneLabel('Not/AZone')).toMatch(/UTC|Universal/);
+    expect(zoneLabel(null)).toMatch(/UTC|Universal/);
   });
 });

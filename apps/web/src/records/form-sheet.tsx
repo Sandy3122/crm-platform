@@ -20,6 +20,24 @@ import { Spinner } from '@/components/ui/spinner';
 import { t } from './t';
 import type { useWrite } from './write';
 
+/**
+ * The first field to fix. A group (a radio group, a date range) is itself marked invalid but cannot take focus, so
+ * focus goes to the first control inside it.
+ */
+export function firstInvalid(form: HTMLFormElement | null): HTMLElement | null {
+  // a text field is marked `aria-invalid`; a select or a radio group is marked on its wrapper (`data-invalid`)
+  const invalid = form?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]');
+  if (!invalid) return null;
+  if (invalid.matches('input, select, textarea, button, [tabindex]')) return invalid;
+  // a Select's wrapper holds its button and a hidden native select: the button first
+  return (
+    invalid.querySelector<HTMLElement>('button:not([disabled])') ??
+    invalid.querySelector<HTMLElement>('input:not([type="hidden"])') ??
+    invalid.querySelector<HTMLElement>('textarea') ??
+    invalid
+  );
+}
+
 /** The sheet's loading state in the layout of the form that follows: `fields` labelled inputs. */
 function FormSkeleton({ fields }: { fields: number }) {
   return (
@@ -117,8 +135,7 @@ export function SheetForm({
   // after a refusal: the first field to fix, else the message
   useEffect(() => {
     if (write.failures === 0) return;
-    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
-    (invalid ?? alertRef.current)?.focus();
+    (firstInvalid(formRef.current) ?? alertRef.current)?.focus();
   }, [write.failures]);
 
   // after Reload the button that had focus is gone: the note that says the typing is kept takes it
@@ -132,9 +149,7 @@ export function SheetForm({
     onSubmit();
     // a check the form itself made (state set before the first await) has drawn its errors by the next frame:
     // land on the first field to fix. A refusal from the server is handled by the effect above.
-    requestAnimationFrame(() =>
-      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
-    );
+    requestAnimationFrame(() => firstInvalid(formRef.current)?.focus());
   };
   return (
     <form

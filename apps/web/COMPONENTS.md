@@ -99,9 +99,9 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - URL: n/a · Version / date pulled: 2026-10-25
 - Licence: MIT (react-aria-components, checked 2026-10-25)
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
-- Adaptations: design tokens, backdrop-blur overlay, radius-dialog, shadow-float, data-attribute animations
-- Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Adaptations: design tokens, backdrop-blur overlay, radius-dialog, shadow-float, data-attribute animations; M1-18c2: `DialogContent` takes `isOpen`, `onOpenChange`, `isKeyboardDismissDisabled` (controlled without a DialogTrigger, like the Sheet) and `role="alertdialog"`
+- Gallery: `/_gallery` · Tests: pending (the confirm dialog built on it is tested in `tests/forms-company-links.spec.ts`, `forms-deals.spec.ts`, `forms-activities.spec.ts`)
+- Used in: `src/records/confirm-dialog.tsx`
 
 ### Sheet
 - Source: project (React Aria base)
@@ -365,6 +365,25 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Tests: `src/records/{read,write-rules}.test.ts`, `src/api/errors.test.ts`; `tests/forms-companies.spec.ts`, `tests/forms-contacts.spec.ts` (every submit asserts the request sent; axe in light, dark and right-to-left)
 - Used in: `src/screens/company/*`, `src/screens/contact/*`
 - Named gaps (API): no list of languages (a short built-in list is used; an existing value outside it is kept), no staff list (no assignee field), no custom-field definitions (custom fields are not in the forms and never sent), no contact-point edit routes
+
+### Status actions, confirm dialog and the Lead, Deal and Activity forms (M1-18c2)
+- Source: project (built on the registered Dialog, Sheet, Select, RadioGroup, Input, Textarea, Button and FormPattern; nothing new imported)
+- Licence: project code
+- Bundle cost: all lazy (the forms and the dialog load when a route's chunk or a sheet opens); the entry chunk grew 0.1 kB (159.5 to 159.7 of 170); all JavaScript 295.5 to 319.0 of 350 kB gzip for the link form, confirm dialog, five forms and their buttons together; real first load 210.0 kB
+- `src/records/confirm-dialog.tsx`: `ConfirmDialog` (the ONE confirm: unlink a company, close a deal, cancel an activity; rule in `docs/ui/DESIGN_SYSTEM.md`, "Confirming an action"): an `alertdialog`, Cancel has the initial focus, Escape and Cancel send nothing and do nothing while sending, the pending main button keeps focus, a refusal is shown in the dialog and takes focus, Close only after 410 or a merge, `children` for the choices the action needs, a fallback focus target when the opener is gone
+- `src/records/merged-link.tsx`: `mergedContactLink` (after 409 record_merged the link to the contact it was merged into, the same words as the Contact form; shown by the forms and the unlink dialog)
+- `src/records/focus.ts`: `useFallbackFocus` (after a dialog or sheet closes and its opener was replaced, focus goes to a named button, never the page)
+- `src/records/action.tsx`: `useRecordAction` (an action that runs at once and is not confirmed: reopen a deal or an activity; refusal message under the header, focus on it, Reload after a 412)
+- `src/records/write.ts`: new options `precondition: 'none'` (an action on a record that takes no If-Match), `also` (other query keys read again after a save), and `reset()`; a 400 that says the record is in the wrong state (task not open, deal already open) re-reads the record like a 409
+- `src/records/status-rules.ts`, `role-code.ts`, `currency.ts` (pure, unit tested): the stage move and deal close bodies, a Company link role as a code, the starting currency (a small built-in country map: a Location has no currency)
+- `src/lib/format.ts`: `parseMoneyInput`, `moneyInputValue`, `currencyDigits` (money typed in major units, sent as integer minor units by string work, never a float), `zonedInputToInstant`, `instantToZonedInput`, `zoneLabel` (a due time typed on the Location's clock)
+- `src/records/lookups.ts`: `useLostReasons` (moved here, one cache entry for lost reasons) and `useSources`
+- `src/components/ui/select.tsx`: an invalid select now shows the red border (through the wrapper's `data-invalid`, which the button never had) and every focus shows the ring, as a text field does, so focus moved there after a refusal is visible
+- `src/records/display.tsx`: `RelatedList` takes `action` (beside the heading) and `rowAction` (a button after each row, beside the link)
+- `src/screens/{lead,deal,activity}/{form,actions}.tsx`, `lead/stage-form.tsx`, `activity/complete-form.tsx`, `contact/link-form.tsx` and `contact/companies.tsx`: the forms (lazy chunks) and the buttons
+- Tests: `src/records/{status-rules,role-code,currency,write-rules}.test.ts`, `src/lib/format.test.ts`, `src/api/errors.test.ts`; `tests/forms-leads.spec.ts`, `forms-deals.spec.ts`, `forms-activities.spec.ts`, `forms-company-links.spec.ts` (every write asserts method, path, If-Match on a PATCH only, a UUID Idempotency-Key, X-CSRF-Token and the exact body)
+- Used in: `src/screens/{lead,deal,activity,contact}/*`
+- Named gaps (API): no referrer pick on a new lead (its own route; the list of referrers has no name to show), no staff list (no assignee), no custom-field definitions, no list of activity types (`type_code` is left at its default `manual`), no deal lost-reason list of its own (the tenant's lost reasons are offered, by their key), no search (a company is picked from the paged list)
 
 ---
 

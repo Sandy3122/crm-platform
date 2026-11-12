@@ -4,7 +4,13 @@
 import { i18n } from '@lingui/core';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/errors';
-import { canonicalBody, createKeyKeeper, isUnknownOutcome, placeFieldErrors } from './write-rules';
+import {
+  canonicalBody,
+  createKeyKeeper,
+  isUnknownOutcome,
+  isWrongState,
+  placeFieldErrors,
+} from './write-rules';
 
 i18n.loadAndActivate({ locale: 'en', messages: {} });
 
@@ -122,5 +128,19 @@ describe('placeFieldErrors', () => {
   it('an unknown code still gets a safe generic message', () => {
     const { placed } = placeFieldErrors([{ field: 'name', code: 'something_new' }], place);
     expect(placed.name?.[0]).toMatch(/check/i);
+  });
+});
+
+describe('isWrongState: a 400 that says the record is not in the state the action needs', () => {
+  const bad = (field: string, code: string) =>
+    new ApiError({ status: 400, code: 'bad_request', fieldErrors: [{ field, code }] });
+  it('is true for a task that is not open and a deal that is already open', () => {
+    expect(isWrongState(bad('state', 'invalid_transition'))).toBe(true);
+    expect(isWrongState(bad('outcome', 'already_open'))).toBe(true);
+  });
+  it('is false for an ordinary field error, another status and a non-API error', () => {
+    expect(isWrongState(bad('title', 'too_long'))).toBe(false);
+    expect(isWrongState(new ApiError({ status: 409, code: 'deal_closed' }))).toBe(false);
+    expect(isWrongState(new Error('x'))).toBe(false);
   });
 });
