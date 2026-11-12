@@ -513,6 +513,51 @@ describe('write routes on the records of an erased Contact answer 410 record_era
       'deal reopen',
     );
   });
+
+  // Parties and subject links lock the Deal's primary Contact too: removing that lock (or its erased check) lets a
+  // change through to the Deal of an erased person (200/201, or 404 subject_type_unknown from the validator lookup).
+  it('POST and DELETE /v1/deals/{id}/parties: a party is added to a live Deal and refused on the Deal of an erased Contact', async () => {
+    const other = await contact('Deal Party Other');
+    const co = (await (await post('/v1/companies', { name: 'Deal Party Co' })).json()).id as string;
+    const live = await dealOf(await inquiryOf(await contact('Deal Party Live')));
+    const added = await post(`/v1/deals/${live}/parties`, { contact_id: other, role: 'guardian' });
+    expect([200, 201]).toContain(added.status);
+    const partyId = (await added.json()).id as string;
+
+    const gone = await contact('Deal Party Erased');
+    const dead = await dealOf(await inquiryOf(gone));
+    const deadParty = await post(`/v1/deals/${dead}/parties`, { contact_id: other, role: 'guardian' });
+    expect([200, 201]).toContain(deadParty.status);
+    const deadPartyId = (await deadParty.json()).id as string;
+    expect((await post(`/v1/contacts/${gone}/erasure`)).status).toBe(202);
+    await ERASED(
+      await post(`/v1/deals/${dead}/parties`, { contact_id: other, role: 'payer' }),
+      'party add on a Deal of an erased Contact',
+    );
+    await ERASED(
+      await post(`/v1/deals/${dead}/parties`, { company_id: co, role: 'payer' }),
+      'company party add on a Deal of an erased Contact',
+    );
+    await ERASED(
+      await del(`/v1/deals/${dead}/parties/${deadPartyId}`),
+      'party remove on a Deal of an erased Contact',
+    );
+    // control: the live Deal removes its party
+    expect([200, 204]).toContain((await del(`/v1/deals/${live}/parties/${partyId}`)).status);
+  });
+
+  it('POST and DELETE /v1/deals/{id}/subjects: refused on the Deal of an erased Contact (410), 404 on a live one', async () => {
+    const body = { subject_type: 'appointment', subject_id: uuidv7(), role: 'booked' };
+    const live = await dealOf(await inquiryOf(await contact('Deal Subject Live')));
+    expect((await post(`/v1/deals/${live}/subjects`, body)).status).toBe(404); // no subject type is registered in M1
+    expect((await del(`/v1/deals/${live}/subjects/${uuidv7()}`)).status).toBe(404);
+    const dead = await erasedDeal('Deal Subject Erased');
+    await ERASED(await post(`/v1/deals/${dead}/subjects`, body), 'subject link add on an erased Contact');
+    await ERASED(
+      await del(`/v1/deals/${dead}/subjects/${uuidv7()}`),
+      'subject link remove on an erased Contact',
+    );
+  });
 });
 
 // ---- 7. company unlink ---------------------------------------------------------------------------------------
