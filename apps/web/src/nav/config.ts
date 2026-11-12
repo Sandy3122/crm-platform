@@ -231,6 +231,14 @@ export const NAV: NavItem[] = [
         children: [page('custom-fields', 'custom-fields', m('nav.customFields', 'Custom fields'))],
       },
       {
+        id: 'account',
+        label: m('nav.account', 'Account'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'account',
+        children: [page('profile', 'profile', m('nav.profile', 'Profile'))],
+      },
+      {
         id: 'integrations',
         label: m('nav.integrations', 'Integrations'),
         icon: Settings,
