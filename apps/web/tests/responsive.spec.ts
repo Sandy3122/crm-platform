@@ -1,0 +1,108 @@
+// UI1: every main screen at four widths (phone, tablet, laptop, desktop), light and dark, against a mocked API.
+// Each screen must (1) draw its heading, (2) not scroll sideways as a page (a table may scroll inside its own box),
+// (3) have no serious axe violation, and (4) keep its main navigation reachable (the sidebar from md up, the bottom
+// bar and the More sheet below it). With SHOTS_DIR set it saves a screenshot of each for looking at. Synthetic data.
+import { expect, test } from './fixtures';
+import { expectNoSeriousViolations, shot, themedPage } from './support/forms';
+import {
+  company,
+  contact,
+  deal,
+  id,
+  inquiry,
+  list,
+  location,
+  mockApi,
+  page1,
+  stage,
+  task,
+} from './support/synthetic';
+
+const WIDTHS = [
+  { name: 'phone', width: 390, height: 844 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'laptop', width: 1280, height: 800 },
+  { name: 'desktop', width: 1920, height: 1080 },
+] as const;
+
+// Today's heading is the greeting, so it is matched as a pattern
+const SCREENS: { path: string; heading: string | RegExp }[] = [
+  { path: '/today', heading: /^Good (morning|afternoon|evening)/ },
+  { path: '/contacts', heading: 'Contacts' },
+  { path: '/companies', heading: 'Companies' },
+  { path: '/leads', heading: 'Leads' },
+  { path: '/deals', heading: 'Deals' },
+  { path: '/activities', heading: 'Activities' },
+  { path: '/inbox', heading: 'Inbox' },
+  { path: '/calendar', heading: 'Calendar' },
+  { path: '/reports', heading: 'Reports' },
+  { path: '/settings/workspace/locations', heading: 'Locations' },
+  { path: '/settings/lead-settings/stages', heading: 'Stages' },
+  { path: '/settings/lead-settings/sources', heading: 'Sources' },
+  { path: '/settings/lead-settings/lost-reasons', heading: 'Lost reasons' },
+  { path: '/settings/customisation/custom-fields', heading: 'Custom fields' },
+  { path: '/settings/integrations/overview', heading: 'Integrations' },
+];
+
+const API = {
+  '/v1/locations': page1([location()]),
+  '/v1/inquiry-stages': list([stage(1, 'open'), stage(2, 'won'), stage(3, 'lost')]),
+  '/v1/inquiry-sources': list([
+    { id: id('stage', 70), key: 'site', label: 'Test site', category: 'website', retired_at: null, version: 1 },
+  ]),
+  '/v1/inquiry-lost-reasons': list([
+    { id: id('stage', 71), key: 'price', label: 'Test price', retired_at: null, version: 1 },
+  ]),
+  '/v1/contacts': page1([contact(1), contact(2), contact(3)]),
+  '/v1/companies': page1([company(1), company(2)]),
+  '/v1/inquiries': page1([inquiry(1), inquiry(2)]),
+  '/v1/deals': page1([deal(1), deal(2)]),
+  '/v1/tasks': page1([task(1), task(2)]),
+};
+
+for (const w of WIDTHS) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test.describe(`${w.name} ${scheme}`, () => {
+      for (const s of SCREENS) {
+        test(s.path, async ({ browser }) => {
+          const { context, page } = await themedPage(browser, scheme, 'ltr', { width: w.width, height: w.height });
+          await mockApi(page, API);
+          await page.goto(s.path);
+          await expect(page.getByRole('heading', { name: s.heading, level: 1 })).toBeVisible();
+          // the page itself never scrolls sideways
+          const overflow = await page.evaluate(() => ({
+            doc: document.documentElement.scrollWidth - window.innerWidth,
+            body: document.body.scrollWidth - window.innerWidth,
+          }));
+          expect(overflow.doc, 'the document is wider than the window').toBeLessThanOrEqual(0);
+          expect(overflow.body, 'the body is wider than the window').toBeLessThanOrEqual(0);
+          // navigation is reachable at this width
+          if (w.width >= 768) {
+            await expect(page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: 'Leads', exact: true })).toBeVisible();
+          } else {
+            await expect(page.getByRole('button', { name: 'More' })).toBeVisible();
+          }
+          await expectNoSeriousViolations(page);
+          await shot(page, `resp-${w.name}-${scheme}-${s.path.replaceAll('/', '_')}`);
+          await context.close();
+        });
+      }
+    });
+  }
+}
+
+test.describe('the phone can reach every Settings page through the More sheet', () => {
+  test('More lists Settings pages and opens one', async ({ browser }) => {
+    const { context, page } = await themedPage(browser, 'light', 'ltr', { width: 390, height: 844 });
+    await mockApi(page, API);
+    await page.goto('/today');
+    await page.getByRole('button', { name: 'More' }).click();
+    const sheet = page.getByRole('dialog');
+    for (const name of ['Stages', 'Sources', 'Lost reasons', 'Locations', 'Overview']) {
+      await expect(sheet.getByRole('link', { name, exact: true })).toBeVisible();
+    }
+    await sheet.getByRole('link', { name: 'Stages', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Stages', level: 1 })).toBeVisible();
+    await context.close();
+  });
+});
