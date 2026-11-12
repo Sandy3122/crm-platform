@@ -215,6 +215,14 @@ export const NAV: NavItem[] = [
         ],
       },
       {
+        id: 'data',
+        label: m('nav.data', 'Data'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'data',
+        children: [page('saved-views', 'saved-views', m('nav.savedViews', 'Saved views'), 'inquiries.view')],
+      },
+      {
         id: 'customisation',
         label: m('nav.customisation', 'Customisation'),
         icon: Settings,
