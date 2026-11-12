@@ -47,6 +47,16 @@ test.describe('contact list', () => {
     await expect(page.getByRole('heading', { name: 'Test Contact One', level: 1 })).toBeVisible();
   });
 
+  test('compact density: rows are 36px high, the header stays pinned while the rows scroll, and "New contact" is on the page', async ({ page }) => {
+    await mockApi(page, { '/v1/contacts': page1([ONE, TWO]) });
+    await page.goto('/contacts');
+    const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Test Contact One' }) });
+    await expect(row).toBeVisible();
+    expect((await row.boundingBox())?.height).toBe(36);
+    await expect(page.locator('th').first()).toHaveCSS('position', 'sticky');
+    await expect(page.getByRole('main').getByRole('button', { name: /New contact/ })).toBeVisible();
+  });
+
   test('empty: says what the place is for and what to do next', async ({ page }) => {
     await mockApi(page, { '/v1/contacts': page1([]) });
     await page.goto('/contacts');
