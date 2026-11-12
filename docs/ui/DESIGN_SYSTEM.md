@@ -91,6 +91,17 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
+- **Confirming an action** (owner decision 2026-11-12): only three actions ask first: unlink a company, close a deal,
+  cancel an activity. Nothing else does (complete, reopen, change stage, archive and restore are undoable; complete and
+  change stage open a sheet only for a note or a choice). One shared component, `records/confirm-dialog.tsx`, an
+  `alertdialog` on the dialog primitive:
+  - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same
+    action ("Close deal"), never "OK" or "Yes";
+  - the safe button has the initial focus (Enter on opening never confirms) and says "Cancel"; when the action word is
+    "cancel" it names what is kept ("Keep activity"). Escape and the safe button close the dialog and send nothing; focus returns to the opener;
+  - while sending the main button says "Closing…", keeps focus, and Escape and the safe button do nothing; a refusal is shown in the dialog
+    and takes focus; after 410 or a merge only Close is offered; choices an action needs first sit in the body, each
+    with its error under it.
 - **Command palette**: go to a patient, booking or screen; run an action. It never stores search history (PADR-053);
   "recent" means recently opened records by ID.
 - **Inbox**: conversation list, thread, composer, patient context panel. The composer shows the message category,

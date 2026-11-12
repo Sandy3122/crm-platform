@@ -10,7 +10,7 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 owner cut the rest of M1-18 into three slices, each its own branch and pull request: **M1-18b** (read-only lists, details and
 tabs for Contact, Company, Lead, Deal and Activity: done on branch `m1-18b-record-screens`, see `docs/build/TASKS-M1.md`),
 **M1-18c** (create and edit forms; cut in two on 2026-11-12: **M1-18c1** client fix, form kit, Company and Contact forms: done on
-branch `m1-18c1-form-kit`; **M1-18c2** Lead, Deal and Activity forms, status actions, company link and unlink: next) and **M1-18d** (dev sign-in in `src/app/main.ts` with a dev-only mailer, a synthetic
+branch `m1-18c1-form-kit`, merged in pull request #63; **M1-18c2** Lead, Deal and Activity forms, status actions, company link and unlink, with the confirm dialog: done on branch `m1-18c2-lead-deal-activity`, bundle now 159.64 and 319.3 kB against 170 and 350) and **M1-18d** (dev sign-in in `src/app/main.ts` with a dev-only mailer, a synthetic
 seed and the real-API demo; check PADR-071 first). No proof row changes in M1-18a or M1-18b (UI only), so
 `docs/status/PROOFS.md` is intentionally untouched. The web bundle gate is now two budgets (owner decision 2026-11-11): the
 entry chunk 150 kB and all JavaScript chunks 300 kB, gzip (was one 250 kB total; now 130.0 and 279.8 kB). **Raised again by the owner
