@@ -547,9 +547,11 @@ describe('PATCH /v1/members/{id}: preconditions, permissions and unknown ids', (
     await problem(await patch(nobody, boss, p.id, set), 'forbidden');
     expect((await membershipStatus(A.tenantId, p.id))?.status).toBe('active');
     expect((await assignmentRows(A.tenantId, p.id)).length).toBe(1);
-    // members.manage alone is enough to remove
-    expect((await patch(manageOnly, boss, p.id, { status: 'removed' })).status).toBe(200);
-    expect((await membershipStatus(A.tenantId, p.id))?.status).toBe('removed');
+    // members.manage alone is enough to remove a member who holds nothing the caller lacks (a member who holds more is
+    // refused: "you may only take away what you could give", test/members-lockout.test.ts)
+    const plain = await person(A.tenantId, 'plain');
+    expect((await patch(manageOnly, boss, plain.id, { status: 'removed' })).status).toBe(200);
+    expect((await membershipStatus(A.tenantId, plain.id))?.status).toBe('removed');
   });
 
   it('refuses unknown fields, a bad status and a malformed assignment with 400 bad_request, and changes nothing', async () => {
