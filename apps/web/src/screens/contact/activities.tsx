@@ -11,9 +11,11 @@ import { useCursorList } from '@/records/hooks';
 import { linkName } from '@/records/link-name';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
-import { ContactTab, emptyTitle } from './shared';
+import { NewActivityButton } from '../activity/actions';
+import { type Contact, ContactTab, emptyTitle } from './shared';
 
-function ActivitiesOfContact({ contactId }: { contactId: string }) {
+function ActivitiesOfContact({ contact }: { contact: Contact }) {
+  const contactId = contact.id;
   const list = useCursorList({
     key: ['contacts', contactId, 'tasks'],
     fetcher: (cursor) =>
@@ -32,6 +34,14 @@ function ActivitiesOfContact({ contactId }: { contactId: string }) {
     <RelatedList
       title={entityLabel('task', 'many')}
       list={list}
+      action={
+        <NewActivityButton
+          variant="outline"
+          size="sm"
+          openAfter={false}
+          subject={{ contactId, locationId: contact.location_id ?? null }}
+        />
+      }
       rowKey={(a) => a.id}
       to={(a) => recordPath('task', a.id)}
       primary={(a) => activityTitle(a)}
@@ -61,5 +71,5 @@ function ActivitiesOfContact({ contactId }: { contactId: string }) {
 }
 
 export function Component() {
-  return <ContactTab>{(contact) => <ActivitiesOfContact contactId={contact.id} />}</ContactTab>;
+  return <ContactTab>{(contact) => <ActivitiesOfContact contact={contact} />}</ContactTab>;
 }
