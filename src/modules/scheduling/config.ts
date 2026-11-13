@@ -555,6 +555,10 @@ export async function updateResource(
     const nextMembership = patch.membershipId === undefined ? cur.membership_id : patch.membershipId;
     const nextNoUser = patch.noCrmUser === undefined ? cur.no_crm_user : patch.noCrmUser;
     if (nextMembership !== null && nextNoUser) throw refuse('no_crm_user', 'link_conflict');
+    // nobody links a Resource to their own Membership (the mirror of the role rule `self_assign`): that would hand
+    // them another doctor's patients. 403, the same answer a refused role change gives.
+    if (patch.membershipId && c.actor.actorType === 'membership' && patch.membershipId === c.actor.actorId)
+      throw new ProblemError('forbidden');
     if (patch.membershipId) await assertLinkableMembership(c, patch.membershipId);
   }
   if (patch.resourceTypeId) {

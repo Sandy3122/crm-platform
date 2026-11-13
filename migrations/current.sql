@@ -106,8 +106,9 @@ $scope$;
 
 -- 5. last: the hot Resource table. A Resource that is a person is linked to a Membership, or explicitly marked "no CRM
 --    user" (PADR-033): without either, a doctor's patients cannot be found and nobody finds out, so the setup check
---    lists such Resources. Constant default: metadata only, no table rewrite. The foreign key is added NOT VALID and
---    validated after, so the lock on the Resource table stays short.
+--    lists such Resources. Constant default: metadata only, no table rewrite. The constraints are added NOT VALID and
+--    validated in the same transaction: the Resource table is small (a few rows per tenant) and no production tenant
+--    exists yet, so the short lock matters little; with a large table, validate in a later migration.
 alter table platform.bookable_resource add column if not exists membership_id uuid;
 alter table platform.bookable_resource add column if not exists no_crm_user boolean not null default false;
 do $resource$
