@@ -193,8 +193,14 @@ describe('erasure over HTTP', () => {
       ...withSession(cookieB, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
       body: '{}',
     });
+    const malformed = await capture(url('/v1/contacts/not-an-id/erasure'), {
+      method: 'POST',
+      ...withSession(cookieB, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+      body: '{}',
+    });
     expect(foreign.status).toBe(404);
     expect(stable(foreign)).toEqual(stable(unknown));
+    expect(stable(malformed)).toEqual(stable(unknown));
     expect((await read(staffA, `/v1/contacts/${id}`)).status).toBe(200);
   });
 
