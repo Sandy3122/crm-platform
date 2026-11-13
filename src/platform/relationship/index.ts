@@ -184,6 +184,20 @@ export async function treats(
   return row !== undefined;
 }
 
+/** Which of these Contacts does the Membership treat right now? (One query for a page.) */
+export async function treatedAmong(
+  tx: TenantTx,
+  membershipId: string,
+  contactIds: string[],
+  now: Date,
+): Promise<string[]> {
+  if (contactIds.length === 0) return [];
+  const rows = await treatedContactIds(tx, membershipId, now)
+    .where('r.contact_id', 'in', contactIds)
+    .execute();
+  return rows.map((r) => r.contact_id);
+}
+
 /**
  * The treating scope of a caller for one permission: the Membership whose Resources decide, or null. Only a staff
  * Membership can treat (a service client has no Resource); a caller without a treating grant of the permission gets null.

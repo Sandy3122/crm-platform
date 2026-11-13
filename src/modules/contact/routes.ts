@@ -13,7 +13,8 @@ import {
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
-import type { PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { Grants, PermissionCatalogue } from '../../platform/policy/index.ts';
+import { treatedAmong, treatingScopeOf, treats } from '../../platform/relationship/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   addContactPoint,
@@ -140,10 +141,15 @@ export function registerContactRoutes(
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
   });
 
+  /**
+   * `viewOf(record)` are the grants this record's fields are read with: the caller's own, plus - for a record the caller
+   * treats (M2-08) - their treating-scope grants as if tenant-wide (the record is already known to be treated).
+   */
   async function present(
     p: PipelineContext,
     defs: FieldDefinition[],
     records: ContactRecord[],
+    viewOf?: (r: ContactRecord) => Grants,
   ): Promise<ReturnType<typeof one>[]> {
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'contact');
@@ -155,7 +161,7 @@ export function registerContactRoutes(
         points.get(r.id) ?? [],
         minors.get(r.id) ?? null,
         defs,
-        projectCustomValues(defs, { grants, catalogue }, r.customValues),
+        projectCustomValues(defs, { grants: viewOf ? viewOf(r) : grants, catalogue }, r.customValues),
       ),
     );
   }
@@ -206,30 +212,54 @@ export function registerContactRoutes(
     throw e;
   };
 
+  /**
+   * May the caller see this Contact, and through which door? A Location (or tenant) grant of `contacts.view`, or the
+   * treating scope: the Contact has a valid relationship with a Resource linked to the caller's Membership (M2-08).
+   * `treated` is true when the relationship holds, also when a Location grant already covers the Contact (the union).
+   * A caller whose Membership has no linked Resource treats nobody: fail closed, the same answer as any other
+   * Contact outside their reach.
+   */
+  async function reach(
+    p: PipelineContext,
+    rec: ContactRecord,
+  ): Promise<{ visible: boolean; treated: boolean; grants: Grants }> {
+    const grants = await p.access.grants();
+    const byScope = grants.has('contacts.view', rec.locationId ?? undefined);
+    const scope = treatingScopeOf(grants, p.principal, 'contacts.view');
+    const treated = scope ? await treats(p.tx, scope.membershipId, rec.id, clock.now()) : false;
+    return { visible: byScope || treated, treated, grants: treated ? grants.asTreating() : grants };
+  }
+
   /** What the caller may do with this Contact; a Contact outside their scope answers like an unknown one. */
-  async function visible(p: PipelineContext, id: string, correlationId: string): Promise<ContactRecord> {
+  async function visible(
+    p: PipelineContext,
+    id: string,
+    correlationId: string,
+  ): Promise<ContactRecord & { viewGrants: Grants }> {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
-    if (!rec || !grants.has('contacts.view', rec.locationId ?? undefined))
-      throw new ProblemError('not_found');
-    await assertHeldVisible(p.tx, grants, rec, {
+    if (!rec) throw new ProblemError('not_found');
+    const r = await reach(p, rec);
+    if (!r.visible) throw new ProblemError('not_found');
+    await assertHeldVisible(p.tx, r.grants, rec, {
       actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
       actorId: p.principal.id,
       correlationId,
     });
-    return rec;
+    return { ...rec, viewGrants: r.grants };
   }
 
   /** The survivor's id is only shown when the caller may see the survivor too. */
   async function survivorFor(p: PipelineContext, rec: ContactRecord): Promise<string | undefined> {
     if (!rec.mergedInto) return undefined;
     const survivor = await getContact(p.tx, rec.mergedInto);
-    const grants = await p.access.grants();
-    if (!survivor || !grants.has('contacts.view', survivor.locationId ?? undefined)) return undefined;
+    if (!survivor) return undefined;
+    const r = await reach(p, survivor);
+    if (!r.visible) return undefined;
     // a held survivor is unknown to a caller without retention_hold.view: no redirect, no merged_into
-    if (!(await heldVisibleTo(p.tx, grants, survivor))) return undefined;
+    if (!(await heldVisibleTo(p.tx, r.grants, survivor))) return undefined;
     return survivor.id;
   }
 
@@ -272,19 +302,35 @@ export function registerContactRoutes(
     async (req) => {
       const limit = req.query.limit ?? DEFAULT_LIMIT;
       return pipeline.run(req, async (p) => {
-        const scope = (await p.access.grants()).locations('contacts.view');
-        if (scope === 'none') throw new ProblemError('forbidden');
+        const grants = await p.access.grants();
+        const scope = grants.locations('contacts.view');
+        // the treating scope (M2-08): the Contacts of the Resources linked to this Membership, anywhere in the tenant
+        const own = treatingScopeOf(grants, p.principal, 'contacts.view');
+        const treating = own ? { membershipId: own.membershipId, now: clock.now() } : null;
+        if (scope === 'none' && !treating) throw new ProblemError('forbidden');
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const rows = await listContacts(p.tx, {
           ...(after ? { after } : {}),
           limit: limit + 1,
-          locations: scope === 'all' ? 'all' : scope.locationIds,
+          locations: scope === 'all' ? 'all' : scope === 'none' ? [] : scope.locationIds,
+          treating,
         });
         const page = rows.slice(0, limit);
         const defs = await listFieldDefinitions(p.tx, 'contact');
         const last = page.at(-1);
+        // fields: a Contact the caller treats is read with the treating grants too (the page's ids, one query)
+        const treated = new Set<string>();
+        if (own && page.length > 0)
+          for (const id of await treatedAmong(
+            p.tx,
+            own.membershipId,
+            page.map((c) => c.id),
+            clock.now(),
+          ))
+            treated.add(id);
+        const asTreating = grants.asTreating();
         return {
-          data: await present(p, defs, page),
+          data: await present(p, defs, page, (r) => (treated.has(r.id) ? asTreating : grants)),
           next_cursor: rows.length > limit && last ? Buffer.from(last.id).toString('base64url') : null,
         };
       });
@@ -305,7 +351,7 @@ export function registerContactRoutes(
           return { mergedInto };
         }
         const defs = await listFieldDefinitions(p.tx, 'contact');
-        return { body: (await present(p, defs, [rec]))[0], version: rec.version };
+        return { body: (await present(p, defs, [rec], () => rec.viewGrants))[0], version: rec.version };
       });
       if ('mergedInto' in result) {
         // a redirect to the survivor; the body says why (the code is stable, the Location header is the way on)

@@ -31,6 +31,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { formatPhone, normalizePhone } from '../../platform/locale/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
+import { treatedContactIds } from '../../platform/relationship/index.ts';
 import { activeHold, ledgerEntry, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 
@@ -684,11 +685,23 @@ export async function canSendMarketing(
  * Active Contacts in id order after `after`, inside the Locations the viewer may see (`'all'` = tenant-wide).
  * Held Contacts are never in a normal list (PADR-029); retention_hold.view holders use the held-records search.
  */
+/**
+ * Contacts in id order. The caller's reach is part of the query: every Location it lists, plus (`treating`, M2-08) the
+ * Contacts that the Resources linked to that Membership treat right now, anywhere in the tenant. Both are OR-ed inside
+ * the one statement, never filtered afterwards. A caller with no Location and no `treating` gets nothing.
+ */
 export async function listContacts(
   tx: TenantTx,
-  q: { after?: string; limit: number; locations: 'all' | string[] },
+  q: {
+    after?: string;
+    limit: number;
+    locations: 'all' | string[];
+    treating?: { membershipId: string; now: Date } | null;
+  },
 ): Promise<ContactRecord[]> {
-  if (q.locations !== 'all' && q.locations.length === 0) return [];
+  const locations = q.locations;
+  const treating = q.treating ?? null;
+  if (locations !== 'all' && locations.length === 0 && !treating) return [];
   let query = tx.db
     .selectFrom('contact.contact')
     .selectAll()
@@ -697,7 +710,14 @@ export async function listContacts(
     .orderBy('id')
     .limit(q.limit);
   if (q.after) query = query.where('id', '>', q.after);
-  if (q.locations !== 'all') query = query.where('location_id', 'in', q.locations);
+  if (locations !== 'all') {
+    query = query.where((eb) =>
+      eb.or([
+        ...(locations.length > 0 ? [eb('location_id', 'in', locations)] : []),
+        ...(treating ? [eb('id', 'in', treatedContactIds(tx, treating.membershipId, treating.now))] : []),
+      ]),
+    );
+  }
   return (await query.execute()).map((r) => toRecord(r as Row));
 }
 
