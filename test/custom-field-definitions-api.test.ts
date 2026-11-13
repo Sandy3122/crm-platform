@@ -741,7 +741,9 @@ describe('PATCH /v1/custom-field-definitions/{id}: what can change', () => {
       classification: 'health',
       key: nextKey('frozen'),
     });
-    const before = (await list(admin, 'contact')).find((d) => d.id === def.id) as Def;
+    // the clinician reads the health definition (a caller without `health_data.view` no longer lists it); the immutable and
+    // body checks still come BEFORE the tier check, so the admin's 400s below do not depend on it
+    const before = (await list(clinician, 'contact')).find((d) => d.id === def.id) as Def;
     for (const sneaky of [
       { key: 'renamed_key' },
       { field_type: 'number' },
@@ -770,7 +772,7 @@ describe('PATCH /v1/custom-field-definitions/{id}: what can change', () => {
     // archive is one way: there is no restore
     await problem(await patch(admin, def, { status: 'active' }, quoted(before.etag)), 'bad_request');
     await problem(await patch(admin, def, { status: 'purged' }, quoted(before.etag)), 'bad_request');
-    expect((await list(admin, 'contact')).find((d) => d.id === def.id)).toEqual(before); // not even the version moved
+    expect((await list(clinician, 'contact')).find((d) => d.id === def.id)).toEqual(before); // not even the version moved
   });
 
   it('adds options after the existing ones (new ids, not retired), keeps the old options, and refuses what is not a choice', async () => {
