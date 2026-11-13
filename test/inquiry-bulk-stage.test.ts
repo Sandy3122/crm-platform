@@ -1116,8 +1116,10 @@ describe('one running job per tenant', () => {
     expect((await replay.json()).id).toBe(first);
     // tenant B is not blocked by tenant A's running job
     const b = await apply(other.cookie, payload(otherIds, await stageId(other, 'contacted')));
-    expect((await finish(other, b)).changed).toBe(2);
+    expect(b).toBeTruthy();
+    // still running here; the check comes BEFORE `finish(other, ...)` because the test worker runs every tenant's ready items
     expect((await jobRow(w, first))?.state).toBe('running');
+    expect((await finish(other, b)).changed).toBe(2);
     await finish(w, first);
     const again = await apply(w.cookie, payload(ids, await stageId(w, 'booked')));
     expect((await finish(w, again)).changed).toBe(2);
