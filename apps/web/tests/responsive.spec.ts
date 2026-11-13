@@ -83,6 +83,22 @@ const API = {
     ],
     catalogue: [{ key: 'inquiries.view', module: 'inquiries', description: 'See leads' }],
   }),
+  '/v1/custom-field-definitions': json({
+    data: [
+      {
+        id: id('contact', 71),
+        key: 'field_1',
+        label: 'Test field',
+        field_type: 'choice',
+        required: true,
+        options: [{ id: id('stage', 81), label: 'Red', retired: false }],
+        filterable: true,
+        classification: 'normal',
+        status: 'active',
+        etag: '"1"',
+      },
+    ],
+  }),
   '/v1/referrers': page1([
     { id: id('contact', 81), contact_id: id('contact', 1), company_id: null, status: 'active', version: 1 },
   ]),
