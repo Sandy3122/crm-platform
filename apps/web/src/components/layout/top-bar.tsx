@@ -1,10 +1,22 @@
 import { ChevronDown, LogOut, Monitor, Moon, Search, Sun, User } from 'lucide-react';
-import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from 'react-aria-components';
+import {
+  Button,
+  Dialog,
+  DialogTrigger,
+  Menu,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+  Separator,
+} from 'react-aria-components';
 import { useNavigate } from 'react-router';
 import { logout } from '@/api/auth';
+import { ApiError } from '@/api/errors';
 import { Icon } from '@/components/ui/icon';
 import { Kbd } from '@/components/ui/kbd';
 import { cn } from '@/lib/utils';
+import { useLocationsQuery } from '@/records/lookups';
+import { t } from '@/records/t';
 
 interface TopBarProps {
   onCommandPaletteOpen: () => void;
@@ -33,8 +45,8 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
       </button>
 
       <div className="ms-auto flex items-center gap-1">
-        {/* Location switcher */}
-        <LocationSwitcher />
+        {/* The workspace's Locations (information only until the calendar adds a choice) */}
+        <LocationsInfo />
 
         {/* User menu */}
         <UserMenu />
@@ -43,30 +55,71 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
   );
 }
 
-function LocationSwitcher() {
+/**
+ * The Locations of this workspace, read from GET /v1/locations (M2-01). It lists the real names of the signed-in
+ * tenant and never a fixed set. It is information only, not a selector: no screen filters by a chosen Location yet
+ * (the calendar will, M2-10, and this is where the choice goes). While the call loads, is refused (403) or fails,
+ * the button says "Locations" and the list says which of the three it is.
+ */
+function LocationsInfo() {
+  const locations = useLocationsQuery();
+  const rows = locations.data ?? [];
+  const only = rows.length === 1 ? rows[0]?.name : undefined;
+  const label = only ?? t('topbar.locations.button', 'Locations');
+  const refused = locations.error instanceof ApiError && locations.error.status === 403;
+  const status = 'px-2 py-1.5 text-[length:var(--text-sm)] text-[var(--color-muted)]';
   return (
-    <MenuTrigger>
-      <Button className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]">
-        <span className="max-w-[120px] truncate">Marina</span>
+    <DialogTrigger>
+      <Button
+        aria-label={only ? t('topbar.locations.buttonOne', 'Location: {name}', { name: only }) : undefined}
+        className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
+      >
+        <span title={label} className="max-w-32 truncate">
+          {label}
+        </span>
         <Icon icon={ChevronDown} name="ChevronDown" className="size-3.5 text-[var(--color-muted)]" />
       </Button>
       <Popover
         placement="bottom end"
-        className="w-48 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-float)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
+        className="w-56 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-float)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
       >
-        <Menu className="outline-none">
-          <MenuItem className="flex cursor-default items-center rounded-[var(--radius-control)] px-2 py-1.5 text-sm text-[var(--color-ink)] outline-none data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-on-accent)]">
-            Marina
-          </MenuItem>
-          <MenuItem className="flex cursor-default items-center rounded-[var(--radius-control)] px-2 py-1.5 text-sm text-[var(--color-ink)] outline-none data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-on-accent)]">
-            Downtown
-          </MenuItem>
-          <MenuItem className="flex cursor-default items-center rounded-[var(--radius-control)] px-2 py-1.5 text-sm text-[var(--color-ink)] outline-none data-[focused]:bg-[var(--color-accent)] data-[focused]:text-[var(--color-on-accent)]">
-            JBR
-          </MenuItem>
-        </Menu>
+        <Dialog aria-label={t('topbar.locations.title', 'Your locations')} className="outline-none">
+          {locations.isPending ? (
+            <p role="status" className={status}>
+              {t('topbar.locations.loading', 'Loading locations…')}
+            </p>
+          ) : refused ? (
+            <p role="status" className={status}>
+              {t('topbar.locations.refused', 'You do not have access to the list of locations.')}
+            </p>
+          ) : locations.isError ? (
+            <p role="status" className={status}>
+              {t('topbar.locations.error', 'Locations could not be loaded. Try again later.')}
+            </p>
+          ) : rows.length === 0 ? (
+            <p role="status" className={status}>
+              {t('topbar.locations.empty', 'No locations yet.')}
+            </p>
+          ) : (
+            <>
+              <p className="px-2 py-1.5 text-[length:var(--text-xs)] text-[var(--color-muted)]">
+                {t('topbar.locations.note', 'Screens show every location you can see.')}
+              </p>
+              <ul className="m-0 list-none p-0">
+                {rows.map((l) => (
+                  <li
+                    key={l.id}
+                    className="break-words rounded-[var(--radius-control)] px-2 py-1.5 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+                  >
+                    {l.name}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Dialog>
       </Popover>
-    </MenuTrigger>
+    </DialogTrigger>
   );
 }
 
