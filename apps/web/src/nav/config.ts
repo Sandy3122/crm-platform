@@ -231,7 +231,12 @@ export const NAV: NavItem[] = [
         path: 'customisation',
         children: [
           page('words', 'words', m('nav.words', 'Words')),
-          page('custom-fields', 'custom-fields', m('nav.customFields', 'Custom fields')),
+          page(
+            'custom-fields',
+            'custom-fields',
+            m('nav.customFields', 'Custom fields'),
+            'custom_fields.manage',
+          ),
         ],
       },
       {

@@ -57,6 +57,10 @@ tags:
     description: >
       Staff Memberships of the tenant. An invite is safe to repeat without an Idempotency-Key: the same address
       gets the same Membership, and only the newest link works.
+  - name: Custom fields
+    description: >
+      The tenant's own typed fields on Contacts, Inquiries, Companies and Deals. Values live on the record under the
+      field's key; a definition is never deleted (archive is one way) and its key is never reused.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -3066,6 +3070,125 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions:
+    get:
+      operationId: listCustomFieldDefinitions
+      tags: [Custom fields]
+      summary: List the custom field definitions of one record type
+      description: >
+        Needs `custom_fields.manage`. Every definition of the record type, archived ones included, in creation order.
+        A `sensitive` definition is left out for a caller without `sensitive_data.view`, a `health` one for a caller
+        without its health permission (omitted, never blanked). `id` is the `field_id` the list filters use; `etag` is the value `PATCH` needs in If-Match. The answer is never
+        cached (`Cache-Control: no-store`).
+      parameters:
+        - name: entity_type
+          in: query
+          required: true
+          schema: { type: string, enum: [contact, inquiry, company, deal] }
+      responses:
+        '200':
+          description: The definitions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomFieldDefinitionList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createCustomFieldDefinition
+      tags: [Custom fields]
+      summary: Define a custom field for a record type
+      description: >
+        Needs `custom_fields.manage`; a `sensitive` field also needs `sensitive_data.view` and a `health` field
+        `health_data.view` (403 otherwise, nothing stored). Five types: text, number, date, choice (with 1 to 100
+        options) and boolean (yes/no). The key is unique per record type and never reused, also after an archive:
+        a duplicate answers 400 `bad_request` with errors[] code `invalid_definition`. At most 100 custom fields per
+        record type, archived ones included: the 101st answers 400 `bad_request` with errors[] code
+        `too_many_fields` (concurrent creates are serialised, so the limit holds). "Required" is checked when a
+        record is created and when a required value is cleared; existing records are not backfilled.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomFieldDefinitionCreate' }
+      responses:
+        '201':
+          description: Defined; the ETag is in the header and the body.
+          headers:
+            ETag:
+              description: The definition's ETag (its version, quoted).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomFieldDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}:
+    patch:
+      operationId: updateCustomFieldDefinition
+      tags: [Custom fields]
+      summary: Change or archive a custom field definition (JSON Merge Patch)
+      description: >
+        Needs `custom_fields.manage` (checked before the definition is looked up). Changes `label`, `required`,
+        `filterable`, adds options (`add_options`, placed after the existing ones) or retires them
+        (`retire_option_ids`: a retired option stays listed and stored values keep it, but it cannot be chosen
+        again). A required choice field keeps at least one active option: retiring the last one (also together with
+        `required: true`) answers 400 `bad_request` with errors[] code `invalid_definition`, unless `add_options`
+        in the same request adds one. "Required" is checked when a record is created and when a required value is
+        cleared; existing records are not backfilled. A `sensitive` or `health` definition also needs its data
+        permission (403 otherwise, after the 404 for an unknown id). `status: archived` archives the field, alone
+        in its request; archive is one way (there is no restore), the field stays listed and takes no new values,
+        and its stored values are kept but no longer shown on records. Key, type, record
+        type, classification and permission cannot change: 400 `bad_request` with errors[] code `immutable_field`.
+        An archived field cannot be changed: 400 with errors[] code `field_archived`. `If-Match` is required (428
+        without, 412 when stale, with the current ETag). Another tenant's definition, an unknown and a malformed id
+        all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomFieldDefinitionPatch' }
+      responses:
+        '200':
+          description: Changed; the new ETag is in the header and the body.
+          headers:
+            ETag:
+              description: The definition's new ETag.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomFieldDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -3467,6 +3590,91 @@ components:
         id: { type: string, format: uuid }
         status: { type: string, enum: [active, removed] }
         etag: { type: string }
+    CustomFieldOption:
+      type: object
+      required: [id, label, retired]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        label: { type: string }
+        retired:
+          type: boolean
+          description: A retired option stays listed and readable on stored records but cannot be chosen again.
+    CustomFieldDefinition:
+      type: object
+      required: [id, key, label, field_type, required, options, filterable, classification, status, etag]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: 'The `field_id` the list filters use.' }
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+        label: { type: string }
+        field_type: { type: string, enum: [text, number, date, choice, boolean] }
+        required:
+          type: boolean
+          description: Checked when a record is created and when a required value is cleared; existing records are not backfilled.
+        options:
+          type: array
+          items: { $ref: '#/components/schemas/CustomFieldOption' }
+        filterable: { type: boolean }
+        classification: { type: string, enum: [normal, sensitive, health] }
+        status:
+          type: string
+          enum: [active, archived]
+          description: Archive is one way; an archived field stays listed and takes no new values, and its stored values are kept but no longer shown on records.
+        etag: { type: string, description: 'The version, quoted (for example "1"); send it in If-Match.' }
+    CustomFieldDefinitionList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/CustomFieldDefinition' }
+    CustomFieldOptionNew:
+      type: object
+      required: [label]
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 120 }
+    CustomFieldDefinitionCreate:
+      type: object
+      required: [entity_type, key, label, field_type]
+      additionalProperties: false
+      properties:
+        entity_type: { type: string, enum: [contact, inquiry, company, deal] }
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        field_type: { type: string, enum: [text, number, date, choice, boolean] }
+        required: { type: boolean, default: false }
+        options:
+          type: array
+          maxItems: 100
+          description: Required (1 to 100) for a choice field; not allowed for any other type.
+          items: { $ref: '#/components/schemas/CustomFieldOptionNew' }
+        filterable: { type: boolean, default: false }
+        classification: { type: string, enum: [normal, sensitive, health], default: normal }
+    CustomFieldDefinitionPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: >
+        Key, field_type, entity_type, classification and permission are refused with errors[] code
+        `immutable_field`. `status` stands alone in its request.
+      properties:
+        label: { type: string, minLength: 1, maxLength: 120 }
+        required: { type: boolean }
+        filterable: { type: boolean }
+        add_options:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/CustomFieldOptionNew' }
+        retire_option_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string }
+        status: { type: string, enum: [archived] }
     InviteAcceptRequest:
       type: object
       required: [token]

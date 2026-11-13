@@ -1326,6 +1326,50 @@ export interface paths {
         patch: operations["updateMember"];
         trace?: never;
     };
+    "/v1/custom-field-definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the custom field definitions of one record type
+         * @description Needs `custom_fields.manage`. Every definition of the record type, archived ones included, in creation order. A `sensitive` definition is left out for a caller without `sensitive_data.view`, a `health` one for a caller without its health permission (omitted, never blanked). `id` is the `field_id` the list filters use; `etag` is the value `PATCH` needs in If-Match. The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["listCustomFieldDefinitions"];
+        put?: never;
+        /**
+         * Define a custom field for a record type
+         * @description Needs `custom_fields.manage`; a `sensitive` field also needs `sensitive_data.view` and a `health` field `health_data.view` (403 otherwise, nothing stored). Five types: text, number, date, choice (with 1 to 100 options) and boolean (yes/no). The key is unique per record type and never reused, also after an archive: a duplicate answers 400 `bad_request` with errors[] code `invalid_definition`. At most 100 custom fields per record type, archived ones included: the 101st answers 400 `bad_request` with errors[] code `too_many_fields` (concurrent creates are serialised, so the limit holds). "Required" is checked when a record is created and when a required value is cleared; existing records are not backfilled.
+         */
+        post: operations["createCustomFieldDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change or archive a custom field definition (JSON Merge Patch)
+         * @description Needs `custom_fields.manage` (checked before the definition is looked up). Changes `label`, `required`, `filterable`, adds options (`add_options`, placed after the existing ones) or retires them (`retire_option_ids`: a retired option stays listed and stored values keep it, but it cannot be chosen again). A required choice field keeps at least one active option: retiring the last one (also together with `required: true`) answers 400 `bad_request` with errors[] code `invalid_definition`, unless `add_options` in the same request adds one. "Required" is checked when a record is created and when a required value is cleared; existing records are not backfilled. A `sensitive` or `health` definition also needs its data permission (403 otherwise, after the 404 for an unknown id). `status: archived` archives the field, alone in its request; archive is one way (there is no restore), the field stays listed and takes no new values, and its stored values are kept but no longer shown on records. Key, type, record type, classification and permission cannot change: 400 `bad_request` with errors[] code `immutable_field`. An archived field cannot be changed: 400 with errors[] code `field_archived`. `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's definition, an unknown and a malformed id all answer the same 404.
+         */
+        patch: operations["updateCustomFieldDefinition"];
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -1499,6 +1543,71 @@ export interface components {
             /** @enum {string} */
             status: "active" | "removed";
             etag: string;
+        };
+        CustomFieldOption: {
+            id: string;
+            label: string;
+            /** @description A retired option stays listed and readable on stored records but cannot be chosen again. */
+            retired: boolean;
+        };
+        CustomFieldDefinition: {
+            /**
+             * Format: uuid
+             * @description The `field_id` the list filters use.
+             */
+            id: string;
+            key: string;
+            label: string;
+            /** @enum {string} */
+            field_type: "text" | "number" | "date" | "choice" | "boolean";
+            /** @description Checked when a record is created and when a required value is cleared; existing records are not backfilled. */
+            required: boolean;
+            options: components["schemas"]["CustomFieldOption"][];
+            filterable: boolean;
+            /** @enum {string} */
+            classification: "normal" | "sensitive" | "health";
+            /**
+             * @description Archive is one way; an archived field stays listed and takes no new values, and its stored values are kept but no longer shown on records.
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** @description The version, quoted (for example "1"); send it in If-Match. */
+            etag: string;
+        };
+        CustomFieldDefinitionList: {
+            data: components["schemas"]["CustomFieldDefinition"][];
+        };
+        CustomFieldOptionNew: {
+            label: string;
+        };
+        CustomFieldDefinitionCreate: {
+            /** @enum {string} */
+            entity_type: "contact" | "inquiry" | "company" | "deal";
+            key: string;
+            label: string;
+            /** @enum {string} */
+            field_type: "text" | "number" | "date" | "choice" | "boolean";
+            /** @default false */
+            required: boolean;
+            /** @description Required (1 to 100) for a choice field; not allowed for any other type. */
+            options?: components["schemas"]["CustomFieldOptionNew"][];
+            /** @default false */
+            filterable: boolean;
+            /**
+             * @default normal
+             * @enum {string}
+             */
+            classification: "normal" | "sensitive" | "health";
+        };
+        /** @description Key, field_type, entity_type, classification and permission are refused with errors[] code `immutable_field`. `status` stands alone in its request. */
+        CustomFieldDefinitionPatch: {
+            label?: string;
+            required?: boolean;
+            filterable?: boolean;
+            add_options?: components["schemas"]["CustomFieldOptionNew"][];
+            retire_option_ids?: string[];
+            /** @enum {string} */
+            status?: "archived";
         };
         InviteAcceptRequest: {
             token: string;
@@ -5341,6 +5450,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listCustomFieldDefinitions: {
+        parameters: {
+            query: {
+                entity_type: "contact" | "inquiry" | "company" | "deal";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The definitions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldDefinitionList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createCustomFieldDefinition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFieldDefinitionCreate"];
+            };
+        };
+        responses: {
+            /** @description Defined; the ETag is in the header and the body. */
+            201: {
+                headers: {
+                    /** @description The definition's ETag (its version, quoted). */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldDefinition"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateCustomFieldDefinition: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFieldDefinitionPatch"];
+            };
+        };
+        responses: {
+            /** @description Changed; the new ETag is in the header and the body. */
+            200: {
+                headers: {
+                    /** @description The definition's new ETag. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldDefinition"];
                 };
             };
             400: components["responses"]["Problem"];

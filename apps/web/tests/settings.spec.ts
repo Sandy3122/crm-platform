@@ -42,10 +42,11 @@ test.describe('navigation', () => {
     await expect(page).toHaveURL(new RegExp(`${STAGES}$`));
   });
 
-  test('pages with no API yet say so (Team, Custom fields)', async ({ page }) => {
+  test('every page in the Settings sidebar is built: none says "not built yet"', async ({ page }) => {
     await mockApi(page, {});
     await page.goto('/settings/customisation/custom-fields');
-    await expect(page.getByText('This screen is not built yet.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Custom fields', level: 1 })).toBeVisible();
+    await expect(page.getByText('This screen is not built yet.')).toHaveCount(0);
   });
 });
 

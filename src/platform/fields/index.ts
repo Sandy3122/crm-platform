@@ -48,11 +48,18 @@ export interface FieldDefinition {
   searchable: boolean;
   classification: Classification;
   erasureClass: 'delete' | 'keep_for_counts';
-  permission: string;
+  /** the one visibility permission; `null`: a normal field read and written by whoever may access the record */
+  permission: string | null;
   externalOwner: string | null;
   status: FieldStatus;
   version: number;
 }
+
+/**
+ * What the NOT NULL `permission` column holds for a field with no permission of its own (`permission: null`). It has
+ * no dot, so it can never be a catalogue permission (`area.action`) and no grant ever matches it. Mapped only here.
+ */
+const NO_FIELD_PERMISSION = 'record_access';
 
 /** A stable rejection with a code the API layer maps to a response. `fieldId` is only ever a definition id. */
 export class FieldRejected extends Error {
@@ -62,7 +69,8 @@ export class FieldRejected extends Error {
     | 'duplicate_value'
     | 'field_archived'
     | 'unknown_field'
-    | 'invalid_definition';
+    | 'invalid_definition'
+    | 'too_many_fields';
   readonly fieldId: string | undefined;
   constructor(code: FieldRejected['code'], fieldId?: string) {
     super(code);
@@ -73,6 +81,8 @@ export class FieldRejected extends Error {
 
 export const MAX_TEXT_LENGTH = 2000;
 export const MAX_OPTIONS = 100;
+/** custom fields per record type and tenant, archived ones included (keys are never reused); owner, UI1-12 */
+export const MAX_FIELDS_PER_ENTITY = 100;
 
 export interface Actor {
   actorType: ActorType;
@@ -124,7 +134,7 @@ const toDef = (r: Row): FieldDefinition => ({
   searchable: r.searchable,
   classification: r.classification,
   erasureClass: r.erasure_class,
-  permission: r.permission,
+  permission: r.permission === NO_FIELD_PERMISSION ? null : r.permission,
   externalOwner: r.external_owner,
   status: r.status,
   version: r.version,
@@ -135,8 +145,11 @@ export interface NewFieldDefinition {
   key: string;
   label: string;
   type: FieldType;
-  /** the one visibility permission; sensitive and health fields must use their tier permission */
-  permission: string;
+  /**
+   * the one visibility permission; sensitive and health fields must use their tier permission. `null` (normal fields
+   * only): no permission of its own, the record's access decides
+   */
+  permission: string | null;
   classification?: Classification;
   required?: boolean;
   options?: { id?: string; label: string }[];
@@ -162,7 +175,9 @@ export async function createFieldDefinition(
 ): Promise<FieldDefinition> {
   const classification = input.classification ?? 'normal';
   const tierPermission = TIER_PERMISSION[classification];
-  if (!permissions.has(input.permission)) bad();
+  if (input.permission === null) {
+    if (classification !== 'normal') bad();
+  } else if (!permissions.has(input.permission)) bad();
   if (
     tierPermission !== null &&
     input.permission !== tierPermission &&
@@ -181,6 +196,18 @@ export async function createFieldDefinition(
   } else if (options.length > 0) bad();
   if (input.type === 'text' && (input.erasureClass ?? 'delete') === 'keep_for_counts') bad();
   if ((input.validation?.maxLength ?? 0) > MAX_TEXT_LENGTH) bad();
+  // one writer per tenant and record type at a time (released at commit): the key check and the count below then see
+  // every committed definition, so racing creates cannot pass the limit or both take one key
+  await sql`select pg_advisory_xact_lock(hashtextextended(${'field-definitions:'} || platform.current_tenant_id()::text || ${`:${input.entityType}`}, 0))`.execute(
+    tx.db,
+  );
+  const existing = await tx.db
+    .selectFrom('platform.field_definition')
+    .select(['key'])
+    .where('entity_type', '=', input.entityType)
+    .execute();
+  if (existing.some((r) => r.key === input.key)) bad();
+  if (existing.length >= MAX_FIELDS_PER_ENTITY) throw new FieldRejected('too_many_fields');
   const now = clock.now();
   const id = uuidv7();
   try {
@@ -200,7 +227,7 @@ export async function createFieldDefinition(
         searchable: input.searchable ?? (input.type === 'text' && classification === 'normal'),
         classification,
         erasure_class: input.erasureClass ?? 'delete',
-        permission: input.permission,
+        permission: input.permission ?? NO_FIELD_PERMISSION,
         external_owner: input.externalOwner ?? null,
         created_at: now,
         updated_at: now,
@@ -281,6 +308,8 @@ export async function updateFieldDefinition(
     }));
     if (options.length > MAX_OPTIONS) bad(id);
   }
+  // a required choice field keeps one active option: with none, no new record could be saved
+  if (cur.type === 'choice' && (change.required ?? cur.required) && !options.some((o) => !o.retired)) bad(id);
   if ((change.validation?.maxLength ?? 0) > MAX_TEXT_LENGTH) bad(id);
   if (change.searchable && cur.type !== 'text') bad(id);
   await tx.db
@@ -445,7 +474,8 @@ export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFie
   // an archived field is 422 for a viewer who could read it, and 403 like any hidden field for everyone else
   for (const id of ids) {
     const d = defs.get(id) as FieldDefinition;
-    if (d.status !== 'active' && req.grants.has(d.permission)) throw new FieldRejected('field_archived', id);
+    if (d.status !== 'active' && (d.permission === null || req.grants.has(d.permission)))
+      throw new FieldRejected('field_archived', id);
   }
   req.catalogue.assertWritable(req.grants, catalogueIds);
   const out: Json = { ...req.current };

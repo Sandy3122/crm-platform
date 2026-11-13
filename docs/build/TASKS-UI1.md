@@ -127,9 +127,40 @@ Status: planned · Depends on: M3 (Unite), M4 (WhatsApp, inbound), M5 (Meta, for
 - [ ] Secrets write-only; "Test connection" server-side; event log per connector.
 
 ## UI1-12 Custom fields (typed)
-Status: planned · Depends on: migration 000014 + `src/platform/fields`; needs routes · see §4
-- [ ] Define / order / require / retire fields per record type; types limited to text, number, date, choice, yes/no; field
-      visibility classes from `src/platform/policy/fields.ts`.
+Status: done (2026-11-13; Claude Code, branch `ui1-12-custom-fields`) · Depends on: migration 000014 + `src/platform/fields` (the model is PADR-004, not PADR-053) · see §4
+Backend first, NO migration (`platform.field_definition` serves it), NO new Problem code (the oasdiff gate; errors use `bad_request` with an `errors[]` code),
+then the UI. Owner decisions (2026-11-13, multiple choice): (1) a NEW permission `custom_fields.manage`, in code, given to the workspace admin role
+(tenants still cannot invent permissions, PADR-040); (2) order = CREATION order for now (no `position` column, so no reorder: a later task with its own
+migration); (3) at most 100 custom fields per record type, enforced on create. Taken as defaults (say so if you disagree): the path is
+`/v1/custom-field-definitions` as the accepted text says (05a:182); five types only (text, number, date, choice, yes/no = `boolean`); record types
+contact, inquiry (Lead), company, deal; archive is one-way (no restore) and there is no dependency report before it, so the page WARNS in words; no change-feed
+entry for definition changes (needs a migration); audit rows already exist.
+- [x] `GET`, `POST`, `PATCH /v1/custom-field-definitions` as above (`src/platform/http/routes/custom-fields.ts`, contract in
+      `api/openapi.yaml`; no migration, no new Problem code, the suite pins 56; oasdiff clean). The new permission
+      `custom_fields.manage` is in `policy/catalogue.ts`. `test/custom-field-definitions-api.test.ts` (33) and
+      `test/custom-field-definitions-audit.test.ts` (17) pass; `npm test` 101 files, 1508 tests.
+- [x] Isolation audit (2026-11-13): no high finding; four mediums fixed tests first: (M1) a caller without the data tier
+      permission (`sensitive_data.view`, `health_data.view`) cannot list or change a sensitive or health definition (PATCH
+      403 after the 404, GET omits it); (M3) a new normal field has no permission, so a member whose role is scoped to one
+      Location sees and writes it (before: only with `locations.view` tenant-wide, which silently hid it); (L3) the last
+      active option of a required choice cannot be retired; (M2/L2) the contract says what really happens: archived values
+      are kept but no longer shown on records, and "required" is checked on create and when cleared.
+- [x] UI: Settings > Customisation > Custom fields (a tab per record type, add with a code that follows the name, edit
+      label / required / filter / retire and add choices, archive with a warning). `tests/settings-custom-fields.spec.ts`
+      (13) + the page in the responsive audit; `custom-field-rules.test.ts` (unit).
+- **Open, for the owner (recorded, not fixed):**
+  1. **Nobody can hold `custom_fields.manage` in production.** Only `tools/dev/seed.ts` and the role functions ever put a
+     permission on a role: there is no tenant role template or operator grant path, so the same is true of `roles.manage`
+     and `members.manage` (the Team and Roles pages of UI1-13 too). The seed has no admin role and `test/dev-seed.test.ts`
+     pins its role as "nothing administrative". A reviewed bootstrap (a role template at provisioning plus a backfill
+     migration) is needed before these Settings pages can be used outside tests.
+  2. Archived values: the accepted PADR-004 text says "readable until purge"; the code (`canRead` fails closed on an
+     archived field) keeps them but hides them. The contract now says so. Decide: change the policy, or amend PADR-004.
+  3. A field with no permission is stored as the constant `record_access` because the column is NOT NULL (a migration
+     could allow null); fields already stored with `locations.view` keep working as before (tenant-wide only).
+  4. A Location-scoped member now sees new normal fields, so must fill in required ones when creating a record.
+  5. Not built: reorder (needs a `position` column), restore, `datetime` and `reference` types, a dependency report
+     before archive, a change-feed entry for definitions, readable/writable flags in the list answer (PADR-036 asks).
 
 ## UI1-13 Team, roles and permissions
 Status: done (2026-11-13; Claude Code, branch `ui1-13-team-roles`) · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`

@@ -15,8 +15,11 @@ export interface FieldDef {
   entity: string;
   type: 'text' | 'number' | 'boolean' | 'date' | 'datetime' | 'choice' | 'reference';
   label: string;
-  /** the one permission that makes the field visible */
-  permission: string;
+  /**
+   * the one permission that makes the field visible; `null` only for a normal field: no field permission of its own,
+   * so whoever may read or write the record (the record's permission and Location scope) reads and writes the field
+   */
+  permission: string | null;
   classification: Classification;
   archived?: boolean;
 }
@@ -49,10 +52,16 @@ export class FieldCatalogue {
     if (!def.id.startsWith(`${def.entity}.`))
       throw new Error(`field "${def.id}" must start with its entity "${def.entity}."`);
     if (this.#fields.has(def.id)) throw new Error(`field "${def.id}" is already registered`);
-    if (!this.#permissions.has(def.permission)) {
+    if (def.permission === null) {
+      if (def.classification !== 'normal')
+        throw new Error(`field "${def.id}" is ${def.classification}: it needs its tier permission`);
+    } else if (!this.#permissions.has(def.permission)) {
       throw new Error(`field "${def.id}" uses unknown permission "${def.permission}"`);
     }
-    if (def.classification !== 'normal' && !TIER_PERMISSIONS[def.classification].includes(def.permission)) {
+    if (
+      def.classification !== 'normal' &&
+      (def.permission === null || !TIER_PERMISSIONS[def.classification].includes(def.permission))
+    ) {
       throw new Error(
         `field "${def.id}" is ${def.classification}: its permission must be one of ${TIER_PERMISSIONS[def.classification].join(', ')}`,
       );
@@ -75,7 +84,7 @@ export class FieldCatalogue {
 
   canRead(grants: Grants, fieldId: string, locationId?: string): boolean {
     const f = this.#fields.get(fieldId);
-    return !!f && !f.archived && grants.has(f.permission, locationId);
+    return !!f && !f.archived && (f.permission === null || grants.has(f.permission, locationId));
   }
 
   /** Copies only readable fields. `record` keys are field ids; keys that are not catalogued are dropped. */
