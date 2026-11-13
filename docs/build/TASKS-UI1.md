@@ -127,9 +127,28 @@ Status: planned · Depends on: M3 (Unite), M4 (WhatsApp, inbound), M5 (Meta, for
 - [ ] Secrets write-only; "Test connection" server-side; event log per connector.
 
 ## UI1-12 Custom fields (typed)
-Status: planned · Depends on: migration 000014 + `src/platform/fields`; needs routes · see §4
-- [ ] Define / order / require / retire fields per record type; types limited to text, number, date, choice, yes/no; field
-      visibility classes from `src/platform/policy/fields.ts`.
+Status: in progress (Claude Code, branch `ui1-12-custom-fields`, 2026-11-13) · Depends on: migration 000014 + `src/platform/fields` (the model is PADR-004, not PADR-053) · see §4
+Backend first, NO migration (`platform.field_definition` serves it), NO new Problem code (the oasdiff gate; errors use `bad_request` with an `errors[]` code),
+then the UI. Owner decisions (2026-11-13, multiple choice): (1) a NEW permission `custom_fields.manage`, in code, given to the workspace admin role
+(tenants still cannot invent permissions, PADR-040); (2) order = CREATION order for now (no `position` column, so no reorder: a later task with its own
+migration); (3) at most 100 custom fields per record type, enforced on create. Taken as defaults (say so if you disagree): the path is
+`/v1/custom-field-definitions` as the accepted text says (05a:182); five types only (text, number, date, choice, yes/no = `boolean`); record types
+contact, inquiry (Lead), company, deal; archive is one-way (no restore) and there is no dependency report before it, so the page WARNS in words; no change-feed
+entry for definition changes (needs a migration); audit rows already exist.
+- [ ] `GET /v1/custom-field-definitions?entity_type=` (`custom_fields.manage`): the definitions of one record type, archived ones included, in creation
+      order: `id` (the `field_id` list filters use), `key`, `label`, `field_type`, `required`, `options` (`id`, `label`, `retired`), `filterable`,
+      `classification`, `status`, `etag`.
+- [ ] `POST` (Idempotency-Key): `entity_type`, `key` (`^[a-z][a-z0-9_]{0,39}$`, never reused), `label`, `field_type` (the five), `required`, `options` for a
+      choice, `filterable`, `classification` (normal/sensitive/health, which needs the matching data permission as `createFieldDefinition` checks); more
+      than 100 fields for the record type -> 400 `bad_request`, `errors[]` code `too_many_fields`; a duplicate key -> 400, code `invalid_definition`.
+- [ ] `PATCH /{id}` (If-Match + Idempotency-Key; JSON merge patch): `label`, `required`, `filterable`, `add_options`, `retire_option_ids`, `status: 'archived'`.
+      Key, type, record type, classification and permission cannot change (400); an archived field cannot be changed (the code's `field_archived`).
+      "Required" only applies to new and edited records (existing records are not backfilled): the contract says so.
+- [ ] Tests first (contract, permission 403, another tenant's id 404, If-Match 428/412, replay, the limit, retired options keep stored values, archived
+      field refused, privacy), an isolation audit, then the UI: Settings > Customisation > Custom fields (a record-type switch, the list, add, edit label /
+      required / options, archive with a warning), through `useWrite`.
+- Not decided here: the change feed for definition changes (a migration), reorder (a migration), restore of an archived field, `datetime` and `reference`
+  types in the UI, a dependency report before archive (workflows, saved views, filters, API clients).
 
 ## UI1-13 Team, roles and permissions
 Status: done (2026-11-13; Claude Code, branch `ui1-13-team-roles`) · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
