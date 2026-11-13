@@ -2227,8 +2227,11 @@ export interface components {
             /** Format: uuid */
             role_id: string;
             role_name: string;
-            /** @enum {string} */
-            scope_type: "tenant" | "location";
+            /**
+             * @description `treating_doctor` (M2-08): the permission applies to the Contacts that the Resources linked to this Membership treat (`location_id` is null).
+             * @enum {string}
+             */
+            scope_type: "tenant" | "location" | "treating_doctor";
             /** Format: uuid */
             location_id: string | null;
         };
@@ -2267,6 +2270,12 @@ export interface components {
                 scope_type: "location";
                 /** Format: uuid */
                 location_id: string;
+            } | {
+                /** Format: uuid */
+                role_id: string;
+                /** @enum {string} */
+                scope_type: "treating_doctor";
+                location_id?: null;
             })[];
         };
         MemberWritten: {
