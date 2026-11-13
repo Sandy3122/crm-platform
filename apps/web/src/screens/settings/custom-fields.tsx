@@ -3,7 +3,7 @@
 // type, listed in the order they were created (reordering needs a stored position: a later task). What the API fixes and
 // the page says before saving: the code and the type cannot change after creation, and a code is never reused (also not
 // after archiving); "Required" applies to new and edited records only, existing records are not changed; a choice is
-// never deleted, only retired (stored values stay readable, nobody can pick it again); archiving is one way, and this page
+// never deleted, only retired (stored values stay readable, nobody can pick it again); archiving is one way (saved values are kept but no longer shown on records), and this page
 // does NOT check which workflows, saved views or API clients still use the field, so the dialog warns in words.
 
 import { useQuery } from '@tanstack/react-query';
@@ -474,7 +474,7 @@ function RowActions({ def }: { def: Def }) {
         title={t('settings.fields.archive.title', 'Archive "{name}"?', { name: def.label })}
         description={t(
           'settings.fields.archive.description',
-          'It cannot be turned back on, and its code is never used again. Values already saved stay readable, but nobody can add or change them. This page does not check which workflows, saved views or API connections still use it: check them first.',
+          'It cannot be turned back on, and its code is never used again. Values already saved are kept, but they are no longer shown on records and nobody can add or change them. This page does not check which workflows, saved views or API connections still use it: check them first.',
         )}
         confirmLabel={t('settings.fields.archive.confirm', 'Archive field')}
         pendingLabel={t('settings.fields.archiving', 'Archiving…')}
