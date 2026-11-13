@@ -65,6 +65,7 @@ export function platformPermissions(): PermissionCatalogue {
   p('retention.manage', 'Place and release retention holds and decide erasure requests');
   p('integrations.manage', 'Manage integrations');
   p('mappings.manage', 'Manage field mappings');
+  p('custom_fields.manage', 'Define, change and archive custom fields');
   p('workflows.view', 'See workflows');
   p('workflows.manage', 'Edit workflows');
   p('workflows.publish', 'Publish workflows');
