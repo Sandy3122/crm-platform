@@ -945,6 +945,41 @@ export interface InactivityChangeTable {
   finished_at: Timestamp | null;
 }
 
+// UI1-10: bulk change-stage. Only the progress columns of a job are updated (column grant); items are insert only.
+export type BulkJobState = 'running' | 'done' | 'failed' | 'cancelled';
+export type BulkItemOutcome =
+  | 'changed'
+  | 'skipped_already'
+  | 'not_found'
+  | 'not_permitted'
+  | 'invalid'
+  | 'failed';
+
+export interface BulkJobTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  state: BulkJobState;
+  stage_id: ColumnType<string, string, never>;
+  lost_reason_id: ColumnType<string | null, string | null | undefined, never>;
+  ids: ColumnType<string[], string[], never>;
+  planned: ColumnType<number, number, never>;
+  changed: ColumnType<number, number | undefined, number>;
+  skipped: ColumnType<number, number | undefined, number>;
+  failed: ColumnType<number, number | undefined, number>;
+  cursor: string | null;
+  started_by: ColumnType<string, string, never>;
+  started_at: ColumnType<Date, Date | string, never>;
+  finished_at: Timestamp | null;
+}
+
+export interface BulkJobItemTable {
+  tenant_id: TenantId;
+  job_id: ColumnType<string, string, never>;
+  inquiry_id: ColumnType<string, string, never>;
+  outcome: ColumnType<BulkItemOutcome, BulkItemOutcome, never>;
+  code: ColumnType<string | null, string | null, never>;
+}
+
 // M1-12: the Task module (schema "task"). How a task came to be (origin, workflow run, execution key, type) and its
 // creation time are never updated (no column grant): the types say so with `never` on update.
 export type TaskState = 'open' | 'done' | 'cancelled';
@@ -1124,6 +1159,8 @@ export interface DB {
   'inquiry.inactivity_preview': InactivityPreviewTable;
   'inquiry.inactivity_preview_item': InactivityPreviewItemTable;
   'inquiry.inactivity_change': InactivityChangeTable;
+  'inquiry.bulk_job': BulkJobTable;
+  'inquiry.bulk_job_item': BulkJobItemTable;
   'task.task': TaskTable;
   'conversation.conversation': ConversationTable;
   'conversation.conversation_identifier': ConversationIdentifierTable;
