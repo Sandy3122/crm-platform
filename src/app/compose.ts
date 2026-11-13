@@ -9,6 +9,7 @@ import {
 } from '../modules/company/index.ts';
 import {
   type ErasureHook,
+  registerBreakGlassRoutes,
   registerContactGuards,
   registerContactKinds,
   registerContactPermissions,
@@ -49,8 +50,8 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
-import type { BoundLogger } from '../platform/log/index.ts';
-import { type PermissionCatalogue, platformPermissions } from '../platform/policy/index.ts';
+import { type BoundLogger, MetricsRegistry } from '../platform/log/index.ts';
+import { breakGlassAlert, type PermissionCatalogue, platformPermissions } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
@@ -159,7 +160,15 @@ export function composeApi(deps: {
     permissions,
     ...(deps.identity ? { identity: deps.identity } : {}),
   });
-  registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // break-glass: the one alert (a log event and a counter, ids and codes only) is shared by its routes and the Contact read
+  const breakGlass = breakGlassAlert(log, new MetricsRegistry());
+  registerContactRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    permissions,
+    breakGlassAlert: breakGlass,
+  });
+  registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves

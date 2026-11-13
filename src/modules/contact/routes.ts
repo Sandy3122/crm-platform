@@ -3,6 +3,7 @@
 // from the one permission point. Another tenant's id, an unknown id and a malformed id answer the same 404. A merged
 // Contact answers 301 (read) or 409 `record_merged` (write); an erased one 410 `record_erased`.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import {
   catalogueFor,
@@ -13,8 +14,14 @@ import {
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
-import type { Grants, PermissionCatalogue } from '../../platform/policy/index.ts';
-import { treatedAmong, treatingScopeOf, treats } from '../../platform/relationship/index.ts';
+import {
+  activeBreakGlassGrant,
+  type BreakGlassAlert,
+  claimUseAlert,
+  type Grants,
+  type PermissionCatalogue,
+} from '../../platform/policy/index.ts';
+import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   addContactPoint,
@@ -30,6 +37,7 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
+import { ordinaryReach } from './reach.ts';
 import { minorStatus } from './relationships.ts';
 import { assertHeldVisible, heldVisibleTo } from './retention.ts';
 
@@ -120,6 +128,8 @@ export interface ContactRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   permissions: PermissionCatalogue;
+  /** told (after commit) when a Contact is read through a break-glass grant; the composition root passes the real one */
+  breakGlassAlert?: BreakGlassAlert;
 }
 
 export function registerContactRoutes(
@@ -127,7 +137,7 @@ export function registerContactRoutes(
   pipeline: Pipeline,
   deps: ContactRouteDeps,
 ): void {
-  const { clock, registry, permissions } = deps;
+  const { clock, registry, permissions, breakGlassAlert } = deps;
 
   const ctxOf = (req: FastifyRequest, p: PipelineContext): ContactCtx => ({
     tx: p.tx,
@@ -222,12 +232,26 @@ export function registerContactRoutes(
   async function reach(
     p: PipelineContext,
     rec: ContactRecord,
-  ): Promise<{ visible: boolean; treated: boolean; grants: Grants }> {
+    /** a read of the one Contact itself may also go through a break-glass grant; a write or a survivor never does */
+    opts: { read?: boolean } = {},
+  ): Promise<{
+    visible: boolean;
+    treated: boolean;
+    /** set only when the grant is the ONLY reason the caller may see this Contact */
+    breakGlassGrantId?: string;
+    grants: Grants;
+  }> {
     const grants = await p.access.grants();
-    const byScope = grants.has('contacts.view', rec.locationId ?? undefined);
-    const scope = treatingScopeOf(grants, p.principal, 'contacts.view');
-    const treated = scope ? await treats(p.tx, scope.membershipId, rec.id, clock.now()) : false;
-    return { visible: byScope || treated, treated, grants: treated ? grants.asTreating() : grants };
+    const { byScope, treated } = await ordinaryReach(p.tx, clock, grants, p.principal, rec);
+    if (byScope || treated) return { visible: true, treated, grants: treated ? grants.asTreating() : grants };
+    // the third door (M2-09): an unexpired, unrevoked break-glass grant for exactly this Contact. Its fields are read
+    // with the caller's treating grants lifted, as for a patient they treat.
+    if (opts.read && p.principal.kind === 'membership') {
+      const grant = await activeBreakGlassGrant(p.tx, p.principal.id, rec.id, clock.now());
+      if (grant)
+        return { visible: true, treated: false, breakGlassGrantId: grant.id, grants: grants.asTreating() };
+    }
+    return { visible: false, treated: false, grants };
   }
 
   /** What the caller may do with this Contact; a Contact outside their scope answers like an unknown one. */
@@ -235,21 +259,26 @@ export function registerContactRoutes(
     p: PipelineContext,
     id: string,
     correlationId: string,
-  ): Promise<ContactRecord & { viewGrants: Grants }> {
+    opts: { read?: boolean } = {},
+  ): Promise<ContactRecord & { viewGrants: Grants; breakGlassGrantId?: string }> {
     const grants = await p.access.grants();
     if (!grants.hasAny('contacts.view') && !grants.hasTreating('contacts.view'))
       throw new ProblemError('forbidden');
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
     if (!rec) throw new ProblemError('not_found');
-    const r = await reach(p, rec);
+    const r = await reach(p, rec, opts);
     if (!r.visible) throw new ProblemError('not_found');
     await assertHeldVisible(p.tx, r.grants, rec, {
       actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
       actorId: p.principal.id,
       correlationId,
     });
-    return { ...rec, viewGrants: r.grants };
+    return {
+      ...rec,
+      viewGrants: r.grants,
+      ...(r.breakGlassGrantId ? { breakGlassGrantId: r.breakGlassGrantId } : {}),
+    };
   }
 
   /** The survivor's id is only shown when the caller may see the survivor too. */
@@ -343,7 +372,7 @@ export function registerContactRoutes(
     { schema: { response: { 200: contactSchema } } },
     async (req, reply) => {
       const result = await pipeline.run(req, async (p) => {
-        const rec = await visible(p, req.params.id, req.id);
+        const rec = await visible(p, req.params.id, req.id, { read: true });
         if (rec.status === 'erased') throw await erasedProblem(p, rec);
         if (rec.status === 'merged') {
           const mergedInto = await survivorFor(p, rec);
@@ -352,8 +381,25 @@ export function registerContactRoutes(
           return { mergedInto };
         }
         const defs = await listFieldDefinitions(p.tx, 'contact');
-        return { body: (await present(p, defs, [rec], () => rec.viewGrants))[0], version: rec.version };
+        const body = (await present(p, defs, [rec], () => rec.viewGrants))[0];
+        // a read through a break-glass grant is audited EVERY time (ids only), and alerts at most once per interval
+        let alertGrant: string | undefined;
+        if (rec.breakGlassGrantId) {
+          await audit(p.tx, {
+            actorType: 'membership',
+            actorId: p.principal.id,
+            action: 'contact.break_glass_read',
+            entityType: 'contact',
+            entityId: rec.id,
+            correlationId: req.id,
+            data: { grant_id: rec.breakGlassGrantId },
+          });
+          if (await claimUseAlert(p.tx, rec.breakGlassGrantId, clock)) alertGrant = rec.breakGlassGrantId;
+        }
+        return { body, version: rec.version, ...(alertGrant ? { alertGrant } : {}) };
       });
+      // after the commit: a rolled-back read never alerts
+      if ('alertGrant' in result && result.alertGrant) breakGlassAlert?.used({ grantId: result.alertGrant });
       if ('mergedInto' in result) {
         // a redirect to the survivor; the body says why (the code is stable, the Location header is the way on)
         return reply
