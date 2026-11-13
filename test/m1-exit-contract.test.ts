@@ -577,3 +577,52 @@ describe('DELETE /v1/companies/{id}/contacts/{contactId}', () => {
     expect((await del(`/v1/companies/${co}/contacts/${live}`)).status).toBe(200);
   });
 });
+
+// ---- 8. reads of the records of an erased Contact (M2-01, owner decision 2026-11-13) ----------------------------
+
+// The single-record GET of an Inquiry, Task or Deal whose Contact was erased stays readable (200), like a Conversation:
+// the record keeps its own business fields; the erased person's data is gone from the answer. Writes stay 410 (section 6).
+describe('GET on the records of an erased Contact answers 200 with the person gone', () => {
+  const NAME = 'Erased Reader Person';
+  const PERSON = [NAME, 'Erased Reader'];
+  const noPerson = (body: unknown) => {
+    const text = JSON.stringify(body);
+    for (const part of PERSON) expect(text, `the answer must not carry "${part}"`).not.toContain(part);
+  };
+
+  it('GET /v1/inquiries/{id}', async () => {
+    const gone = await contact(NAME);
+    const id = await inquiryOf(gone);
+    expect((await send('GET', `/v1/inquiries/${id}`)).status, 'control: before the erasure').toBe(200);
+    expect((await post(`/v1/contacts/${gone}/erasure`)).status).toBe(202);
+    const res = await send('GET', `/v1/inquiries/${id}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe(id);
+    noPerson(body);
+  });
+
+  it('GET /v1/tasks/{id}', async () => {
+    const gone = await contact(NAME);
+    const id = await taskOf(gone);
+    expect((await send('GET', `/v1/tasks/${id}`)).status, 'control: before the erasure').toBe(200);
+    expect((await post(`/v1/contacts/${gone}/erasure`)).status).toBe(202);
+    const res = await send('GET', `/v1/tasks/${id}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe(id);
+    noPerson(body);
+  });
+
+  it('GET /v1/deals/{id}', async () => {
+    const gone = await contact(NAME);
+    const id = await dealOf(await inquiryOf(gone));
+    expect((await send('GET', `/v1/deals/${id}`)).status, 'control: before the erasure').toBe(200);
+    expect((await post(`/v1/contacts/${gone}/erasure`)).status).toBe(202);
+    const res = await send('GET', `/v1/deals/${id}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.id).toBe(id);
+    noPerson(body);
+  });
+});
