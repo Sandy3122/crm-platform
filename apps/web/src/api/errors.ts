@@ -130,6 +130,33 @@ export function fieldMessage(code: string): string {
       );
     case 'already_open':
       return t('api.field.alreadyOpen', 'It is already open. The page now shows the latest state.');
+    // custom fields (UI1-12) and staff access (UI1-13)
+    case 'too_many_fields':
+      return t(
+        'api.field.tooManyFields',
+        'This record type already has the most custom fields it can have (100). Archive one you no longer use.',
+      );
+    case 'invalid_definition':
+      return t(
+        'api.field.invalidDefinition',
+        'This code is already used, also by an archived field, or the choices are not valid. Use another code.',
+      );
+    case 'immutable_field':
+      return t('api.field.immutable', 'This cannot be changed after the field is created.');
+    case 'field_archived':
+      return t('api.field.archived', 'This field is archived and cannot be changed.');
+    case 'archive_alone':
+      return t('api.field.archiveAlone', 'Archive the field on its own, without other changes.');
+    case 'last_admin':
+      return t(
+        'api.field.lastAdmin',
+        'This would leave nobody able to manage staff and roles. Give another person both permissions first.',
+      );
+    case 'member_removed':
+      return t(
+        'api.field.memberRemoved',
+        'Roles cannot be changed for a deactivated person. Reactivate them first.',
+      );
     case 'invalid':
     case 'type':
       return t('api.field.invalidValue', 'This value is not valid. Check it and try again.');
