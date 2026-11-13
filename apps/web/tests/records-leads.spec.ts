@@ -283,7 +283,7 @@ test.describe('lead list', () => {
     await expect(page.locator(`a[href="/leads/${ONE.id}"]`)).toBeVisible();
   });
 
-  test('keyboard: Tab reaches the row, then its link; Enter on the link opens the record', async ({ page }) => {
+  test('keyboard: Tab reaches the row, then its checkbox, then its link; Enter on the link opens the record', async ({ page }) => {
     await mockApi(page, { '/v1/inquiries': page1([ONE]), '/v1/inquiries/:id': record, [CONTACT]: json(contact(1)) });
     await page.goto('/leads');
     const link = page.locator(`a[href="/leads/${ONE.id}"]`);
@@ -294,6 +294,9 @@ test.describe('lead list', () => {
       if (await row.evaluate((el) => el === document.activeElement)) break;
     }
     await expect(row).toBeFocused();
+    // UI1-10: the row has a selection checkbox before its link
+    await page.keyboard.press('Tab');
+    await expect(row.getByRole('checkbox', { name: 'Select row' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
     await page.keyboard.press('Enter');
