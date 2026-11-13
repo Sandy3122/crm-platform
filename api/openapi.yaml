@@ -3837,7 +3837,7 @@ paths:
       tags: [Scheduling]
       summary: List bookable resources
       description: >
-        Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list.
+        Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check of PADR-033: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
       parameters:
         - name: limit
           in: query
@@ -3848,6 +3848,9 @@ paths:
         - name: location_id
           in: query
           schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: crm_link
+          in: query
+          schema: { type: string, enum: [linked, none, missing] }
       responses:
         '200':
           description: The resources, in creation order.
@@ -3924,7 +3927,7 @@ paths:
       tags: [Scheduling]
       summary: Change a bookable resource (JSON Merge Patch)
       description: >
-        Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
+        Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership, PADR-033) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
       parameters:
         - name: id
           in: path
@@ -6119,13 +6122,19 @@ components:
         next_cursor: { type: [string, 'null'] }
     BookableResource:
       type: object
-      required: [id, name, location_id, resource_type_id, version, created_at, updated_at]
+      required: [id, name, location_id, resource_type_id, membership_id, no_crm_user, version, created_at, updated_at]
       additionalProperties: false
       properties:
         id: { type: string }
         name: { type: string }
         location_id: { type: [string, 'null'] }
         resource_type_id: { type: [string, 'null'] }
+        membership_id:
+          type: [string, 'null']
+          description: The Membership of the person this resource is (PADR-033); null for a thing or an unlinked person. Their patients are found through it.
+        no_crm_user:
+          type: boolean
+          description: True when the person explicitly has no CRM user; never true together with `membership_id`.
         version: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -6145,6 +6154,8 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         resource_type_id: { type: [string, 'null'] }
+        membership_id: { type: [string, 'null'], description: 'null unlinks. Needs scheduling.manage for the whole tenant.' }
+        no_crm_user: { type: boolean, description: 'Needs scheduling.manage for the whole tenant.' }
     BookableResourcePage:
       type: object
       required: [data, next_cursor]

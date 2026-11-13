@@ -1664,7 +1664,7 @@ export interface paths {
         };
         /**
          * List bookable resources
-         * @description Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list.
+         * @description Needs `scheduling.view`. With the permission for some Locations only, the list holds the resources fixed to those Locations and the people who work at one of them. `location_id` narrows the list. `crm_link` is the setup check of PADR-033: `missing` lists the resources that are neither linked to a Membership nor marked "no CRM user" (a doctor in that state sees no patients, and nobody is told), `linked` those with a Membership, `none` those marked "no CRM user".
          */
         get: operations["listBookableResources"];
         put?: never;
@@ -1698,7 +1698,7 @@ export interface paths {
         head?: never;
         /**
          * Change a bookable resource (JSON Merge Patch)
-         * @description Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
+         * @description Needs `scheduling.manage` for the resource's Location (the whole tenant when it has none) and If-Match. The Location of a resource never changes. Changing `membership_id` or `no_crm_user` (the link between a person and their Membership, PADR-033) needs `scheduling.manage` for the whole tenant; a Membership that is unknown, removed, not a staff member or another tenant's answers 400 `bad_request` with errors[] code `unknown_reference`; a Membership already linked to another resource answers 400 `already_exists`; naming a Membership while the result also has `no_crm_user` true answers 400 `link_conflict`. `422 field_owned_by_external_system` when the Location's bookings are kept in an external system (nothing is stored).
          */
         patch: operations["updateBookableResource"];
         trace?: never;
@@ -3050,6 +3050,10 @@ export interface components {
             name: string;
             location_id: string | null;
             resource_type_id: string | null;
+            /** @description The Membership of the person this resource is (PADR-033); null for a thing or an unlinked person. Their patients are found through it. */
+            membership_id: string | null;
+            /** @description True when the person explicitly has no CRM user; never true together with `membership_id`. */
+            no_crm_user: boolean;
             version: number;
             /** Format: date-time */
             created_at: string;
@@ -3064,6 +3068,10 @@ export interface components {
         BookableResourcePatch: {
             name?: string;
             resource_type_id?: string | null;
+            /** @description null unlinks. Needs scheduling.manage for the whole tenant. */
+            membership_id?: string | null;
+            /** @description Needs scheduling.manage for the whole tenant. */
+            no_crm_user?: boolean;
         };
         BookableResourcePage: {
             data: components["schemas"]["BookableResource"][];
@@ -7379,6 +7387,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string;
                 location_id?: string;
+                crm_link?: "linked" | "none" | "missing";
             };
             header?: never;
             path?: never;
