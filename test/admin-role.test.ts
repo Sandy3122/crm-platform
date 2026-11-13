@@ -139,4 +139,49 @@ describe('ensureTenantAdminRole', () => {
     );
     expect(roles).toEqual([]);
   });
+
+  it('the role is marked as the system role; a role a person made with the same name is never topped up', async () => {
+    const sys = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('iam.role')
+        .select('is_system')
+        .where('name', '=', TENANT_ADMIN_ROLE)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(sys.is_system).toBe(true);
+    const C = await makeTenant(t.db, 'Admin role C', 'AE');
+    // a person-made role of that name (written directly, as the old escalation scenario would have it)
+    await t.db.withTenant(C.tenantId, (tx) =>
+      tx.db.insertInto('iam.role').values({ name: TENANT_ADMIN_ROLE }).execute(),
+    );
+    await expect(
+      ensureTenantAdminRole(t.db, {
+        tenantId: C.tenantId,
+        membershipId: C.adminMembershipId as string,
+        catalogue,
+      }),
+    ).rejects.toThrow(/not the system role/);
+    const perms = await t.db.withTenant(C.tenantId, (tx) =>
+      tx.db.selectFrom('iam.role_permission').select('permission').execute(),
+    );
+    expect(perms).toEqual([]);
+  });
+
+  it('createRole refuses the reserved name and audits the attempt', async () => {
+    const actorGrants = await grantsOf(A.tenantId, A.adminMembershipId as string);
+    const out = await t.db.withTenant(A.tenantId, (tx) =>
+      createRole(
+        {
+          tx,
+          catalogue,
+          actor: { kind: 'membership', id: A.adminMembershipId as string },
+          actorGrants,
+          correlationId: uuidv7(),
+        },
+        TENANT_ADMIN_ROLE,
+        ['locations.view'],
+      ),
+    );
+    expect(out).toMatchObject({ ok: false, reason: 'not_allowed' });
+  });
 });

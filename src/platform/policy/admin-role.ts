@@ -8,6 +8,8 @@
 //    `provisionTenant`, and it is idempotent: run it again and it only adds what is missing.
 //  - The role holds exactly what the catalogue lists when it runs. A permission added later reaches the role the next
 //    time this runs (`ensureTenantAdminRole` is safe to call at every start); permissions are never removed here.
+//  - The role is the one marked `is_system`; a person-made role with the same name makes this refuse (and createRole
+//    reserves the name), so naming a role "Tenant admin" can never earn every permission.
 //  - It never revokes or edits any other role, and it writes one audit row (a system actor, IDs and codes only).
 //  - The catalogue is a parameter because the platform may not import module code (the composition root passes it).
 import { audit } from '../audit/index.ts';
@@ -33,15 +35,20 @@ export async function ensureTenantAdminRole(
   return db.withTenant(input.tenantId, async (tx) => {
     const existing = await tx.db
       .selectFrom('iam.role')
-      .select('id')
+      .select(['id', 'is_system'])
       .where('name', '=', TENANT_ADMIN_ROLE)
       .executeTakeFirst();
+    // a role of that name that a person made is never trusted or topped up: whoever made it holds only what they held
+    if (existing && !existing.is_system)
+      throw new Error(
+        `a role named "${TENANT_ADMIN_ROLE}" exists that is not the system role: rename it first`,
+      );
     const roleId =
       existing?.id ??
       (
         await tx.db
           .insertInto('iam.role')
-          .values({ name: TENANT_ADMIN_ROLE })
+          .values({ name: TENANT_ADMIN_ROLE, is_system: true })
           .returning('id')
           .executeTakeFirstOrThrow()
       ).id;

@@ -11,6 +11,7 @@
 // on each other's rows.
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { TENANT_ADMIN_ROLE } from './admin-role.ts';
 import type { PermissionCatalogue } from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
 
@@ -63,6 +64,8 @@ export async function createRole(
 ): Promise<RoleDecision & { roleId?: string }> {
   for (const p of permissions) if (!c.catalogue.has(p)) throw new Error(`unknown permission "${p}"`);
   if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'create_role', permissions);
+  // the name of the tenant's system role (src/platform/policy/admin-role.ts) is reserved
+  if (name === TENANT_ADMIN_ROLE) return deny(c, 'not_allowed', 'create_role_reserved_name', permissions);
   if (permissions.some((p) => !c.actorGrants.has(p)))
     return deny(c, 'escalation', 'create_role', permissions);
   const role = await c.tx.db
