@@ -211,6 +211,9 @@ const send = (
     redirect: 'manual',
   });
 const post = (cookie: string, path: string, body: unknown = {}) => send('POST', cookie, path, body);
+/** the whole answer: status, headers (apart from Date and X-Correlation-Id) and body */
+const whole = async (res: Response) =>
+  stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
 const read = (cookie: string, path: string) =>
   fetch(url(path), { ...withSession(cookie), redirect: 'manual' });
 const contact = async (tenant: T, name: string, cookie = manager, locationId = tenant.locationIds[0]) => {
@@ -1171,11 +1174,17 @@ describe('isolation', () => {
     // B's list holds only B's; B cannot attach A's Contact or A's Referrer
     const listB = await (await read(cookieB, '/v1/inquiries?limit=200')).json();
     expect(listB.data.map((i: { id: string }) => i.id)).toEqual([ib]);
-    expect(
-      (await post(cookieB, '/v1/inquiries', { contact_id: p, location_id: B.locationIds[0] })).status,
-    ).toBe(404);
-    expect((await post(cookieB, `/v1/inquiries/${ib}/referrer`, { referrer_id: ref })).status).toBe(404);
-    expect((await post(cookieB, '/v1/referrers', { contact_id: friend })).status).toBe(404);
+    // each reference to tenant A's record answers like the same reference to an unknown one
+    for (const [label, path, field, foreignBody, foreignId] of [
+      ['Contact on a new Inquiry', '/v1/inquiries', 'contact_id', { location_id: B.locationIds[0] }, p],
+      ['Referrer on an Inquiry', `/v1/inquiries/${ib}/referrer`, 'referrer_id', {}, ref],
+      ['Contact as a Referrer', '/v1/referrers', 'contact_id', {}, friend],
+    ] as const) {
+      const foreign = await post(cookieB, path, { ...foreignBody, [field]: foreignId });
+      const unknown = await post(cookieB, path, { ...foreignBody, [field]: uuidv7() });
+      expect(foreign.status, label).toBe(404);
+      expect(await whole(foreign), label).toEqual(await whole(unknown));
+    }
     // A is unchanged
     expect(await (await read(manager, `/v1/inquiries/${id}`)).json()).toMatchObject({
       version: 1,

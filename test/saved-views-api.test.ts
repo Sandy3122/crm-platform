@@ -114,6 +114,24 @@ const send = (
     redirect: 'manual',
   });
 const post = (cookie: string, path: string, body: unknown = {}) => send('POST', cookie, path, body);
+/** the whole answer to a write: status, headers (apart from Date and X-Correlation-Id) and body */
+const whole = async (res: Response) =>
+  stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
+/** a PATCH and a DELETE of a view id must answer a hidden, unknown and malformed id byte-identically */
+async function sameWrites(cookie: string, hiddenId: string) {
+  for (const [method, body] of [
+    ['PATCH', { name: 'Hijacked' }],
+    ['DELETE', undefined],
+  ] as const) {
+    const go = (id: string) => send(method, cookie, `/v1/saved-views/${id}`, body, { 'if-match': '"1"' });
+    const hidden = await whole(await go(hiddenId));
+    const unknown = await whole(await go(uuidv7()));
+    const malformed = await whole(await go('not-a-uuid'));
+    expect(hidden.status, method).toBe(404);
+    expect(hidden, method).toEqual(unknown);
+    expect(malformed, method).toEqual(unknown);
+  }
+}
 const read = (cookie: string, path: string) =>
   fetch(url(path), { ...withSession(cookie), redirect: 'manual' });
 
@@ -201,6 +219,7 @@ describe('create, read, isolation (tenant and user)', () => {
     expect(otherPatch.status).toBe(404);
     const otherDelete = await send('DELETE', other.cookie, `/v1/saved-views/${view.id}`);
     expect(otherDelete.status).toBe(404);
+    await sameWrites(other.cookie, view.id);
 
     // stale If-Match: 412 with the current ETag; missing If-Match: 428
     const stale = await send(
@@ -241,6 +260,27 @@ describe('create, read, isolation (tenant and user)', () => {
     );
     expect(patchB.status).toBe(404);
     expect((await send('DELETE', cookieB, `/v1/saved-views/${view.id}`)).status).toBe(404);
+    await sameWrites(cookieB, view.id);
+    // the control: tenant B changes and removes a view of its own on the same routes
+    const own = await (
+      await post(cookieB, '/v1/saved-views', {
+        entity_type: 'inquiry',
+        name: 'B own',
+        filters: { outcome: 'open' },
+      })
+    ).json();
+    expect(
+      (
+        await send(
+          'PATCH',
+          cookieB,
+          `/v1/saved-views/${own.id}`,
+          { name: 'B renamed' },
+          { 'if-match': '"1"' },
+        )
+      ).status,
+    ).toBe(200);
+    expect((await send('DELETE', cookieB, `/v1/saved-views/${own.id}`)).status).toBe(200);
     // the view in A is untouched
     expect((await read(owner.cookie, `/v1/saved-views/${view.id}`)).status).toBe(200);
 
