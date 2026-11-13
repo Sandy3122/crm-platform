@@ -144,6 +144,8 @@ export async function deleteServiceRelationshipsOfContacts(
   contactIds: string[],
 ): Promise<number> {
   if (contactIds.length === 0) return 0;
+  // the same per-Contact lock a refresh takes: a refresh in flight finishes first, a later one sees the ledger entry
+  await lockContacts(tx, contactIds);
   const r = await tx.db
     .deleteFrom('iam.service_relationship')
     .where('contact_id', 'in', contactIds)

@@ -237,7 +237,8 @@ export function registerContactRoutes(
     correlationId: string,
   ): Promise<ContactRecord & { viewGrants: Grants }> {
     const grants = await p.access.grants();
-    if (!grants.hasAny('contacts.view')) throw new ProblemError('forbidden');
+    if (!grants.hasAny('contacts.view') && !grants.hasTreating('contacts.view'))
+      throw new ProblemError('forbidden');
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
     if (!rec) throw new ProblemError('not_found');

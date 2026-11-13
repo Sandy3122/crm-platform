@@ -29,9 +29,12 @@ export type LocationFilter = 'all' | { locationIds: string[] } | 'none';
 
 export class Grants {
   readonly #grants: Grant[];
+  readonly #owner: string | undefined;
 
-  constructor(grants: Grant[]) {
+  /** `owner`: the Membership these grants belong to; a treating grant's reach depends on it (see `fingerprint`). */
+  constructor(grants: Grant[], owner?: string) {
     this.#grants = grants;
+    this.#owner = owner;
   }
 
   /**
@@ -62,12 +65,17 @@ export class Grants {
       this.#grants.map((g) =>
         g.scope.type === 'treating_doctor' ? { permission: g.permission, scope: { type: 'tenant' } } : g,
       ),
+      this.#owner,
     );
   }
 
-  /** The permission in any scope (for "may this person see the menu at all"). */
+  /**
+   * The permission in a Location or tenant-wide scope (for "may this person see the menu at all"). A treating-doctor
+   * grant does NOT count: a route gated only by this answer must not open to a scope it does not know. A consumer that
+   * understands the treating scope asks `hasTreating()` as well.
+   */
   hasAny(permission: string): boolean {
-    return this.#grants.some((g) => g.permission === permission);
+    return this.#grants.some((g) => g.permission === permission && g.scope.type !== 'treating_doctor');
   }
 
   /** Applied inside list queries and search predicates, never after the fact. */
@@ -78,12 +86,15 @@ export class Grants {
     return ids.length > 0 ? { locationIds: ids } : 'none';
   }
 
-  /** Sorted, stable description of the scope, for cache keys (the cache-key helper hashes this). */
+  /**
+   * Sorted, stable description of the scope, for cache keys (the cache-key helper hashes this). A treating grant names
+   * its Membership: two doctors with the same role reach different Contacts, so they never share a key.
+   */
   fingerprint(): string {
     return this.#grants
       .map(
         (g) =>
-          `${g.permission}@${g.scope.type === 'tenant' ? '*' : g.scope.type === 'treating_doctor' ? 'treating' : g.scope.locationId}`,
+          `${g.permission}@${g.scope.type === 'tenant' ? '*' : g.scope.type === 'treating_doctor' ? `treating:${this.#owner ?? 'unknown'}` : g.scope.locationId}`,
       )
       .sort()
       .join(',');
@@ -118,5 +129,5 @@ export async function loadGrants(
       grants.push({ permission: r.permission, scope: { type: 'treating_doctor' } });
     // any other scope type is not enforced yet: it grants nothing (fails closed)
   }
-  return new Grants(grants);
+  return new Grants(grants, actor.kind === 'membership' ? actor.id : undefined);
 }
