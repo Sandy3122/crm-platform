@@ -157,6 +157,14 @@ export function fieldMessage(code: string): string {
         'api.field.memberRemoved',
         'Roles cannot be changed for a deactivated person. Reactivate them first.',
       );
+    // bulk actions (UI1-10)
+    case 'too_many_ids':
+      return t('api.field.tooManyIds', 'Select at most 200 at a time.');
+    case 'duplicate_ids':
+      return t(
+        'api.field.duplicateIds',
+        'The same record is selected twice. Clear the selection and try again.',
+      );
     case 'invalid':
     case 'type':
       return t('api.field.invalidValue', 'This value is not valid. Check it and try again.');

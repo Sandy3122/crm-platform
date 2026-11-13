@@ -103,6 +103,9 @@ export function LoadMoreTable<T>({
   rowHref,
   filters,
   density = 'compact',
+  selectable = false,
+  onSelectionChange,
+  bulkActions,
 }: {
   /** the table's accessible name, for example `contacts.list.table` "Contacts" */
   label: string;
@@ -114,6 +117,11 @@ export function LoadMoreTable<T>({
   filters?: ReactNode;
   /** record lists are compact by default (UI1-06); a list that needs air can ask for `comfortable` */
   density?: 'comfortable' | 'compact';
+  /** row checkboxes and the "N selected" bar (UI1-10); the selection is by row id, so it survives "Load more" */
+  selectable?: boolean;
+  onSelectionChange?: (rows: T[]) => void;
+  /** the actions in the "N selected" bar */
+  bulkActions?: ReactNode;
 }) {
   const navigate = useNavigate();
   const count = Math.max(list.rows.length, 1);
@@ -132,6 +140,9 @@ export function LoadMoreTable<T>({
         showPagination={false}
         maxBodyHeight="65vh"
         density={density}
+        enableRowSelection={selectable}
+        {...(onSelectionChange ? { onSelectionChange } : {})}
+        {...(bulkActions != null ? { bulkActions } : {})}
       />
       <LoadMoreFooter list={list} />
     </div>
