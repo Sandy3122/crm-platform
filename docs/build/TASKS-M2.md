@@ -74,7 +74,7 @@ Steps: one idempotent function that gives a tenant a system role "Tenant admin" 
 Reviewers: `isolation-auditor`.
 
 ## M2-03 Scheduling module and configuration routes
-Status: done 2026-11-14 (Claude Code, branch `m2-02-scheduling-config`; the full `npm run ci` result is recorded below) · Depends on: M2-02, decision 4 (M2-03a) · Context: PADR-013, 007, 061
+Status: done 2026-11-14 (Claude Code, branch `m2-02-scheduling-config`; the full `npm run ci` result is recorded in the hand-over section) · Depends on: M2-02, decision 4 (M2-03a) · Context: PADR-013, 007, 061
 Steps: `src/modules/scheduling` (public interface `index.ts`); routes to read and manage services, resources, hours, closures, breaks, time off, rules; permissions checked per Location; contract and regenerated types.
 Acceptance: [x] routes with cross-tenant 404 tests; [x] oasdiff clean; [x] the guarded Unite Location returns 422 on writes.
 - [x] **Module**: `src/modules/scheduling/{config,routes,permissions,index}.ts`, wired in `src/app/compose.ts`. 30 operations under `/v1/scheduling`: resource types, services (+ eligibility), resources (+ working hours, breaks, time off), a Location's opening hours, closures and booking rules (GET and PUT, defaults when no row). All lists are cursor-paged (50, max 200). PATCH of a service or resource takes If-Match (428, 412). Every write takes an Idempotency-Key, writes the change feed (`bookable_resource`, `booking_service`, `resource_type`, `location_schedule`) and one audit row with ids, versions and codes only (never a name, time or date). Contract: `api/openapi.yaml` (valid with redocly); types regenerated; `oasdiff breaking` against `origin/main` with the CI settings: no breaking change (checked locally with docker; GitHub Actions cannot run, billing).
@@ -156,6 +156,13 @@ Reviewers: `migration-reviewer`, `isolation-auditor` (done).
 ## Hand-over for M2-08 and M2-09 (read first)
 - `migrations/current.sql` holds the unreleased migration 000032 (reviewed twice, COMMIT). **`npm run db:commit -- --message "service relationships, break-glass grants, treating scope, Resource-to-Membership link"` still has to be run** (it was refused in the session that built this). Until then `current.sql` is not empty (the CI gate wants it empty on main). After the commit, `SUPPORTED_SCHEMA` stays `{ min: 32, latest: 32 }`, which needs 000030 and 000031 to be in `main` first (they are on this branch).
 - Gates run by the builder: `npx biome check` (no errors; 28 warnings that were there before), `npm run typecheck`, `npm run boundaries` (341 modules), `npm run api:lint`, `node tools/checks/db-catalog.ts` (on crm_dev) and the test template check in the global setup, `npm run check:repo`, oasdiff against `origin/main` with the ignore file: no breaking change. 47 test files, 910 tests passed (proofs A1-A11, booking, scheduling, contact, merge, erasure, policy, members, retention, saved views, privacy scan). The full `npm run ci` was not run (main session).
+## Full gate run for M2-02 to M2-09 (main session, 2026-11-14, migration 000032 still in `current.sql`)
+
+- `npm run ci`: lint, types, boundaries, repo rules, knowledge index, dependency audit, migrations + catalog (test template, includes 000032), web build, bundle budget, telemetry privacy, OpenAPI lint: PASS. Unit and proof suite: 1793 of 1794 tests passed. Web suite: 1170 passed, 2 failed.
+- The two reds are the known load flakes, not this work: `test/contact.test.ts` "the feed can be numbered and read" (28 of 28 passed in each of 5 reruns alone) and `forms-contacts.spec.ts` "states after a send" for dark-rtl and phone (4 of 4 passed alone).
+- oasdiff against `origin/main` with `api/oasdiff-ignore.txt`: no breaking change (one ignore line added in M2-08 for the new `treating_doctor` enum value; needs the owner's approval because it is a gate file).
+- NOT done: `db:commit` of 000032 (the permission system refused the builder's attempt; the owner decides), push, pull request. The branch is not merged.
+
 ## M2-10 Calendar screens: day and week per Location and resource
 Status: todo · Depends on: M2-05, M2-06 · Context: PADR-070, `docs/ui/DESIGN_SYSTEM.md`
 Steps: day and week views, colour by service, all designed states (empty, loading, error, closed day), keyboard use, light, dark and right-to-left; bundle budget watched (owner raised it before; do not raise it silently).
