@@ -6,6 +6,9 @@ import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 
 export const SCHEDULING_VIEW = 'scheduling.view';
 export const SCHEDULING_MANAGE = 'scheduling.manage';
+/** Bookings (M2-06): front-desk rights, kept apart from the configuration rights above. Per Location. */
+export const BOOKINGS_VIEW = 'bookings.view';
+export const BOOKINGS_MANAGE = 'bookings.manage';
 
 export function registerSchedulingPermissions(catalogue: PermissionCatalogue): PermissionCatalogue {
   catalogue.register({
@@ -17,6 +20,16 @@ export function registerSchedulingPermissions(catalogue: PermissionCatalogue): P
     key: SCHEDULING_MANAGE,
     module: 'scheduling',
     description: 'Change services, resources, working hours, closures, time off and booking rules',
+  });
+  catalogue.register({
+    key: BOOKINGS_VIEW,
+    module: 'scheduling',
+    description: 'See bookings, their attendees and slot holds',
+  });
+  catalogue.register({
+    key: BOOKINGS_MANAGE,
+    module: 'scheduling',
+    description: 'Book, move and cancel bookings, add attendees, mark attendance and hold slots',
   });
   return catalogue;
 }

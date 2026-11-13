@@ -21,6 +21,11 @@ export interface LoadParams {
   lastDay: string;
   now: Date;
   maxSlots: number;
+  /**
+   * Leave other bookings and holds out: used by the booking routes to check only what the booking constraint cannot
+   * (hours, closures, breaks, time off, notice, horizon, grid). A clash is then decided by the constraint: 409.
+   */
+  ignoreOccupancy?: boolean;
 }
 
 export type Loaded =
@@ -140,7 +145,7 @@ export async function loadAvailability(tx: TenantTx, p: LoadParams): Promise<Loa
   const from = new Date(Date.parse(`${p.firstDay}T00:00:00Z`) - 2 * DAY_MS);
   const to = new Date(Date.parse(`${p.lastDay}T00:00:00Z`) + 3 * DAY_MS);
   const occupied =
-    candidates.length === 0
+    candidates.length === 0 || p.ignoreOccupancy
       ? []
       : (
           await sql<{ resource_id: string; s: Date; e: Date }>`
