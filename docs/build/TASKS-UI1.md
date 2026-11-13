@@ -117,31 +117,36 @@ has the tables, no route); UI1-13 members list and role routes; UI1-14 routing r
 activity-log route. Recommended order for the owner: UI1-13 (Team, most asked) then UI1-12, then UI1-10.
 
 ## UI1-10 Bulk operations
-Status: in progress (Claude Code, branch `ui1-10-bulk-stage`, 2026-11-13) · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
+Status: done in part, first slice (2026-11-13; Claude Code, branch `ui1-10-bulk-stage`); waits for the owner's `db:commit` of migration 000029 · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
 First slice only: **change stage of Leads (Inquiries) by a list of ids, at most 200**. Owner decisions (2026-11-13, multiple choice): (1) two new tables in
 `migrations/current.sql`, `inquiry.bulk_job` and `inquiry.bulk_job_item` (the work queue carries no payload and no per-record result); the migration is written
 and reviewed here but the commit (`db:commit`) is the owner's, asked at that moment; (2) a NEW permission `inquiries.bulk` in code, checked IN ADDITION to
 `inquiries.manage` for each record's Location; (3) a person-started bulk change behaves like many single changes (origin `user`, business events and automations
 as for one change). Not in this slice: "all N matching" (needs a frozen id snapshot), assign, contacts, export (`export.run`), a lost stage (needs one lost
 reason for all: allowed only if `lost_reason_id` is sent and valid, else refused), a per-tenant rate or plan limit (PADR-022 has no entry yet).
-- [ ] Contract, NO new Problem code (the suite pins 56; use `bad_request` + `errors[]` codes, and reuse an existing 409 code for "a bulk job is already running"):
-      `POST /v1/inquiries/bulk/preview` (`inquiries.bulk`; 201 `would_change`, `would_skip`, a count per skip reason; stores nothing),
-      `POST /v1/inquiries/bulk` (Idempotency-Key; 202 `{id}`; validates again; refuses the whole request above 200 ids or when a bulk job already
-      runs for the tenant), `GET /v1/inquiries/bulk-jobs/{id}` (state `running|done|failed|cancelled`, `planned`, `changed`, `skipped`, `failed`,
-      `started_at`, `finished_at`) and `GET /v1/inquiries/bulk-jobs/{id}/items?cursor=` (`inquiry_id`, `outcome`, `code`). Another tenant's job and an unknown
-      or malformed id answer the same 404.
-- [ ] Work kind `inquiry.bulk_stage` (pool d; declares priority, ordering key per tenant, expiry, pause, retry, lease, timeout, dead-letter owner; the
-      registry check in `test/runtime.test.ts` passes): re-checks the starter's Membership and permissions at run time (PADR-039/074), reuses `moveStage` for
-      every id with the version read under the row lock (no If-Match), batches of 200 per transaction, one audit row per record (ids and codes only) and
-      the change feed + events exactly as a single change; outcomes `changed|skipped_already|not_found|not_permitted|invalid|failed`; a record the caller
-      cannot see is `not_found` (same as unknown); retries resume without double counting (fenced by attempt).
-- [ ] Migration (tests first, then `migration-reviewer`, then the owner's commit): expand only, standard RLS via `platform.protect_tenant_table`,
-      `crm_app` grants: select + insert, update only on progress columns, no delete; catalog check passes.
-- [ ] Tests first (contract, permission, another tenant's ids and job answer like unknown, tenant A's ids sent in tenant B's job are `not_found`,
-      Location scope, cap, one running job, idempotent replay, retry/fence replay, per-record outcomes, audit holds ids only, events as single changes).
-      Then `isolation-auditor`, then the UI.
-- [ ] UI: Leads list row selection (checkboxes, "Selected N"), a bulk bar with "Change stage" (a 200 limit note, no "all N matching" yet), a dialog with the
-      stage (and lost reason), Preview, Apply, the job's progress and result list; permission and cap refusals in words.
+- [x] Contract, work kind `inquiry.bulk_stage` (pool d), the four routes and the new permission `inquiries.bulk` as above; no new Problem code
+      (the suite pins 56); oasdiff clean. "A job is already running" is 409 `request_in_progress`; the job and its items are read by the
+      STARTER only (anyone else, another tenant, an unknown id: the same 404). `test/inquiry-bulk-stage.test.ts` (35) and
+      `test/inquiry-bulk-audit.test.ts` (13) pass; `npm test` 103 files, 1556 tests.
+- [x] Migration (expand only, `migrations/current.sql`, schema version 29: `inquiry.bulk_job` with the requested ids, counters, cursor and one
+      running job per tenant; `inquiry.bulk_job_item` one outcome per id, insert only; standard RLS; `crm_app` select + insert, update only the progress
+      columns, no delete). `migration-reviewer`: safe to commit as 000029, no high or medium against the SQL. **The commit (`db:commit`) is the owner's:
+      not done.** Until it is done `current.sql` is not empty and the schema-version test that follows `migrations/committed` stays red.
+- [x] Isolation audit: no high. Mediums fixed tests first: (M1) job and items are read by the starter only (a Location-limited member could read another
+      Location's results); (M2) a transient database error (SQLSTATE classes 40 and 08, 55P03, 57014) retries the batch instead of blaming a healthy record,
+      an ordinary failure on one record is saved in its own transaction and costs no re-run of the others, 20 failures end the job `failed`, the abort signal
+      is checked between records; (M3) the held-Contact rule now has tests. Also: a failed job writes an audit row, fenced on the claim (`stillClaimedIn`, a
+      small addition to `src/platform/work`).
+- [x] UI: Leads list row checkboxes, "N selected" bar, "Change stage" sheet (stage, lost reason, Preview, Apply, progress, the leads that were left as
+      they were with a link). `tests/leads-bulk.spec.ts` (12).
+- **Open, for the owner (recorded, not fixed):** (1) the migration commit above; (2) the dev seed roles do not hold `inquiries.bulk`, and no
+      production path gives any admin permission to a role (see UI1-12): bulk is unusable outside tests until a role bootstrap exists; (3) lows from the
+      audit: the module reads `platform.work_item` directly (L2); permission and Location are decided on data read before the row lock (L3: a Location change
+      in that gap would be missed); losing `inquiries.manage` (but not `inquiries.bulk`) ends a job `done` with every item `not_permitted` instead of
+      `cancelled` (L4); the 409 title says "Idempotency-Key" (L6); each item's audit row uses the id the caller sent, which for `not_found` may not exist
+      in the tenant (L7); (4) later: an index `work_item (tenant_id, ref_type, ref_id) where state in ('ready','claimed')` as its own
+      `--! no-transaction` migration (the orphan check has no fitting index); `bulk_job_item` is not on the `APPEND_ONLY` list in `tools/checks`
+      (owner); a retention plan for the job tables; a `planned = cardinality(ids)` check; (5) not built: "all N matching", assign, contacts, export.
 
 ## UI1-11 Integrations hub and connector pages
 Status: planned · Depends on: M3 (Unite), M4 (WhatsApp, inbound), M5 (Meta, forms), M11 (API keys) · see §6
