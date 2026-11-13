@@ -738,6 +738,13 @@ describe('taking one attendee out of a group booking', () => {
     // the booking stays, with one person fewer on the seat count; the seat is free again
     const mid = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
     expect(mid.status).toBe('booked');
+    // the same person can be added back (their old row comes back; the seat count is whole again)
+    const back = await ok(await post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p1 }), 201);
+    expect(back.attendee_count).toBe(2);
+    const afterBack = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    expect(afterBack.attendees.find((a: Json) => a.id === a1)?.status).toBe('booked');
+    await problem(await post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p3 }), 'capacity_full');
+    await ok(await post(front, url(a1 as string), undefined), 200);
     await ok(await post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p3 }), 201);
     // removing the same person twice is not allowed now; a person who attended stays
     await problem(await post(front, url(a1 as string), undefined), 'bad_request');
@@ -746,7 +753,18 @@ describe('taking one attendee out of a group booking', () => {
     const acts = await t.db.withTenant(A.tenantId, ({ db }) =>
       db.selectFrom('platform.audit_log').select('action').where('entity_id', '=', b.id).execute(),
     );
-    expect(acts.filter((a) => a.action === 'booking.attendance_cancel')).toHaveLength(1);
+    expect(acts.filter((a) => a.action === 'booking.attendance_cancel')).toHaveLength(2);
+    const cancelRows = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.audit_log')
+        .select('data')
+        .where('action', '=', 'booking.attendance_cancel')
+        .where('entity_id', '=', b.id)
+        .execute(),
+    );
+    // the audit row names the attendee by id, nothing else about the person
+    expect(cancelRows.every((r) => JSON.stringify(r.data).includes(a1 as string))).toBe(true);
+    expect(JSON.stringify(cancelRows)).not.toContain(p1);
     // another booking's attendee, an unknown one and a malformed id are one 404
     const other = await made({
       starts_at: at(day, '11:00'),
@@ -760,6 +778,14 @@ describe('taking one attendee out of a group booking', () => {
       bodies.add(await res.text());
     }
     expect(bodies.size).toBe(1);
+    // the only person on a booking cannot be taken out: the booking would hold the slot for no one
+    const lone = await problem(
+      await post(front, `/v1/bookings/${other.id}/attendees/${other.attendees[0].id}/cancel`, undefined),
+      'bad_request',
+    );
+    expect(JSON.stringify(lone)).toContain('last_attendee');
+    const stillThere = await ok(await get(front, `/v1/bookings/${other.id}`), 200);
+    expect(stillThere.attendees[0].status).toBe('booked');
     // a cancelled booking refuses
     await ok(await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'closed' }), 200);
     await problem(await post(front, url(a1 as string), undefined), 'booking_cancelled');
