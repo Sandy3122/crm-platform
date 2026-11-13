@@ -79,6 +79,13 @@ tags:
       hours, closures and booking rules. A Location whose bookings are kept in an external system refuses every
       change with 422 `field_owned_by_external_system`. No names, times or dates reach the audit trail or change
       feed: only ids, versions and codes.
+  - name: Bookings
+    description: >
+      Bookings of services at a Location: book, move, cancel with a reason, attendees and their attendance, and short
+      slot holds. The start must be a slot the availability search offers; other bookings are decided by the booking
+      constraint (409 `slot_conflict`). A Location whose bookings are kept in an external system refuses every change
+      with 422 `field_owned_by_external_system`. Cancel and overbook reasons are staff-entered text, shown only on the
+      booking and never put in logs, the audit trail or the change feed.
 paths:
   /v1/locations:
     get:
@@ -4535,6 +4542,378 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings:
+    get:
+      operationId: listBookings
+      tags: [Bookings]
+      summary: List bookings in a time range
+      description: >
+        Needs `bookings.view`; with it for some Locations only, the list holds those Locations’ bookings. Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days), by start time. `location_id`, `resource_id` and `status` narrow the list. A Location or resource the caller cannot see answers the same 404 as an unknown one.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 40 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 40 }
+        - name: location_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: resource_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [booked, cancelled] }
+      responses:
+        '200':
+          description: The bookings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createBooking
+      tags: [Bookings]
+      summary: Book a service at a Location
+      description: >
+        Needs `bookings.manage` for the Location. The start must be a slot the availability search offers for every named resource (opening and working hours, closures, holidays, breaks, time off, notice, horizon and the slot grid); otherwise 400 `bad_request` with errors[] code `slot_not_available`. Two requests for one slot: one 201, the other 409 `slot_conflict`. More contacts than the service’s capacity: 409 `capacity_full`. `overbook` (needs `scheduling.overbook` and a reason) goes past a taken slot or a full session, never outside the hours. A resource that is unknown, another tenant’s or cannot perform the service here, and a contact the caller cannot see, answer 404; a merged contact answers 409 `record_merged`, an erased one 410. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingCreate' }
+      responses:
+        '201':
+          description: Booked; the ETag is the version.
+          headers:
+            ETag:
+              description: The record's ETag (its version, quoted).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}:
+    get:
+      operationId: getBooking
+      tags: [Bookings]
+      summary: Read a booking with its attendees
+      description: >
+        Needs `bookings.view` for the booking’s Location. An attendee’s `contact_id` is shown only when the caller may see that Contact (otherwise null). `cancel_reason` is staff-entered text.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The booking.
+          headers:
+            ETag:
+              description: The record's ETag (its version, quoted).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/reschedule:
+    post:
+      operationId: rescheduleBooking
+      tags: [Bookings]
+      summary: Move a booking to another start time
+      description: >
+        Needs `bookings.manage`. The new start is checked as when booking (400 `slot_not_available`, 409 `slot_conflict`); the same time changes nothing; a cancelled booking answers 409 `booking_cancelled`. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingReschedule' }
+      responses:
+        '200':
+          description: Moved (or unchanged).
+          headers:
+            ETag:
+              description: The record's ETag (its version, quoted).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/cancel:
+    post:
+      operationId: cancelBooking
+      tags: [Bookings]
+      summary: Cancel a booking with a reason
+      description: >
+        Needs `bookings.manage`. The reason is required (1 to 300 characters) and is kept on the booking; it never reaches logs, the audit trail or the change feed. Cancelling again changes nothing. The slot is free at once and every attendee is cancelled. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingCancel' }
+      responses:
+        '200':
+          description: Cancelled.
+          headers:
+            ETag:
+              description: The record's ETag (its version, quoted).
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees:
+    post:
+      operationId: addBookingAttendee
+      tags: [Bookings]
+      summary: Add an attendee to a booking
+      description: >
+        Needs `bookings.manage`. A full session answers 409 `capacity_full` unless `overbook` is given (needs `scheduling.overbook` and a reason); the same contact twice answers 400 `bad_request` (`duplicate`); a cancelled booking 409 `booking_cancelled`. Contact rules as when booking. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingAttendeeCreate' }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees/{attendeeId}/confirm:
+    post:
+      operationId: confirmBookingAttendee
+      tags: [Bookings]
+      summary: Confirm an attendee
+      description: >
+        Needs `bookings.manage`. Allowed for a booked attendee; otherwise 400 `bad_request` (`not_allowed_now`). Marking attended moves the funnel. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The attendee’s state and the booking’s version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingAttendance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees/{attendeeId}/attended:
+    post:
+      operationId: markBookingAttendeeAttended
+      tags: [Bookings]
+      summary: Mark an attendee as attended
+      description: >
+        Needs `bookings.manage`. Allowed for a booked or confirmed attendee; otherwise 400 `bad_request` (`not_allowed_now`). Marking attended moves the funnel. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The attendee’s state and the booking’s version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingAttendance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees/{attendeeId}/no-show:
+    post:
+      operationId: markBookingAttendeeNoShow
+      tags: [Bookings]
+      summary: Mark an attendee as no-show
+      description: >
+        Needs `bookings.manage`. Allowed for a booked or confirmed attendee; otherwise 400 `bad_request` (`not_allowed_now`). Marking attended moves the funnel. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The attendee’s state and the booking’s version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingAttendance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/slot-reservations:
+    post:
+      operationId: createSlotReservation
+      tags: [Bookings]
+      summary: Hold a slot for a few minutes
+      description: >
+        Needs `bookings.manage` for the Location. The slot must be offered (as when booking). The hold lasts 10 minutes, counts as occupied for the search and for other bookings, and is not a booking: no status. Taken: 409 `slot_conflict`. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlotReservationCreate' }
+      responses:
+        '201':
+          description: Held.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlotReservation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/slot-reservations/{id}/release:
+    post:
+      operationId: releaseSlotReservation
+      tags: [Bookings]
+      summary: Release a slot hold
+      description: >
+        Needs `bookings.manage` for the held resource’s Location (any Location for a person with no fixed Location). A hold that has already ended is released again without an error.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Released.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlotReservationReleased' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -5893,3 +6272,121 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AvailableSlot' }
         truncated: { type: boolean }
+    Booking:
+      type: object
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        location_id: { type: string }
+        service_id: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        status: { type: string, enum: [booked, cancelled] }
+        capacity: { type: integer }
+        version: { type: integer }
+        resource_ids: { type: array, items: { type: string } }
+        attendee_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BookingAttendee:
+      type: object
+      required: [id, contact_id, status, overbooked, attended_at]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        contact_id: { type: [string, 'null'] }
+        status: { type: string, enum: [booked, confirmed, attended, no_show, cancelled] }
+        overbooked: { type: boolean }
+        attended_at: { type: [string, 'null'], format: date-time }
+    BookingDetail:
+      type: object
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, cancel_reason, attendees]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        location_id: { type: string }
+        service_id: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        status: { type: string, enum: [booked, cancelled] }
+        capacity: { type: integer }
+        version: { type: integer }
+        resource_ids: { type: array, items: { type: string } }
+        attendee_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        cancel_reason: { type: [string, 'null'] }
+        attendees: { type: array, items: { $ref: '#/components/schemas/BookingAttendee' } }
+    BookingPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Booking' }
+        next_cursor: { type: [string, 'null'] }
+    BookingCreate:
+      type: object
+      required: [location_id, service_id, starts_at, resource_ids]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, minLength: 1, maxLength: 64 }
+        service_id: { type: string, minLength: 1, maxLength: 64 }
+        starts_at: { type: string, minLength: 10, maxLength: 40, description: 'Date-time with an offset, for example 2026-11-16T09:00:00+04:00' }
+        resource_ids: { type: array, minItems: 1, maxItems: 10, items: { type: string, minLength: 1, maxLength: 64 } }
+        contact_ids: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 64 } }
+        overbook: { type: object, required: [reason], additionalProperties: false, properties: { reason: { type: string, minLength: 1, maxLength: 300 } } }
+    BookingReschedule:
+      type: object
+      required: [starts_at]
+      additionalProperties: false
+      properties:
+        starts_at: { type: string, minLength: 10, maxLength: 40, description: 'Date-time with an offset, for example 2026-11-16T09:00:00+04:00' }
+    BookingCancel:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 300 }
+    BookingAttendeeCreate:
+      type: object
+      required: [contact_id]
+      additionalProperties: false
+      properties:
+        contact_id: { type: string, minLength: 1, maxLength: 64 }
+        overbook: { type: object, required: [reason], additionalProperties: false, properties: { reason: { type: string, minLength: 1, maxLength: 300 } } }
+    BookingAttendance:
+      type: object
+      required: [id, status, version]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        status: { type: string }
+        version: { type: integer }
+    SlotReservation:
+      type: object
+      required: [id, resource_id, starts_at, ends_at, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        resource_id: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    SlotReservationCreate:
+      type: object
+      required: [location_id, service_id, resource_id, starts_at]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, minLength: 1, maxLength: 64 }
+        service_id: { type: string, minLength: 1, maxLength: 64 }
+        resource_id: { type: string, minLength: 1, maxLength: 64 }
+        starts_at: { type: string, minLength: 10, maxLength: 40, description: 'Date-time with an offset, for example 2026-11-16T09:00:00+04:00' }
+    SlotReservationReleased:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string }
