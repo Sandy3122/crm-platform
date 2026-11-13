@@ -411,7 +411,7 @@ export interface paths {
         };
         /**
          * Read an Inquiry
-         * @description Needs `inquiries.view` in the Inquiry's Location. The version is the strong ETag. Another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404; a holder's read is audited.
+         * @description Needs `inquiries.view` in the Inquiry's Location. The version is the strong ETag. Another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404; a holder's read is audited. The Contact of the record may be erased: the record stays readable (200) without the person's data; only a change to it answers 410.
          */
         get: operations["getInquiry"];
         put?: never;
@@ -559,7 +559,7 @@ export interface paths {
         };
         /**
          * Read a task
-         * @description Needs `tasks.view` in the task's Location (tenant-wide for a task without one). The version is the strong ETag. Another tenant's id, an unknown id, a malformed id, a task outside the caller's Locations and a held Contact's task (without `retention_hold.view`) answer the same 404; a holder's read is audited.
+         * @description Needs `tasks.view` in the task's Location (tenant-wide for a task without one). The version is the strong ETag. Another tenant's id, an unknown id, a malformed id, a task outside the caller's Locations and a held Contact's task (without `retention_hold.view`) answer the same 404; a holder's read is audited. The Contact of the record may be erased: the record stays readable (200) without the person's data; only a change to it answers 410.
          */
         get: operations["getTask"];
         put?: never;
@@ -3345,7 +3345,6 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
-            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -3722,7 +3721,6 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
-            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
