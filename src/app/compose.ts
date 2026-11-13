@@ -50,8 +50,13 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
-import { type BoundLogger, MetricsRegistry } from '../platform/log/index.ts';
-import { breakGlassAlert, type PermissionCatalogue, platformPermissions } from '../platform/policy/index.ts';
+import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import {
+  breakGlassAlert,
+  type PermissionCatalogue,
+  platformPermissions,
+  scrubBreakGlassGrantsOfContacts,
+} from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
@@ -97,6 +102,8 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
  */
 const serviceRelationshipErasureHook: ErasureHook = async (c, e) => ({
   service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+  // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+  break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
 });
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
@@ -143,6 +150,8 @@ export function composeApi(deps: {
   db: Database;
   config: Config;
   log: BoundLogger;
+  /** the root logger: break-glass alerts are written with the REQUEST's tenant and correlation id (default: stdout) */
+  logger?: Logger;
   clock: Clock;
   /** person sign-in; the /v1/auth routes exist only when a provider is given */
   identity?: IdentityProvider;
@@ -161,7 +170,7 @@ export function composeApi(deps: {
     ...(deps.identity ? { identity: deps.identity } : {}),
   });
   // break-glass: the one alert (a log event and a counter, ids and codes only) is shared by its routes and the Contact read
-  const breakGlass = breakGlassAlert(log, new MetricsRegistry());
+  const breakGlass = breakGlassAlert(deps.logger ?? createLogger({ clock }), new MetricsRegistry());
   registerContactRoutes(server.app, server.pipeline, {
     clock,
     registry,

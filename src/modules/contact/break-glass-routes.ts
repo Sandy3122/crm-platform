@@ -136,7 +136,9 @@ export function registerBreakGlassRoutes(
       },
     },
     async (req, rep) => {
+      let tenantOf = '';
       const r = await pipeline.runWrite<OpenResult>(req, async (p) => {
+        tenantOf = p.tx.tenantId;
         // the right first (the same 403 whatever the body), then the body
         await p.access.require('break_glass.use');
         const grants = await p.access.grants();
@@ -182,7 +184,12 @@ export function registerBreakGlassRoutes(
         grant: { id: string; reason_code: BreakGlassReason } | null;
       };
       if (!r.replayed && r.status === 201 && body.grant)
-        alert?.granted({ grantId: body.grant.id, reasonCode: body.grant.reason_code });
+        alert?.granted({
+          grantId: body.grant.id,
+          reasonCode: body.grant.reason_code,
+          tenantId: tenantOf,
+          correlationId: String(req.id),
+        });
       return reply(rep, r);
     },
   );
