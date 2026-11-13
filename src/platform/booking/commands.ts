@@ -218,6 +218,25 @@ export async function addAttendee(
   if (!input.overbook && (taken.rows[0]?.n ?? 0) >= b.capacity) throw new ProblemError('capacity_full');
   const full = (taken.rows[0]?.n ?? 0) >= b.capacity;
   const beyond = input.overbook !== undefined && full; // overbooking a session with room is an ordinary join
+  // someone taken out earlier and added back: the old row comes back (the table keeps one row per person and booking)
+  const back = await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({
+      status: 'booked',
+      attended_at: null,
+      overbooked: beyond,
+      overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
+      updated_at: deps.clock.now(),
+    })
+    .where('booking_id', '=', b.id)
+    .where('contact_id', '=', input.contactId)
+    .where('status', '=', 'cancelled')
+    .returning('id')
+    .executeTakeFirst();
+  if (back) {
+    await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
+    return back;
+  }
   try {
     const added = await tx.db
       .insertInto('platform.booking_attendee')
@@ -408,6 +427,19 @@ export async function recordAttendance(
     throw new ProblemError('bad_request', {
       errors: [{ field: 'action', code: 'not_allowed_now' }],
     });
+  }
+  if (input.action === 'cancel') {
+    // a booking with nobody left would keep the slot for no one: the caller cancels the booking instead
+    // (the throw rolls this change back with the transaction)
+    const left = await tx.db
+      .selectFrom('platform.booking_attendee')
+      .select('id')
+      .where('booking_id', '=', b.id)
+      .where('status', '<>', 'cancelled')
+      .limit(1)
+      .executeTakeFirst();
+    if (!left)
+      throw new ProblemError('bad_request', { errors: [{ field: 'attendee', code: 'last_attendee' }] });
   }
   // attended starts the N months, no-show takes the attendee out of the relationship's history
   await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });

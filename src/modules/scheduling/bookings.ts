@@ -714,7 +714,7 @@ export function registerBookingRoutes(
             { clock, sourceOf: () => source, events: eventsOf(req, p) },
             { bookingId: cur.id, attendeeId, action },
           );
-          await wrote(req, p, cur.id, `booking.attendance_${action}`, 'updated');
+          await wrote(req, p, cur.id, `booking.attendance_${action}`, 'updated', { attendee_id: attendeeId });
           const a = await p.tx.db
             .selectFrom('platform.booking_attendee')
             .select(['id', 'status'])
