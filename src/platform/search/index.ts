@@ -17,6 +17,7 @@ import {
   type LocationFilter,
   visibleTiers,
 } from '../policy/index.ts';
+import { treatedContactIds } from '../relationship/index.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
@@ -152,11 +153,22 @@ export interface Viewer {
   readonly tiers: Classification[];
   readonly locations: LocationFilter;
   readonly canViewHeld: boolean;
+  /**
+   * The treating-doctor reach (M2-08): Contacts that the Resources linked to this Membership treat at `now`, in the
+   * tiers the viewer may read for a treated Contact. null when the viewer has no treating grant of the permission.
+   */
+  readonly treating: { membershipId: string; now: Date; tiers: Classification[] } | null;
   /** May this viewer filter on the field? Fails closed: no catalogue, unknown or archived field, no permission. */
   readonly canFilterField: (fieldId: string) => boolean;
 }
 
-export function viewerFor(grants: Grants, locationPermission: string, fields?: FieldCatalogue): Viewer {
+export function viewerFor(
+  grants: Grants,
+  locationPermission: string,
+  fields?: FieldCatalogue,
+  /** the caller's Membership and the platform clock's now: honoured only with a treating grant of the permission */
+  treating?: { membershipId: string; now: Date },
+): Viewer {
   const locations = grants.locations(locationPermission);
   // A tenant-wide grant of the field permission, or (for a Location-scoped viewer) the grant in every Location
   // the search covers: results never reveal a value the viewer could not read where the record lives.
@@ -173,6 +185,10 @@ export function viewerFor(grants: Grants, locationPermission: string, fields?: F
     tiers: visibleTiers(grants),
     locations,
     canViewHeld: grants.has('retention_hold.view'),
+    treating:
+      treating && grants.hasTreating(locationPermission)
+        ? { ...treating, tiers: visibleTiers(grants.asTreating()) }
+        : null,
     canFilterField,
   } as unknown as Viewer;
 }
@@ -241,7 +257,7 @@ export async function findCandidates(
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (hasSuffix && (suffix as string).length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  if ((viewer.locations === 'none' && !viewer.treating) || viewer.tiers.length === 0) return [];
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
@@ -252,11 +268,21 @@ export async function findCandidates(
   let b = tx.db
     .selectFrom('platform.search_entry')
     .select(['record_id', 'entity_type'])
-    .where('tier', 'in', viewer.tiers)
     .where('held', '=', false);
-  if (viewer.locations !== 'all') {
-    b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
-  }
+  // The viewer's reach, inside the statement: a row is a candidate through a Location the viewer covers, or - for a
+  // Contact row only - through a valid relationship with a Resource linked to the viewer's Membership (M2-08). Each
+  // door has its own tiers. A viewer with no door gets nothing.
+  const throughLocations =
+    viewer.locations === 'none'
+      ? sql<boolean>`false`
+      : viewer.locations === 'all'
+        ? sql<boolean>`tier in (${sql.join(viewer.tiers)})`
+        : sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and location_ids && ${viewer.locations.locationIds}::uuid[])`;
+  const throughTreating = viewer.treating
+    ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
+        and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)}))`
+    : sql<boolean>`false`;
+  b = b.where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
   if (q.after)
     b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);

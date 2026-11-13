@@ -8,6 +8,7 @@ import {
   registerCompanyRoutes,
 } from '../modules/company/index.ts';
 import {
+  type ErasureHook,
   registerContactGuards,
   registerContactKinds,
   registerContactPermissions,
@@ -50,6 +51,7 @@ import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import type { BoundLogger } from '../platform/log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../platform/policy/index.ts';
+import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
@@ -87,6 +89,14 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   deal: { viewPermission: 'deals.view', keys: {} },
   conversation: { viewPermission: 'conversations.view', keys: {} },
 };
+
+/**
+ * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
+ * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
+ */
+const serviceRelationshipErasureHook: ErasureHook = async (c, e) => ({
+  service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+});
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
@@ -204,6 +214,7 @@ export function composeApi(deps: {
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
+      serviceRelationshipErasureHook,
     ],
   });
   return { server, runtime, permissions };
