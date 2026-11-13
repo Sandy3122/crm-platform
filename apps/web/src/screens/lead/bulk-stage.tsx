@@ -147,7 +147,9 @@ function Flow({ ids, onClose, onFinished }: { ids: string[]; onClose: () => void
         <SelectField
           name="lost_reason_id"
           label={t('leads.bulk.reason', 'Reason it was lost')}
-          description={t('leads.bulk.reason.help', 'The same reason is used for every selected lead.')}
+          description={t('leads.bulk.reason.help', 'The same reason is used for every selected {lead}.', {
+            lead: lower(entityLabel('inquiry', 'one')),
+          })}
           value={reasonId}
           placeholder={t('leads.bulk.reason.pick', 'Choose a reason')}
           options={reasons.reasons.map((r) => ({ id: r.id, label: r.label }))}
