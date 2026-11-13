@@ -233,8 +233,11 @@ const contact = async (cookie = front, tenant = A) => {
 };
 const book = (cookie: string, o: Json, extra: Record<string, string> = {}) =>
   send('POST', cookie, '/v1/bookings', { location_id: loc, service_id: svc, ...o }, extra);
+/** books, checks the write answer is the summary, and returns the detail as a GET shows it */
 const made = async (o: Json, cookie = front): Promise<Json> => {
-  const b = await ok(await book(cookie, o), 201);
+  const w = await ok(await book(cookie, o), 201);
+  validate('Booking', w);
+  const b = await ok(await get(front, `/v1/bookings/${w.id}`), 200);
   validate('BookingDetail', b);
   return b;
 };
@@ -253,7 +256,12 @@ describe('create and read', () => {
     const day = '2026-11-16';
     const res = await book(front, { starts_at: at(day, '10:00'), resource_ids: [c] });
     expect(res.headers.get('etag')).toBe('"1"');
-    const b = await ok(res, 201);
+    const w = await ok(res, 201);
+    validate('Booking', w);
+    // a write answers the summary only: no attendee Contact ids, no cancel reason (the 24-hour replay store keeps it)
+    expect(Object.keys(w)).not.toContain('attendees');
+    expect(Object.keys(w)).not.toContain('cancel_reason');
+    const b = await ok(await get(front, `/v1/bookings/${w.id}`), 200);
     validate('BookingDetail', b);
     expect(b).toMatchObject({
       location_id: loc,
@@ -268,6 +276,7 @@ describe('create and read', () => {
     });
     const got = await ok(await get(viewer, `/v1/bookings/${b.id}`), 200);
     expect(got).toEqual(b);
+    expect(got).toMatchObject(w);
     const page = await ok(
       await get(
         viewer,
@@ -445,7 +454,7 @@ describe('overbooking', () => {
     await problem(await book(overbooker, again), 'slot_conflict');
     await problem(await book(overbooker, { ...again, overbook: { reason: '' } }), 'bad_request');
     const b = await ok(await book(overbooker, { ...again, overbook: { reason: 'walk-in' } }), 201);
-    validate('BookingDetail', b);
+    validate('Booking', b);
     const flagged = await t.db.withTenant(A.tenantId, ({ db }) =>
       db
         .selectFrom('platform.resource_occupancy')
@@ -501,8 +510,9 @@ describe('attendees and group capacity', () => {
       }),
       201,
     );
-    validate('BookingDetail', over);
-    expect(over.attendees.find((a: Json) => a.contact_id === p3).overbooked).toBe(true);
+    validate('Booking', over);
+    const overDetail = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    expect(overDetail.attendees.find((a: Json) => a.contact_id === p3).overbooked).toBe(true);
     await refused(
       await post(overbooker, `/v1/bookings/${b.id}/attendees`, {
         contact_id: p3,
@@ -573,7 +583,7 @@ describe('reschedule and cancel', () => {
     const moved = await post(front, `/v1/bookings/${a.id}/reschedule`, { starts_at: at(day, '11:00') });
     expect(moved.headers.get('etag')).toBe('"2"');
     const mb = await ok(moved, 200);
-    validate('BookingDetail', mb);
+    validate('Booking', mb);
     expect(mb).toMatchObject({ version: 2, starts_at: utc(day, '11:00'), ends_at: utc(day, '11:30') });
     expect(await search(c, day)).toContain(utc(day, '09:00'));
     expect(await search(c, day)).not.toContain(utc(day, '11:00'));
@@ -614,16 +624,26 @@ describe('reschedule and cancel', () => {
       await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'Synthetic: patient is travelling' }),
       200,
     );
-    validate('BookingDetail', done);
-    expect(done).toMatchObject({
+    validate('Booking', done);
+    expect(Object.keys(done)).not.toContain('cancel_reason');
+    const cancelled = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    expect(cancelled).toMatchObject({
       status: 'cancelled',
       cancel_reason: 'Synthetic: patient is travelling',
       version: 2,
     });
-    expect(done.attendees.map((a: Json) => a.status)).toEqual(['cancelled']);
+    // the replay store keeps the summary only: the reason is not in any stored answer
+    const stored = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.selectFrom('platform.idempotency_record').selectAll().execute(),
+    );
+    expect(JSON.stringify(stored)).not.toContain('travelling');
+    expect(cancelled.attendees.map((a: Json) => a.status)).toEqual(['cancelled']);
     expect(await search(c, day)).toContain(utc(day, '09:00'));
     const again = await ok(await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'second time' }), 200);
-    expect(again).toMatchObject({ version: 2, cancel_reason: 'Synthetic: patient is travelling' });
+    expect(again.version).toBe(2);
+    expect((await ok(await get(front, `/v1/bookings/${b.id}`), 200)).cancel_reason).toBe(
+      'Synthetic: patient is travelling',
+    );
     const audits = await t.db.withTenant(A.tenantId, ({ db }) =>
       db.selectFrom('platform.audit_log').select(['action', 'data']).where('entity_id', '=', b.id).execute(),
     );
@@ -686,7 +706,8 @@ describe('attendance', () => {
     }
     expect(bodies.size).toBe(1);
     // cancelling a booking whose attendee attended keeps what happened (it used to break a table check: 500)
-    const closed = await ok(await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'closed' }), 200);
+    await ok(await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'closed' }), 200);
+    const closed = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
     const final = Object.fromEntries(closed.attendees.map((a: Json) => [a.id, a.status]));
     expect(final[a1 as string]).toBe('attended');
     expect(final[a2 as string]).toBe('no_show');
@@ -979,5 +1000,65 @@ describe('idempotency, feed and audit', () => {
       'booking.rescheduled',
     ]);
     expect(JSON.stringify(audits)).not.toContain('secret');
+  });
+});
+
+describe('audit follow-ups (isolation-auditor, M2-06)', () => {
+  it('an overbooked booking cannot be moved (it would skip the constraint and the permission)', async () => {
+    const c = await chair();
+    const day = '2026-12-30';
+    await made({ starts_at: at(day, '09:00'), resource_ids: [c] });
+    const over = await made(
+      { starts_at: at(day, '09:00'), resource_ids: [c], overbook: { reason: 'walk-in' } },
+      overbooker,
+    );
+    // moving to the same time changes nothing (200); every real move is refused
+    expect(
+      (await post(front, `/v1/bookings/${over.id}/reschedule`, { starts_at: at(day, '09:00') })).status,
+    ).toBe(200);
+    for (const to of ['12:00', '09:15'])
+      await refused(
+        await post(front, `/v1/bookings/${over.id}/reschedule`, { starts_at: at(day, to) }),
+        'overbooked_cannot_move',
+      );
+    // nothing moved, and the flag still protects nothing it should not: a normal booking cannot land on the freed time
+    const still = await ok(await get(front, `/v1/bookings/${over.id}`), 200);
+    expect(still).toMatchObject({ version: 1, starts_at: utc(day, '09:00') });
+  });
+  it('adding an attendee waits for a Contact merge or erasure that holds the Contact (FOR SHARE)', async () => {
+    const c = await chair();
+    const p = await contact();
+    const b = await made({ starts_at: at('2026-12-31', '09:00'), resource_ids: [c], service_id: groupSvc });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const holder = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await db.selectFrom('contact.contact').select('id').where('id', '=', p).forUpdate().execute();
+      await gate;
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    let settled = false;
+    const req = post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p }).then((r) => {
+      settled = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(settled, 'the write must wait for the lock holder').toBe(false);
+    release();
+    await holder;
+    expect((await req).status).toBe(201);
+  });
+  it('a reschedule of a booking whose resource no longer works at the Location is 400, not 404', async () => {
+    const c = await chair();
+    const day = '2027-01-04';
+    const b = await made({ starts_at: at(day, '09:00'), resource_ids: [c] });
+    await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.deleteFrom('platform.resource_working_hours').where('resource_id', '=', c).execute(),
+    );
+    await refused(
+      await post(front, `/v1/bookings/${b.id}/reschedule`, { starts_at: at(day, '10:00') }),
+      'slot_not_available',
+    );
   });
 });
