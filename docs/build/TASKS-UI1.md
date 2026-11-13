@@ -117,8 +117,31 @@ has the tables, no route); UI1-13 members list and role routes; UI1-14 routing r
 activity-log route. Recommended order for the owner: UI1-13 (Team, most asked) then UI1-12, then UI1-10.
 
 ## UI1-10 Bulk operations
-Status: planned · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
-- [ ] Contract (`POST /v1/inquiries/bulk` and the same for contacts), work kind, per-record audit, result list; then UI.
+Status: in progress (Claude Code, branch `ui1-10-bulk-stage`, 2026-11-13) · Depends on: PADR-005 work kind · see `LEADSAKA_ADAPTATION.md` §5
+First slice only: **change stage of Leads (Inquiries) by a list of ids, at most 200**. Owner decisions (2026-11-13, multiple choice): (1) two new tables in
+`migrations/current.sql`, `inquiry.bulk_job` and `inquiry.bulk_job_item` (the work queue carries no payload and no per-record result); the migration is written
+and reviewed here but the commit (`db:commit`) is the owner's, asked at that moment; (2) a NEW permission `inquiries.bulk` in code, checked IN ADDITION to
+`inquiries.manage` for each record's Location; (3) a person-started bulk change behaves like many single changes (origin `user`, business events and automations
+as for one change). Not in this slice: "all N matching" (needs a frozen id snapshot), assign, contacts, export (`export.run`), a lost stage (needs one lost
+reason for all: allowed only if `lost_reason_id` is sent and valid, else refused), a per-tenant rate or plan limit (PADR-022 has no entry yet).
+- [ ] Contract, NO new Problem code (the suite pins 56; use `bad_request` + `errors[]` codes, and reuse an existing 409 code for "a bulk job is already running"):
+      `POST /v1/inquiries/bulk/preview` (`inquiries.bulk`; 201 `would_change`, `would_skip`, a count per skip reason; stores nothing),
+      `POST /v1/inquiries/bulk` (Idempotency-Key; 202 `{id}`; validates again; refuses the whole request above 200 ids or when a bulk job already
+      runs for the tenant), `GET /v1/inquiries/bulk-jobs/{id}` (state `running|done|failed|cancelled`, `planned`, `changed`, `skipped`, `failed`,
+      `started_at`, `finished_at`) and `GET /v1/inquiries/bulk-jobs/{id}/items?cursor=` (`inquiry_id`, `outcome`, `code`). Another tenant's job and an unknown
+      or malformed id answer the same 404.
+- [ ] Work kind `inquiry.bulk_stage` (pool d; declares priority, ordering key per tenant, expiry, pause, retry, lease, timeout, dead-letter owner; the
+      registry check in `test/runtime.test.ts` passes): re-checks the starter's Membership and permissions at run time (PADR-039/074), reuses `moveStage` for
+      every id with the version read under the row lock (no If-Match), batches of 200 per transaction, one audit row per record (ids and codes only) and
+      the change feed + events exactly as a single change; outcomes `changed|skipped_already|not_found|not_permitted|invalid|failed`; a record the caller
+      cannot see is `not_found` (same as unknown); retries resume without double counting (fenced by attempt).
+- [ ] Migration (tests first, then `migration-reviewer`, then the owner's commit): expand only, standard RLS via `platform.protect_tenant_table`,
+      `crm_app` grants: select + insert, update only on progress columns, no delete; catalog check passes.
+- [ ] Tests first (contract, permission, another tenant's ids and job answer like unknown, tenant A's ids sent in tenant B's job are `not_found`,
+      Location scope, cap, one running job, idempotent replay, retry/fence replay, per-record outcomes, audit holds ids only, events as single changes).
+      Then `isolation-auditor`, then the UI.
+- [ ] UI: Leads list row selection (checkboxes, "Selected N"), a bulk bar with "Change stage" (a 200 limit note, no "all N matching" yet), a dialog with the
+      stage (and lost reason), Preview, Apply, the job's progress and result list; permission and cap refusals in words.
 
 ## UI1-11 Integrations hub and connector pages
 Status: planned · Depends on: M3 (Unite), M4 (WhatsApp, inbound), M5 (Meta, forms), M11 (API keys) · see §6
