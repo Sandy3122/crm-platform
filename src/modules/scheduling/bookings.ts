@@ -697,6 +697,7 @@ export function registerBookingRoutes(
     ['confirm', 'confirm'],
     ['attended', 'attended'],
     ['no-show', 'no_show'],
+    ['cancel', 'cancel'],
   ] as const) {
     app.post<{ Params: { id: string; attendeeId: string } }>(
       `/v1/bookings/:id/attendees/:attendeeId/${segment}`,

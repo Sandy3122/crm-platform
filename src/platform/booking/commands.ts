@@ -358,11 +358,16 @@ export async function linkRebooking(
 
 export const REBOOKED = 'rebooked';
 
-export type AttendanceAction = 'confirm' | 'attended' | 'no_show';
-const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show'; from: string[] }> = {
+export type AttendanceAction = 'confirm' | 'attended' | 'no_show' | 'cancel';
+const NEXT: Record<
+  AttendanceAction,
+  { to: 'confirmed' | 'attended' | 'no_show' | 'cancelled'; from: string[] }
+> = {
   confirm: { to: 'confirmed', from: ['booked'] },
   attended: { to: 'attended', from: ['booked', 'confirmed'] },
   no_show: { to: 'no_show', from: ['booked', 'confirmed'] },
+  // takes one person out of a group booking; the seat is free again (the capacity count skips cancelled rows)
+  cancel: { to: 'cancelled', from: ['booked', 'confirmed'] },
 };
 
 /**
