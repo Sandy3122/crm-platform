@@ -304,7 +304,9 @@ export async function cancelBooking(
     .updateTable('platform.booking_attendee')
     .set({ status: 'cancelled', updated_at: deps.clock.now() })
     .where('booking_id', '=', b.id)
-    .where('status', '<>', 'cancelled')
+    // an attendee who already attended (or did not come) keeps that: the visit happened, and the table's check ties
+    // `attended` to its time. Only attendees still waiting are cancelled.
+    .where('status', 'in', ['booked', 'confirmed'])
     .execute();
 }
 
