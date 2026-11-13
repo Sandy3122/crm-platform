@@ -49,6 +49,7 @@ let admin: string;
 let mgr1: string;
 let viewer: string;
 let adminB: string;
+let adminMembership: string;
 const clock = new TestClock('2026-11-13T08:00:00Z');
 const registry = new WorkRegistry();
 const permissions = registerSchedulingPermissions(platformPermissions());
@@ -121,7 +122,9 @@ beforeAll(async () => {
       .execute();
     return u.id;
   });
-  admin = (await staff(A, BOTH, 'admin')).cookie;
+  const adminPerson = await staff(A, BOTH, 'admin');
+  admin = adminPerson.cookie;
+  adminMembership = adminPerson.membershipId;
   viewer = (await staff(A, ['scheduling.view'], 'viewer')).cookie;
   mgr1 = (await staff(A, BOTH, 'mgr1', locA1)).cookie;
   adminB = (await staff(B, BOTH, 'adminb')).cookie;
@@ -257,6 +260,15 @@ describe('linking a person to their Membership', () => {
 });
 
 describe('who may change the link', () => {
+  it('nobody links a resource to their own Membership: 403, nothing stored', async () => {
+    const r = await newResource();
+    await problem(await patch(r, { membership_id: adminMembership }), 'forbidden');
+    const read = await (await get(admin, `${BASE}/resources/${r.id}`)).json();
+    expect(read).toMatchObject({ membership_id: null, version: 1 });
+    // another person's Membership is fine
+    expect((await patch(r, { membership_id: await person() })).status).toBe(200);
+  });
+
   it('tenant-wide scheduling.manage only: a Location manager may rename the resource but not link it; a viewer may do neither', async () => {
     const m = await person();
     const r = await newResource({ location_id: locA1 });

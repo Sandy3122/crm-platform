@@ -1,5 +1,6 @@
 // Permission catalogue, field catalogue and the single enforcement point (S17-11, PADR-007, 036, 040).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cacheKey } from '../src/platform/cache/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { ProblemError } from '../src/platform/http/problems.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -414,13 +415,14 @@ describe('the treating-doctor scope (M2-08)', () => {
     { permission: 'contacts.view', scope: { type: 'location', locationId: 'L1' } },
   ]);
 
-  it('has() and locations() ignore it (default deny); only hasTreating() and hasAny() see it', () => {
+  it('has(), hasAny() and locations() ignore it (default deny); only hasTreating() sees it', () => {
     expect(treating.has('contacts.view')).toBe(false);
     expect(treating.has('contacts.view', 'L1')).toBe(false);
     expect(treating.locations('contacts.view')).toBe('none');
     expect(treating.hasTreating('contacts.view')).toBe(true);
     expect(treating.hasTreating('deals.view')).toBe(false);
-    expect(treating.hasAny('contacts.view')).toBe(true);
+    // hasAny does not count it either: a route gated only by hasAny must not open to a scope it does not know
+    expect(treating.hasAny('contacts.view')).toBe(false);
     // beside a Location grant, the Location answers are exactly the Location's
     expect(mixed.has('contacts.view', 'L1')).toBe(true);
     expect(mixed.has('contacts.view', 'L2')).toBe(false);
@@ -431,6 +433,16 @@ describe('the treating-doctor scope (M2-08)', () => {
     const tenant = new Grants([{ permission: 'contacts.view', scope: { type: 'tenant' } }]);
     expect(treating.fingerprint()).not.toBe(tenant.fingerprint());
     expect(treating.fingerprint()).toContain('treating');
+    // two doctors with the same role reach different Contacts: their cache keys differ (owner = the Membership)
+    const grantList = [{ permission: 'contacts.view', scope: { type: 'treating_doctor' as const } }];
+    const one = new Grants(grantList, 'membership-one');
+    const two = new Grants(grantList, 'membership-two');
+    expect(one.fingerprint()).not.toBe(two.fingerprint());
+    const tenantId = uuidv7();
+    expect(cacheKey({ tenantId, namespace: 'x.y', scope: one })).not.toBe(
+      cacheKey({ tenantId, namespace: 'x.y', scope: two }),
+    );
+    expect(new Grants(grantList, 'membership-one').fingerprint()).toBe(one.fingerprint());
     const lifted = new Grants([
       { permission: 'health_data.view', scope: { type: 'treating_doctor' } },
     ]).asTreating();

@@ -242,6 +242,7 @@ beforeAll(async () => {
     location: { id: locA2, perms: ['contacts.view'] },
   });
   people.front2 = await staff(A, 'front2', { location: { id: locA2, perms: ['contacts.view'] } });
+  people.treatingOther = await staff(A, 'treatingother', { treating: ['changes.view', 'contacts.view'] });
   people.nobody = await staff(A, 'nobody', { tenantWide: ['locations.view'] });
   const docB = await staff(B, 'docb', { treating: ['contacts.view'] });
   const recepB = await staff(B, 'recepb', { tenantWide: ['contacts.view'] });
@@ -499,6 +500,17 @@ describe('the detail', () => {
       body: JSON.stringify({ name: 'Renamed' }),
     });
     expect(other.status).toBe(404);
+  });
+});
+
+describe('a consumer that does not know the scope denies it', () => {
+  it('a permission held only as a treating doctor opens no route gated by hasAny: the change feed is 403', async () => {
+    const res = await read(people.treatingOther?.cookie as string, '/v1/changes');
+    expect(res.status).toBe(403);
+    // the same caller still reads their own treated patients (contacts.view in the treating scope)
+    expect(await listIds(people.treatingOther?.cookie as string)).toEqual([]);
+    const withHolder = await read(people.reception?.cookie as string, '/v1/changes');
+    expect([200, 403]).toContain(withHolder.status); // the receptionist has no changes.view either: unchanged
   });
 });
 
