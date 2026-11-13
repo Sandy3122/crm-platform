@@ -22,6 +22,8 @@ export interface LocationTable {
   country_code: string;
   time_zone: string;
   phone_country: string;
+  // moves when opening hours, closures or booking rules change (M2-03); the change feed entity 'location_schedule'
+  schedule_version: Generated<number>;
   created_at: Generated<Date>;
 }
 
@@ -39,6 +41,8 @@ export interface RoleTable {
   id: Generated<string>;
   name: string;
   created_at: Generated<Date>;
+  /** the tenant's bootstrap role (ensureTenantAdminRole); false for every role a person makes */
+  is_system: Generated<boolean>;
 }
 
 export interface RolePermissionTable {
@@ -437,6 +441,8 @@ export interface BookableResourceTable {
   location_id: string | null; // null: a person who can work at several Locations
   name: string;
   resource_type_id: string | null;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
   created_at: Generated<Date>;
 }
 
@@ -502,6 +508,16 @@ export interface BookingServiceEligibilityTable {
   service_id: string;
   resource_type_id: string | null; // exactly one of the two is set
   resource_id: string | null;
+}
+
+// M2-03: a Location whose booking system of record is an external connection (one active row at most, 05e:172).
+export interface LocationBookingConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  provider: string;
+  state: Generated<'active' | 'disabled'>;
+  created_at: Generated<Date>;
 }
 
 export interface LocationBookingRuleTable {
@@ -647,6 +663,8 @@ export interface BookingServiceTable {
   buffer_before_min: Generated<number>;
   buffer_after_min: Generated<number>;
   group_capacity: Generated<number>;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
   created_at: Generated<Date>;
 }
 
@@ -1200,6 +1218,7 @@ export interface DB {
   'platform.resource_time_off': ResourceTimeOffTable;
   'platform.booking_service_eligibility': BookingServiceEligibilityTable;
   'platform.location_booking_rule': LocationBookingRuleTable;
+  'platform.location_booking_connection': LocationBookingConnectionTable;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;
