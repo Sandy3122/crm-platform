@@ -324,6 +324,17 @@ export class WorkerPool {
         if (r.numUpdatedRows !== 1n) throw new FencedOut(item.id, item.attempt);
         completed = true;
       },
+      stillClaimedIn: async (tx) => {
+        const r = await tx.db
+          .selectFrom('platform.work_item')
+          .select('id')
+          .where('id', '=', item.id)
+          .where('attempt', '=', item.attempt)
+          .where('state', '=', 'claimed')
+          .forUpdate()
+          .executeTakeFirst();
+        return r !== undefined;
+      },
       heartbeat: () =>
         this.#db.withTenant(item.tenantId, async (tx) => {
           const r = await tx.db

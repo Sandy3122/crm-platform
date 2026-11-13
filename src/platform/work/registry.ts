@@ -41,6 +41,11 @@ export interface WorkContext {
    * the same transaction roll back.
    */
   completeIn(tx: TenantTx): Promise<void>;
+  /**
+   * Inside the caller's transaction, lock this worker's claim (same attempt, still claimed) until it commits, so a
+   * last-attempt effect cannot race the pool recording another outcome; false if the claim was lost.
+   */
+  stillClaimedIn(tx: TenantTx): Promise<boolean>;
   /** Extend the lease for long work; false if the claim was lost. */
   heartbeat(): Promise<boolean>;
 }
