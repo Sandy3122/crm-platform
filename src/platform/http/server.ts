@@ -19,6 +19,7 @@ import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } fro
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
+import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
@@ -137,6 +138,12 @@ export function buildServer(deps: {
     clock,
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(deps.invites ? { invites: deps.invites } : {}),
+  });
+  // Custom field definitions (UI1-12)
+  registerCustomFieldRoutes(app, {
+    pipeline,
+    clock,
+    ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
