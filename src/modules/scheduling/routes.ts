@@ -747,8 +747,11 @@ export function registerSchedulingRoutes(
       const r = await pipeline.runWrite(req, async (p) => {
         await anyManage(p);
         if (req.validationError) throw invalid(req.validationError);
-        const res = await getResource(p.tx, idOr404(req.params.id), true);
-        if (!res) return notFound();
+        // read first, lock after the checks: a resource fixed to a Location the caller cannot see is an unknown one
+        const probe = await getResource(p.tx, idOr404(req.params.id));
+        if (!probe) return notFound();
+        if (probe.locationId && !(await p.access.can(VIEW, probe.locationId))) return notFound();
+        const res = (await getResource(p.tx, probe.id, true)) ?? notFound();
         // working hours belong to one Location: the right is for that Location
         await p.access.require(MANAGE, req.body.location_id);
         if (!isUuid(req.body.location_id) || !(await getLocation(p.tx, req.body.location_id)))

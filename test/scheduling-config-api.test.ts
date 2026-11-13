@@ -1173,4 +1173,16 @@ describe('audit follow-ups (isolation-auditor, M2-03)', () => {
     expect(outside.status).toBe(404);
     expect(await outside.text()).toBe(await unknown.text());
   });
+
+  it('working hours on a resource fixed to a Location the caller cannot see answer 404, as an unknown id does', async () => {
+    const chair = await created(
+      await post(admin, `${BASE}/resources`, { name: 'Chair at A2 (hidden)', location_id: locA2 }),
+      'BookableResource',
+    );
+    const body = { location_id: locA1, weekday: 1, from: '09:00', to: '10:00' };
+    const hidden = await post(mgr1, `${BASE}/resources/${chair.id}/working-hours`, body);
+    const unknown = await post(mgr1, `${BASE}/resources/${uuidv7()}/working-hours`, body);
+    expect(hidden.status).toBe(404);
+    expect(await hidden.text()).toBe(await unknown.text());
+  });
 });
