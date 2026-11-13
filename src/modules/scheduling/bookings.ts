@@ -644,7 +644,7 @@ export function registerBookingRoutes(
         const cur = await manageableBooking(p, req.params.id);
         const contactId = idOr404(req.body.contact_id);
         await usableContact(p, contactId);
-        await addAttendee(
+        const added = await addAttendee(
           p.tx,
           { clock, access: p.access },
           {
@@ -653,8 +653,15 @@ export function registerBookingRoutes(
             ...(req.body.overbook ? { overbook: { reason: req.body.overbook.reason } } : {}),
           },
         );
+        // the flag the command really set: a join with room left is ordinary even when overbooking was asked for
+        const seat = await p.tx.db
+          .selectFrom('platform.booking_attendee')
+          .select('overbooked')
+          .where('id', '=', added.id)
+          .executeTakeFirstOrThrow();
         await wrote(req, p, cur.id, 'booking.attendee_added', 'updated', {
-          overbooked: req.body.overbook !== undefined,
+          overbooked: seat.overbooked,
+          attendee_id: added.id,
         });
         return { status: 201, body: await detail(p, cur.id) };
       });

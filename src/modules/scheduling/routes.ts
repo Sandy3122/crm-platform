@@ -74,6 +74,7 @@ import {
   workingHoursLocation,
   worksOnlyAtExternalLocations,
 } from './config.ts';
+import { registerOverbookingReport } from './overbooking-report.ts';
 import { SCHEDULING_MANAGE as MANAGE, SCHEDULING_VIEW as VIEW } from './permissions.ts';
 
 const BASE = '/v1/scheduling';
@@ -271,6 +272,7 @@ export function registerSchedulingRoutes(
   const { clock, registry } = deps;
   registerAvailabilityRoute(app, pipeline, { clock });
   registerBookingRoutes(app, pipeline, { clock, registry, bus: deps.bus });
+  registerOverbookingReport(app, pipeline);
 
   const ctxOf = (req: FastifyRequest, p: PipelineContext): SchedulingCtx => ({
     tx: p.tx,
