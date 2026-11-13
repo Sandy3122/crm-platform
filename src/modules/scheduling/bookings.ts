@@ -37,7 +37,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { erasedProblem, getContact, heldVisibleTo } from '../contact/index.ts';
+import { erasedProblem, getContact, heldVisibleTo, lockContactShared } from '../contact/index.ts';
 import { computeAvailability } from './availability/compute.ts';
 import { loadAvailability } from './availability/load.ts';
 import { getLocation, refuse } from './config.ts';
@@ -283,6 +283,16 @@ export function registerBookingRoutes(
     return b;
   }
 
+  /**
+   * What a write answers and the idempotency store keeps for 24 hours: the summary only, never an attendee's Contact
+   * id or the free-text cancel reason (data shaped by a viewer's rights does not belong in a stored answer). Clients
+   * read the detail with GET.
+   */
+  async function written(p: PipelineContext, id: string) {
+    const [summary] = await summaries(p.tx, [await bookingOf(p, id)]);
+    return summary;
+  }
+
   async function detail(p: PipelineContext, id: string) {
     const b = await bookingOf(p, id);
     const [summary] = await summaries(p.tx, [b]);
@@ -335,7 +345,13 @@ export function registerBookingRoutes(
    */
   async function assertOffered(
     p: PipelineContext,
-    input: { locationId: string; serviceId: string; resourceIds: string[]; startsAt: Date },
+    input: {
+      locationId: string;
+      serviceId: string;
+      resourceIds: string[];
+      startsAt: Date;
+      existing?: boolean;
+    },
   ): Promise<void> {
     const zone = (
       await p.tx.db
@@ -356,7 +372,11 @@ export function registerBookingRoutes(
         maxSlots: 5000,
         ignoreOccupancy: true,
       });
-      if (loaded.kind !== 'ok') return notFound();
+      // an existing booking whose resource or service no longer fits the Location is a start that is not offered
+      if (loaded.kind !== 'ok') {
+        if (input.existing) throw refuse('starts_at', 'slot_not_available');
+        return notFound();
+      }
       const start = input.startsAt.toISOString();
       const offered = computeAvailability(loaded.input).slots.some(
         (s) => s.resourceId === resourceId && s.start === start,
@@ -505,7 +525,7 @@ export function registerBookingRoutes(
             overbook: OVERBOOK,
           },
         },
-        response: { 201: detailSchema },
+        response: { 201: summarySchema },
       },
     },
     async (req, rep) => {
@@ -519,6 +539,8 @@ export function registerBookingRoutes(
         const serviceId = idOr404(b.service_id);
         const contactIds = (b.contact_ids ?? []).map((c) => (isUuid(c) ? c : notFound()));
         for (const c of contactIds) await usableContact(p, c);
+        // keep merge and erasure from running between the check and the link (FOR SHARE, in id order: no deadlock)
+        for (const c of [...contactIds].sort()) await lockContactShared({ tx: p.tx, clock }, c);
         await assertOffered(p, { locationId, serviceId, resourceIds, startsAt });
         const made = await createBooking(
           p.tx,
@@ -533,7 +555,7 @@ export function registerBookingRoutes(
           },
         );
         await wrote(req, p, made.id, 'booking.created', 'created', { overbooked: b.overbook !== undefined });
-        return { status: 201, body: await detail(p, made.id) };
+        return { status: 201, body: await written(p, made.id) };
       });
       rep.header('etag', `"${(r.body as { version: number }).version}"`);
       return reply(rep, r);
@@ -553,7 +575,7 @@ export function registerBookingRoutes(
           additionalProperties: NOTHING,
           properties: { starts_at: WHEN },
         },
-        response: { 200: detailSchema },
+        response: { 200: summarySchema },
       },
     },
     async (req, rep) => {
@@ -575,12 +597,13 @@ export function registerBookingRoutes(
             serviceId: cur.service_id,
             resourceIds: links.map((l) => l.resource_id),
             startsAt,
+            existing: true,
           });
         const before = cur.version;
         await rescheduleBooking(p.tx, { clock, events: eventsOf(req, p) }, { bookingId: cur.id, startsAt });
         const after = (await bookingOf(p, cur.id)).version;
         if (after !== before) await wrote(req, p, cur.id, 'booking.rescheduled', 'updated');
-        return { status: 200, body: await detail(p, cur.id) };
+        return { status: 200, body: await written(p, cur.id) };
       });
       rep.header('etag', `"${(r.body as { version: number }).version}"`);
       return reply(rep, r);
@@ -598,7 +621,7 @@ export function registerBookingRoutes(
           additionalProperties: NOTHING,
           properties: { reason: REASON },
         },
-        response: { 200: detailSchema },
+        response: { 200: summarySchema },
       },
     },
     async (req, rep) => {
@@ -614,7 +637,7 @@ export function registerBookingRoutes(
         );
         // cancelling twice is allowed and changes nothing: no second feed entry or audit row
         if (was !== 'cancelled') await wrote(req, p, cur.id, 'booking.cancelled', 'updated');
-        return { status: 200, body: await detail(p, cur.id) };
+        return { status: 200, body: await written(p, cur.id) };
       });
       rep.header('etag', `"${(r.body as { version: number }).version}"`);
       return reply(rep, r);
@@ -634,7 +657,7 @@ export function registerBookingRoutes(
           additionalProperties: NOTHING,
           properties: { contact_id: ID, overbook: OVERBOOK },
         },
-        response: { 201: detailSchema },
+        response: { 201: summarySchema },
       },
     },
     async (req, rep) => {
@@ -644,6 +667,7 @@ export function registerBookingRoutes(
         const cur = await manageableBooking(p, req.params.id);
         const contactId = idOr404(req.body.contact_id);
         await usableContact(p, contactId);
+        await lockContactShared({ tx: p.tx, clock }, contactId);
         const added = await addAttendee(
           p.tx,
           { clock, access: p.access },
@@ -663,7 +687,7 @@ export function registerBookingRoutes(
           overbooked: seat.overbooked,
           attendee_id: added.id,
         });
-        return { status: 201, body: await detail(p, cur.id) };
+        return { status: 201, body: await written(p, cur.id) };
       });
       return reply(rep, r);
     },
