@@ -168,7 +168,7 @@ export function composeApi(deps: {
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
-  registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
