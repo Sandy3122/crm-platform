@@ -2707,6 +2707,132 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/bulk/preview:
+    post:
+      operationId: previewInquiryBulk
+      tags: [Inquiries]
+      summary: Count what a bulk stage change would do
+      description: >
+        Needs `inquiries.bulk`. Counts, for at most 200 distinct ids, how many would move to the stage and why the
+        others would be skipped: `skipped_already` (already in the stage), `not_found` (unknown, or not visible to
+        the caller), `not_permitted` (visible, but no `inquiries.manage` and `inquiries.bulk` in its Location).
+        Stores nothing. The whole request is refused as a single move would be: 400 for an unknown stage or lost
+        reason, 409 `inquiry_stage_retired`, 422 `lost_reason_required` / `lost_reason_not_allowed`; 400
+        `bad_request` with `errors[].code` `too_many_ids` (more than 200) or `duplicate_ids`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InquiryBulkRequest' }
+      responses:
+        '201':
+          description: The counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryBulkPreview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/bulk:
+    post:
+      operationId: applyInquiryBulk
+      tags: [Inquiries]
+      summary: Move many Inquiries to a stage, in the background
+      description: >
+        Needs `inquiries.bulk`, and for each record `inquiries.manage` and `inquiries.bulk` in its Location. Checks
+        the request as the preview does, stores the job and answers 202 with its id; the work moves every id as a
+        single move would (the same history, events and change feed) and records one outcome per id: `changed`,
+        `skipped_already`, `not_found`, `not_permitted`, `invalid` (the move was refused, with its code) or
+        `failed`. The starter's Membership and permissions are checked again when the work runs (a removed
+        Membership ends the job `cancelled`). 409 `request_in_progress` while another bulk job of the tenant runs
+        (retry after the Retry-After seconds). Follow it with `GET /v1/inquiries/bulk-jobs/{id}`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InquiryBulkRequest' }
+      responses:
+        '202':
+          description: The job's id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryBulkStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/bulk-jobs/{id}:
+    get:
+      operationId: getInquiryBulkJob
+      tags: [Inquiries]
+      summary: The progress of a bulk stage change
+      description: >
+        Needs `inquiries.bulk`. A job is read only by the member who started it. `changed` + `skipped` + `failed`
+        reaches `planned` when the state is `done`. A job another member started, another tenant's job, an unknown id
+        and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryBulkJob' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/bulk-jobs/{id}/items:
+    get:
+      operationId: listInquiryBulkJobItems
+      tags: [Inquiries]
+      summary: The outcome of each id of a bulk stage change
+      description: >
+        Needs `inquiries.bulk`. Only the member who started the job reads its outcomes; a job another member started
+        answers the same 404 as an unknown id. In id order; ids and codes only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of outcomes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryBulkItemPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-settings/inactivity:
     get:
       operationId: getInquiryInactivity
@@ -4122,6 +4248,72 @@ components:
         skipped: { type: integer }
         started_at: { type: string, format: date-time }
         finished_at: { type: [string, 'null'], format: date-time }
+    InquiryBulkRequest:
+      type: object
+      required: [action, ids, stage_id]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [change_stage] }
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        stage_id: { type: string, maxLength: 200 }
+        lost_reason_id: { type: [string, 'null'], maxLength: 200 }
+    InquiryBulkPreview:
+      type: object
+      required: [would_change, would_skip, reasons]
+      additionalProperties: false
+      properties:
+        would_change: { type: integer, minimum: 0 }
+        would_skip: { type: integer, minimum: 0 }
+        reasons:
+          type: object
+          required: [skipped_already, not_found, not_permitted, invalid]
+          additionalProperties: false
+          properties:
+            skipped_already: { type: integer, minimum: 0 }
+            not_found: { type: integer, minimum: 0 }
+            not_permitted: { type: integer, minimum: 0 }
+            invalid: { type: integer, minimum: 0 }
+    InquiryBulkStarted:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+    InquiryBulkJob:
+      type: object
+      required: [id, state, planned, changed, skipped, failed, started_at, finished_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [running, done, failed, cancelled] }
+        planned: { type: integer, minimum: 0 }
+        changed: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    InquiryBulkItem:
+      type: object
+      required: [inquiry_id, outcome, code]
+      additionalProperties: false
+      properties:
+        inquiry_id: { type: string, format: uuid }
+        outcome: { type: string, enum: [changed, skipped_already, not_found, not_permitted, invalid, failed] }
+        code: { type: [string, 'null'], pattern: '^[a-z0-9_.:-]{1,64}$' }
+    InquiryBulkItemPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InquiryBulkItem' }
+        next_cursor: { type: [string, 'null'] }
     Task:
       type: object
       required: [id, type_code, title, state, location_id, contact_id, inquiry_id, booking_id, assignee_membership_id, due_at, origin, workflow_run_id, completion_note, done_at, done_by, cancelled_at, version, created_at, updated_at]

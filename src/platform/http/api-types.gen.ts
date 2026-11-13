@@ -1118,6 +1118,86 @@ export interface paths {
         patch: operations["updateReferrer"];
         trace?: never;
     };
+    "/v1/inquiries/bulk/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count what a bulk stage change would do
+         * @description Needs `inquiries.bulk`. Counts, for at most 200 distinct ids, how many would move to the stage and why the others would be skipped: `skipped_already` (already in the stage), `not_found` (unknown, or not visible to the caller), `not_permitted` (visible, but no `inquiries.manage` and `inquiries.bulk` in its Location). Stores nothing. The whole request is refused as a single move would be: 400 for an unknown stage or lost reason, 409 `inquiry_stage_retired`, 422 `lost_reason_required` / `lost_reason_not_allowed`; 400 `bad_request` with `errors[].code` `too_many_ids` (more than 200) or `duplicate_ids`.
+         */
+        post: operations["previewInquiryBulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiries/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move many Inquiries to a stage, in the background
+         * @description Needs `inquiries.bulk`, and for each record `inquiries.manage` and `inquiries.bulk` in its Location. Checks the request as the preview does, stores the job and answers 202 with its id; the work moves every id as a single move would (the same history, events and change feed) and records one outcome per id: `changed`, `skipped_already`, `not_found`, `not_permitted`, `invalid` (the move was refused, with its code) or `failed`. The starter's Membership and permissions are checked again when the work runs (a removed Membership ends the job `cancelled`). 409 `request_in_progress` while another bulk job of the tenant runs (retry after the Retry-After seconds). Follow it with `GET /v1/inquiries/bulk-jobs/{id}`.
+         */
+        post: operations["applyInquiryBulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiries/bulk-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The progress of a bulk stage change
+         * @description Needs `inquiries.bulk`. A job is read only by the member who started it. `changed` + `skipped` + `failed` reaches `planned` when the state is `done`. A job another member started, another tenant's job, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getInquiryBulkJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiries/bulk-jobs/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The outcome of each id of a bulk stage change
+         * @description Needs `inquiries.bulk`. Only the member who started the job reads its outcomes; a job another member started answers the same 404 as an unknown id. In id order; ids and codes only.
+         */
+        get: operations["listInquiryBulkJobItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inquiry-settings/inactivity": {
         parameters: {
             query?: never;
@@ -1945,6 +2025,52 @@ export interface components {
             started_at?: string;
             /** Format: date-time */
             finished_at?: string | null;
+        };
+        InquiryBulkRequest: {
+            /** @enum {string} */
+            action: "change_stage";
+            ids: string[];
+            stage_id: string;
+            lost_reason_id?: string | null;
+        };
+        InquiryBulkPreview: {
+            would_change: number;
+            would_skip: number;
+            reasons: {
+                skipped_already: number;
+                not_found: number;
+                not_permitted: number;
+                invalid: number;
+            };
+        };
+        InquiryBulkStarted: {
+            /** Format: uuid */
+            id: string;
+        };
+        InquiryBulkJob: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "running" | "done" | "failed" | "cancelled";
+            planned: number;
+            changed: number;
+            skipped: number;
+            failed: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        InquiryBulkItem: {
+            /** Format: uuid */
+            inquiry_id: string;
+            /** @enum {string} */
+            outcome: "changed" | "skipped_already" | "not_found" | "not_permitted" | "invalid" | "failed";
+            code: string | null;
+        };
+        InquiryBulkItemPage: {
+            data: components["schemas"]["InquiryBulkItem"][];
+            next_cursor: string | null;
         };
         Task: {
             /** Format: uuid */
@@ -5076,6 +5202,138 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    previewInquiryBulk: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InquiryBulkRequest"];
+            };
+        };
+        responses: {
+            /** @description The counts. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryBulkPreview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    applyInquiryBulk: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InquiryBulkRequest"];
+            };
+        };
+        responses: {
+            /** @description The job's id. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryBulkStarted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryBulkJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryBulkJob"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listInquiryBulkJobItems: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryBulkItemPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
