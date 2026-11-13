@@ -36,6 +36,7 @@ import {
   heldVisibleTo,
   projectCustomValues,
 } from '../contact/index.ts';
+import { getBulkJob, listBulkItems, parseBulkStage, previewBulkStage, startBulkStage } from './bulk.ts';
 import {
   createInquiry,
   createReferrer,
@@ -1475,6 +1476,161 @@ export function registerInquiryRoutes(
           skipped: c.skipped,
           started_at: iso(c.startedAt),
           finished_at: iso(c.finishedAt),
+        };
+      }),
+  );
+
+  // ---- bulk change-stage (UI1-10): inquiries.bulk to start, preview or read; per record see bulk.ts ------------------
+
+  /** inquiries.bulk in any scope, checked before the body is read or any record is looked up (403, same for all) */
+  async function requireBulk(p: PipelineContext): Promise<void> {
+    if (!(await p.access.grants()).hasAny('inquiries.bulk')) throw new ProblemError('forbidden');
+  }
+
+  /** a job is read only by the Membership that started it; any other principal (a service client) reads none */
+  const starterOf = (p: PipelineContext): string | null =>
+    p.principal.kind === 'membership' ? p.principal.id : null;
+
+  // the body is checked by hand (parseBulkStage): the validator would strip unknown fields and coerce types
+  app.post(
+    '/v1/inquiries/bulk/preview',
+    {
+      schema: {
+        response: {
+          201: {
+            type: 'object',
+            required: ['would_change', 'would_skip', 'reasons'],
+            properties: {
+              would_change: { type: 'integer' },
+              would_skip: { type: 'integer' },
+              reasons: {
+                type: 'object',
+                required: ['skipped_already', 'not_found', 'not_permitted', 'invalid'],
+                properties: {
+                  skipped_already: { type: 'integer' },
+                  not_found: { type: 'integer' },
+                  not_permitted: { type: 'integer' },
+                  invalid: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await requireBulk(p);
+        const input = parseBulkStage(req.body);
+        await ensureSetup(req, p);
+        const v = await previewBulkStage(p.tx, await p.access.grants(), input);
+        return { would_change: v.wouldChange, would_skip: v.wouldSkip, reasons: v.reasons };
+      });
+      return reply.code(201).send(body);
+    },
+  );
+
+  app.post(
+    '/v1/inquiries/bulk',
+    {
+      schema: {
+        response: { 202: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await requireBulk(p);
+        const input = parseBulkStage(req.body);
+        await ensureSetup(req, p);
+        const job = await startBulkStage(ctxOf(req, p), input);
+        return { status: 202, body: { id: job.id } };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status as 202).send(r.body);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/inquiries/bulk-jobs/:id',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['id', 'state', 'planned', 'changed', 'skipped', 'failed', 'started_at', 'finished_at'],
+            properties: {
+              id: { type: 'string' },
+              state: { type: 'string' },
+              planned: { type: 'integer' },
+              changed: { type: 'integer' },
+              skipped: { type: 'integer' },
+              failed: { type: 'integer' },
+              started_at: { type: 'string' },
+              finished_at: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req) =>
+      pipeline.run(req, async (p) => {
+        await requireBulk(p);
+        const j = await getBulkJob(p.tx, req.params.id, starterOf(p));
+        if (!j) throw new ProblemError('not_found');
+        return {
+          id: j.id,
+          state: j.state,
+          planned: j.planned,
+          changed: j.changed,
+          skipped: j.skipped,
+          failed: j.failed,
+          started_at: iso(j.startedAt),
+          finished_at: iso(j.finishedAt),
+        };
+      }),
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { limit?: number; cursor?: string } }>(
+    '/v1/inquiries/bulk-jobs/:id/items',
+    {
+      schema: {
+        querystring: { type: 'object', additionalProperties: false, properties: PAGING },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data', 'next_cursor'],
+            properties: {
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['inquiry_id', 'outcome', 'code'],
+                  properties: {
+                    inquiry_id: { type: 'string' },
+                    outcome: { type: 'string' },
+                    code: { type: ['string', 'null'] },
+                  },
+                },
+              },
+              next_cursor: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req) =>
+      pipeline.run(req, async (p) => {
+        await requireBulk(p);
+        const j = await getBulkJob(p.tx, req.params.id, starterOf(p));
+        if (!j) throw new ProblemError('not_found');
+        const limit = req.query.limit ?? DEFAULT_LIMIT;
+        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
+        const rows = await listBulkItems(p.tx, j.id, { limit: limit + 1, ...(after ? { after } : {}) });
+        const page = rows.slice(0, limit);
+        const last = page.at(-1);
+        return {
+          data: page.map((r) => ({ inquiry_id: r.inquiryId, outcome: r.outcome, code: r.code })),
+          next_cursor: rows.length > limit && last ? encodeCursor(last.inquiryId) : null,
         };
       }),
   );

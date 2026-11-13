@@ -26,6 +26,7 @@ import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { useSavedViews } from '@/records/saved-views';
 import { lower, t } from '@/records/t';
+import { BulkStageButton } from './bulk-stage';
 import { SaveViewButton } from './save-view';
 import { type Lead, SOURCE_CATEGORIES, type SourceCategory, sourceLabel } from './shared';
 import { fromView, sameFilters } from './views';
@@ -47,6 +48,9 @@ export function Component() {
   const [panelOpen, setPanelOpen] = useState(false);
   const { stageId, source } = applied;
   const filtersRef = useRef<HTMLDivElement>(null);
+  // bulk change of stage (UI1-10): the selected rows; the table is keyed so a finished job clears the selection
+  const [selected, setSelected] = useState<Lead[]>([]);
+  const [tableKey, setTableKey] = useState(0);
   // saved views (UI1-07): a view is "selected" while the applied filters equal its filters, so it needs no state of its own
   const views = useSavedViews('inquiry');
   const current = { stageId, source, outcome };
@@ -256,6 +260,18 @@ export function Component() {
           }
         >
           <LoadMoreTable
+            key={tableKey}
+            selectable
+            onSelectionChange={setSelected}
+            bulkActions={
+              <BulkStageButton
+                ids={selected.map((l) => l.id)}
+                onFinished={() => {
+                  setSelected([]);
+                  setTableKey((n) => n + 1);
+                }}
+              />
+            }
             label={things}
             list={list}
             columns={columns}

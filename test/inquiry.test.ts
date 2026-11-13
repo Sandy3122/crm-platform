@@ -936,6 +936,16 @@ describe('isolation', () => {
       await run(tenant, (c) =>
         applyInactivity(c, inactivityConfig(), { previewId: pv.previewId, mode: 'forward' }),
       );
+      // UI1-10: a finished bulk change with one item, so the two bulk tables hold rows too
+      await q(
+        tenant,
+        sql`with job as (
+              insert into inquiry.bulk_job (state, stage_id, ids, planned, changed, started_by, started_at, finished_at)
+              values ('done', ${contactedId}, array[${i.id}]::uuid[], 1, 1, ${uuidv7()}, ${clock.now()}, ${clock.now()})
+              returning id)
+            insert into inquiry.bulk_job_item (job_id, inquiry_id, outcome)
+            select id, ${i.id}, 'changed' from job`,
+      );
       return { p, friend, r, i, att };
     };
     const a = await fill(A, 'A');
@@ -962,6 +972,8 @@ describe('isolation', () => {
         'inactivity_preview',
         'inactivity_preview_item',
         'inactivity_change',
+        'bulk_job',
+        'bulk_job_item',
       ]),
     );
     for (const name of tables) {
