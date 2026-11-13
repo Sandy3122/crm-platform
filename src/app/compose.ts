@@ -35,6 +35,7 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
+import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
   registerTaskAutomation,
   registerTaskPermissions,
@@ -89,11 +90,13 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
-  return registerDealPermissions(
-    registerConversationPermissions(
-      registerTaskPermissions(
-        registerInquiryPermissions(
-          registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+  return registerSchedulingPermissions(
+    registerDealPermissions(
+      registerConversationPermissions(
+        registerTaskPermissions(
+          registerInquiryPermissions(
+            registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+          ),
         ),
       ),
     ),
@@ -164,6 +167,8 @@ export function composeApi(deps: {
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
+  registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
