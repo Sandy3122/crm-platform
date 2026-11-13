@@ -1,7 +1,8 @@
 import { i18n } from '@lingui/core';
-import { I18nProvider } from '@lingui/react';
+import { I18nProvider, useLingui } from '@lingui/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
+import { I18nProvider as AriaLocale } from 'react-aria-components';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 import { clearClientState, listenForClears } from '@/api/clear';
@@ -31,15 +32,27 @@ listenForClears(() => {
 });
 registerServiceWorker();
 
+/**
+ * react-aria's overlays (popovers, menus, sheets) set their own text direction from react-aria's locale, which falls
+ * back to the browser language and ignores the app's: in Arabic every popover stayed left-to-right inside a mirrored
+ * page. This gives react-aria the app's language, and follows it when the language changes (M2-01, ui-reviewer).
+ */
+function AriaLanguage({ children }: { children: React.ReactNode }) {
+  const { i18n: lingui } = useLingui();
+  return <AriaLocale locale={lingui.locale || 'en'}>{children}</AriaLocale>;
+}
+
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');
 createRoot(root).render(
   <StrictMode>
     <I18nProvider i18n={i18n}>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-        <Toaster />
-      </QueryClientProvider>
+      <AriaLanguage>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+          <Toaster />
+        </QueryClientProvider>
+      </AriaLanguage>
     </I18nProvider>
   </StrictMode>,
 );

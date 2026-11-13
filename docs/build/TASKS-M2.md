@@ -43,10 +43,14 @@ Facts the owner must supply: none yet. For the demo: opening hours, closures and
 ---
 
 ## M2-01 Pre-M2 clean-up: Location switcher and erased-Contact reads
-Status: todo · Depends on: owner decisions 1, 2 · Context: M1-CLOSE 64-66, 99-103; `apps/web/src/components/layout/top-bar.tsx`
+Status: done 2026-11-13 (Claude Code, branch `m2-01-switcher-erased-reads`) · Depends on: owner decisions 1, 2 · Context: M1-CLOSE 64-66, 99-103; `apps/web/src/components/layout/top-bar.tsx`
 Steps: (1) tests first, then the Inquiry, Task and Deal single GET of an erased Contact per decision 1, contract text fixed (additive); (2) the top-bar switcher reads `GET /v1/locations` and shows the real names for both tenants.
-Acceptance: [ ] India tenant shows its own Locations; [ ] erased-Contact GET pinned by tests; [ ] `npm run ci`.
-Reviewers: `ui-reviewer`, `isolation-auditor`.
+- [x] Erased-Contact GET pinned: `test/m1-exit-contract.test.ts` section 8 (3 tests): the single GET of an Inquiry, Task and Deal of an erased Contact answers 200 and carries no person data. No code change was needed: the routes already behaved this way, only the contract text said 410. The `410` is removed from `getInquiry` and `getTask` in `api/openapi.yaml` (one sentence added, generated types refreshed); oasdiff with the CI settings: no breaking change. Writes stay 410 (section 6).
+- [x] The top-bar button (now `LocationsInfo`) lists the signed-in tenant's own Locations from the API; the three fixed UAE clinics are gone. **It is information only, not a selector**: no screen filters by Location yet, so choosing would do nothing. The choice arrives with the calendar (M2-10). One Location: its name is the button label; loading, refused (403) and failed each have their own words. `tests/top-bar-locations.spec.ts` (8: both tenants' lists, one Location, 403, 500, a long name that wraps, keyboard, axe, right-to-left).
+- [x] `ui-reviewer`: no high. Fixed: (M1) react-aria popovers stayed left-to-right in Arabic because react-aria ignores the app language: one provider in `src/main.tsx` gives it the app's language (the right-to-left test fails without it, shown), this also corrects every other popover, menu and sheet; (M2) long names wrap; L1 L2 L5 L6 L7 done. Not done: L3 (the label can change width once the call settles; cached 5 minutes) and L4 (the owned `components/ui/popover.tsx` is not used; the user menu has the same inline pattern: one consistency clean-up for both).
+- [x] `isolation-auditor` not run: no data access, route or migration changed (contract text and tests only).
+- [x] `npm run ci`: unit suite 103 files, 1559 tests green; web tests 1171 passed, one failure caused by this change (a locator that expected the Location name once on the contact page, now also in the top bar; scoped to `main`) and that spec passes, 76 of 76. Known load flakes seen earlier the same day (see STAGE17) did not recur.
+- GitHub Actions cannot run (billing: "recent account payments have failed or your spending limit needs to be increased"): the pull request has no green checks. The merge waits for the owner.
 
 ## M2-02 Scheduling configuration: hours, closures, breaks, time off, booking rules (migration)
 Status: todo · Depends on: M2-01 · Context: PADR-061 (05e:173-179), blueprint 09:243-250

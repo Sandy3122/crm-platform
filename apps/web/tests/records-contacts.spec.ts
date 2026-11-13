@@ -143,7 +143,7 @@ test.describe('contact detail', () => {
     await page.goto(DETAIL);
     await expect(page.getByRole('heading', { name: 'Test Contact One', level: 1 })).toBeVisible();
     await expect(page.getByText('Mar 10, 1990')).toBeVisible();
-    await expect(page.getByText('Test Location Marina')).toBeVisible();
+    await expect(page.getByRole('main').getByText('Test Location Marina')).toBeVisible();
     await expect(page.getByText('050 000 0001')).toBeVisible(); // the server's `display`, never formatted here
     await expect(page.getByText('test.contact.1@example.invalid')).toBeVisible();
     await expect(page.getByText('Primary', { exact: true })).toBeVisible();
