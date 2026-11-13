@@ -436,7 +436,81 @@ export interface BookableResourceTable {
   id: Generated<string>;
   location_id: string | null; // null: a person who can work at several Locations
   name: string;
+  resource_type_id: string | null;
   created_at: Generated<Date>;
+}
+
+// Scheduling configuration (M2-02, PADR-061). Times are local wall-clock 'HH:MM:SS' (no zone, no offset); the zone is
+// the Location's. Weekday is ISO 1 (Monday) to 7 (Sunday). Days are SQL `date` columns, first and last day included:
+// the driver returns a JavaScript Date for them (read them as `first_day::text` for 'YYYY-MM-DD'); writes take either.
+type DateColumn = ColumnType<Date, Date | string, Date | string>;
+export interface LocationOpeningHoursTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  weekday: number;
+  opens_at: string;
+  closes_at: string;
+}
+
+export interface LocationClosureTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  first_day: DateColumn;
+  last_day: DateColumn;
+  category: 'holiday' | 'maintenance' | 'training' | 'other';
+}
+
+export interface ResourceTypeTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+}
+
+export interface ResourceWorkingHoursTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  location_id: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface ResourceBreakTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface ResourceTimeOffTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  first_day: DateColumn;
+  last_day: DateColumn;
+  category: 'leave' | 'training' | 'unavailable' | 'other';
+}
+
+export interface BookingServiceEligibilityTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  service_id: string;
+  resource_type_id: string | null; // exactly one of the two is set
+  resource_id: string | null;
+}
+
+export interface LocationBookingRuleTable {
+  tenant_id: TenantId;
+  location_id: string;
+  slot_granularity_min: number;
+  min_notice_min: number;
+  max_days_ahead: number;
+  updated_at: Timestamp;
 }
 
 export interface WorkflowTable {
@@ -1118,6 +1192,14 @@ export interface DB {
   'platform.location_locale': LocationLocaleTable;
   'platform.bookable_resource': BookableResourceTable;
   'platform.booking_service': BookingServiceTable;
+  'platform.location_opening_hours': LocationOpeningHoursTable;
+  'platform.location_closure': LocationClosureTable;
+  'platform.resource_type': ResourceTypeTable;
+  'platform.resource_working_hours': ResourceWorkingHoursTable;
+  'platform.resource_break': ResourceBreakTable;
+  'platform.resource_time_off': ResourceTimeOffTable;
+  'platform.booking_service_eligibility': BookingServiceEligibilityTable;
+  'platform.location_booking_rule': LocationBookingRuleTable;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;
