@@ -46,6 +46,13 @@ tags:
     description: >
       Retention holds (PADR-029, 042): the tenant keeps a record as it is for a reason it names (a dispute, a legal
       request). Holds and erasure decisions need `retention.manage`; seeing held records needs `retention_hold.view`.
+  - name: Break-glass
+    description: >
+      Time-limited, reasoned and audited access to ONE Contact the caller does not otherwise see (PADR-007, 033). It
+      needs `break_glass.use`. The reason code and a short note are required; the note is staff free text, never
+      shown again, logged, audited or put in the change feed. Every read of that Contact through a grant is audited and
+      raises an alert (at most one alert per grant every 10 minutes). The grant opens the Contact's own record only, not
+      lists or search, and it ends at `expires_at` (at most 4 hours).
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
@@ -227,6 +234,10 @@ paths:
       operationId: getContact
       tags: [Contacts]
       summary: Read one Contact
+      description: >
+        Needs `contacts.view` in the Contact's Location, or as a treating doctor (the Contact has a valid relationship
+        with a Resource linked to the caller's Membership, anywhere in the tenant), or an unexpired break-glass grant
+        for this Contact (every such read is audited). Any other Contact answers the same 404.
       parameters:
         - name: id
           in: path
@@ -300,6 +311,87 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/break-glass:
+    get:
+      operationId: listBreakGlassGrants
+      tags: [Break-glass]
+      summary: The caller's active break-glass grants
+      description: >
+        Needs `break_glass.use`. Lists the caller's own grants that are not expired or revoked (at most 100), newest
+        first. Never the note.
+      responses:
+        '200':
+          description: The active grants.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BreakGlassList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: openBreakGlass
+      tags: [Break-glass]
+      summary: Open one Contact you do not treat, with a reason
+      description: >
+        Needs `break_glass.use` and `contacts.view` in some scope. `reason_code` and `note` (1 to 300 characters) are
+        required, `minutes` is 1 to 240 (default 60). Writes the grant, one audit row (`break_glass.granted`: ids, the
+        reason code and the end time only) and raises an alert. A Contact the caller can already see, or one they
+        already hold an active grant for, answers 200 with `created` false and nothing is written. An unknown id,
+        another tenant's Contact, a merged or erased Contact and a held one the caller may not see all answer the same
+        404. A missing reason or note is 400 `bad_request`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BreakGlassOpen' }
+      responses:
+        '200':
+          description: Nothing was created (the Contact is already visible, or a grant is already open).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BreakGlassResult' }
+        '201':
+          description: The grant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BreakGlassResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/break-glass/{id}/revoke:
+    post:
+      operationId: revokeBreakGlass
+      tags: [Break-glass]
+      summary: End a break-glass grant early
+      description: >
+        The person it was given to, or a holder of `roles.manage` for the whole tenant. Anyone else, an unknown id and
+        another tenant's grant answer the same 404. Revoking twice changes nothing. Audited (`break_glass.revoked`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The grant, ended.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BreakGlassGrant' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/contact-merges:
@@ -5918,6 +6010,46 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/DealSubjectLink' }
+    BreakGlassGrant:
+      type: object
+      required: [id, contact_id, reason_code, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        reason_code: { type: string, enum: [emergency, covering_colleague, referral, other] }
+        expires_at: { type: string, format: date-time }
+    BreakGlassOpen:
+      type: object
+      required: [contact_id, reason_code, note]
+      additionalProperties: false
+      properties:
+        contact_id: { type: string, minLength: 1, maxLength: 64 }
+        reason_code: { type: string, enum: [emergency, covering_colleague, referral, other] }
+        note:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Staff free text. Stored, never returned, logged, audited or put in the change feed.
+        minutes: { type: integer, minimum: 1, maximum: 240, default: 60 }
+    BreakGlassResult:
+      type: object
+      required: [created, grant]
+      additionalProperties: false
+      properties:
+        created: { type: boolean }
+        grant:
+          oneOf:
+            - { $ref: '#/components/schemas/BreakGlassGrant' }
+            - { type: 'null' }
+    BreakGlassList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/BreakGlassGrant' }
     ContactWritten:
       type: object
       required: [id, version]

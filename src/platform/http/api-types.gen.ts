@@ -92,7 +92,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one Contact */
+        /**
+         * Read one Contact
+         * @description Needs `contacts.view` in the Contact's Location, or as a treating doctor (the Contact has a valid relationship with a Resource linked to the caller's Membership, anywhere in the tenant), or an unexpired break-glass grant for this Contact (every such read is audited). Any other Contact answers the same 404.
+         */
         get: operations["getContact"];
         put?: never;
         post?: never;
@@ -104,6 +107,50 @@ export interface paths {
          * @description Needs `contacts.manage`. Send only what changes; `null` clears a nullable field. `If-Match` (the ETag from GET) is required: 428 when missing, 412 with the current ETag when the Contact changed since. A merged Contact is 409 `record_merged`; an erased one 410.
          */
         patch: operations["updateContact"];
+        trace?: never;
+    };
+    "/v1/break-glass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's active break-glass grants
+         * @description Needs `break_glass.use`. Lists the caller's own grants that are not expired or revoked (at most 100), newest first. Never the note.
+         */
+        get: operations["listBreakGlassGrants"];
+        put?: never;
+        /**
+         * Open one Contact you do not treat, with a reason
+         * @description Needs `break_glass.use` and `contacts.view` in some scope. `reason_code` and `note` (1 to 300 characters) are required, `minutes` is 1 to 240 (default 60). Writes the grant, one audit row (`break_glass.granted`: ids, the reason code and the end time only) and raises an alert. A Contact the caller can already see, or one they already hold an active grant for, answers 200 with `created` false and nothing is written. An unknown id, another tenant's Contact, a merged or erased Contact and a held one the caller may not see all answer the same 404. A missing reason or note is 400 `bad_request`.
+         */
+        post: operations["openBreakGlass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/break-glass/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a break-glass grant early
+         * @description The person it was given to, or a holder of `roles.manage` for the whole tenant. Anyone else, an unknown id and another tenant's grant answer the same 404. Revoking twice changes nothing. Audited (`break_glass.revoked`).
+         */
+        post: operations["revokeBreakGlass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/contact-merges": {
@@ -2901,6 +2948,32 @@ export interface components {
         DealSubjectLinkList: {
             data: components["schemas"]["DealSubjectLink"][];
         };
+        BreakGlassGrant: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            contact_id: string;
+            /** @enum {string} */
+            reason_code: "emergency" | "covering_colleague" | "referral" | "other";
+            /** Format: date-time */
+            expires_at: string;
+        };
+        BreakGlassOpen: {
+            contact_id: string;
+            /** @enum {string} */
+            reason_code: "emergency" | "covering_colleague" | "referral" | "other";
+            /** @description Staff free text. Stored, never returned, logged, audited or put in the change feed. */
+            note: string;
+            /** @default 60 */
+            minutes: number;
+        };
+        BreakGlassResult: {
+            created: boolean;
+            grant: components["schemas"]["BreakGlassGrant"] | null;
+        };
+        BreakGlassList: {
+            data: components["schemas"]["BreakGlassGrant"][];
+        };
         ContactWritten: {
             /** Format: uuid */
             id: string;
@@ -3608,6 +3681,107 @@ export interface operations {
             };
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listBreakGlassGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active grants. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakGlassList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    openBreakGlass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BreakGlassOpen"];
+            };
+        };
+        responses: {
+            /** @description Nothing was created (the Contact is already visible, or a grant is already open). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakGlassResult"];
+                };
+            };
+            /** @description The grant. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakGlassResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    revokeBreakGlass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grant, ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakGlassGrant"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
