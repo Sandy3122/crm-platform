@@ -250,7 +250,16 @@ export async function rescheduleBooking(
     .select(['id', 'resource_id'])
     .where('booking_id', '=', b.id)
     .execute();
-  // a move keeps the overbooked flag the booking was made with
+  // An overbooked booking cannot be moved: the double-booking constraint ignores overbooked rows, so a move would
+  // land on a taken slot without the right or a reason, or keep the flag on a free slot where the next ordinary
+  // booking would then double-book it. Cancel it and book again (overbooking again needs the permission and a reason).
+  const flagged = await sql<{ n: number }>`
+    select count(*)::int as n from platform.resource_occupancy
+    where booking_resource_id = any(${links.map((l) => l.id)}::uuid[]) and overbooked and active`.execute(
+    tx.db,
+  );
+  if ((flagged.rows[0]?.n ?? 0) > 0)
+    throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'overbooked_cannot_move' }] });
   const locked = await lockResources(
     tx,
     links.map((l) => l.resource_id),
