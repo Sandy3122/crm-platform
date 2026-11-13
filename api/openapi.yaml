@@ -5067,7 +5067,12 @@ components:
       properties:
         role_id: { type: string, format: uuid }
         role_name: { type: string }
-        scope_type: { type: string, enum: [tenant, location] }
+        scope_type:
+          type: string
+          enum: [tenant, location, treating_doctor]
+          description: >-
+            `treating_doctor` (M2-08): the permission applies to the Contacts that the Resources linked to this
+            Membership treat (`location_id` is null).
         location_id: { type: [string, 'null'], format: uuid }
     Member:
       type: object
@@ -5122,6 +5127,17 @@ components:
                   role_id: { type: string, format: uuid }
                   scope_type: { type: string, enum: [location] }
                   location_id: { type: string, format: uuid }
+              - type: object
+                required: [role_id, scope_type]
+                additionalProperties: false
+                description: >-
+                  The patients the person's own Resources treat (M2-08, PADR-033). The caller may give it for a
+                  permission they hold tenant-wide or as a treating doctor themselves; every other rule of this route
+                  (escalation, last admin) is unchanged.
+                properties:
+                  role_id: { type: string, format: uuid }
+                  scope_type: { type: string, enum: [treating_doctor] }
+                  location_id: { type: 'null' }
     MemberWritten:
       type: object
       required: [id, status, etag]
