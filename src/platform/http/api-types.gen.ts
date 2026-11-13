@@ -2189,7 +2189,7 @@ export interface paths {
         put?: never;
         /**
          * Take one attendee out of a booking
-         * @description Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         * @description Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. The last person on a booking cannot be taken out: 400 `bad_request` (`last_attendee`). A person taken out can be added again. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
          */
         post: operations["cancelBookingAttendee"];
         delete?: never;
