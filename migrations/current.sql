@@ -45,8 +45,10 @@ grant update (valid_from, valid_until) on iam.service_relationship to crm_app;
 --    * `note` is staff-entered free text (1..300): never in logs, audit, the feed or an answer of the API.
 --    * created_at and expires_at come from the platform clock (the application passes both); expires_at is compared at
 --      access time.
---    * crm_app cannot update or delete a grant except to revoke it early, or to note when its alert last went out
---      (one alert per grant per 10 minutes). The audit rows are the history.
+--    * crm_app cannot delete a grant, and updates only three columns: `revoked_at` (end it early), `last_alerted_at`
+--      (one alert per grant per 10 minutes) and `note`, which only the erasure hook of a Contact uses: it replaces the
+--      note with a fixed marker and revokes the grants (the free text about a person must not outlive the person). The
+--      rows stay: ids, codes and times back the audit trail.
 do $break_glass$
 begin
   if to_regclass('iam.break_glass_grant') is not null then
@@ -76,7 +78,7 @@ $break_glass$;
 
 revoke all on iam.break_glass_grant from crm_app;
 grant select, insert on iam.break_glass_grant to crm_app;
-grant update (revoked_at, last_alerted_at) on iam.break_glass_grant to crm_app;
+grant update (revoked_at, last_alerted_at, note) on iam.break_glass_grant to crm_app;
 
 -- 3. Follow-ups the reviewers asked for on 000031.
 --    (a) nothing updates iam.role except a rename, so crm_app may only change `name` (is_system can never be set or
@@ -86,25 +88,7 @@ revoke update on iam.role from crm_app;
 grant update (name) on iam.role to crm_app;
 create unique index if not exists role_one_system on iam.role (tenant_id) where is_system;
 
--- 4. The scope type `treating_doctor` becomes assignable (PADR-040). It has no Location: the existing second check
---    `(scope_type = 'location') = (location_id is not null)` already makes location_id null for it.
-do $scope$
-begin
-  if not exists (
-    select 1 from pg_constraint
-     where conrelid = 'iam.role_assignment'::regclass
-       and conname = 'role_assignment_scope_type_check'
-       and pg_get_constraintdef(oid) like '%treating_doctor%'
-  ) then
-    alter table iam.role_assignment drop constraint if exists role_assignment_scope_type_check;
-    alter table iam.role_assignment add constraint role_assignment_scope_type_check
-      check (scope_type in ('tenant', 'location', 'treating_doctor')) not valid;
-    alter table iam.role_assignment validate constraint role_assignment_scope_type_check;
-  end if;
-end
-$scope$;
-
--- 5. last: the hot Resource table. A Resource that is a person is linked to a Membership, or explicitly marked "no CRM
+-- 5. The Resource table. A Resource that is a person is linked to a Membership, or explicitly marked "no CRM
 --    user" (PADR-033): without either, a doctor's patients cannot be found and nobody finds out, so the setup check
 --    lists such Resources. Constant default: metadata only, no table rewrite. The constraints are added NOT VALID and
 --    validated in the same transaction: the Resource table is small (a few rows per tenant) and no production tenant
@@ -129,6 +113,25 @@ end
 $resource$;
 create unique index if not exists bookable_resource_membership_uq
   on platform.bookable_resource (tenant_id, membership_id) where membership_id is not null;
+
+-- 6. (last: ACCESS EXCLUSIVE on iam.role_assignment, which every request reads, is held for the shortest time)
+--    The scope type `treating_doctor` becomes assignable (PADR-040). It has no Location: the existing second check
+--    `(scope_type = 'location') = (location_id is not null)` already makes location_id null for it.
+do $scope$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'iam.role_assignment'::regclass
+       and conname = 'role_assignment_scope_type_check'
+       and pg_get_constraintdef(oid) like '%treating_doctor%'
+  ) then
+    alter table iam.role_assignment drop constraint if exists role_assignment_scope_type_check;
+    alter table iam.role_assignment add constraint role_assignment_scope_type_check
+      check (scope_type in ('tenant', 'location', 'treating_doctor')) not valid;
+    alter table iam.role_assignment validate constraint role_assignment_scope_type_check;
+  end if;
+end
+$scope$;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 32';
