@@ -1266,6 +1266,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tenant's roles with what each holds, and the permission catalogue
+         * @description Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client can show what a role does not hold. Read only: changing what a role holds is a later task.
+         */
+        get: operations["listRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tenant's staff Memberships
+         * @description Needs `members.manage`. Staff Memberships only (never a platform support Membership), ordered and cursor paged by id, optionally filtered by status. Each carries its ETag (the value `PATCH /v1/members/{id}` needs in If-Match), its role assignments and the person's sign-in e-mail (null when none is on file). The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Remove or reactivate a member, or set its whole set of roles (JSON Merge Patch)
+         * @description Needs `members.manage`; a change of roles also needs `roles.manage`. One change per request: `status` (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location). Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror rule: nobody can take away what they could not give. A removal, or a new set of roles, needs the right to grant every assignment the member loses (for a removal: all of them); otherwise 403 `forbidden`, nothing changes and the denial is audited with the member as its entity (ids and codes only). This check comes before the last-admin rule. The tenant always keeps one active staff member holding both `roles.manage` and `members.manage` tenant-wide: a removal or a new set of roles that would take them from the last such member answers 400 `bad_request` with errors[] code `last_admin` (an errors[] code, not a Problem code); concurrent changes in one tenant are serialised, so two admins removing each other cannot both win. A caller cannot change its own Membership (403). `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's member, role or Location, an unknown or malformed id and a platform support Membership all answer the same 404.
+         */
+        patch: operations["updateMember"];
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -1368,6 +1428,77 @@ export interface components {
         InviteAccepted: {
             /** Format: uuid */
             membership_id: string;
+        };
+        Permission: {
+            key: string;
+            module: string;
+            description: string;
+        };
+        Role: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            permissions: components["schemas"]["Permission"][];
+            /** @description Active staff members holding the role (at any scope), each counted once. */
+            member_count: number;
+        };
+        RoleList: {
+            data: components["schemas"]["Role"][];
+            /** @description Every permission the code defines, so a client can show what a role does not hold. */
+            catalogue: components["schemas"]["Permission"][];
+        };
+        MemberRoleAssignment: {
+            /** Format: uuid */
+            role_id: string;
+            role_name: string;
+            /** @enum {string} */
+            scope_type: "tenant" | "location";
+            /** Format: uuid */
+            location_id: string | null;
+        };
+        Member: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "active" | "removed";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            removed_at: string | null;
+            /** @description Derived from the status and the role assignments; send it quoted in If-Match. */
+            etag: string;
+            /** @description The sign-in e-mail (null when none is on file). Never logged, audited or put in a URL. */
+            email: string | null;
+            role_assignments: components["schemas"]["MemberRoleAssignment"][];
+        };
+        MemberPage: {
+            data: components["schemas"]["Member"][];
+            next_cursor: string | null;
+        };
+        MemberPatch: {
+            /** @enum {string} */
+            status?: "active" | "removed";
+            role_assignments?: ({
+                /** Format: uuid */
+                role_id: string;
+                /** @enum {string} */
+                scope_type: "tenant";
+                location_id?: null;
+            } | {
+                /** Format: uuid */
+                role_id: string;
+                /** @enum {string} */
+                scope_type: "location";
+                /** Format: uuid */
+                location_id: string;
+            })[];
+        };
+        MemberWritten: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "active" | "removed";
+            etag: string;
         };
         InviteAcceptRequest: {
             token: string;
@@ -5123,6 +5254,103 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The roles and the catalogue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                status?: "active" | "removed";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of members. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateMember: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberPatch"];
+            };
+        };
+        responses: {
+            /** @description Changed; the new ETag is in the header and the body. */
+            200: {
+                headers: {
+                    /** @description The member's new ETag. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

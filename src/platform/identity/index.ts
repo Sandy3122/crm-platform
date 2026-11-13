@@ -7,7 +7,14 @@
 // live in PostgreSQL (every API copy sees them). "Request a code" answers the same, with the same work,
 // whether or not the address is known. The address is encrypted at rest and found by HMAC; it never
 // appears in logs, URLs, audit rows or the change feed.
-import { createCipheriv, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
@@ -83,6 +90,65 @@ function encryptAddress(keys: IdentityKeys, email: string): Buffer {
   const cipher = createCipheriv('aes-256-gcm', keys.encryptionKey, iv);
   const body = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]);
+}
+
+function decryptAddress(keys: IdentityKeys, stored: Buffer): string {
+  const decipher = createDecipheriv('aes-256-gcm', keys.encryptionKey, stored.subarray(0, 12));
+  decipher.setAuthTag(stored.subarray(12, 28));
+  return Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]).toString('utf8');
+}
+
+/**
+ * The one reviewed reader of sign-in addresses (UI1-13): the address of each given STAFF Membership of the tenant,
+ * or null when it has none on file. The Memberships are read under the tenant's row level security first, so only
+ * the tenant's own staff resolve; then the addresses are read and decrypted in a platform transaction. Opens its
+ * own transactions: call it outside any other. The answer goes into a response body only (Cache-Control:
+ * no-store), never into logs, URLs, audit data, errors or the idempotency store.
+ */
+export async function staffSignInEmails(
+  db: Database,
+  keys: IdentityKeys,
+  tenantId: string,
+  membershipIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  if (membershipIds.length === 0) return out;
+  const members = await db.withTenant(tenantId, ({ db: tx }) =>
+    tx
+      .selectFrom('iam.membership')
+      .select(['id', 'identity_id'])
+      .where('id', 'in', [...membershipIds])
+      .where('kind', '=', 'staff')
+      .execute(),
+  );
+  if (members.length === 0) return out;
+  const stored = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('iam.identity_email')
+      .select(['identity_id', 'email_ciphertext'])
+      .where(
+        'identity_id',
+        'in',
+        members.map((m) => m.identity_id),
+      )
+      .execute(),
+  );
+  const byIdentity = new Map(stored.map((r) => [r.identity_id, Buffer.from(r.email_ciphertext)]));
+  for (const m of members) {
+    const cipher = byIdentity.get(m.identity_id);
+    let email: string | null = null;
+    // one stored address the key cannot open (corrupt bytes, an old key) makes that member's address null and
+    // the rest of the list still answers; nothing about it is logged (neither the bytes nor any address)
+    if (cipher) {
+      try {
+        email = decryptAddress(keys, cipher);
+      } catch {
+        email = null;
+      }
+    }
+    out.set(m.id, email);
+  }
+  return out;
 }
 
 export interface EmailCodeProviderDeps {
@@ -406,8 +472,9 @@ export async function addStaffMember(
 }
 
 /**
- * Takes a Membership away, drops its role assignments and ends its sessions. Takes effect at the very next
- * request (PADR-039); a later invite brings the person back with no roles.
+ * Takes a Membership away, drops its role assignments, ends its sessions and voids its unused invites (so a later
+ * reactivation cannot revive an old link). Takes effect at the very next request (PADR-039); a later invite
+ * brings the person back with no roles.
  */
 export async function removeMembership(tx: TenantTx, membershipId: string, now: Date): Promise<void> {
   await tx.db
@@ -421,6 +488,13 @@ export async function removeMembership(tx: TenantTx, membershipId: string, now: 
     .set({ ended_at: now, end_reason: 'revoked' })
     .where('membership_id', '=', membershipId)
     .where('ended_at', 'is', null)
+    .execute();
+  await tx.db
+    .updateTable('iam.membership_invite')
+    .set({ voided_at: now })
+    .where('membership_id', '=', membershipId)
+    .where('used_at', 'is', null)
+    .where('voided_at', 'is', null)
     .execute();
 }
 

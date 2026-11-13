@@ -2960,6 +2960,112 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/roles:
+    get:
+      operationId: listRoles
+      tags: [Memberships]
+      summary: List the tenant's roles with what each holds, and the permission catalogue
+      description: >
+        Needs `roles.manage`. Every role of the tenant with its permissions (key, owning module and description from
+        the code catalogue) and the number of ACTIVE staff members holding it, plus the whole catalogue so a client
+        can show what a role does not hold. Read only: changing what a role holds is a later task.
+      responses:
+        '200':
+          description: The roles and the catalogue.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/members:
+    get:
+      operationId: listMembers
+      tags: [Memberships]
+      summary: List the tenant's staff Memberships
+      description: >
+        Needs `members.manage`. Staff Memberships only (never a platform support Membership), ordered and cursor
+        paged by id, optionally filtered by status. Each carries its ETag (the value `PATCH /v1/members/{id}` needs
+        in If-Match), its role assignments and the person's sign-in e-mail (null when none is on file). The answer
+        is never cached (`Cache-Control: no-store`).
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, removed] }
+      responses:
+        '200':
+          description: A page of members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/members/{id}:
+    patch:
+      operationId: updateMember
+      tags: [Memberships]
+      summary: Remove or reactivate a member, or set its whole set of roles (JSON Merge Patch)
+      description: >
+        Needs `members.manage`; a change of roles also needs `roles.manage`. One change per request: `status`
+        (`removed` ends the member's sessions and drops its roles at once; `active` brings a removed member back
+        with NO roles) or `role_assignments` (the whole new set, each a role for the tenant or for one Location).
+        Nobody can give out more than they hold for that scope (403, and the denied attempt is audited). The mirror
+        rule: nobody can take away what they could not give. A removal, or a new set of roles, needs the right to
+        grant every assignment the member loses (for a removal: all of them); otherwise 403 `forbidden`, nothing
+        changes and the denial is audited with the member as its entity (ids and codes only). This check comes
+        before the last-admin rule. The tenant always keeps one active staff member holding both `roles.manage`
+        and `members.manage` tenant-wide: a removal or a new set of roles that would take them from the last such
+        member answers 400 `bad_request` with errors[] code `last_admin` (an errors[] code, not a Problem code);
+        concurrent changes in one tenant are serialised, so two admins removing each other cannot both win. A
+        caller cannot change its own Membership (403). `If-Match` is required (428 without, 412 when stale, with the
+        current ETag). Another tenant's member, role or Location, an unknown or malformed id and a platform support
+        Membership all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberPatch' }
+      responses:
+        '200':
+          description: Changed; the new ETag is in the header and the body.
+          headers:
+            ETag:
+              description: The member's new ETag.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -3257,6 +3363,110 @@ components:
       additionalProperties: false
       properties:
         membership_id: { type: string, format: uuid }
+    Permission:
+      type: object
+      required: [key, module, description]
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        module: { type: string }
+        description: { type: string }
+    Role:
+      type: object
+      required: [id, name, permissions, member_count]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        permissions:
+          type: array
+          items: { $ref: '#/components/schemas/Permission' }
+        member_count:
+          type: integer
+          minimum: 0
+          description: Active staff members holding the role (at any scope), each counted once.
+    RoleList:
+      type: object
+      required: [data, catalogue]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+        catalogue:
+          type: array
+          description: Every permission the code defines, so a client can show what a role does not hold.
+          items: { $ref: '#/components/schemas/Permission' }
+    MemberRoleAssignment:
+      type: object
+      required: [role_id, role_name, scope_type, location_id]
+      additionalProperties: false
+      properties:
+        role_id: { type: string, format: uuid }
+        role_name: { type: string }
+        scope_type: { type: string, enum: [tenant, location] }
+        location_id: { type: [string, 'null'], format: uuid }
+    Member:
+      type: object
+      required: [id, status, created_at, removed_at, etag, email, role_assignments]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [active, removed] }
+        created_at: { type: string, format: date-time }
+        removed_at: { type: [string, 'null'], format: date-time }
+        etag:
+          type: string
+          description: Derived from the status and the role assignments; send it quoted in If-Match.
+        email:
+          type: [string, 'null']
+          description: The sign-in e-mail (null when none is on file). Never logged, audited or put in a URL.
+        role_assignments:
+          type: array
+          items: { $ref: '#/components/schemas/MemberRoleAssignment' }
+    MemberPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Member' }
+        next_cursor: { type: [string, 'null'] }
+    MemberPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 1
+      properties:
+        status: { type: string, enum: [active, removed] }
+        role_assignments:
+          type: array
+          maxItems: 100
+          items:
+            oneOf:
+              - type: object
+                required: [role_id, scope_type]
+                additionalProperties: false
+                properties:
+                  role_id: { type: string, format: uuid }
+                  scope_type: { type: string, enum: [tenant] }
+                  location_id: { type: 'null' }
+              - type: object
+                required: [role_id, scope_type, location_id]
+                additionalProperties: false
+                properties:
+                  role_id: { type: string, format: uuid }
+                  scope_type: { type: string, enum: [location] }
+                  location_id: { type: string, format: uuid }
+    MemberWritten:
+      type: object
+      required: [id, status, etag]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [active, removed] }
+        etag: { type: string }
     InviteAcceptRequest:
       type: object
       required: [token]

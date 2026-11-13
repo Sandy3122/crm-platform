@@ -21,6 +21,7 @@ import { registerAuthRoutes } from './routes/auth.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
+import { registerMemberRoutes } from './routes/members.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -130,6 +131,13 @@ export function buildServer(deps: {
   registerChangeFeedRoutes(app, pipeline);
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
+  // Team and roles; the sign-in e-mail of a member is read through the invite service's keys (null without it)
+  registerMemberRoutes(app, {
+    pipeline,
+    clock,
+    ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    ...(deps.invites ? { invites: deps.invites } : {}),
+  });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     registerWebhookRoutes(app, {

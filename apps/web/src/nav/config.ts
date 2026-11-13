@@ -198,6 +198,7 @@ export const NAV: NavItem[] = [
         children: [
           page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
           page('team', 'team', m('nav.team', 'Team'), 'members.manage'),
+          page('roles', 'roles', m('nav.roles', 'Roles'), 'roles.manage'),
         ],
       },
       {

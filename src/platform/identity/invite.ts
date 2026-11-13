@@ -18,6 +18,7 @@ import {
   isMembershipActive,
   joinTenant,
   normalizeEmail,
+  staffSignInEmails,
 } from './index.ts';
 
 export const INVITE_TTL_MS = 7 * 24 * 3_600_000;
@@ -47,12 +48,18 @@ export interface InviteService {
     invitedBy: string;
     correlationId: string;
   }): Promise<{ membershipId: string }>;
+  /**
+   * The sign-in address of each given staff Membership of the tenant (null when none is on file), read with the
+   * same keys the invites were written with. For a response body only; see staffSignInEmails.
+   */
+  signInEmails(tenantId: string, membershipIds: readonly string[]): Promise<Map<string, string | null>>;
 }
 
 export function createInviteService(deps: InviteDeps): InviteService {
   const { db, clock, mailer, keys } = deps;
   const origin = new URL(deps.appOrigin).origin;
   return {
+    signInEmails: (tenantId, membershipIds) => staffSignInEmails(db, keys, tenantId, membershipIds),
     async invite({ tenantId, email: raw, invitedBy, correlationId }) {
       const email = normalizeEmail(raw);
       const identityId = await ensureIdentity(db, keys, { tenantId, email });

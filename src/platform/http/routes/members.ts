@@ -1,0 +1,508 @@
+// Team, roles and permissions (UI1-13; PADR-007, 013, 039, 040, 074): GET /v1/roles (roles.manage), GET /v1/members
+// and PATCH /v1/members/{id} (members.manage; a role change also needs roles.manage). No version column: the ETag of
+// a Membership is a hash of its status and its role assignments, so it moves whatever route changed them. A write
+// takes the Membership's row lock before it compares, so two changes with the same If-Match give one 200 and one 412.
+//
+// Isolation: row level security plus explicit checks. Another tenant's Membership, role or Location, an unknown id, a
+// malformed id and a platform support (operator) Membership all answer the same 404. A caller cannot change its own
+// Membership (403). Taking away is the mirror of giving (PADR-040): a removal or a new set of roles needs the right
+// to grant every assignment that goes (403 otherwise, audited). The last active staff admin (roles.manage and
+// members.manage tenant-wide) cannot be removed or demoted (400, errors[] code `last_admin`); the check runs under a
+// per-tenant advisory lock taken before the Membership row lock, so two admins removing each other cannot both win. The sign-in e-mail is read through the one identity
+// helper after the tenant transaction, appears in the GET response body only (no-store) and is never logged, audited,
+// stored with an Idempotency-Key or put in an error. Audit rows hold ids and codes only.
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { audit } from '../../audit/index.ts';
+import type { Clock } from '../../clock/index.ts';
+import type { TenantTx } from '../../db/index.ts';
+import { joinTenant, removeMembership } from '../../identity/index.ts';
+import type { InviteService } from '../../identity/invite.ts';
+import { isUuid } from '../../ids.ts';
+import {
+  type GrantScope,
+  lockTenantAdmins,
+  type PermissionCatalogue,
+  platformPermissions,
+  replaceAssignments,
+  takeAwayDecision,
+  wouldRemoveLastAdmin,
+} from '../../policy/index.ts';
+import type { Pipeline } from '../auth.ts';
+import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
+
+const DEFAULT_LIMIT = 50;
+const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+const UUID = { type: 'string', pattern: UUID_PATTERN } as const;
+// `additionalProperties: false` would be silently stripped by Fastify's validator (removeAdditional); a schema
+// that nothing matches refuses an unknown field with 400 instead
+const NOTHING = { not: {} } as const;
+const STATUSES = ['active', 'removed'] as const;
+type Status = (typeof STATUSES)[number];
+
+const permissionSchema = {
+  type: 'object',
+  required: ['key', 'module', 'description'],
+  properties: { key: { type: 'string' }, module: { type: 'string' }, description: { type: 'string' } },
+} as const;
+
+const roleListSchema = {
+  type: 'object',
+  required: ['data', 'catalogue'],
+  properties: {
+    data: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'name', 'permissions', 'member_count'],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          permissions: { type: 'array', items: permissionSchema },
+          member_count: { type: 'integer' },
+        },
+      },
+    },
+    catalogue: { type: 'array', items: permissionSchema },
+  },
+} as const;
+
+const memberSchema = {
+  type: 'object',
+  required: ['id', 'status', 'created_at', 'removed_at', 'etag', 'email', 'role_assignments'],
+  properties: {
+    id: { type: 'string' },
+    status: { type: 'string' },
+    created_at: { type: 'string' },
+    removed_at: { type: ['string', 'null'] },
+    etag: { type: 'string' },
+    email: { type: ['string', 'null'] },
+    role_assignments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['role_id', 'role_name', 'scope_type', 'location_id'],
+        properties: {
+          role_id: { type: 'string' },
+          role_name: { type: 'string' },
+          scope_type: { type: 'string' },
+          location_id: { type: ['string', 'null'] },
+        },
+      },
+    },
+  },
+} as const;
+
+const memberWrittenSchema = {
+  type: 'object',
+  required: ['id', 'status', 'etag'],
+  properties: { id: { type: 'string' }, status: { type: 'string' }, etag: { type: 'string' } },
+} as const;
+
+const assignmentBody = {
+  oneOf: [
+    {
+      type: 'object',
+      required: ['role_id', 'scope_type'],
+      additionalProperties: NOTHING,
+      properties: { role_id: UUID, scope_type: { const: 'tenant' }, location_id: { type: 'null' } },
+    },
+    {
+      type: 'object',
+      required: ['role_id', 'scope_type', 'location_id'],
+      additionalProperties: NOTHING,
+      properties: { role_id: UUID, scope_type: { const: 'location' }, location_id: UUID },
+    },
+  ],
+} as const;
+
+interface AssignmentRow {
+  id: string;
+  membership_id: string;
+  role_id: string;
+  role_name: string;
+  scope_type: string;
+  location_id: string | null;
+}
+
+/** A stale If-Match: answered 412 with the current ETag. */
+class StaleMember extends Error {
+  readonly current: string;
+  constructor(current: string) {
+    super('stale member etag');
+    this.current = current;
+  }
+}
+
+const bad = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+/** A body that failed the schema: 400 with the schema's own paths and keywords, never what the caller sent. */
+function invalid(err: Error & { validation?: { instancePath: string; keyword: string }[] }): ProblemError {
+  return new ProblemError('bad_request', {
+    errors: (err.validation ?? []).map((v) => ({
+      field: v.instancePath.replace(/^\//, '') || 'request',
+      code: v.keyword,
+    })),
+  });
+}
+
+function decodeCursor(cursor: string): string {
+  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  if (!isUuid(id)) return bad('cursor', 'invalid');
+  return id;
+}
+
+/** Every role assignment of the given Memberships, with the role's name; the one query the list and the PATCH share. */
+async function assignmentsOf(tx: TenantTx, membershipIds: string[]): Promise<AssignmentRow[]> {
+  if (membershipIds.length === 0) return [];
+  return tx.db
+    .selectFrom('iam.role_assignment as a')
+    .innerJoin('iam.role as r', (j) =>
+      j.onRef('r.id', '=', 'a.role_id').onRef('r.tenant_id', '=', 'a.tenant_id'),
+    )
+    .select(['a.id', 'a.membership_id', 'a.role_id', 'r.name as role_name', 'a.scope_type', 'a.location_id'])
+    .where('a.membership_id', 'in', membershipIds)
+    .orderBy('a.id')
+    .execute() as Promise<AssignmentRow[]>;
+}
+
+/**
+ * The ETag of a Membership: a hash of its id, status and assignment rows (each new assignment row has a new id, so
+ * giving back the same role later still moves it). Unquoted here; quoted in the header.
+ */
+function memberEtag(id: string, status: string, rows: AssignmentRow[]): string {
+  const parts = rows
+    .filter((r) => r.membership_id === id)
+    .map((r) => `${r.id}:${r.role_id}:${r.scope_type}:${r.location_id ?? '*'}`)
+    .sort();
+  return createHash('sha256')
+    .update(`${id}|${status}|${parts.join(',')}`)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64url');
+}
+
+function ifMatch(req: FastifyRequest): string {
+  const raw = req.headers['if-match'];
+  if (!raw) throw new ProblemError('precondition_required');
+  const m = /^(?:W\/)?"([^"]*)"$/.exec(String(raw));
+  return m ? (m[1] as string) : String(raw);
+}
+
+const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
+
+export function registerMemberRoutes(
+  app: FastifyInstance,
+  deps: {
+    pipeline: Pipeline;
+    clock: Clock;
+    /** the permission catalogue the pipeline uses (default: the platform's) */
+    permissions?: PermissionCatalogue;
+    /** reads the sign-in e-mail; without it every member's e-mail is null */
+    invites?: InviteService;
+  },
+): void {
+  const { pipeline, clock, invites } = deps;
+  const catalogue = deps.permissions ?? platformPermissions();
+  const describe = (key: string) => {
+    const def = catalogue.list().find((d) => d.key === key);
+    return def ? { key: def.key, module: def.module, description: def.description } : undefined;
+  };
+
+  app.get('/v1/roles', { schema: { response: { 200: roleListSchema } } }, async (req, reply) => {
+    const body = await pipeline.run(req, async ({ tx, access }) => {
+      await access.require('roles.manage');
+      const roles = await tx.db
+        .selectFrom('iam.role')
+        .select(['id', 'name'])
+        .orderBy('name')
+        .orderBy('id')
+        .execute();
+      const held = await tx.db.selectFrom('iam.role_permission').select(['role_id', 'permission']).execute();
+      const counts = await tx.db
+        .selectFrom('iam.role_assignment as a')
+        .innerJoin('iam.membership as m', (j) =>
+          j.onRef('m.id', '=', 'a.membership_id').onRef('m.tenant_id', '=', 'a.tenant_id'),
+        )
+        .select((eb) => ['a.role_id', eb.fn.count<string>('a.membership_id').distinct().as('n')])
+        .where('m.status', '=', 'active')
+        .where('m.removed_at', 'is', null)
+        .where('m.kind', '=', 'staff')
+        .groupBy('a.role_id')
+        .execute();
+      const countOf = new Map(counts.map((c) => [c.role_id, Number(c.n)]));
+      return {
+        data: roles.map((r) => ({
+          id: r.id,
+          name: r.name,
+          // a permission no longer in the catalogue grants nothing, so it is not shown
+          permissions: held
+            .filter((h) => h.role_id === r.id)
+            .map((h) => describe(h.permission))
+            .filter((d) => d !== undefined)
+            .sort((a, b) => a.key.localeCompare(b.key)),
+          member_count: countOf.get(r.id) ?? 0,
+        })),
+        catalogue: catalogue
+          .list()
+          .map((d) => ({ key: d.key, module: d.module, description: d.description }))
+          .sort((a, b) => a.module.localeCompare(b.module) || a.key.localeCompare(b.key)),
+      };
+    });
+    return reply.header('cache-control', 'no-store').send(body);
+  });
+
+  app.get<{ Querystring: { limit?: number; cursor?: string; status?: Status } }>(
+    '/v1/members',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
+            cursor: { type: 'string', minLength: 1, maxLength: 200 },
+            status: { type: 'string', enum: [...STATUSES] },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data', 'next_cursor'],
+            properties: {
+              data: { type: 'array', items: memberSchema },
+              next_cursor: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const limit = req.query.limit ?? DEFAULT_LIMIT;
+      const { tenantId, page, next } = await pipeline.run(req, async ({ tx, access, principal }) => {
+        await access.require('members.manage');
+        // decoded after authentication, so only a signed-in caller can tell a bad cursor from a good one
+        const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
+        let q = tx.db
+          .selectFrom('iam.membership')
+          .select(['id', 'status', 'created_at', 'removed_at'])
+          .where('kind', '=', 'staff')
+          .orderBy('id')
+          .limit(limit + 1);
+        if (after) q = q.where('id', '>', after);
+        if (req.query.status) q = q.where('status', '=', req.query.status);
+        const rows = await q.execute();
+        const page = rows.slice(0, limit);
+        const assignments = await assignmentsOf(
+          tx,
+          page.map((m) => m.id),
+        );
+        const last = page.at(-1);
+        return {
+          tenantId: principal.tenantId,
+          next: rows.length > limit && last ? Buffer.from(last.id).toString('base64url') : null,
+          page: page.map((m) => ({
+            id: m.id,
+            status: m.status,
+            created_at: iso(m.created_at) as string,
+            removed_at: iso(m.removed_at),
+            etag: memberEtag(m.id, m.status, assignments),
+            role_assignments: assignments
+              .filter((a) => a.membership_id === m.id)
+              .map((a) => ({
+                role_id: a.role_id,
+                role_name: a.role_name,
+                scope_type: a.scope_type,
+                location_id: a.location_id,
+              })),
+          })),
+        };
+      });
+      // after the tenant transaction (the helper opens its own); the address goes into this body only
+      const emails = invites
+        ? await invites.signInEmails(
+            tenantId,
+            page.map((m) => m.id),
+          )
+        : new Map<string, string | null>();
+      return reply.header('cache-control', 'no-store').send({
+        data: page.map((m) => ({ ...m, email: emails.get(m.id) ?? null })),
+        next_cursor: next,
+      });
+    },
+  );
+
+  interface PatchBody {
+    status?: Status;
+    role_assignments?: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[];
+  }
+  app.patch<{ Params: { id: string }; Body: PatchBody }>(
+    '/v1/members/:id',
+    {
+      // the body is checked inside the pipeline, AFTER the session and its CSRF token: every cookie write answers
+      // 403 csrf_token_invalid before anything else looks at the request
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: NOTHING,
+          // one change at a time: a status change and a new set of roles are two requests (the second with the
+          // first one's ETag), so an escalation denial can never leave half a change behind
+          minProperties: 1,
+          maxProperties: 1,
+          properties: {
+            status: { type: 'string', enum: [...STATUSES] },
+            role_assignments: { type: 'array', maxItems: 100, items: assignmentBody },
+          },
+        },
+        response: { 200: memberWrittenSchema },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const r = await pipeline.runWrite(req, async ({ tx, access, principal }) => {
+          if (req.validationError) throw invalid(req.validationError);
+          const b = req.body;
+          await access.require('members.manage');
+          if (b.role_assignments !== undefined) await access.require('roles.manage');
+          const id = req.params.id;
+          if (!isUuid(id)) throw new ProblemError('not_found');
+          // lock order: the tenant's admin lock first, then the Membership row (never the other way round)
+          const takesAway = b.status === 'removed' || b.role_assignments !== undefined;
+          if (takesAway) await lockTenantAdmins(tx);
+          const cur = await tx.db
+            .selectFrom('iam.membership')
+            .select(['id', 'identity_id', 'status'])
+            .where('id', '=', id)
+            .where('kind', '=', 'staff')
+            .forUpdate()
+            .executeTakeFirst();
+          if (!cur) throw new ProblemError('not_found');
+          if (principal.kind === 'membership' && principal.id === cur.id) throw new ProblemError('forbidden');
+          const expected = ifMatch(req);
+
+          const wanted = dedupe(b.role_assignments ?? []);
+          if (b.role_assignments !== undefined) {
+            if (cur.status !== 'active') bad('role_assignments', 'member_removed');
+            await mustExist(tx, 'iam.role', [...new Set(wanted.map((a) => a.roleId))]);
+            await mustExist(tx, 'platform.location', [
+              ...new Set(wanted.flatMap((a) => (a.scope.type === 'location' ? [a.scope.locationId] : []))),
+            ]);
+          }
+          const now = await assignmentsOf(tx, [cur.id]);
+          const current = memberEtag(cur.id, cur.status, now);
+          if (current !== expected) throw new StaleMember(current);
+
+          const correlationId = String(req.id);
+          const actor = { kind: principal.kind, id: principal.id };
+          const target = { kind: 'membership' as const, id: cur.id };
+          const ctx = { tx, catalogue, actor, actorGrants: await access.grants(), correlationId };
+          const removing = b.status === 'removed' && cur.status !== 'removed';
+          if (removing || b.role_assignments !== undefined) {
+            const keep = removing ? null : wanted;
+            // authorisation first: a caller who could not give what goes always gets 403, never the 400 below;
+            // returned, not thrown, so the denial's audit row commits (nothing else was written)
+            const allowed = await takeAwayDecision(ctx, target, keep, clock.now());
+            if (!allowed.ok) return { status: 403, body: problemBody('forbidden') as never };
+            if (await wouldRemoveLastAdmin(tx, cur.id, keep, clock.now()))
+              bad(removing ? 'status' : 'role_assignments', 'last_admin');
+          }
+          let status = cur.status;
+          if (removing) {
+            await removeMembership(tx, cur.id, clock.now());
+            await audit(tx, {
+              actorType: actor.kind,
+              actorId: actor.id,
+              action: 'membership.removed',
+              entityType: 'membership',
+              entityId: cur.id,
+              correlationId,
+            });
+            status = 'removed';
+          } else if (b.status === 'active' && cur.status !== 'active') {
+            // PADR-039: a removed Membership comes back with no roles (joinTenant drops any leftover assignment)
+            await joinTenant(tx, cur.identity_id);
+            await audit(tx, {
+              actorType: actor.kind,
+              actorId: actor.id,
+              action: 'membership.reactivated',
+              entityType: 'membership',
+              entityId: cur.id,
+              correlationId,
+            });
+            status = 'active';
+          }
+          if (b.role_assignments !== undefined) {
+            const decision = await replaceAssignments(ctx, target, wanted);
+            // returned, not thrown: the denial's audit row must commit (nothing else was written)
+            if (!decision.ok) return { status: 403, body: problemBody('forbidden') as never };
+            await audit(tx, {
+              actorType: actor.kind,
+              actorId: actor.id,
+              action: 'membership.roles_changed',
+              entityType: 'membership',
+              entityId: cur.id,
+              correlationId,
+              data: {
+                role_ids: wanted.map((a) => a.roleId),
+                location_ids: wanted.flatMap((a) =>
+                  a.scope.type === 'location' ? [a.scope.locationId] : [],
+                ),
+              },
+            });
+          }
+          const etag = memberEtag(cur.id, status, await assignmentsOf(tx, [cur.id]));
+          return { status: 200, body: { id: cur.id, status, etag } };
+        });
+        if (r.replayed) reply.header('idempotent-replayed', 'true');
+        reply.header('cache-control', 'no-store');
+        if (r.status !== 200) return reply.code(r.status).type(PROBLEM_CONTENT_TYPE).send(r.body);
+        return reply.code(200).header('etag', `"${r.body.etag}"`).send(r.body);
+      } catch (e) {
+        if (e instanceof StaleMember) return stale(reply, e.current);
+        throw e;
+      }
+    },
+  );
+}
+
+function stale(reply: FastifyReply, current: string) {
+  return reply
+    .code(412)
+    .header('etag', `"${current}"`)
+    .header('cache-control', 'no-store')
+    .type(PROBLEM_CONTENT_TYPE)
+    .send(problemBody('precondition_failed'));
+}
+
+function dedupe(
+  items: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[],
+): { roleId: string; scope: GrantScope }[] {
+  const seen = new Set<string>();
+  const out: { roleId: string; scope: GrantScope }[] = [];
+  for (const a of items) {
+    const roleId = a.role_id.toLowerCase();
+    const scope: GrantScope =
+      a.scope_type === 'location' && a.location_id
+        ? { type: 'location', locationId: a.location_id.toLowerCase() }
+        : { type: 'tenant' };
+    const key = `${roleId}@${scope.type === 'location' ? scope.locationId : '*'}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ roleId, scope });
+  }
+  return out;
+}
+
+/** Every id must name a row of the tenant (row level security hides another tenant's): otherwise 404. */
+async function mustExist(
+  tx: TenantTx,
+  table: 'iam.role' | 'platform.location',
+  ids: string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const found = await tx.db.selectFrom(table).select('id').where('id', 'in', ids).execute();
+  if (found.length !== ids.length) throw new ProblemError('not_found');
+}

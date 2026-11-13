@@ -132,8 +132,33 @@ Status: planned · Depends on: migration 000014 + `src/platform/fields`; needs r
       visibility classes from `src/platform/policy/fields.ts`.
 
 ## UI1-13 Team, roles and permissions
-Status: planned · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
-- [ ] Staff list, invite, deactivate; roles matrix (module × view-scope × permissions) with Location scope.
+Status: done (2026-11-13; Claude Code, branch `ui1-13-team-roles`) · Depends on: members list and role routes (none today) · `roles.manage`, `members.manage`
+Backend first, NO migration (the existing tables serve it: `iam.membership`, `iam.role`, `iam.role_permission`, `iam.role_assignment`),
+NO new Problem code (the oasdiff gate), then the UI. Design choices made here (recommended answers; none changes an accepted decision):
+PADR-007/040 (roles, escalation blocked on every route), PADR-039/074 (a removed member loses access at the next request; work
+already running may finish but its result is withheld).
+- [x] `GET /v1/roles`, `GET /v1/members`, `PATCH /v1/members/{id}` as above (`src/platform/http/routes/members.ts`,
+      contract in `api/openapi.yaml`, no migration, no new Problem code: the suite pins 56). `test/members-api.test.ts`
+      (26 tests) and `test/members-lockout.test.ts` (10 tests) pass; `npm test` 98 files, 1455 tests.
+- [x] Isolation audit (2026-11-13): no high finding. One medium (a tenant could be left with no admin) fixed with two
+      rules, tests first: (a) you may only take away what you could give (PADR-040 mirrored), (b) a change that would leave
+      no other active staff Membership holding `roles.manage` and `members.manage` at tenant scope is refused with 400
+      `last_admin` (an `errors[]` code), serialised per tenant by an advisory lock. Lows fixed: removing a member voids its
+      unused invites; one undecryptable stored e-mail gives that member `email: null` instead of a 500; the denial audit
+      row names the target (id only).
+- [x] UI: Settings > Workspace > Team (list, roles with Location scope, deactivate with a confirmation that says what
+      happens to running work, reactivate with no roles) and Roles (read-only matrix). `tests/settings-team.spec.ts` (14),
+      both pages in the responsive audit.
+- **Open, for the owner (recorded, not fixed):** (1) production does not wire the invite service in `src/app/compose.ts`
+  and `main.ts` (needs a mailer, keys and the app origin), so there the invite route does not exist and every member's
+  e-mail reads `null`; the Team page then shows "Staff member" and says inviting is not available. (2) The shared request
+  pipeline may touch the caller's own session row before the handler's lock: under a real race PostgreSQL can stop one
+  of two simultaneous admin removals with a deadlock (500); safe (one side still wins and an admin remains) but not
+  pretty. (3) `expires_at` of a role assignment is dropped when a set is replaced and expired rows are listed as current:
+  harmless today because nothing writes an expiry. (4) A changed role's own permissions are not covered by the
+  last-admin rule (no route does that yet). (5) Membership changes are in the audit log but not in the change feed.
+- Not decided here, for the owner: the invite route does not yet use Idempotency-Key or If-Match (found by the scout); the
+  change feed does not cover memberships; no notification to other admins on a denied escalation (PADR-040 asks for it).
 
 ## UI1-14 Lead distribution, lead forms, import/export, activity log
 Status: planned · Depends on: M5, M12, M7
