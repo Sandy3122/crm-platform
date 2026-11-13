@@ -359,6 +359,10 @@ export interface ResourceRecord {
   name: string;
   locationId: string | null;
   resourceTypeId: string | null;
+  /** the Membership of the person (PADR-033); null for a thing or an unlinked person */
+  membershipId: string | null;
+  /** the person explicitly has no CRM user */
+  noCrmUser: boolean;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -368,6 +372,8 @@ const RESOURCE_COLUMNS = [
   'name',
   'location_id',
   'resource_type_id',
+  'membership_id',
+  'no_crm_user',
   'version',
   'created_at',
   'updated_at',
@@ -377,6 +383,8 @@ const toResource = (r: {
   name: string;
   location_id: string | null;
   resource_type_id: string | null;
+  membership_id: string | null;
+  no_crm_user: boolean;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -385,6 +393,8 @@ const toResource = (r: {
   name: r.name,
   locationId: r.location_id,
   resourceTypeId: r.resource_type_id,
+  membershipId: r.membership_id,
+  noCrmUser: r.no_crm_user,
   version: r.version,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -398,7 +408,7 @@ export async function listResources(
   tx: TenantTx,
   scope: 'all' | { locationIds: string[] },
   page: Page,
-  filter: { locationId?: string | undefined } = {},
+  filter: { locationId?: string | undefined; crmLink?: 'linked' | 'none' | 'missing' | undefined } = {},
 ): Promise<Paged<ResourceRecord>> {
   let q = tx.db
     .selectFrom('platform.bookable_resource')
@@ -442,6 +452,10 @@ export async function listResources(
       ]),
     );
   }
+  // the setup check of PADR-033: who is linked to a Membership, who is marked "no CRM user", who is neither
+  if (filter.crmLink === 'linked') q = q.where('membership_id', 'is not', null);
+  if (filter.crmLink === 'none') q = q.where('no_crm_user', '=', true);
+  if (filter.crmLink === 'missing') q = q.where('membership_id', 'is', null).where('no_crm_user', '=', false);
   const p = paged(await q.execute(), page.limit);
   return { rows: p.rows.map(toResource), next: p.next };
 }
@@ -504,12 +518,45 @@ export async function createResource(
   return toResource(row);
 }
 
-/** The caller holds the row lock (getResource with lock) and has compared If-Match. */
+/**
+ * The Membership a Resource links to must be an active staff Membership of this tenant (row level security hides
+ * another tenant's): anything else is the same 400 as an unknown id, with no hint which it was.
+ */
+async function assertLinkableMembership(c: SchedulingCtx, membershipId: string): Promise<void> {
+  ref('membership_id', membershipId);
+  const m = await c.tx.db
+    .selectFrom('iam.membership')
+    .select('id')
+    .where('id', '=', membershipId)
+    .where('kind', '=', 'staff')
+    .where('status', '=', 'active')
+    .where('removed_at', 'is', null)
+    .executeTakeFirst();
+  if (!m) throw refuse('membership_id', 'unknown_reference');
+}
+
+/**
+ * The caller holds the row lock (getResource with lock) and has compared If-Match. `membershipId` and `noCrmUser` are
+ * the person link of PADR-033; the route has already required `scheduling.manage` for the whole tenant for them. They
+ * move the version like every other change, and the audit row carries ids and codes only.
+ */
 export async function updateResource(
   c: SchedulingCtx,
   id: string,
-  patch: { name?: string; resourceTypeId?: string | null },
+  patch: { name?: string; resourceTypeId?: string | null; membershipId?: string | null; noCrmUser?: boolean },
 ): Promise<ResourceRecord> {
+  const linkChange = patch.membershipId !== undefined || patch.noCrmUser !== undefined;
+  if (linkChange) {
+    const cur = await c.tx.db
+      .selectFrom('platform.bookable_resource')
+      .select(['membership_id', 'no_crm_user'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+    const nextMembership = patch.membershipId === undefined ? cur.membership_id : patch.membershipId;
+    const nextNoUser = patch.noCrmUser === undefined ? cur.no_crm_user : patch.noCrmUser;
+    if (nextMembership !== null && nextNoUser) throw refuse('no_crm_user', 'link_conflict');
+    if (patch.membershipId) await assertLinkableMembership(c, patch.membershipId);
+  }
   if (patch.resourceTypeId) {
     ref('resource_type_id', patch.resourceTypeId);
     const t = await c.tx.db
@@ -524,6 +571,8 @@ export async function updateResource(
     .set({
       ...(patch.name === undefined ? {} : { name: patch.name }),
       ...(patch.resourceTypeId === undefined ? {} : { resource_type_id: patch.resourceTypeId }),
+      ...(patch.membershipId === undefined ? {} : { membership_id: patch.membershipId }),
+      ...(patch.noCrmUser === undefined ? {} : { no_crm_user: patch.noCrmUser }),
       version: sql<number>`version + 1`,
       updated_at: c.clock.now(),
     })
@@ -531,7 +580,21 @@ export async function updateResource(
     .returning(RESOURCE_COLUMNS)
     .executeTakeFirstOrThrow()
     .catch(mapDb);
-  await changed(c, 'bookable_resource', id, row.version, 'updated', 'scheduling.resource.updated');
+  await changed(
+    c,
+    'bookable_resource',
+    id,
+    row.version,
+    'updated',
+    linkChange ? 'scheduling.resource.person_link_changed' : 'scheduling.resource.updated',
+    linkChange
+      ? {
+          // ids and codes only: which Membership (or none), and whether the person is marked "no CRM user"
+          membership_id: row.membership_id ?? 'none',
+          no_crm_user: row.no_crm_user ? 'true' : 'false',
+        }
+      : {},
+  );
   return toResource(row);
 }
 

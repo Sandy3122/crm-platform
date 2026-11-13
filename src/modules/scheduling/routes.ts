@@ -134,12 +134,24 @@ const eligibilitySchema = obj(['id', 'resource_type_id', 'resource_id'], {
   resource_id: { type: ['string', 'null'] },
 });
 const resourceSchema = obj(
-  ['id', 'name', 'location_id', 'resource_type_id', 'version', 'created_at', 'updated_at'],
+  [
+    'id',
+    'name',
+    'location_id',
+    'resource_type_id',
+    'membership_id',
+    'no_crm_user',
+    'version',
+    'created_at',
+    'updated_at',
+  ],
   {
     id: { type: 'string' },
     name: { type: 'string' },
     location_id: { type: ['string', 'null'] },
     resource_type_id: { type: ['string', 'null'] },
+    membership_id: { type: ['string', 'null'] },
+    no_crm_user: { type: 'boolean' },
     version: { type: 'integer' },
     created_at: { type: 'string' },
     updated_at: { type: 'string' },
@@ -199,6 +211,8 @@ const presentResource = (r: ResourceRecord) => ({
   name: r.name,
   location_id: r.locationId,
   resource_type_id: r.resourceTypeId,
+  membership_id: r.membershipId,
+  no_crm_user: r.noCrmUser,
   version: r.version,
   created_at: iso(r.createdAt),
   updated_at: iso(r.updatedAt),
@@ -587,14 +601,25 @@ export function registerSchedulingRoutes(
 
   // ---- resources ------------------------------------------------------------------------------------------------
 
-  app.get<{ Querystring: { limit?: number; cursor?: string; location_id?: string } }>(
+  app.get<{
+    Querystring: {
+      limit?: number;
+      cursor?: string;
+      location_id?: string;
+      crm_link?: 'linked' | 'none' | 'missing';
+    };
+  }>(
     `${BASE}/resources`,
     {
       schema: {
         querystring: {
           type: 'object',
           additionalProperties: false,
-          properties: { ...PAGING, location_id: UUID },
+          properties: {
+            ...PAGING,
+            location_id: UUID,
+            crm_link: { type: 'string', enum: ['linked', 'none', 'missing'] },
+          },
         },
         response: { 200: page(resourceSchema) },
       },
@@ -608,7 +633,7 @@ export function registerSchedulingRoutes(
             p.tx,
             scope,
             { limit: req.query.limit ?? DEFAULT_LIMIT, cursor: decodeCursor(req.query.cursor) },
-            { locationId: loc === undefined ? undefined : idOr404(loc) },
+            { locationId: loc === undefined ? undefined : idOr404(loc), crmLink: req.query.crm_link },
           ),
           presentResource,
         );
@@ -663,7 +688,15 @@ export function registerSchedulingRoutes(
     },
   );
 
-  app.patch<{ Params: { id: string }; Body: { name?: string; resource_type_id?: string | null } }>(
+  app.patch<{
+    Params: { id: string };
+    Body: {
+      name?: string;
+      resource_type_id?: string | null;
+      membership_id?: string | null;
+      no_crm_user?: boolean;
+    };
+  }>(
     `${BASE}/resources/:id`,
     {
       attachValidation: true,
@@ -675,6 +708,8 @@ export function registerSchedulingRoutes(
           properties: {
             name: NAME,
             resource_type_id: { type: ['string', 'null'], minLength: 1, maxLength: 64 },
+            membership_id: { type: ['string', 'null'], minLength: 1, maxLength: 64 },
+            no_crm_user: { type: 'boolean' },
           },
         },
         response: { 200: resourceSchema },
@@ -686,12 +721,17 @@ export function registerSchedulingRoutes(
           await anyManage(p);
           if (req.validationError) throw invalid(req.validationError);
           const cur = await manageableResource(p, req.params.id);
+          const b = req.body;
+          // the person link decides whose patients a doctor sees: tenant-wide `scheduling.manage` only, even for a
+          // resource fixed to a Location the caller manages (checked after the 404 and Location checks above)
+          if (b.membership_id !== undefined || b.no_crm_user !== undefined) await p.access.require(MANAGE);
           const expected = ifMatch(req);
           if (cur.version !== expected) throw new Stale(cur.version);
-          const b = req.body;
           const rec = await updateResource(ctxOf(req, p), cur.id, {
             ...(b.name === undefined ? {} : { name: b.name }),
             ...(b.resource_type_id === undefined ? {} : { resourceTypeId: b.resource_type_id }),
+            ...(b.membership_id === undefined ? {} : { membershipId: b.membership_id }),
+            ...(b.no_crm_user === undefined ? {} : { noCrmUser: b.no_crm_user }),
           });
           return { status: 200, body: presentResource(rec) };
         });
