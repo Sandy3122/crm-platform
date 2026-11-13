@@ -203,6 +203,9 @@ const send = (
     redirect: 'manual',
   });
 const post = (cookie: string, path: string, body: unknown = {}) => send('POST', cookie, path, body);
+/** the whole answer: status, headers (apart from Date and X-Correlation-Id) and body */
+const whole = async (res: Response) =>
+  stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
 const read = (cookie: string, path: string) =>
   fetch(url(path), { ...withSession(cookie), redirect: 'manual' });
 const contact = async (tenant: T, name: string, cookie = manager, locationId = tenant.locationIds[0]) => {
@@ -632,8 +635,16 @@ describe('isolation', () => {
     }
     const listB = await (await read(cookieB, '/v1/tasks?limit=200')).json();
     expect(ids(listB)).toEqual([ib]);
-    expect((await post(cookieB, '/v1/tasks', { type_code: 'manual', contact_id: p })).status).toBe(404);
-    expect((await post(cookieB, '/v1/tasks', { type_code: 'manual', inquiry_id: inq })).status).toBe(404);
+    // a Contact or Inquiry of tenant A in the body answers like an unknown one (status, headers and body)
+    for (const [field, foreignId] of [
+      ['contact_id', p],
+      ['inquiry_id', inq],
+    ] as const) {
+      const foreign = await post(cookieB, '/v1/tasks', { type_code: 'manual', [field]: foreignId });
+      const unknown = await post(cookieB, '/v1/tasks', { type_code: 'manual', [field]: uuidv7() });
+      expect(foreign.status, field).toBe(404);
+      expect(await whole(foreign), field).toEqual(await whole(unknown));
+    }
     expect(await (await read(manager, `/v1/tasks/${id}`)).json()).toMatchObject({
       version: 1,
       state: 'open',
