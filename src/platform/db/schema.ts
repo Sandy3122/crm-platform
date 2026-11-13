@@ -57,7 +57,7 @@ export interface RoleAssignmentTable {
   membership_id: string | null;
   service_client_id: string | null;
   role_id: string;
-  scope_type: 'tenant' | 'location';
+  scope_type: 'tenant' | 'location' | 'treating_doctor';
   location_id: string | null;
   expires_at: Timestamp | null;
   created_at: Generated<Date>;
@@ -441,9 +441,38 @@ export interface BookableResourceTable {
   location_id: string | null; // null: a person who can work at several Locations
   name: string;
   resource_type_id: string | null;
+  /** the person's Membership (M2-08, PADR-033); null for a thing, or a person with no CRM user */
+  membership_id: string | null;
+  /** explicitly "this person has no CRM user": their patients are never found through a Membership */
+  no_crm_user: Generated<boolean>;
   version: Generated<number>;
   updated_at: Generated<Date>;
   created_at: Generated<Date>;
+}
+
+/** Derived data (M2-08, PADR-033): "this Resource treats this Contact". Rebuilt on demand; no personal data. */
+export interface ServiceRelationshipTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  contact_id: string;
+  source: 'booking_derived' | 'staff_assigned';
+  valid_from: Timestamp;
+  valid_until: Timestamp | null;
+}
+
+/** Time-limited access to ONE Contact (M2-09, PADR-007). `note` is staff free text: never logged, audited or shown. */
+export interface BreakGlassGrantTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  membership_id: string;
+  contact_id: string;
+  reason_code: 'emergency' | 'covering_colleague' | 'referral' | 'other';
+  note: string;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  last_alerted_at: Timestamp | null;
 }
 
 // Scheduling configuration (M2-02, PADR-061). Times are local wall-clock 'HH:MM:SS' (no zone, no offset); the zone is
@@ -1279,6 +1308,8 @@ export interface DB {
   'iam.role': RoleTable;
   'iam.role_permission': RolePermissionTable;
   'iam.role_assignment': RoleAssignmentTable;
+  'iam.service_relationship': ServiceRelationshipTable;
+  'iam.break_glass_grant': BreakGlassGrantTable;
   'iam.session': SessionTable;
   'iam.membership_invite': MembershipInviteTable;
   'iam.service_client': ServiceClientTable;
