@@ -5,7 +5,7 @@
 // line, an audit row, the change feed or the idempotency store). Alerts carry ids and codes only.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
-import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
+import type { Logger, MetricsRegistry } from '../log/index.ts';
 
 export const BREAK_GLASS_REASONS = ['emergency', 'covering_colleague', 'referral', 'other'] as const;
 export type BreakGlassReason = (typeof BREAK_GLASS_REASONS)[number];
@@ -148,26 +148,59 @@ export async function claimUseAlert(tx: TenantTx, grantId: string, clock: Clock)
 
 /** Told when a grant is opened and when it is used. Ids and codes only. Call after the transaction committed. */
 export interface BreakGlassAlert {
-  granted(info: { grantId: string; reasonCode: BreakGlassReason }): void;
-  used(info: { grantId: string }): void;
+  granted(info: {
+    grantId: string;
+    reasonCode: BreakGlassReason;
+    tenantId: string;
+    correlationId: string;
+  }): void;
+  used(info: { grantId: string; tenantId: string; correlationId: string }): void;
 }
 
 /** The production alert: one event code and one counter per kind (same pattern as the inbound sweep alert). */
-export function breakGlassAlert(log: BoundLogger, metrics: MetricsRegistry): BreakGlassAlert {
+export function breakGlassAlert(logger: Logger, metrics: MetricsRegistry): BreakGlassAlert {
   const granted = metrics.counter('break_glass_granted_total');
   const used = metrics.counter('break_glass_used_total');
   return {
-    granted({ grantId, reasonCode }) {
+    // the line carries the REQUEST's tenant and correlation id, so an operator can find the grant and its audit rows
+    granted({ grantId, reasonCode, tenantId, correlationId }) {
       granted.inc();
-      log.warn('break_glass.granted', {
+      logger.with({ tenantId, correlationId }).warn('break_glass.granted', {
         ref_type: 'break_glass_grant',
         ref_id: grantId,
         reason_code: reasonCode,
       });
     },
-    used({ grantId }) {
+    used({ grantId, tenantId, correlationId }) {
       used.inc();
-      log.warn('break_glass.used', { ref_type: 'break_glass_grant', ref_id: grantId });
+      logger
+        .with({ tenantId, correlationId })
+        .warn('break_glass.used', { ref_type: 'break_glass_grant', ref_id: grantId });
     },
   };
+}
+
+/**
+ * Contact erasure: the free-text note about the person is replaced by a fixed marker and every grant for the erased
+ * Contacts is ended. The rows stay (ids, codes and times back the audit trail). Returns how many grants were scrubbed.
+ */
+export const ERASED_NOTE = 'erased';
+export async function scrubBreakGlassGrantsOfContacts(
+  tx: TenantTx,
+  contactIds: string[],
+  clock: Clock,
+): Promise<number> {
+  if (contactIds.length === 0) return 0;
+  const rows = await tx.db
+    .selectFrom('iam.break_glass_grant')
+    .select(['id', 'revoked_at'])
+    .where('contact_id', 'in', contactIds)
+    .execute();
+  for (const r of rows)
+    await tx.db
+      .updateTable('iam.break_glass_grant')
+      .set({ note: ERASED_NOTE, revoked_at: r.revoked_at ?? clock.now() })
+      .where('id', '=', r.id)
+      .execute();
+  return rows.length;
 }

@@ -16,6 +16,7 @@ export {
   getBreakGlassGrant,
   listActiveBreakGlassGrants,
   revokeBreakGlassGrant,
+  scrubBreakGlassGrantsOfContacts,
 } from './break-glass.ts';
 export {
   PermissionCatalogue,
