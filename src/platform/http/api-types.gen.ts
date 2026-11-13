@@ -2171,6 +2171,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/overbooking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overbooked slots and seats that still stand
+         * @description Needs `reports.view` for the Location (with it for some Locations only, the report covers those; a Location the caller cannot see answers 404). Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days). A `slot` row is a booking placed over a taken slot; a `seat` row is an attendee beyond a session’s capacity. `reason` is the staff-entered text given when overbooking; `allowed_by` is who made the audited write (null when the audit row is gone). There is no revenue in it: Scheduling Locations have no invoices, and a figure appears only with a finance source. Built from the booking tables on every read, so it always matches the bookings. `truncated` is true when more rows exist than `limit` (default 200, at most 500).
+         */
+        get: operations["getOverbookingReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3266,6 +3286,28 @@ export interface components {
         };
         SlotReservationReleased: {
             id: string;
+        };
+        OverbookingRow: {
+            /** @enum {string} */
+            kind: "slot" | "seat";
+            booking_id: string;
+            location_id: string;
+            resource_id: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            reason: string | null;
+            allowed_by: {
+                actor_type: string;
+                actor_id: string | null;
+            } | null;
+            /** Format: date-time */
+            allowed_at: string | null;
+        };
+        OverbookingReport: {
+            data: components["schemas"]["OverbookingRow"][];
+            truncated: boolean;
         };
     };
     responses: {
@@ -8507,6 +8549,37 @@ export interface operations {
             409: components["responses"]["Problem"];
             410: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getOverbookingReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                location_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overbooked slots and seats. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverbookingReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

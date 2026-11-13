@@ -4914,6 +4914,46 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/overbooking:
+    get:
+      operationId: getOverbookingReport
+      tags: [Bookings]
+      summary: Overbooked slots and seats that still stand
+      description: >
+        Needs `reports.view` for the Location (with it for some Locations only, the report covers those; a Location the
+        caller cannot see answers 404). Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days).
+        A `slot` row is a booking placed over a taken slot; a `seat` row is an attendee beyond a session’s capacity.
+        `reason` is the staff-entered text given when overbooking; `allowed_by` is who made the audited write (null when
+        the audit row is gone). There is no revenue in it: Scheduling Locations have no invoices, and a figure appears only
+        with a finance source. Built from the booking tables on every read, so it always matches the bookings.
+        `truncated` is true when more rows exist than `limit` (default 200, at most 500).
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 40 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 40 }
+        - name: location_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200':
+          description: The overbooked slots and seats.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OverbookingReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -6390,3 +6430,32 @@ components:
       additionalProperties: false
       properties:
         id: { type: string }
+    OverbookingRow:
+      type: object
+      required: [kind, booking_id, location_id, resource_id, starts_at, ends_at, reason, allowed_by, allowed_at]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [slot, seat] }
+        booking_id: { type: string }
+        location_id: { type: string }
+        resource_id: { type: [string, 'null'] }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        reason: { type: [string, 'null'] }
+        allowed_by:
+          type: [object, 'null']
+          required: [actor_type, actor_id]
+          additionalProperties: false
+          properties:
+            actor_type: { type: string }
+            actor_id: { type: [string, 'null'] }
+        allowed_at: { type: [string, 'null'], format: date-time }
+    OverbookingReport:
+      type: object
+      required: [data, truncated]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/OverbookingRow' }
+        truncated: { type: boolean }
