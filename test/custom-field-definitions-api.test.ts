@@ -29,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerContactPermissions, registerContactRoutes } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS } from '../src/platform/http/problems.ts';
@@ -120,6 +121,8 @@ beforeAll(async () => {
   t = await createTestDb();
   keys = testKeys();
   registry.register(idempotencyExpireKind(clock, () => registry));
+  // creating a contact queues the change-feed job (as test/contact-api.test.ts registers it)
+  registry.register(feedSequencerKind(clock, () => registry));
   api = await startApi(t.db, clock, {
     registry,
     permissions,
@@ -396,7 +399,7 @@ describe('GET /v1/custom-field-definitions', () => {
 describe('POST /v1/custom-field-definitions', () => {
   it('creates each of the five types: 201, the definition, ETag "1", stored, listed, audited', async () => {
     for (const field_type of ['text', 'number', 'date', 'boolean'] as const) {
-      const res = await create(admin, { field_type, required: field_type === 'number', filterable: true });
+      const res = await create(admin, { field_type, filterable: true }); // never `required`: it would reach later contact creates in this tenant
       expect(res.status, field_type).toBe(201);
       const def = (await res.json()) as Def;
       expect(def).toMatchObject({
@@ -647,12 +650,12 @@ describe('PATCH /v1/custom-field-definitions/{id}: preconditions and permissions
     const b1 = (await r1.json()) as Def;
     expect(b1).toMatchObject({ label: 'After one', status: 'active' });
     expect(quoted(b1.etag)).toBe('"2"');
-    const r2 = await patch(admin, def, { required: true }, '"2"');
+    const r2 = await patch(admin, def, { filterable: true }, '"2"');
     expect(r2.status).toBe(200);
     expect(r2.headers.get('etag')).toBe('"3"');
     const row = (await list(admin, 'contact')).find((d) => d.id === def.id) as Def;
     expect(quoted(row.etag)).toBe('"3"');
-    expect(row).toMatchObject({ label: 'After one', required: true });
+    expect(row).toMatchObject({ label: 'After one', filterable: true });
     expect((await dbRows(A.tenantId, 'contact')).find((r) => r.id === def.id)?.version).toBe(3);
     await problem(await patch(admin, def, { label: 'Too late' }, quoted(def.etag)), 'precondition_failed');
   });
