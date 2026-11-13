@@ -715,6 +715,57 @@ describe('attendance', () => {
   });
 });
 
+describe('taking one attendee out of a group booking', () => {
+  it('frees the seat, is audited once, refuses people who came or did not, and hides other bookings', async () => {
+    const c = await chair();
+    const day = '2026-12-19';
+    const [p1, p2, p3] = [await contact(), await contact(), await contact()] as string[];
+    const b = await made({
+      starts_at: at(day, '09:00'),
+      resource_ids: [c],
+      service_id: groupSvc,
+      contact_ids: [p1, p2],
+    });
+    const [a1, a2] = b.attendees.map((a: Json) => a.id) as string[];
+    const url = (id: string) => `/v1/bookings/${b.id}/attendees/${id}/cancel`;
+    // full: a third person is refused until a seat is freed
+    await problem(await post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p3 }), 'capacity_full');
+    // a person without bookings.manage cannot do it, whatever the ids
+    expect((await post(viewer, url(a1 as string), undefined)).status).toBe(403);
+    const gone = await ok(await post(front, url(a1 as string), undefined), 200);
+    validate('BookingAttendance', gone);
+    expect(gone.status).toBe('cancelled');
+    // the booking stays, with one person fewer on the seat count; the seat is free again
+    const mid = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    expect(mid.status).toBe('booked');
+    await ok(await post(front, `/v1/bookings/${b.id}/attendees`, { contact_id: p3 }), 201);
+    // removing the same person twice is not allowed now; a person who attended stays
+    await problem(await post(front, url(a1 as string), undefined), 'bad_request');
+    await ok(await post(front, `/v1/bookings/${b.id}/attendees/${a2}/attended`, undefined), 200);
+    await problem(await post(front, url(a2 as string), undefined), 'bad_request');
+    const acts = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.selectFrom('platform.audit_log').select('action').where('entity_id', '=', b.id).execute(),
+    );
+    expect(acts.filter((a) => a.action === 'booking.attendance_cancel')).toHaveLength(1);
+    // another booking's attendee, an unknown one and a malformed id are one 404
+    const other = await made({
+      starts_at: at(day, '11:00'),
+      resource_ids: [c],
+      contact_ids: [await contact()],
+    });
+    const bodies = new Set<string>();
+    for (const id of [other.attendees[0].id, uuidv7(), 'nope']) {
+      const res = await post(front, url(id), undefined);
+      expect(res.status).toBe(404);
+      bodies.add(await res.text());
+    }
+    expect(bodies.size).toBe(1);
+    // a cancelled booking refuses
+    await ok(await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'closed' }), 200);
+    await problem(await post(front, url(a1 as string), undefined), 'booking_cancelled');
+  });
+});
+
 describe('an external Location (Unite)', () => {
   it('every write answers 422 and stores nothing; reads still work', async () => {
     const c = await t.db.withTenant(A.tenantId, async ({ db }) => {
@@ -788,7 +839,7 @@ describe('an external Location (Unite)', () => {
       await w('POST', `/v1/bookings/${existing.bookingId}/attendees`, { contact_id: await contact() }),
       E,
     );
-    for (const step of ['confirm', 'attended', 'no-show'])
+    for (const step of ['confirm', 'attended', 'no-show', 'cancel'])
       await problem(
         await w('POST', `/v1/bookings/${existing.bookingId}/attendees/${existing.attendeeId}/${step}`),
         E,
