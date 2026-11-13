@@ -88,7 +88,7 @@ revoke update on iam.role from crm_app;
 grant update (name) on iam.role to crm_app;
 create unique index if not exists role_one_system on iam.role (tenant_id) where is_system;
 
--- 5. The Resource table. A Resource that is a person is linked to a Membership, or explicitly marked "no CRM
+-- 4. The Resource table. A Resource that is a person is linked to a Membership, or explicitly marked "no CRM
 --    user" (PADR-033): without either, a doctor's patients cannot be found and nobody finds out, so the setup check
 --    lists such Resources. Constant default: metadata only, no table rewrite. The constraints are added NOT VALID and
 --    validated in the same transaction: the Resource table is small (a few rows per tenant) and no production tenant
@@ -114,7 +114,7 @@ $resource$;
 create unique index if not exists bookable_resource_membership_uq
   on platform.bookable_resource (tenant_id, membership_id) where membership_id is not null;
 
--- 6. (last: ACCESS EXCLUSIVE on iam.role_assignment, which every request reads, is held for the shortest time)
+-- 5. (last: ACCESS EXCLUSIVE on iam.role_assignment, which every request reads, is held for the shortest time)
 --    The scope type `treating_doctor` becomes assignable (PADR-040). It has no Location: the existing second check
 --    `(scope_type = 'location') = (location_id is not null)` already makes location_id null for it.
 do $scope$
