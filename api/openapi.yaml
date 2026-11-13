@@ -4950,6 +4950,39 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees/{attendeeId}/cancel:
+    post:
+      operationId: cancelBookingAttendee
+      tags: [Bookings]
+      summary: Take one attendee out of a booking
+      description: >
+        Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The attendee’s state and the booking’s version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingAttendance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/slot-reservations:
     post:
       operationId: createSlotReservation
