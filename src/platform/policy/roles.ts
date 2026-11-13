@@ -25,8 +25,14 @@ export interface RoleCtx {
   correlationId: string;
 }
 
+// May the caller give this permission in this scope? Tenant-wide needs it tenant-wide; one Location needs it there (or
+// tenant-wide); treating scope needs it tenant-wide or as a treating doctor (it is narrower than tenant-wide).
 const covers = (g: Grants, permission: string, scope: GrantScope) =>
-  scope.type === 'tenant' ? g.has(permission) : g.has(permission, scope.locationId);
+  scope.type === 'tenant'
+    ? g.has(permission)
+    : scope.type === 'location'
+      ? g.has(permission, scope.locationId)
+      : g.has(permission) || g.hasTreating(permission);
 
 async function deny(
   c: RoleCtx,
@@ -183,7 +189,7 @@ export async function replaceAssignments(
 }
 
 const scopeKey = (roleId: string, scope: GrantScope) =>
-  `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : '*'}`;
+  `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : scope.type === 'treating_doctor' ? 'treating' : '*'}`;
 
 /**
  * "You may only take away what you could give" (UI1-13, the mirror of PADR-040): the caller must be allowed to
@@ -211,7 +217,9 @@ export async function takeAwayDecision(
     const scope: GrantScope =
       r.scope_type === 'location' && r.location_id
         ? { type: 'location', locationId: r.location_id }
-        : { type: 'tenant' };
+        : r.scope_type === 'treating_doctor'
+          ? { type: 'treating_doctor' }
+          : { type: 'tenant' };
     if (kept.has(scopeKey(r.role_id, scope))) continue;
     const permissions = await permissionsOf(c.tx, r.role_id);
     const denial = await assignDenial(c, target, permissions, scope);

@@ -11,14 +11,15 @@ export interface PermissionDef {
 }
 
 /**
- * Scope types. Only `tenant` and `location` are enforced now; the others are registered so roles and the
- * enforcement point can be extended without a schema change (05e §3: launch scope, built after S17-11).
+ * Scope types. `tenant`, `location` and `treating_doctor` (M2-08) are enforced; the others are registered so roles
+ * and the enforcement point can be extended without a schema change (05e §3: launch scope, built after S17-11).
+ * `break_glass` stays unimplemented as a role scope: break-glass access is its own table of time-limited grants.
  */
 export const SCOPE_TYPES = {
   tenant: { implemented: true },
   location: { implemented: true },
   break_glass: { implemented: false },
-  treating_doctor: { implemented: false },
+  treating_doctor: { implemented: true },
   guardian: { implemented: false },
   representative: { implemented: false },
 } as const;
@@ -71,6 +72,7 @@ export function platformPermissions(): PermissionCatalogue {
   p('workflows.publish', 'Publish workflows');
   p('workflows.publish_chained', 'Publish workflows that start other workflows');
   p('scheduling.overbook', 'Book past the normal limit');
+  p('break_glass.use', 'Open one Contact you do not treat, with a reason, for a short time (audited)');
   p('reports.view', 'See reports and dashboards');
   p('reports.portfolio', 'See the portfolio view across tenants');
   p('referral_report.view', 'See the referral report');
