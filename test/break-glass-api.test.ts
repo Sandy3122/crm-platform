@@ -16,6 +16,7 @@ import {
   contactErasureKind,
   createContact,
   eraseContact,
+  placeContactHold,
   proposeMerge,
   registerBreakGlassRoutes,
   registerContactPermissions,
@@ -36,6 +37,7 @@ import {
   createAccess,
   Grants,
   platformPermissions,
+  scrubBreakGlassGrantsOfContacts,
 } from '../src/platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../src/platform/relationship/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
@@ -46,6 +48,7 @@ import {
   capture,
   grantPermissions,
   grantTreatingPermissions,
+  makeServiceClient,
   makeSession,
   stable,
   startApi,
@@ -99,6 +102,11 @@ let B: Tenant;
 let locA1: string;
 let svcA: string;
 let seq = 0;
+/** what src/app/compose.ts runs at the end of an erasure for the two tables of this task */
+const eraseHook = async (c: ContactCtx, e: { erasedIds: string[] }) => ({
+  service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+  break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+});
 const lines: string[] = [];
 const ids: Record<string, string> = {};
 interface Person {
@@ -202,7 +210,7 @@ beforeAll(async () => {
   registry.register(idempotencyExpireKind(clock, () => registry));
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(contactErasureKind(t.db));
-  const log = createLogger({
+  const logger = createLogger({
     clock,
     destination: {
       write: (l: string) => {
@@ -210,8 +218,8 @@ beforeAll(async () => {
         return true;
       },
     } as never,
-  }).with({ tenantId: 'platform', correlationId: 'break-glass-test' });
-  const alert = breakGlassAlert(log, new MetricsRegistry());
+  });
+  const alert = breakGlassAlert(logger, new MetricsRegistry());
   api = await startApi(t.db, clock, {
     registry,
     permissions,
@@ -244,6 +252,14 @@ beforeAll(async () => {
   people.other = await staff(A, 'other', { tenantWide: ['break_glass.use'], treating: ['contacts.view'] });
   people.rolesAdmin = await staff(A, 'rolesadmin', { tenantWide: ['roles.manage'] });
   people.plain = await staff(A, 'plain', { tenantWide: ['locations.view'] });
+  people.holdDoc = await staff(A, 'holddoc', {
+    tenantWide: ['break_glass.use'],
+    treating: ['contacts.view', 'retention_hold.view'],
+  });
+  people.permLoss = await staff(A, 'permloss', {
+    tenantWide: ['break_glass.use'],
+    treating: ['contacts.view'],
+  });
   people.docB = await staff(B, 'docb', { tenantWide: ['break_glass.use'], treating: ['contacts.view'] });
 
   const linked = (tenant: Tenant, name: string, membershipId: string) =>
@@ -271,6 +287,13 @@ beforeAll(async () => {
   ids.loser = await patient(A, `${NAME_MARK} Loser`, locA1);
   ids.survivor = await patient(A, `${NAME_MARK} Survivor`, locA1);
   ids.erased = await patient(A, `${NAME_MARK} Erased`, locA1);
+  ids.held = await patient(A, `${NAME_MARK} Held`, locA1);
+  ids.heldLater = await patient(A, `${NAME_MARK} Held Later`, locA1);
+  ids.loser2 = await patient(A, `${NAME_MARK} Loser Two`, locA1);
+  ids.surv2 = await patient(A, `${NAME_MARK} Survivor Two`, locA1);
+  ids.loser3 = await patient(A, `${NAME_MARK} Loser Three`, locA1);
+  ids.permTarget = await patient(A, `${NAME_MARK} Perm Target`, locA1);
+  ids.scrub = await patient(A, `${NAME_MARK} Scrub`, locA1);
   ids.bee = await patient(B, 'Bee Patient', B.locationIds[0] as string);
   await inTenant(A, (tx) =>
     createBooking(
@@ -300,9 +323,10 @@ beforeAll(async () => {
   await inTenant(A, (tx) =>
     confirmMerge({ ...ctx(tx), actor: { ...ctx(tx).actor, actorId: uuidv7() } }, prop.id, {}),
   );
-  const hook = async (c: ContactCtx, e: { erasedIds: string[] }) => ({
-    service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
-  });
+  await inTenant(A, (tx) =>
+    placeContactHold(ctx(tx), ids.held as string, { reason: 'dispute', reviewOn: '2027-01-01' }),
+  );
+  const hook = eraseHook;
   await inTenant(A, (tx) =>
     eraseContact(ctx(tx), ids.erased as string, { keys: fpKeys, grants: ERASER, hooks: [hook] }),
   );
@@ -417,6 +441,9 @@ describe('a grant opens exactly one Contact, is audited, alerts and hides the no
       expires_at: body.grant.expires_at,
     });
     expect(events('break_glass.granted')).toHaveLength(1);
+    // the line carries the REQUEST's tenant and a correlation id, so an operator can find the grant and its audit rows
+    expect(events('break_glass.granted')[0]).toMatchObject({ tenant_id: A.tenantId });
+    expect(events('break_glass.granted')[0].correlation_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(events('break_glass.granted')[0]).toMatchObject({
       ref_type: 'break_glass_grant',
       ref_id: grantId,
@@ -493,7 +520,17 @@ describe('a grant opens exactly one Contact, is audited, alerts and hides the no
       { name: 'Changed' },
       { 'if-match': '"1"' },
     );
-    expect([403, 404]).toContain(patch.status);
+    const unknownPatch = await capture(`${api.base}/v1/contacts/${uuidv7()}`, {
+      method: 'PATCH',
+      ...withSession(cookie, {
+        'content-type': 'application/json',
+        'idempotency-key': uuidv7(),
+        'if-match': '"1"',
+      }),
+      body: JSON.stringify({ name: 'Changed' }),
+    });
+    expect(patch.status).toBe(404);
+    expect(unknownPatch.status).toBe(404);
     // another person with the same permission has no grant for it
     const otherOnTarget = await capture(
       `${api.base}/v1/contacts/${ids.target}`,
@@ -532,7 +569,12 @@ describe('a grant opens exactly one Contact, is audited, alerts and hides the no
     await detail(cookie, ids.target as string);
     expect(events('break_glass.used').length).toBe(firstWindow + 1);
     expect((await auditRows('contact.break_glass_read')).length).toBe(reads.length + 2);
-    expect(events('break_glass.used').every((e) => e.ref_id === grantId)).toBe(true);
+    expect(events('break_glass.used').every((e) => e.ref_id === grantId && e.tenant_id === A.tenantId)).toBe(
+      true,
+    );
+    // a record opened through a grant is never kept by a browser or proxy
+    const viaGrant = await detail(cookie, ids.target as string);
+    expect(viaGrant.headers.get('cache-control')).toBe('no-store');
   });
 
   it('the note and the person appear in no answer, audit row, feed entry, idempotency record or log line', async () => {
@@ -657,7 +699,6 @@ describe('the table', () => {
     const [row] = await grantRows();
     expect(row).toBeDefined();
     for (const set of [
-      { note: 'edited' },
       { expires_at: new Date('2099-01-01T00:00:00Z') },
       { contact_id: uuidv7() },
       { reason_code: 'other' as const },
@@ -704,5 +745,117 @@ describe('the table', () => {
       code: '23514',
     });
     await expect(insert({})).resolves.toBeUndefined();
+  });
+});
+
+describe('what the design promised and the audits asked for', () => {
+  it('taking break_glass.use away closes the open grants at once', async () => {
+    const cookie = people.permLoss?.cookie as string;
+    expect((await open(cookie, goodBody(ids.permTarget as string))).status).toBe(201);
+    expect((await detail(cookie, ids.permTarget as string)).status).toBe(200);
+    await inTenant(A, async ({ db }) => {
+      await db
+        .deleteFrom('iam.role_permission')
+        .where('permission', '=', 'break_glass.use')
+        .where(
+          'role_id',
+          'in',
+          db
+            .selectFrom('iam.role_assignment')
+            .select('role_id')
+            .where('membership_id', '=', people.permLoss?.membershipId as string),
+        )
+        .execute();
+    });
+    const unknown = await capture(`${api.base}/v1/contacts/${uuidv7()}`, withSession(cookie));
+    const closed = await capture(`${api.base}/v1/contacts/${ids.permTarget}`, withSession(cookie));
+    expect(closed.status).toBe(404);
+    expect(stable(closed)).toEqual(stable(unknown));
+  });
+
+  it('a held Contact is the same 404 to open, and a hold placed after the grant closes it for a caller without retention_hold.view', async () => {
+    const doc = people.other?.cookie as string;
+    const probe = (contact_id: string) =>
+      capture(`${api.base}/v1/break-glass`, {
+        method: 'POST',
+        ...withSession(doc, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+        body: JSON.stringify(goodBody(contact_id)),
+      });
+    const unknown = await probe(uuidv7());
+    const held = await probe(ids.held as string);
+    expect(held.status).toBe(404);
+    expect(stable(held)).toEqual(stable(unknown));
+    // a grant opened first, a hold placed after
+    const hold = people.holdDoc?.cookie as string;
+    expect((await open(hold, goodBody(ids.heldLater as string))).status).toBe(201);
+    expect((await detail(hold, ids.heldLater as string)).status).toBe(200);
+    await inTenant(A, (tx) =>
+      placeContactHold(ctx(tx), ids.heldLater as string, { reason: 'dispute', reviewOn: '2027-01-01' }),
+    );
+    // holdDoc holds retention_hold.view only as a treating doctor; the patient is not treated, so the hold still hides it
+    const after = await capture(`${api.base}/v1/contacts/${ids.heldLater}`, withSession(hold));
+    const unknownGet = await capture(`${api.base}/v1/contacts/${uuidv7()}`, withSession(hold));
+    expect(after.status).toBe(404);
+    expect(stable(after)).toEqual(stable(unknownGet));
+  });
+
+  it('a Contact merged after the grant: 404 when the survivor is out of reach, a redirect (still audited) when it is in reach', async () => {
+    const cookie = people.doc?.cookie as string;
+    expect((await open(cookie, goodBody(ids.loser2 as string))).status).toBe(201);
+    expect((await open(cookie, goodBody(ids.loser3 as string))).status).toBe(201);
+    const mergeInto = async (loserId: string, survivorId: string) => {
+      const prop = await inTenant(A, (tx) => proposeMerge(ctx(tx), { loserId, survivorId }));
+      await inTenant(A, (tx) =>
+        confirmMerge({ ...ctx(tx), actor: { ...ctx(tx).actor, actorId: uuidv7() } }, prop.id, {}),
+      );
+    };
+    await mergeInto(ids.loser2 as string, ids.surv2 as string); // the survivor is nobody's: out of reach
+    await mergeInto(ids.loser3 as string, ids.treated as string); // the survivor is Dr Glass's patient: in reach
+    const manual = (id: string) =>
+      capture(`${api.base}/v1/contacts/${id}`, { ...withSession(cookie), redirect: 'manual' });
+    const unknown = await manual(uuidv7());
+    const out = await manual(ids.loser2 as string);
+    expect(out.status).toBe(404);
+    expect(stable(out)).toEqual(stable(unknown));
+    const readsBefore = (await auditRows('contact.break_glass_read')).length;
+    const inReach = await manual(ids.loser3 as string);
+    expect(inReach.status).toBe(301);
+    expect((await auditRows('contact.break_glass_read')).length).toBe(readsBefore + 1);
+  });
+
+  it('a service client can neither open nor list grants: 403', async () => {
+    await makeServiceClient(t.db, A.tenantId, 'svc-glass', ['break_glass.use', 'contacts.view']);
+    const token = await api.token({ tenantId: A.tenantId, clientId: 'svc-glass' });
+    const headers = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      'idempotency-key': uuidv7(),
+    };
+    const post = await fetch(`${api.base}/v1/break-glass`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(goodBody(ids.target4 as string)),
+    });
+    expect(post.status).toBe(403);
+    const list = await fetch(`${api.base}/v1/break-glass`, { headers: { authorization: `Bearer ${token}` } });
+    expect(list.status).toBe(403);
+  });
+
+  it('erasure scrubs the note, ends the grants and keeps the rows (ids, codes, times)', async () => {
+    const cookie = people.doc?.cookie as string;
+    const made = await (await open(cookie, goodBody(ids.scrub as string))).json();
+    const before = (await grantRows()).find((g) => g.id === made.grant.id);
+    expect(before?.note).toBe(NOTE);
+    await inTenant(A, (tx) =>
+      eraseContact(ctx(tx), ids.scrub as string, { keys: fpKeys, grants: ERASER, hooks: [eraseHook] }),
+    );
+    const after = (await grantRows()).find((g) => g.id === made.grant.id);
+    expect(after?.note).toBe('erased');
+    expect(after?.revoked_at).not.toBeNull();
+    expect(after?.contact_id).toBe(ids.scrub);
+    expect(JSON.stringify((await grantRows()).filter((g) => g.contact_id === ids.scrub))).not.toContain(
+      NOTE_WORD,
+    );
+    expect((await detail(cookie, ids.scrub as string)).status).toBe(404);
   });
 });
