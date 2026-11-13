@@ -1,4 +1,5 @@
 export { type Access, createAccess } from './access.ts';
+export { type AdminRoleResult, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from './admin-role.ts';
 export {
   PermissionCatalogue,
   type PermissionDef,
