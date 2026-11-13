@@ -8,6 +8,7 @@
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
+import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import {
   enqueue,
@@ -18,6 +19,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../../platform/work/index.ts';
+import { bulkStageKind } from './bulk-kinds.ts';
 import {
   backlogBatch,
   deleteExpiredPreviews,
@@ -46,6 +48,8 @@ export interface InactivityKindDeps {
   batchSize?: number;
   /** the parameter catalogue and template (default: the dental template) */
   inactivity?: InactivityConfig;
+  /** the permission catalogue the bulk work reads the starter's grants with (default: platform + this module) */
+  permissions?: PermissionCatalogue;
 }
 
 /** The daily forward-rule sweep (origin system; emits inquiry.stage_changed) and the expired-preview cleanup. */
@@ -191,6 +195,7 @@ export function registerInquiryKinds(
   const full = { ...deps, registry };
   registry.register(inactivitySweepKind(full));
   registry.register(inactivityBacklogKind(full));
+  registry.register(bulkStageKind(full));
 }
 
 /**
