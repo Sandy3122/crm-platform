@@ -1,6 +1,8 @@
 // Role bootstrap (M2-03a): the first admin gets a "Tenant admin" role holding the whole catalogue, so the role
 // helpers (which need `roles.manage`) can run at all. Real PostgreSQL; synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
+import { provisionTenantWithAdmin } from '../src/app/provision.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { loadGrants } from '../src/platform/policy/grants.ts';
 import {
@@ -183,5 +185,28 @@ describe('ensureTenantAdminRole', () => {
       ),
     );
     expect(out).toMatchObject({ ok: false, reason: 'not_allowed' });
+  });
+
+  it('provisionTenantWithAdmin: a new tenant’s first admin can use roles and scheduling at once, with the whole catalogue', async () => {
+    const out = await provisionTenantWithAdmin(t.db, {
+      name: 'Admin role D',
+      countryCode: 'AE',
+      locations: [{ name: 'D main', countryCode: 'AE' }],
+      firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: 'admin-of-d' },
+    });
+    const full = buildPermissionCatalogue();
+    const g = await grantsOf(out.tenantId, out.adminMembershipId as string, full);
+    for (const p of full.list()) expect(g.has(p.key), p.key).toBe(true);
+    expect(g.has('scheduling.manage')).toBe(true);
+    // without a first admin there is no role to give
+    const none = await provisionTenantWithAdmin(t.db, {
+      name: 'Admin role E',
+      countryCode: 'AE',
+      locations: [{ name: 'E main', countryCode: 'AE' }],
+    });
+    const roles = await t.db.withTenant(none.tenantId, (tx) =>
+      tx.db.selectFrom('iam.role').select('id').execute(),
+    );
+    expect(roles).toEqual([]);
   });
 });
