@@ -4495,7 +4495,8 @@ paths:
         reservations including their buffers, no earlier than the Location's minimum notice and no later than its
         horizon. Hours are local wall-clock times of the Location's time zone; slot times are UTC instants. Slots are
         sorted by start then resource; `truncated` is true when more exist than `limit` (default 100, at most 500): ask
-        a narrower range. Read only: nothing is held (a reservation does that).
+        a narrower range. A Location whose bookings are kept in an external system answers 422
+        `field_owned_by_external_system` (its slots come from that system). Read only: nothing is held (a reservation does that).
       parameters:
         - name: location_id
           in: query
@@ -4531,6 +4532,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
 components:

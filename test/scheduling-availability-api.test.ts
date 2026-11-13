@@ -39,6 +39,7 @@ let keys: IdentityKeys;
 let loc: string;
 let loc2: string;
 let viewer: string;
+let admin: string;
 let nobody: string;
 let scoped: string; // view at loc2 only
 let adminB: string;
@@ -140,6 +141,7 @@ beforeAll(async () => {
       .execute();
   });
   viewer = await member(A.tenantId, ['scheduling.view'], 'viewer');
+  admin = await member(A.tenantId, ['scheduling.view', 'scheduling.manage'], 'admin');
   nobody = await member(A.tenantId, ['locations.view'], 'nobody');
   scoped = await member(A.tenantId, ['scheduling.view'], 'scoped', loc2);
   adminB = await member(B.tenantId, ['scheduling.view', 'scheduling.manage'], 'adminb');
@@ -296,7 +298,11 @@ describe('a slot offered is a slot the booking commands accept', () => {
     for (const local of ['10:30', '11:00', '11:15', '11:45']) {
       const accepted = await book(chair1, local, bufferedId).then(
         () => true,
-        (e) => (e as { code?: string }).code === 'slot_conflict' && false,
+        (e) => {
+          // only a clash is a refusal; any other failure is a real error and must fail the test
+          if ((e as { code?: string }).code !== 'slot_conflict') throw e;
+          return false;
+        },
       );
       expect(accepted, `slot ${local}`).toBe(nowOffered.has(at(local)));
       // each accepted booking changes the picture: refresh the offer
@@ -474,5 +480,21 @@ describe('who may search, and what a refusal looks like', () => {
       db.selectFrom('platform.resource_occupancy').select('id').execute(),
     );
     expect(after.length).toBe(before.length);
+  });
+
+  it('a Location whose bookings are external answers 422: its slots would not be bookable here', async () => {
+    const ext = await asAdmin(async ({ db }) => {
+      const l = await db
+        .insertInto('platform.location')
+        .values({ name: 'Unite clinic', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto('platform.location_booking_connection')
+        .values({ location_id: l.id, provider: 'unite' })
+        .execute();
+      return l.id;
+    });
+    await problem(await search(admin, { location_id: ext }), 'field_owned_by_external_system');
   });
 });

@@ -2,9 +2,11 @@
 // days, optionally for one resource. Needs `scheduling.view` for the Location (another tenant's Location, an unknown
 // one and a malformed one answer the same 404, as does a Location the caller cannot see). The slots come from the one
 // pure function (compute.ts) over data read the way the booking commands read it, so a slot offered is a slot the
-// commands accept. Reservations count as occupied. Read only: nothing is held. A page cap (`limit`, default 100,
+// commands accept. Reservations count as occupied. A Location whose bookings are external (Unite) answers 422
+// `field_owned_by_external_system`: slots from local configuration would not be bookable there. Read only: nothing is held. A page cap (`limit`, default 100,
 // at most 500) says `truncated: true` when more exist; ask a narrower range for the rest.
 import type { FastifyInstance } from 'fastify';
+import { assertSchedulingOwns } from '../../../platform/booking/index.ts';
 import type { Clock } from '../../../platform/clock/index.ts';
 import type { Pipeline } from '../../../platform/http/auth.ts';
 import { ProblemError } from '../../../platform/http/problems.ts';
@@ -88,6 +90,8 @@ export function registerAvailabilityRoute(
         };
         if (!isUuid(q.location_id) || !(await getLocation(p.tx, q.location_id))) return notFound();
         if (!grants.has(SCHEDULING_VIEW, q.location_id)) return notFound();
+        // a Location whose bookings are kept elsewhere has no Scheduling slots: its local configuration may be stale
+        await assertSchedulingOwns(p.tx, q.location_id);
         if (!isUuid(q.service_id)) return notFound();
         if (q.resource_id !== undefined && !isUuid(q.resource_id)) return notFound();
         const first = checkDay('from', q.from);
