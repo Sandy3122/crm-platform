@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../src/modules/scheduling/index.ts';
 import { createBooking, createReservation, reservationExpireKind } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS } from '../src/platform/http/problems.ts';
@@ -88,7 +89,13 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
-    configure: (s) => registerSchedulingRoutes(s.app, s.pipeline, { clock, registry, permissions }),
+    configure: (s) =>
+      registerSchedulingRoutes(s.app, s.pipeline, {
+        clock,
+        registry,
+        permissions,
+        bus: new EventBus(registry, clock),
+      }),
   });
   A = await makeTenant(t.db, 'Avail A', 'AE');
   B = await makeTenant(t.db, 'Avail B', 'IN');

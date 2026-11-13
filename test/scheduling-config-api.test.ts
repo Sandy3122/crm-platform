@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../src/modules/scheduling/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
+import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS } from '../src/platform/http/problems.ts';
@@ -83,7 +84,12 @@ beforeAll(async () => {
     registry,
     permissions,
     configure: (server) =>
-      registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions }),
+      registerSchedulingRoutes(server.app, server.pipeline, {
+        clock,
+        registry,
+        permissions,
+        bus: new EventBus(registry, clock),
+      }),
   });
   A = await makeTenant(t.db, 'Sched A', 'AE');
   B = await makeTenant(t.db, 'Sched B', 'IN');
