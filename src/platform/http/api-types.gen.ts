@@ -1976,7 +1976,7 @@ export interface paths {
         };
         /**
          * List bookings in a time range
-         * @description Needs `bookings.view`; with it for some Locations only, the list holds those Locations’ bookings. Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days), by start time. `location_id`, `resource_id` and `status` narrow the list. A Location or resource the caller cannot see answers the same 404 as an unknown one.
+         * @description Needs `bookings.view`; with it for some Locations only, the list holds those Locations’ bookings. Bookings that overlap `from` to `to` (date-times with an offset, at most 62 days), by start time. `location_id`, `resource_id` and `status` narrow the list. A Location the caller cannot see answers the same 404 as an unknown one; `resource_id` only narrows.
          */
         get: operations["listBookings"];
         put?: never;
@@ -2022,7 +2022,7 @@ export interface paths {
         put?: never;
         /**
          * Move a booking to another start time
-         * @description Needs `bookings.manage`. The new start is checked as when booking (400 `slot_not_available`, 409 `slot_conflict`); the same time changes nothing; a cancelled booking answers 409 `booking_cancelled`. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         * @description Needs `bookings.manage`. The new start is checked as when booking (400 `slot_not_available`, 409 `slot_conflict`); the same time changes nothing; a cancelled booking answers 409 `booking_cancelled`; an overbooked booking cannot be moved (400 `bad_request`, `overbooked_cannot_move`: cancel it and book again). Write answers are the summary: no attendee Contact ids and no cancel reason (they are not stored in the 24-hour replay store); read the detail with GET. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
          */
         post: operations["rescheduleBooking"];
         delete?: never;
@@ -2042,7 +2042,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a booking with a reason
-         * @description Needs `bookings.manage`. The reason is required (1 to 300 characters) and is kept on the booking; it never reaches logs, the audit trail or the change feed. Cancelling again changes nothing. The slot is free at once and every attendee is cancelled. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         * @description Needs `bookings.manage`. The reason is required (1 to 300 characters) and is kept on the booking; it never reaches logs, the audit trail or the change feed. Cancelling again changes nothing. The slot is free at once; attendees still booked or confirmed are cancelled, those already marked attended or no-show keep that. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
          */
         post: operations["cancelBooking"];
         delete?: never;
@@ -8200,7 +8200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingDetail"];
+                    "application/json": components["schemas"]["Booking"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -8264,7 +8264,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Moved (or unchanged). */
+            /** @description Moved (or unchanged); the summary, read the detail with GET. */
             200: {
                 headers: {
                     /** @description The record's ETag (its version, quoted). */
@@ -8272,7 +8272,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingDetail"];
+                    "application/json": components["schemas"]["Booking"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -8314,7 +8314,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingDetail"];
+                    "application/json": components["schemas"]["Booking"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -8354,7 +8354,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookingDetail"];
+                    "application/json": components["schemas"]["Booking"];
                 };
             };
             400: components["responses"]["Problem"];
