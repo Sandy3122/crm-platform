@@ -193,6 +193,36 @@ export async function grantPermissions(
   });
 }
 
+/** Test setup: the same as grantPermissions, but in the treating-doctor scope (M2-08): the Resources linked to the Membership decide. */
+export async function grantTreatingPermissions(
+  db: Database,
+  tenantId: string,
+  actor: { kind: 'membership' | 'service_client'; id: string },
+  permissions: string[],
+): Promise<void> {
+  await db.withTenant(tenantId, async ({ db: tx }) => {
+    const role = await tx
+      .insertInto('iam.role')
+      .values({ name: `test-treating-${uuidv7()}` })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await tx
+      .insertInto('iam.role_permission')
+      .values(permissions.map((permission) => ({ role_id: role.id, permission })))
+      .execute();
+    await tx
+      .insertInto('iam.role_assignment')
+      .values({
+        role_id: role.id,
+        membership_id: actor.kind === 'membership' ? actor.id : null,
+        service_client_id: actor.kind === 'service_client' ? actor.id : null,
+        scope_type: 'treating_doctor',
+        location_id: null,
+      })
+      .execute();
+  });
+}
+
 /** The X-CSRF-Token for a session, from its "s1.<tenant>.<secret>" value or a Cookie header that holds it. */
 export const csrfOf = (cookie: string): string => {
   const m = /(?:^|; *)(?:__Host-crm_session=)?s1\.[0-9a-f-]{36}\.([A-Za-z0-9_-]+)/.exec(cookie);

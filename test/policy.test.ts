@@ -13,8 +13,16 @@ import {
   Grants,
   PermissionCatalogue,
   platformPermissions,
+  takeAwayDecision,
 } from '../src/platform/policy/index.ts';
-import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
+import {
+  type ApiHarness,
+  grantPermissions,
+  grantTreatingPermissions,
+  makeSession,
+  startApi,
+  withSession,
+} from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 
@@ -396,5 +404,165 @@ describe('API: Locations go through the enforcement point', () => {
     expect(list.data.map((l) => l.id)).toEqual([A.locationIds[0]]);
     expect((await get(`/v1/locations/${A.locationIds[0]}`, cookie)).status).toBe(200);
     expect((await get(`/v1/locations/${locA2}`, cookie)).status).toBe(404);
+  });
+});
+
+describe('the treating-doctor scope (M2-08)', () => {
+  const treating = new Grants([{ permission: 'contacts.view', scope: { type: 'treating_doctor' } }]);
+  const mixed = new Grants([
+    { permission: 'contacts.view', scope: { type: 'treating_doctor' } },
+    { permission: 'contacts.view', scope: { type: 'location', locationId: 'L1' } },
+  ]);
+
+  it('has() and locations() ignore it (default deny); only hasTreating() and hasAny() see it', () => {
+    expect(treating.has('contacts.view')).toBe(false);
+    expect(treating.has('contacts.view', 'L1')).toBe(false);
+    expect(treating.locations('contacts.view')).toBe('none');
+    expect(treating.hasTreating('contacts.view')).toBe(true);
+    expect(treating.hasTreating('deals.view')).toBe(false);
+    expect(treating.hasAny('contacts.view')).toBe(true);
+    // beside a Location grant, the Location answers are exactly the Location's
+    expect(mixed.has('contacts.view', 'L1')).toBe(true);
+    expect(mixed.has('contacts.view', 'L2')).toBe(false);
+    expect(mixed.locations('contacts.view')).toEqual({ locationIds: ['L1'] });
+  });
+
+  it('a cache key tells a treating grant from a tenant-wide one; asTreating() is for one record only', () => {
+    const tenant = new Grants([{ permission: 'contacts.view', scope: { type: 'tenant' } }]);
+    expect(treating.fingerprint()).not.toBe(tenant.fingerprint());
+    expect(treating.fingerprint()).toContain('treating');
+    const lifted = new Grants([
+      { permission: 'health_data.view', scope: { type: 'treating_doctor' } },
+    ]).asTreating();
+    expect(lifted.has('health_data.view')).toBe(true);
+    // the original is untouched
+    expect(treating.has('contacts.view')).toBe(false);
+  });
+
+  it('loadGrants reads an assignment in the scope as a treating grant, without a Location', async () => {
+    const m = await member(A.tenantId);
+    await grantTreatingPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, [
+      'revenue.view',
+    ]);
+    const g = await t.db.withTenant(A.tenantId, (tx) =>
+      createAccess({ tx, catalogue, actor: { kind: 'membership', id: m.membershipId }, clock }).grants(),
+    );
+    expect(g.hasTreating('revenue.view')).toBe(true);
+    expect(g.has('revenue.view')).toBe(false);
+    expect(g.locations('revenue.view')).toBe('none');
+  });
+
+  it('the database refuses a treating assignment that names a Location, and a scope that is not enforced', async () => {
+    const m = await member(A.tenantId);
+    const role = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .insertInto('iam.role')
+        .values({ name: `chk-${++seq}` })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    );
+    const assign = (scope_type: string, location_id: string | null) =>
+      t.db.withTenant(A.tenantId, ({ db }) =>
+        db
+          .insertInto('iam.role_assignment')
+          .values({
+            role_id: role.id,
+            membership_id: m.membershipId,
+            scope_type: scope_type as 'tenant',
+            location_id,
+          })
+          .execute(),
+      );
+    await expect(assign('treating_doctor', A.locationIds[0] as string)).rejects.toMatchObject({
+      code: '23514',
+    });
+    await expect(assign('break_glass', null)).rejects.toMatchObject({ code: '23514' });
+    await expect(assign('treating_doctor', null)).resolves.toBeDefined();
+  });
+
+  describe('escalation', () => {
+    const holder = async (permissions: string[], how: 'tenant' | 'treating') => {
+      const m = await member(A.tenantId);
+      const actor = { kind: 'membership' as const, id: m.membershipId };
+      await grantPermissions(t.db, A.tenantId, actor, ['roles.manage']);
+      if (how === 'tenant') await grantPermissions(t.db, A.tenantId, actor, permissions);
+      else await grantTreatingPermissions(t.db, A.tenantId, actor, permissions);
+      return m.membershipId;
+    };
+    const run = <T>(actorId: string, fn: (c: Parameters<typeof createRole>[0]) => Promise<T>) =>
+      t.db.withTenant(A.tenantId, async (tx) => {
+        const actor = { kind: 'membership' as const, id: actorId };
+        const actorGrants = await createAccess({ tx, catalogue, actor, clock }).grants();
+        return fn({ tx, catalogue, actor, actorGrants, correlationId: uuidv7() });
+      });
+    const roleWith = async (permission: string) => {
+      const maker = await holder([permission], 'tenant');
+      return (await run(maker, (c) => createRole(c, `esc-${++seq}`, [permission]))).roleId as string;
+    };
+
+    it('a tenant-wide holder may give treating scope; a treating holder may give treating scope only', async () => {
+      const roleId = await roleWith('revenue.view');
+      const target = { kind: 'membership' as const, id: (await member(A.tenantId)).membershipId };
+      const tenantHolder = await holder(['revenue.view'], 'tenant');
+      expect(
+        await run(tenantHolder, (c) => assignRole(c, target, roleId, { type: 'treating_doctor' })),
+      ).toEqual({
+        ok: true,
+      });
+      const treatingHolder = await holder(['revenue.view'], 'treating');
+      const t2 = { kind: 'membership' as const, id: (await member(A.tenantId)).membershipId };
+      expect(
+        await run(treatingHolder, (c) => assignRole(c, t2, roleId, { type: 'treating_doctor' })),
+      ).toEqual({
+        ok: true,
+      });
+      // treating is narrower than tenant-wide or one Location: a treating holder cannot give either
+      const t3 = { kind: 'membership' as const, id: (await member(A.tenantId)).membershipId };
+      expect(await run(treatingHolder, (c) => assignRole(c, t3, roleId, { type: 'tenant' }))).toMatchObject({
+        ok: false,
+        reason: 'escalation',
+      });
+      expect(
+        await run(treatingHolder, (c) =>
+          assignRole(c, t3, roleId, { type: 'location', locationId: A.locationIds[0] as string }),
+        ),
+      ).toMatchObject({ ok: false, reason: 'escalation' });
+    });
+
+    it('someone who does not hold the permission at all cannot give it in treating scope', async () => {
+      const roleId = await roleWith('revenue.view');
+      const nobody = await holder(['locations.view'], 'tenant');
+      const target = { kind: 'membership' as const, id: (await member(A.tenantId)).membershipId };
+      expect(
+        await run(nobody, (c) => assignRole(c, target, roleId, { type: 'treating_doctor' })),
+      ).toMatchObject({
+        ok: false,
+        reason: 'escalation',
+      });
+    });
+
+    it('taking a treating assignment away needs the right to give it', async () => {
+      const roleId = await roleWith('revenue.view');
+      const target = { kind: 'membership' as const, id: (await member(A.tenantId)).membershipId };
+      await t.db.withTenant(A.tenantId, ({ db }) =>
+        db
+          .insertInto('iam.role_assignment')
+          .values({ role_id: roleId, membership_id: target.id, scope_type: 'treating_doctor' })
+          .execute(),
+      );
+      const nobody = await holder(['locations.view'], 'tenant');
+      const allowed = await holder(['revenue.view'], 'treating');
+      expect(await run(nobody, (c) => takeAwayDecision(c, target, null, clock.now()))).toMatchObject({
+        ok: false,
+        reason: 'escalation',
+      });
+      expect(await run(allowed, (c) => takeAwayDecision(c, target, null, clock.now()))).toEqual({ ok: true });
+      // keeping that very assignment means nothing is taken away
+      expect(
+        await run(nobody, (c) =>
+          takeAwayDecision(c, target, [{ roleId, scope: { type: 'treating_doctor' } }], clock.now()),
+        ),
+      ).toEqual({ ok: true });
+    });
   });
 });
