@@ -673,14 +673,24 @@ export async function visibleInquiryIds(
     .map((r) => r.id);
 }
 
-export async function moveStage(
-  c: InquiryCtx,
-  id: string,
-  input: { stageId: string; lostReasonId?: string | null; expectedVersion?: number },
-): Promise<InquiryRecord> {
-  const cur = await lockInquiryAndContact(c, id, input.expectedVersion);
+/** A bulk change asked to skip a record already in the target stage (thrown under the row lock, before any write). */
+export class InquiryAlreadyInStage extends Error {
+  constructor() {
+    super('the Inquiry is already in that stage');
+  }
+}
+
+/**
+ * The stage a move goes to and its lost reason, checked the one way every move checks them: an unknown stage is 400,
+ * a retired one 409 inquiry_stage_retired; a lost stage needs a known active lost reason (422 lost_reason_required,
+ * 400 for an unknown one) and any other stage refuses one (422 lost_reason_not_allowed).
+ */
+export async function resolveStageTarget(
+  tx: TenantTx,
+  input: { stageId: string; lostReasonId?: string | null },
+): Promise<{ id: string; category: Outcome; lostReasonId: string | null }> {
   const stage = isUuid(input.stageId)
-    ? await c.tx.db
+    ? await tx.db
         .selectFrom('inquiry.stage')
         .select(['id', 'category', 'retired_at'])
         .where('id', '=', input.stageId)
@@ -692,7 +702,7 @@ export async function moveStage(
   if (stage.category === 'lost') {
     if (lostReasonId === null) throw new ProblemError('lost_reason_required');
     const reason = isUuid(lostReasonId)
-      ? await c.tx.db
+      ? await tx.db
           .selectFrom('inquiry.lost_reason')
           .select(['id', 'retired_at'])
           .where('id', '=', lostReasonId)
@@ -700,6 +710,59 @@ export async function moveStage(
       : undefined;
     if (!reason || reason.retired_at !== null) bad('lost_reason_id', 'unknown');
   } else if (lostReasonId !== null) throw new ProblemError('lost_reason_not_allowed');
+  return { id: stage.id, category: stage.category, lostReasonId };
+}
+
+/**
+ * The candidates of a bulk change, by id: Location, stage, and whether the Contact is under a hold (with the
+ * Contact's own Location, where `retention_hold.view` is checked), exactly as `visibleInquiryIds` decides. Unknown
+ * ids (and another tenant's: RLS) are simply absent.
+ */
+export async function bulkCandidates(
+  tx: TenantTx,
+  ids: string[],
+): Promise<
+  Map<string, { locationId: string; stageId: string; held: boolean; contactLocationId: string | null }>
+> {
+  const wanted = [...new Set(ids.filter(isUuid))];
+  if (wanted.length === 0) return new Map();
+  const rows = await tx.db
+    .selectFrom('inquiry.inquiry as i')
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.tenant_id', '=', 'i.tenant_id').onRef('c.id', '=', 'i.contact_id'),
+    )
+    .select(['i.id', 'i.location_id', 'i.stage_id', 'i.contact_id', 'c.location_id as contact_location_id'])
+    .where('i.id', 'in', wanted)
+    .execute();
+  const held = await heldAmong(tx, 'contact', [...new Set(rows.map((r) => r.contact_id))]);
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        locationId: r.location_id,
+        stageId: r.stage_id,
+        held: held.has(r.contact_id),
+        contactLocationId: r.contact_location_id ?? null,
+      },
+    ]),
+  );
+}
+
+export async function moveStage(
+  c: InquiryCtx,
+  id: string,
+  input: {
+    stageId: string;
+    lostReasonId?: string | null;
+    expectedVersion?: number;
+    /** bulk: a record already in the target stage throws InquiryAlreadyInStage (under the lock, nothing written) */
+    skipIfAlready?: boolean;
+  },
+): Promise<InquiryRecord> {
+  const cur = await lockInquiryAndContact(c, id, input.expectedVersion);
+  if (input.skipIfAlready && cur.stage_id === input.stageId) throw new InquiryAlreadyInStage();
+  const stage = await resolveStageTarget(c.tx, input);
+  const lostReasonId = stage.lostReasonId;
   const now = c.clock.now();
   const open = stage.category === 'open';
   const version = cur.version + 1;

@@ -1,5 +1,24 @@
 // Inquiry module: the public interface (PADR-014, 018, 030, 034, 052). Enquiries, their stages and stored outcome,
 // attribution (first touch) and Referrers. Other modules use these commands and read functions, never the tables.
+
+export {
+  BULK_BATCH_SIZE,
+  BULK_JOB_REF,
+  BULK_MAX_IDS,
+  BULK_ORDERING_KEY,
+  BULK_STAGE_KIND,
+  type BulkJobRecord,
+  type BulkPreview,
+  type BulkStageRequest,
+  bulkBatch,
+  failOrphanedBulkJobs,
+  getBulkJob,
+  listBulkItems,
+  parseBulkStage,
+  previewBulkStage,
+  startBulkStage,
+} from './bulk.ts';
+export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
 export {
   type AttendeeLinkMethod,
   type CreateInquiryInput,
@@ -10,6 +29,7 @@ export {
   ensureInquirySetup,
   type FirstTouch,
   getInquiry,
+  InquiryAlreadyInStage,
   type InquiryCtx,
   type InquiryCustomWrite,
   type InquiryQuery,
@@ -23,6 +43,7 @@ export {
   listInquiriesOfContact,
   makeInquiryMergeMover,
   moveStage,
+  resolveStageTarget,
   StaleInquiryVersion,
   setReferrer,
   touchInquiry,
