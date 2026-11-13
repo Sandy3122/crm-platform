@@ -1956,7 +1956,7 @@ export interface paths {
         };
         /**
          * Free slots for a service at a Location
-         * @description Needs `scheduling.view` for the Location (another tenant's Location, an unknown or malformed id, a Location the caller cannot see, an unknown service or resource all answer the same 404). Free slots of the resources that may perform the service (its eligibility rows; none means every resource of the Location), over the local days `from` to `to`, at most 62 days. A slot is inside the Location's opening hours and the resource's working hours at that Location, outside closures, public holidays, breaks and time off, clear of other bookings and active reservations including their buffers, no earlier than the Location's minimum notice and no later than its horizon. Hours are local wall-clock times of the Location's time zone; slot times are UTC instants. Slots are sorted by start then resource; `truncated` is true when more exist than `limit` (default 100, at most 500): ask a narrower range. Read only: nothing is held (a reservation does that).
+         * @description Needs `scheduling.view` for the Location (another tenant's Location, an unknown or malformed id, a Location the caller cannot see, an unknown service or resource all answer the same 404). Free slots of the resources that may perform the service (its eligibility rows; none means every resource of the Location), over the local days `from` to `to`, at most 62 days. A slot is inside the Location's opening hours and the resource's working hours at that Location, outside closures, public holidays, breaks and time off, clear of other bookings and active reservations including their buffers, no earlier than the Location's minimum notice and no later than its horizon. Hours are local wall-clock times of the Location's time zone; slot times are UTC instants. Slots are sorted by start then resource; `truncated` is true when more exist than `limit` (default 100, at most 500): ask a narrower range. A Location whose bookings are kept in an external system answers 422 `field_owned_by_external_system` (its slots come from that system). Read only: nothing is held (a reservation does that).
          */
         get: operations["getSchedulingAvailability"];
         put?: never;
@@ -7787,6 +7787,7 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
