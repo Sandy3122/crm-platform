@@ -1,0 +1,629 @@
+// M3-09: external writes to Unite on real PostgreSQL (PADR-047, 005, 006): operation records, `submitting` before the
+// call, reconcile before any resend, the three-outcome rule, one operation at a time per appointment, writes outrank
+// polls. The simulator stands in for Unite. Synthetic data only.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addExternalRef, type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import { openAttention } from '../src/modules/integration/attention.ts';
+import { patientOf } from '../src/modules/integration/unite-patient.ts';
+import { createUniteSyncApplier, UNITE_PIN_KIND } from '../src/modules/integration/unite-sync.ts';
+import { createExternalBooking } from '../src/platform/booking/external.ts';
+import { type Clock, TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { EventBus } from '../src/platform/events/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import {
+  hasOpenWrite,
+  OperationInFlight,
+  requestExternalWrite,
+  simulatedUniteApi,
+  UNITE_WRITE_KIND,
+  type UniteApi,
+  type UniteAppointment,
+  UniteSimulator,
+  uniteWriteKind,
+  type WriteDeps,
+} from '../src/platform/unite/index.ts';
+import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+
+const START = '2026-06-02T08:00:00Z';
+const clock = new (class implements Clock {
+  #c = new TestClock(START);
+  now(): Date {
+    return this.#c.now();
+  }
+  advance(ms: number): void {
+    this.#c.advance(ms);
+  }
+  set(iso: string): void {
+    this.#c = new TestClock(iso);
+  }
+})();
+
+let t: TestDb;
+let A: Awaited<ReturnType<typeof makeTenant>>;
+let registry: WorkRegistry;
+let sim: UniteSimulator;
+let apiCalls: string[];
+let attentionKinds: string[];
+const s = { connection: '', service: '', loc: '' };
+const SECRET_NAME = 'Quillon Writewell';
+const SECRET_PIN = 'PIN-W-7001';
+const SECRET_MOBILE = '+971501119999';
+
+const countingApi = (): UniteApi => {
+  const inner = simulatedUniteApi(sim);
+  return new Proxy(inner, {
+    get(target, prop: keyof UniteApi) {
+      const fn = target[prop] as (...a: unknown[]) => unknown;
+      return (...args: unknown[]) => {
+        apiCalls.push(String(prop));
+        return fn(...args);
+      };
+    },
+  });
+};
+const writeDeps: WriteDeps = {
+  clock,
+  apiFor: () => countingApi(),
+  patientOf,
+  openAttention: async (tx, item) => {
+    attentionKinds.push(item.kind);
+    await openAttention(tx, { clock, registry }, item);
+  },
+  pacerGapMs: 0,
+};
+const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'm3-09', concurrency: 1 });
+const runDue = async () => {
+  const done: unknown[] = [];
+  for (let i = 0; i < 30; i++) {
+    const got = await pool().runOnce();
+    if (got.length === 0) return done;
+    done.push(...got);
+  }
+  return done;
+};
+const q = <T>(fn: (db: Parameters<Parameters<typeof t.db.withTenant>[1]>[0]['db']) => Promise<T>) =>
+  t.db.withTenant(A.tenantId, ({ db }) => fn(db));
+const cctx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]): ContactCtx => ({
+  tx,
+  clock,
+  registry,
+  actor: { actorType: 'system', actorId: null, correlationId: uuidv7() },
+  origin: 'sync',
+});
+
+const appt = (id: string, start: string, over: Partial<UniteAppointment> = {}): UniteAppointment => ({
+  AppointmentId: id,
+  ClinicId: 'C-1',
+  DoctorId: 'D-1',
+  PatientPIN: `P-${id}`,
+  PatientName: 'Patient Existing',
+  PatientMobile: '',
+  StartTime: start,
+  EndTime: start.replace(/:00$/, ':30'),
+  StatusCode: 'AAC',
+  VisitType: 'Check-up',
+  ...over,
+});
+
+/** An appointment that exists in Unite and in the CRM with its link (as the poll leaves it). */
+async function existing(a: UniteAppointment): Promise<{ bookingId: string; linkId: string }> {
+  sim.seed('C-1', [a]);
+  const applier = createUniteSyncApplier({ clock, registry, bus: new EventBus(registry, clock) });
+  await t.db.withTenant(A.tenantId, (tx) =>
+    applier.apply(tx, {
+      connection: { id: s.connection, environment: 'sandbox', credentialRef: 'sec_x' },
+      locationId: s.loc,
+      timeZone: 'Asia/Dubai',
+      clinicId: 'C-1',
+      window: 'near',
+      firstLoad: true,
+      now: clock.now(),
+      change: { added: [a], changed: [], unchanged: [], missing: [] },
+    }),
+  );
+  const r = await q(
+    async (db) =>
+      (
+        await sql<{
+          booking_id: string;
+          id: string;
+        }>`select booking_id, id from platform.booking_external_link where appointment_id = ${a.AppointmentId}`.execute(
+          db,
+        )
+      ).rows[0],
+  );
+  return { bookingId: r?.booking_id as string, linkId: r?.id as string };
+}
+
+const opRow = (id?: string) =>
+  q(
+    async (db) =>
+      (
+        await sql<{
+          id: string;
+          state: string;
+          attempts: number;
+          error_code: string | null;
+          change: Record<string, unknown>;
+          kind: string;
+        }>`
+        select id, state, attempts, error_code, change, kind from platform.external_operation
+         ${id ? sql`where id = ${id}` : sql``} order by created_at desc limit 1`.execute(db)
+      ).rows[0],
+  );
+const linkOf = (appointmentId: string) =>
+  q(
+    async (db) =>
+      (
+        await sql<{ fingerprint: string; raw_status: string; raw_start: string; sync_state: string }>`
+        select fingerprint, raw_status, raw_start, sync_state from platform.booking_external_link where appointment_id = ${appointmentId}`.execute(
+          db,
+        )
+      ).rows[0],
+  );
+const request = (
+  bookingId: string,
+  appointmentKey: string,
+  kind: 'create' | 'reschedule' | 'cancel' | 'status_update',
+  change = {},
+) =>
+  t.db.withTenant(A.tenantId, (tx) =>
+    requestExternalWrite(tx, registry, clock, {
+      connectionId: s.connection,
+      bookingId,
+      appointmentKey,
+      kind,
+      change,
+    }),
+  );
+
+beforeAll(async () => {
+  t = await createTestDb();
+  registry = new WorkRegistry();
+  registry.register(feedSequencerKind(clock, () => registry));
+  registry.register(uniteWriteKind(writeDeps));
+});
+afterAll(async () => {
+  await t?.dispose();
+});
+
+let round = 0;
+beforeEach(async () => {
+  clock.set(START);
+  sim = new UniteSimulator();
+  apiCalls = [];
+  attentionKinds = [];
+  round++;
+  A = await makeTenant(t.db, `Write A ${round}`, 'AE');
+  s.loc = A.locationIds[0] as string;
+  await q(async (db) => {
+    s.service = (
+      await sql<{
+        id: string;
+      }>`insert into platform.booking_service (name, duration_minutes) values ('Unmapped visit type', 30) returning id`.execute(
+        db,
+      )
+    ).rows[0]?.id as string;
+    s.connection = (
+      await sql<{
+        id: string;
+      }>`insert into platform.unite_connection (name, credential_ref, fallback_service_id)
+        values ('Write connection', 'sec_unite_connection_00000000000000000000000000000000', ${s.service}) returning id`.execute(
+        db,
+      )
+    ).rows[0]?.id as string;
+    await sql`insert into platform.location_booking_connection (location_id, provider, unite_connection_id, external_clinic_id)
+              values (${s.loc}, 'unite', ${s.connection}, 'C-1')`.execute(db);
+  });
+});
+
+describe('the work kind', () => {
+  it('declares every PADR-049 field: pool a, priority above polls, ordering key per appointment, lease above timeout', () => {
+    const k = registry.get(UNITE_WRITE_KIND);
+    expect(k).toMatchObject({
+      pool: 'a',
+      priority: 0,
+      orderingKey: 'required',
+      deadLetterOwner: 'clinic_needs_attention',
+    });
+    expect(k.leaseMs).toBeGreaterThan(k.timeoutMs);
+    expect(k.expiry.kind).toBe('never');
+  });
+});
+
+describe('cancel (PADR-047: attended or gone is never cancelled)', () => {
+  it('a cancel is sent after a fresh read, confirmed by a re-read, and the link follows', async () => {
+    const a = appt('W-1', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    const { operationId } = await request(bookingId, 'W-1', 'cancel');
+    expect((await opRow(operationId))?.state).toBe('pending');
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.getAppointment('W-1')?.StatusCode).toBe('CVI');
+    expect((await linkOf('W-1'))?.raw_status).toBe('CVI');
+    expect(sim.writes.filter((w) => w.startsWith('status:'))).toHaveLength(1);
+  });
+
+  it('an attended visit is NOT cancelled: nothing is sent, a person decides (conflict item)', async () => {
+    const a = appt('W-2', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.updateAppointmentStatus('W-2', 'APH'); // the clinic marked the visit honoured meanwhile
+    sim.writes.length = 0;
+    const { operationId } = await request(bookingId, 'W-2', 'cancel');
+    await runDue();
+    expect(await opRow(operationId)).toMatchObject({
+      state: 'needs_attention',
+      error_code: 'already_attended',
+    });
+    expect(sim.writes).toEqual([]);
+    expect(sim.getAppointment('W-2')?.StatusCode).toBe('APH');
+    expect(attentionKinds).toEqual(['operation_conflict']);
+  });
+
+  it('an appointment that is gone is not cancelled either', async () => {
+    const a = appt('W-3', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.deleteAppointment('W-3');
+    const { operationId } = await request(bookingId, 'W-3', 'cancel');
+    await runDue();
+    expect(await opRow(operationId)).toMatchObject({ state: 'needs_attention', error_code: 'gone' });
+    expect(sim.writes).toEqual([]);
+  });
+
+  it('a cancel whose answer was lost: the re-read finds CVI, so it is applied (one write, never two)', async () => {
+    const a = appt('W-4', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.injectWriteFault('timeout_after_apply');
+    const { operationId } = await request(bookingId, 'W-4', 'cancel');
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.writes.filter((w) => w.startsWith('status:'))).toHaveLength(1);
+  });
+
+  it('a cancel that timed out BEFORE it was applied is retried once after the re-read shows the old status', async () => {
+    const a = appt('W-5', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.injectWriteFault('timeout');
+    const { operationId } = await request(bookingId, 'W-5', 'cancel');
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.writes.filter((w) => w.startsWith('status:'))).toHaveLength(2); // the lost one and the single retry
+    expect(sim.getAppointment('W-5')?.StatusCode).toBe('CVI');
+  });
+});
+
+describe('reschedule (fresh read, three outcomes, no blind retry)', () => {
+  const when = '2026-06-03 11:00';
+  const change = { start: '2026-06-03T07:00:00.000Z', end: '2026-06-03T07:30:00.000Z' }; // 11:00 to 11:30 in Dubai
+
+  it('the happy path: fresh read, write, re-read confirms; the link carries the new values', async () => {
+    const a = appt('R-1', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    const { operationId } = await request(bookingId, 'R-1', 'reschedule', change);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.getAppointment('R-1')).toMatchObject({ StartTime: when, EndTime: '2026-06-03 11:30' });
+    expect(sim.writes.filter((w) => w.startsWith('reschedule:'))).toHaveLength(1);
+    expect((await linkOf('R-1'))?.fingerprint).not.toBe('');
+  });
+
+  it('a front-desk edit between the CRM read and the write: NOTHING is sent, a conflict item is opened', async () => {
+    const a = appt('R-2', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.editAppointment('R-2', { DoctorId: 'D-OTHER' }); // someone changed the doctor in Unite
+    const { operationId } = await request(bookingId, 'R-2', 'reschedule', change);
+    await runDue();
+    expect(await opRow(operationId)).toMatchObject({
+      state: 'needs_attention',
+      error_code: 'concurrent_edit',
+    });
+    expect(sim.writes).toEqual([]);
+    expect(attentionKinds).toEqual(['operation_conflict']);
+  });
+
+  it('a lost answer after the write landed: the re-read shows the new values, so applied (one write)', async () => {
+    const a = appt('R-3', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.injectWriteFault('timeout_after_apply');
+    const { operationId } = await request(bookingId, 'R-3', 'reschedule', change);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.writes.filter((w) => w.startsWith('reschedule:'))).toHaveLength(1);
+  });
+
+  it('a timeout before anything was applied (old values): one retry, then applied', async () => {
+    const a = appt('R-4', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.injectWriteFault('timeout');
+    const { operationId } = await request(bookingId, 'R-4', 'reschedule', change);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.getAppointment('R-4')?.StartTime).toBe(when);
+  });
+
+  it('a timeout after which SOMETHING ELSE changed (an edit lands during the outage): needs attention, no second write', async () => {
+    const a = appt('R-5', '2026-06-03 09:00');
+    const { bookingId } = await existing(a);
+    sim.injectWriteFault('timeout', () => sim.editAppointment('R-5', { DoctorId: 'D-OTHER' }));
+    const { operationId } = await request(bookingId, 'R-5', 'reschedule', change);
+    await runDue();
+    expect(await opRow(operationId)).toMatchObject({
+      state: 'needs_attention',
+      error_code: 'concurrent_edit',
+    });
+    expect(sim.writes.filter((w) => w.startsWith('reschedule:'))).toHaveLength(1);
+  });
+
+  it('the full triple is sent, so the vendor "full update" behaviour cannot blank the doctor', async () => {
+    sim.setMode({ cancelledBehaviour: 'cvi', updateBehaviour: 'full' });
+    const a = appt('R-6', '2026-06-03 09:00', { DoctorId: 'D-KEEP' });
+    const { bookingId } = await existing(a);
+    const { operationId } = await request(bookingId, 'R-6', 'reschedule', change);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(sim.getAppointment('R-6')?.DoctorId).toBe('D-KEEP');
+  });
+});
+
+describe('create (PADR-005: submitting before the call, reconcile before any resend)', () => {
+  async function crmBooking(): Promise<{ bookingId: string; contactId: string }> {
+    return t.db.withTenant(A.tenantId, async (tx) => {
+      const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
+      await addExternalRef(cctx(tx), contact.id, {
+        connectionId: s.connection,
+        kind: UNITE_PIN_KIND,
+        scope: 'C-1',
+        value: SECRET_PIN,
+      });
+      const resource = (
+        await sql<{
+          id: string;
+        }>`insert into platform.bookable_resource (name) values ('Doctor D-1') returning id`.execute(tx.db)
+      ).rows[0]?.id as string;
+      const made = await createExternalBooking(
+        tx,
+        { clock },
+        {
+          locationId: s.loc,
+          serviceId: s.service,
+          resourceId: resource,
+          startsAt: new Date('2026-06-04T06:00:00Z'),
+          endsAt: new Date('2026-06-04T06:30:00Z'),
+          bookingStatus: 'booked',
+          attendeeStatus: 'booked',
+        },
+        contact.id,
+      );
+      return { bookingId: made.bookingId, contactId: contact.id };
+    });
+  }
+  const createChange = (contactId: string) => ({
+    contact_id: contactId,
+    doctor_id: 'D-1',
+    visit_type: 'Check-up',
+    start: '2026-06-04T06:00:00.000Z',
+    end: '2026-06-04T06:30:00.000Z',
+  });
+  const created = () => sim.writes.filter((w) => w.startsWith('create:'));
+
+  it('creates in Unite, reads it back, links the booking; the operation and the work item hold no personal data', async () => {
+    const { bookingId, contactId } = await crmBooking();
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+    await runDue();
+    const op = await opRow(operationId);
+    expect(op).toMatchObject({ state: 'applied_in_external', attempts: 1 });
+    const inUnite = (
+      await simulatedUniteApi(sim).getAllAppointments('C-1', '2026-06-04 00:00', '2026-06-04 23:59')
+    )[0];
+    expect(inUnite).toMatchObject({
+      PatientPIN: SECRET_PIN,
+      PatientName: SECRET_NAME,
+      StartTime: '2026-06-04 10:00',
+      DoctorId: 'D-1',
+    });
+    const link = await q(
+      async (db) =>
+        (
+          await sql<{
+            appointment_id: string;
+          }>`select appointment_id from platform.booking_external_link where booking_id = ${bookingId}`.execute(
+            db,
+          )
+        ).rows[0],
+    );
+    expect(link?.appointment_id).toBe(inUnite?.AppointmentId);
+    // nothing of the person in the operation row or the work item
+    const all = await t.raw('postgres').then((r) =>
+      r.query(`select (select string_agg(o::text, ' ') from platform.external_operation o) as ops,
+                      (select string_agg(w::text, ' ') from platform.work_item w where kind = 'unite.write') as items`),
+    );
+    const text = `${all.rows[0].ops} ${all.rows[0].items}`;
+    for (const secret of [SECRET_NAME, SECRET_PIN, SECRET_MOBILE, 'Quillon'])
+      expect(text).not.toContain(secret);
+  });
+
+  it('a timeout AFTER the create landed: reconcile finds it by clinic, doctor, start and patient; never a second create', async () => {
+    const { bookingId, contactId } = await crmBooking();
+    sim.injectWriteFault('timeout_after_apply');
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('outcome_unknown'); // waiting for the next near search
+    clock.advance(6 * 60_000);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(created()).toHaveLength(1);
+  });
+
+  it('a timeout BEFORE the create landed: not found twice, then ONE retry, then applied (two creates in all, one appointment)', async () => {
+    const { bookingId, contactId } = await crmBooking();
+    sim.injectWriteFault('timeout');
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('outcome_unknown');
+    clock.advance(6 * 60_000);
+    await runDue(); // first search: not found
+    expect((await opRow(operationId))?.state).toBe('outcome_unknown');
+    clock.advance(6 * 60_000);
+    await runDue(); // second search: not found; the single retry runs and lands
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(created()).toHaveLength(2);
+    expect(
+      await simulatedUniteApi(sim).getAllAppointments('C-1', '2026-06-04 00:00', '2026-06-04 23:59'),
+    ).toHaveLength(1);
+  });
+
+  it('a retry that is lost again and not found: needs attention (an unknown-outcome item), never a third create', async () => {
+    const { bookingId, contactId } = await crmBooking();
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+    sim.injectWriteFault('timeout');
+    await runDue();
+    for (let i = 0; i < 2; i++) {
+      clock.advance(6 * 60_000);
+      if (i === 1) sim.injectWriteFault('timeout'); // the retry is lost as well
+      await runDue();
+    }
+    for (let i = 0; i < 3; i++) {
+      clock.advance(6 * 60_000);
+      await runDue();
+    }
+    expect(await opRow(operationId)).toMatchObject({
+      state: 'needs_attention',
+      error_code: 'outcome_unknown',
+    });
+    expect(created().length).toBeLessThanOrEqual(2);
+    expect(attentionKinds).toEqual(['operation_unknown']);
+  });
+
+  it('a worker that died after committing `submitting` (the create landed): the next attempt reconciles, no second create', async () => {
+    const { bookingId, contactId } = await crmBooking();
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+    // the world after the crash: the appointment exists in Unite, the operation says `submitting`
+    sim.seed('C-1', [
+      appt('U-LANDED', '2026-06-04 10:00', {
+        PatientPIN: SECRET_PIN,
+        PatientName: SECRET_NAME,
+        PatientMobile: '',
+        ClinicId: 'C-1',
+      }),
+    ]);
+    await q((db) =>
+      sql`update platform.external_operation set state = 'submitting', attempts = 1 where id = ${operationId}`.execute(
+        db,
+      ),
+    );
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    expect(created()).toHaveLength(0);
+  });
+});
+
+describe('one operation at a time, and what outranks what', () => {
+  it('a second operation on the same appointment is refused while the first is open (A9 case 18); after it finishes another may start', async () => {
+    const { bookingId } = await existing(appt('O-1', '2026-06-03 09:00'));
+    const first = await request(bookingId, 'O-1', 'cancel');
+    await expect(
+      request(bookingId, 'O-1', 'reschedule', {
+        start: '2026-06-03T07:00:00.000Z',
+        end: '2026-06-03T07:30:00.000Z',
+      }),
+    ).rejects.toBeInstanceOf(OperationInFlight);
+    await runDue();
+    expect((await opRow(first.operationId))?.state).toBe('applied_in_external');
+    await expect(request(bookingId, 'O-1', 'status_update', { status_code: 'ACF' })).resolves.toBeDefined();
+  });
+
+  it('the database enforces it too: two active rows for one appointment cannot exist', async () => {
+    const { bookingId } = await existing(appt('O-2', '2026-06-03 09:00'));
+    await request(bookingId, 'O-2', 'cancel');
+    const dup = q((db) =>
+      sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, correlation_id)
+          values (${s.connection}, ${bookingId}, 'O-2', 'reschedule', ${uuidv7()})`.execute(db),
+    );
+    await expect(dup).rejects.toThrow(/duplicate key|unique/);
+  });
+
+  it('writes outrank polls: while any write of the connection is open the poll is told to yield', async () => {
+    const { bookingId } = await existing(appt('O-3', '2026-06-03 09:00'));
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(false);
+    await request(bookingId, 'O-3', 'cancel');
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(true);
+    await runDue();
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(false);
+  });
+
+  it('an unhealthy connection holds the write (pending, nothing sent); the write goes when it is healthy again', async () => {
+    const { bookingId } = await existing(appt('O-4', '2026-06-03 09:00'));
+    await q((db) =>
+      sql`update platform.unite_connection set health = 'unhealthy' where id = ${s.connection}`.execute(db),
+    );
+    const { operationId } = await request(bookingId, 'O-4', 'cancel');
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('pending');
+    expect(sim.writes).toEqual([]);
+    await q((db) =>
+      sql`update platform.unite_connection set health = 'healthy' where id = ${s.connection}`.execute(db),
+    );
+    clock.advance(6 * 60_000);
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+  });
+
+  it('an unbound Location abandons the operation instead of writing to a system that no longer owns it', async () => {
+    const { bookingId } = await existing(appt('O-5', '2026-06-03 09:00'));
+    const { operationId } = await request(bookingId, 'O-5', 'cancel');
+    await q((db) =>
+      sql`update platform.location_booking_connection set state = 'disabled' where unite_connection_id = ${s.connection}`.execute(
+        db,
+      ),
+    );
+    await runDue();
+    expect(await opRow(operationId)).toMatchObject({ state: 'abandoned', error_code: 'unbound' });
+    expect(sim.writes).toEqual([]);
+  });
+
+  it('a credential that is refused during the write: the operation stays pending, the connection becomes unhealthy', async () => {
+    const { bookingId } = await existing(appt('O-6', '2026-06-03 09:00'));
+    sim.invalidateRefresh();
+    sim.injectWriteFault('auth_failure');
+    const { operationId } = await request(bookingId, 'O-6', 'cancel');
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('pending');
+    const health = await q(
+      async (db) =>
+        (
+          await sql<{
+            health: string;
+          }>`select health from platform.unite_connection where id = ${s.connection}`.execute(db)
+        ).rows[0]?.health,
+    );
+    expect(health).toBe('unhealthy');
+  });
+});
+
+describe('what the sync state shows', () => {
+  it('"waiting for Unite" while the write is open, "in sync" once it is applied, "needs attention" when a person must decide', async () => {
+    const stateOf = (id: string) =>
+      q(
+        async (db) =>
+          (
+            await sql<{
+              sync_state: string;
+            }>`select sync_state from platform.booking_sync_state where booking_id = ${id}`.execute(db)
+          ).rows[0]?.sync_state,
+      );
+    const one = await existing(appt('V-1', '2026-06-03 09:00'));
+    expect(await stateOf(one.bookingId)).toBe('in_sync');
+    await request(one.bookingId, 'V-1', 'cancel');
+    expect(await stateOf(one.bookingId)).toBe('waiting_for_unite');
+    await runDue();
+    expect(await stateOf(one.bookingId)).toBe('in_sync');
+    const two = await existing(appt('V-2', '2026-06-03 10:00'));
+    sim.updateAppointmentStatus('V-2', 'APH');
+    await request(two.bookingId, 'V-2', 'cancel');
+    await runDue();
+    expect(await stateOf(two.bookingId)).toBe('needs_attention');
+  });
+});
