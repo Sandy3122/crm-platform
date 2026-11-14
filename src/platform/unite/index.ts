@@ -41,6 +41,22 @@ export {
   isAutomationAllowed,
   runSyncCycle,
 } from './pipeline.ts';
+export type {
+  ApplyInput,
+  SnapshotChange,
+  StoredLink,
+  SyncApplier,
+  UniteAlerts,
+  UniteConnectionRef,
+  UniteDeps,
+} from './poll.ts';
+export {
+  diffAgainstLinks,
+  enqueueWindowPoll,
+  pollOrderingKey,
+  UNITE_POLL_KIND,
+  unitePollKind,
+} from './poll.ts';
 export { simulatedUniteApi } from './simulated-api.ts';
 export {
   fingerprint,
@@ -76,3 +92,13 @@ export type {
   UnitePatient,
   UniteSlot,
 } from './types.ts';
+export type { WindowKind } from './windows.ts';
+export {
+  firstDueAt,
+  jitterMs,
+  nextDueAt,
+  splitWindow,
+  WINDOW_KINDS,
+  WINDOWS,
+  windowRange,
+} from './windows.ts';

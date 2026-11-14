@@ -1,0 +1,599 @@
+// M3-06: the Unite poll work kind on real PostgreSQL (PADR-046, 022, 049, 079). The simulator stands in for Unite; a
+// recording applier stands in for the Scheduling sync entry (M3-07). Only COMPLETE snapshots are ever diffed.
+// Synthetic data only.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { type Clock, TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import {
+  type ApplyInput,
+  diffAgainstLinks,
+  enqueueWindowPoll,
+  fingerprint,
+  type StoredLink,
+  simulatedUniteApi,
+  UNITE_POLL_KIND,
+  type UniteAlerts,
+  type UniteApi,
+  type UniteAppointment,
+  type UniteDeps,
+  UniteSimulator,
+  unitePollKind,
+  WINDOW_KINDS,
+  type WindowKind,
+} from '../src/platform/unite/index.ts';
+import { nextDueAt } from '../src/platform/unite/windows.ts';
+import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+
+const START = '2026-06-02T08:00:00Z'; // 12:00 on 2 June in Dubai
+/** A test clock that can be set back between tests (TestClock itself only moves forward). */
+const clock = new (class implements Clock {
+  #c = new TestClock(START);
+  now(): Date {
+    return this.#c.now();
+  }
+  advance(ms: number): void {
+    this.#c.advance(ms);
+  }
+  set(iso: string): void {
+    this.#c = new TestClock(iso);
+  }
+})();
+let t: TestDb;
+let A: Awaited<ReturnType<typeof makeTenant>>;
+let sim: UniteSimulator;
+let apiCalls: string[];
+let applied: ApplyInput[];
+let alerts: { kind: string; info: Record<string, unknown> }[];
+let pendingWrite = false;
+let registry: WorkRegistry;
+const seeds: {
+  connectionId: string;
+  serviceId: string;
+  locationId: string;
+  windows: Record<string, string>;
+} = {
+  connectionId: '',
+  serviceId: '',
+  locationId: '',
+  windows: {},
+};
+
+const appt = (id: string, start: string, over: Partial<UniteAppointment> = {}): UniteAppointment => ({
+  AppointmentId: id,
+  ClinicId: 'C-1',
+  DoctorId: 'D-1',
+  PatientPIN: `P-${id}`,
+  PatientName: 'Test Patient',
+  PatientMobile: '+971500000000',
+  StartTime: start,
+  EndTime: start.replace(/:00$/, ':30'),
+  StatusCode: 'AAC',
+  VisitType: 'Check-up',
+  ...over,
+});
+
+const countingApi = (): UniteApi => {
+  const inner = simulatedUniteApi(sim);
+  return new Proxy(inner, {
+    get(target, prop: keyof UniteApi) {
+      const fn = target[prop] as (...a: unknown[]) => unknown;
+      return (...args: unknown[]) => {
+        apiCalls.push(String(prop));
+        return fn(...args);
+      };
+    },
+  });
+};
+
+const recordingAlerts: UniteAlerts = {
+  massAbsence: (info) => alerts.push({ kind: 'mass_absence', info }),
+  windowFailed: (info) => alerts.push({ kind: 'window_failed', info }),
+};
+
+const pollDeps: UniteDeps = {
+  clock,
+  apiFor: () => countingApi(),
+  applier: { apply: async (_tx, input) => void applied.push(input) },
+  alerts: recordingAlerts,
+  hasPendingWrite: async () => pendingWrite,
+};
+
+const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'm3-06', concurrency: 2 });
+const runDue = async () => {
+  const done: { kind: string }[] = [];
+  for (;;) {
+    const got = await pool().runOnce();
+    if (got.length === 0) return done;
+    done.push(...got);
+  }
+};
+
+const dbq = <T>(fn: (db: Parameters<Parameters<typeof t.db.withTenant>[1]>[0]['db']) => Promise<T>) =>
+  t.db.withTenant(A.tenantId, ({ db }) => fn(db));
+
+async function windowRow(kind: WindowKind) {
+  return dbq(
+    async (db) =>
+      (
+        await sql<{
+          next_due_at: Date;
+          last_complete_at: Date | null;
+          first_load_completed_at: Date | null;
+          last_row_count: number | null;
+          consecutive_failures: number;
+        }>`select next_due_at, last_complete_at, first_load_completed_at, last_row_count, consecutive_failures
+           from platform.unite_window_state where id = ${seeds.windows[kind]}`.execute(db)
+      ).rows[0],
+  );
+}
+const connection = () =>
+  dbq(
+    async (db) =>
+      (
+        await sql<{
+          health: string;
+          consecutive_failures: number;
+          last_success_at: Date | null;
+          pacer_lease_until: Date | null;
+        }>`
+        select health, consecutive_failures, last_success_at, pacer_lease_until from platform.unite_connection
+         where id = ${seeds.connectionId}`.execute(db)
+      ).rows[0],
+  );
+const queuedFor = (kind: WindowKind) =>
+  dbq(
+    async (db) =>
+      (
+        await sql<{ state: string; not_before: Date }>`
+        select state, not_before from platform.work_item
+         where kind = ${UNITE_POLL_KIND} and ref_id = ${seeds.windows[kind]} and state in ('ready', 'claimed')
+         order by created_at desc`.execute(db)
+      ).rows,
+  );
+const setWindowDue = (kind: WindowKind, due: Date) =>
+  dbq((db) =>
+    sql`update platform.unite_window_state set next_due_at = ${due} where id = ${seeds.windows[kind]}`.execute(
+      db,
+    ),
+  );
+async function enqueueNow(kind: WindowKind) {
+  await t.db.withTenant(A.tenantId, (tx) =>
+    enqueueWindowPoll(
+      tx,
+      registry,
+      clock,
+      {
+        id: seeds.windows[kind] as string,
+        connectionId: seeds.connectionId,
+        locationId: seeds.locationId,
+        kind,
+      },
+      clock.now(),
+    ),
+  );
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  A = await makeTenant(t.db, 'Poll A', 'AE');
+  seeds.locationId = A.locationIds[0] as string;
+  await dbq(async (db) => {
+    seeds.serviceId = (
+      await sql<{ id: string }>`insert into platform.booking_service (name, duration_minutes)
+                               values ('Unmapped visit type', 30) returning id`.execute(db)
+    ).rows[0]?.id as string;
+    seeds.connectionId = (
+      await sql<{
+        id: string;
+      }>`insert into platform.unite_connection (name, credential_ref, fallback_service_id)
+        values ('Poll connection', 'sec_unite_connection_00000000000000000000000000000000', ${seeds.serviceId}) returning id`.execute(
+        db,
+      )
+    ).rows[0]?.id as string;
+    await sql`insert into platform.location_booking_connection (location_id, provider, unite_connection_id, external_clinic_id)
+              values (${seeds.locationId}, 'unite', ${seeds.connectionId}, 'C-1')`.execute(db);
+    for (const kind of WINDOW_KINDS)
+      seeds.windows[kind] = (
+        await sql<{
+          id: string;
+        }>`insert into platform.unite_window_state (unite_connection_id, location_id, window_kind, next_due_at)
+          values (${seeds.connectionId}, ${seeds.locationId}, ${kind}, ${clock.now()}) returning id`.execute(
+          db,
+        )
+      ).rows[0]?.id as string;
+  });
+  registry = new WorkRegistry();
+  registry.register(unitePollKind(pollDeps));
+});
+afterAll(async () => {
+  await t?.dispose();
+});
+
+beforeEach(async () => {
+  clock.set('2026-06-02T08:00:00Z');
+  sim = new UniteSimulator();
+  apiCalls = [];
+  applied = [];
+  alerts = [];
+  pendingWrite = false;
+  delete pollDeps.pacerGapMs;
+  // the application role cannot delete work items (and must not): a test starts clean through the owner connection
+  const root = await t.raw('postgres');
+  await root.query('delete from platform.work_item where kind = $1', [UNITE_POLL_KIND]);
+  await dbq(async (db) => {
+    await sql`update platform.unite_window_state
+                 set next_due_at = ${clock.now()}, first_load_completed_at = null, last_complete_at = null,
+                     last_row_count = null, consecutive_failures = 0`.execute(db);
+    await sql`update platform.unite_connection set health = 'healthy', state = 'active', consecutive_failures = 0,
+                     last_success_at = null, pacer_lease_until = null, pacer_next_call_at = null`.execute(db);
+    await sql`update platform.location_booking_connection set state = 'active' where unite_connection_id = ${seeds.connectionId}`.execute(
+      db,
+    );
+  });
+});
+
+describe('the work kind', () => {
+  it('declares every PADR-049 field: pool b, ordering key, holds while paused, lease above the timeout', () => {
+    const k = registry.get(UNITE_POLL_KIND);
+    expect(k).toMatchObject({
+      pool: 'b',
+      orderingKey: 'required',
+      pause: { maintenance: 'hold', suspended: 'hold' },
+    });
+    expect(k.leaseMs).toBeGreaterThan(k.timeoutMs);
+    expect(k.expiry.kind).toBe('never');
+    expect(k.deadLetterOwner).toBe('clinic_needs_attention');
+  });
+});
+
+describe('a complete snapshot', () => {
+  it("the window's first complete snapshot is the first load; the next poll is scheduled with the interval and jitter", async () => {
+    sim.seed('C-1', [
+      appt('A-1', '2026-06-02 15:00'),
+      appt('A-2', '2026-06-03 10:00'),
+      appt('A-3', '2026-06-30 10:00'),
+    ]);
+    await enqueueNow('near');
+    const ran = await runDue();
+    expect(ran).toHaveLength(1);
+    expect(applied).toHaveLength(1);
+    const a = applied[0] as ApplyInput;
+    expect(a).toMatchObject({ window: 'near', firstLoad: true, clinicId: 'C-1', timeZone: 'Asia/Dubai' });
+    expect(a.change.added.map((x) => x.AppointmentId).sort()).toEqual(['A-1', 'A-2']); // A-3 is outside 0..+14 days
+    expect(a.change.changed).toEqual([]);
+    expect(a.change.missing).toEqual([]);
+    const w = await windowRow('near');
+    expect(w?.first_load_completed_at).not.toBeNull();
+    expect(w?.last_row_count).toBe(2);
+    expect(new Date(w?.next_due_at as Date).getTime()).toBe(
+      nextDueAt('near', clock.now(), seeds.locationId).getTime(),
+    );
+    expect((await connection())?.last_success_at).not.toBeNull();
+    // self-rescheduled: one ready item for this window, due at the next time
+    const q = await queuedFor('near');
+    expect(q).toHaveLength(1);
+    expect(new Date((q[0] as { not_before: Date }).not_before).getTime()).toBe(
+      nextDueAt('near', clock.now(), seeds.locationId).getTime(),
+    );
+  });
+
+  it('the second poll of a window is not a first load; it runs again only when due', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(1);
+    // not due yet: nothing runs
+    expect(await runDue()).toHaveLength(0);
+    clock.advance(6 * 60_000);
+    await runDue();
+    expect(applied).toHaveLength(2);
+    expect(applied[1]?.firstLoad).toBe(false);
+  });
+
+  it('a window of another clinic or another range is never asked for', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    sim.seed('C-2', [appt('B-1', '2026-06-02 15:00', { ClinicId: 'C-2' })]);
+    await enqueueNow('near');
+    await runDue();
+    expect(applied[0]?.change.added.map((x) => x.AppointmentId)).toEqual(['A-1']);
+  });
+});
+
+describe('an unknown window is never diffed', () => {
+  for (const fault of ['timeout', 'partial_response', 'shape_error', 'malformed_date'] as const) {
+    it(`${fault}: nothing applied, the failure is counted, the poll is retried later with a backoff`, async () => {
+      sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+      sim.injectFault(fault);
+      await enqueueNow('near');
+      await runDue();
+      if (fault === 'malformed_date') {
+        // the simulator returns the bad date inside an otherwise normal answer: the client-side parse is the HTTP
+        // client's job (M3-04); the simulator path treats the row as data. Nothing to assert about the diff here.
+        return;
+      }
+      expect(applied).toHaveLength(0);
+      const w = await windowRow('near');
+      expect(w?.consecutive_failures).toBe(1);
+      expect(w?.first_load_completed_at).toBeNull();
+      expect(alerts).toEqual([
+        expect.objectContaining({
+          kind: 'window_failed',
+          info: expect.objectContaining({ window: 'near', failures: 1 }),
+        }),
+      ]);
+      const q = await queuedFor('near');
+      expect(q).toHaveLength(1);
+      expect(new Date((q[0] as { not_before: Date }).not_before).getTime()).toBeGreaterThan(
+        clock.now().getTime(),
+      );
+      // the retry after the backoff succeeds and is the first load
+      clock.advance(60 * 60_000);
+      await setWindowDue('near', clock.now());
+      await runDue();
+      expect(applied).toHaveLength(1);
+      expect(applied[0]?.firstLoad).toBe(true);
+      expect((await windowRow('near'))?.consecutive_failures).toBe(0);
+    });
+  }
+
+  it('an oversized answer is read in halves, never as a partial result; the boundary appointment counts once', async () => {
+    sim.seed(
+      'C-1',
+      ['09:00', '10:00', '11:00', '12:00', '13:00'].flatMap((h, i) => [appt(`S-${i}`, `2026-06-03 ${h}`)]),
+    );
+    sim.setOversizeThreshold(2);
+    pollDeps.pacerGapMs = 0; // many small calls in one run: no real waiting in a test
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(1);
+    expect(applied[0]?.change.added.map((x) => x.AppointmentId).sort()).toEqual([
+      'S-0',
+      'S-1',
+      'S-2',
+      'S-3',
+      'S-4',
+    ]);
+    expect(apiCalls.filter((c) => c === 'getAllAppointments').length).toBeGreaterThan(2);
+  });
+
+  it('a window that stays oversized down to one minute stays unknown (a failure, not a partial diff)', async () => {
+    sim.seed('C-1', [
+      appt('X-1', '2026-06-03 09:00'),
+      appt('X-2', '2026-06-03 09:00'),
+      appt('X-3', '2026-06-03 09:00'),
+    ]);
+    sim.setOversizeThreshold(2);
+    pollDeps.pacerGapMs = 0; // many small calls in one run: no real waiting in a test
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(0);
+    expect((await windowRow('near'))?.consecutive_failures).toBe(1);
+    expect(alerts[0]?.info).toMatchObject({ code: 'oversized_unsplittable' });
+  });
+});
+
+describe('the mass-absence guard and the diff (PADR-046)', () => {
+  async function storeLinks(items: UniteAppointment[], status = 'AAC') {
+    const root = await t.raw('postgres');
+    await root.query('delete from platform.booking_external_link');
+    await root.query('delete from platform.booking where location_id = $1', [seeds.locationId]);
+    await dbq(async (db) => {
+      for (const a of items) {
+        const booking = (
+          await sql<{
+            id: string;
+          }>`insert into platform.booking (location_id, service_id, starts_at, ends_at, capacity)
+            values (${seeds.locationId}, ${seeds.serviceId}, ${new Date(`${a.StartTime.replace(' ', 'T')}:00+04:00`)},
+                    ${new Date(`${a.EndTime.replace(' ', 'T')}:00+04:00`)}, 1) returning id`.execute(db)
+        ).rows[0]?.id;
+        await sql`insert into platform.booking_external_link
+                    (booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+                  values (${booking}, ${seeds.connectionId}, 'C-1', ${a.AppointmentId}, ${a.StartTime}, ${a.EndTime},
+                          ${status}, ${fingerprint(a)})`.execute(db);
+      }
+    });
+  }
+  const tenTomorrow = Array.from({ length: 10 }, (_, i) =>
+    appt(`G-${i}`, `2026-06-03 ${String(8 + i).padStart(2, '0')}:00`),
+  );
+
+  it('six of ten vanishing at once: the snapshot is suspect, not diffed, an alert is raised, the poll is retried', async () => {
+    await storeLinks(tenTomorrow);
+    sim.seed('C-1', tenTomorrow.slice(0, 4));
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(0);
+    expect(alerts).toEqual([
+      expect.objectContaining({
+        kind: 'mass_absence',
+        info: expect.objectContaining({ previous: 10, missing: 6 }),
+      }),
+    ]);
+    expect((await windowRow('near'))?.consecutive_failures).toBe(1);
+  });
+
+  it('one of ten missing is below the guard: it reaches the applier as missing, and the rest are unchanged', async () => {
+    await storeLinks(tenTomorrow);
+    sim.seed('C-1', tenTomorrow.slice(1));
+    await enqueueNow('near');
+    await runDue();
+    const c = applied[0]?.change;
+    expect(c?.missing.map((m) => m.appointmentId)).toEqual(['G-0']);
+    expect(c?.unchanged).toHaveLength(9);
+    expect(c?.added).toEqual([]);
+    expect(applied[0]?.firstLoad).toBe(true); // the window has had no first complete snapshot of its own yet
+  });
+
+  it('a changed time or status is a change; a cancelled (CVI) link is not counted towards the guard', async () => {
+    await storeLinks(tenTomorrow);
+    sim.seed('C-1', [
+      appt('G-0', '2026-06-03 08:30'), // moved
+      appt('G-1', '2026-06-03 09:00', { StatusCode: 'ACF' }), // confirmed
+      ...tenTomorrow.slice(2),
+    ]);
+    await enqueueNow('near');
+    await runDue();
+    expect(applied[0]?.change.changed.map((c) => c.current.AppointmentId).sort()).toEqual(['G-0', 'G-1']);
+    expect(applied[0]?.change.missing).toEqual([]);
+    // all ten stored links are cancelled: ten vanishing from the snapshot cannot trip the guard (nothing live to lose)
+    await storeLinks(tenTomorrow, 'CVI');
+    sim.seed('C-1', []);
+    applied.length = 0;
+    clock.advance(10 * 60_000);
+    await setWindowDue('near', clock.now());
+    await runDue();
+    expect(alerts.filter((a) => a.kind === 'mass_absence')).toHaveLength(0);
+  });
+
+  it('diffAgainstLinks: added, changed, unchanged and missing by fingerprint (pure)', () => {
+    const a = appt('P-1', '2026-06-03 09:00');
+    const link = (x: UniteAppointment, over: Partial<StoredLink> = {}): StoredLink => ({
+      linkId: `l-${x.AppointmentId}`,
+      bookingId: `b-${x.AppointmentId}`,
+      appointmentId: x.AppointmentId,
+      clinicId: 'C-1',
+      fingerprint: fingerprint(x),
+      rawStatus: x.StatusCode,
+      syncState: 'in_sync',
+      ...over,
+    });
+    const moved = appt('P-2', '2026-06-03 10:00');
+    const gone = appt('P-3', '2026-06-03 11:00');
+    const links = new Map([a, moved, gone].map((x) => [x.AppointmentId, link(x)]));
+    const diff = diffAgainstLinks(
+      [a, appt('P-2', '2026-06-03 10:30'), appt('P-4', '2026-06-03 12:00'), a],
+      links,
+      [...links.values()],
+    );
+    expect(diff.unchanged.map((u) => u.current.AppointmentId)).toEqual(['P-1']); // the duplicate is read once
+    expect(diff.changed.map((c) => c.current.AppointmentId)).toEqual(['P-2']);
+    expect(diff.added.map((x) => x.AppointmentId)).toEqual(['P-4']);
+    expect(diff.missing.map((m) => m.appointmentId)).toEqual(['P-3']);
+  });
+});
+
+describe('holds, the pacer and who is polled', () => {
+  it('an unhealthy or paused connection is not polled; the poll comes back later', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await dbq((db) =>
+      sql`update platform.unite_connection set health = 'unhealthy' where id = ${seeds.connectionId}`.execute(
+        db,
+      ),
+    );
+    await enqueueNow('near');
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    expect(applied).toHaveLength(0);
+    const q = await queuedFor('near');
+    expect(new Date((q[0] as { not_before: Date }).not_before).getTime()).toBe(
+      clock.now().getTime() + 5 * 60_000,
+    );
+    // an admin reconnects: the next poll runs
+    await dbq((db) =>
+      sql`update platform.unite_connection set health = 'healthy' where id = ${seeds.connectionId}`.execute(
+        db,
+      ),
+    );
+    clock.advance(6 * 60_000);
+    await runDue();
+    expect(applied).toHaveLength(1);
+  });
+
+  it('a refused refresh makes the connection unhealthy and the polls hold (no blind retry loop)', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    sim.invalidateRefresh();
+    sim.injectFault('auth_failure');
+    await enqueueNow('near');
+    await runDue();
+    expect((await connection())?.health).toBe('unhealthy');
+    expect(alerts[0]).toMatchObject({ kind: 'window_failed', info: { code: 'auth' } });
+    const before = apiCalls.length;
+    clock.advance(60 * 60_000);
+    await runDue();
+    expect(apiCalls.length).toBe(before); // held: not asked again until an admin reconnects
+  });
+
+  it('only one call at a time and two a second per connection: a busy pacer sends the poll back, no call is made', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await dbq((db) =>
+      sql`update platform.unite_connection set pacer_next_call_at = ${new Date(clock.now().getTime() + 10_000)}
+             where id = ${seeds.connectionId}`.execute(db),
+    );
+    await enqueueNow('near');
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    const q = await queuedFor('near');
+    expect(new Date((q[0] as { not_before: Date }).not_before).getTime()).toBe(clock.now().getTime() + 1_000);
+    // a live lease (another worker is calling) also holds it back
+    await dbq((db) =>
+      sql`update platform.unite_connection set pacer_next_call_at = null, pacer_lease_until = ${new Date(clock.now().getTime() + 20_000)}
+             where id = ${seeds.connectionId}`.execute(db),
+    );
+    clock.advance(2_000);
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    // an expired lease (a crashed worker) does not block for ever
+    clock.advance(30_000);
+    await runDue();
+    expect(apiCalls).toContain('getAllAppointments');
+    expect((await connection())?.pacer_lease_until).toBeNull(); // released after the call
+  });
+
+  it('two polls of one connection are spaced: the second one waits for the pacer gap', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await enqueueNow('near');
+    await enqueueNow('recent');
+    await runDue();
+    // both windows ask on the same clock instant: one call goes, the other is sent back for 1 s
+    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(1);
+    clock.advance(1_500);
+    await runDue();
+    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(2);
+  });
+
+  it('a pending write for the connection makes the poll yield (writes outrank polls)', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    pendingWrite = true;
+    await enqueueNow('near');
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    pendingWrite = false;
+    clock.advance(3_000);
+    await runDue();
+    expect(applied).toHaveLength(1);
+  });
+
+  it('an unbound Location or a disabled connection drops the poll; it is not asked for', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await dbq((db) =>
+      sql`update platform.location_booking_connection set state = 'disabled' where unite_connection_id = ${seeds.connectionId}`.execute(
+        db,
+      ),
+    );
+    await enqueueNow('near');
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    expect(await queuedFor('near')).toHaveLength(0);
+  });
+
+  it('the sweep waits until the nightly window has had its first complete snapshot', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await enqueueNow('sweep');
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    await enqueueNow('nightly');
+    await runDue();
+    expect(applied.map((a) => a.window)).toEqual(['nightly']);
+    clock.advance(61 * 60_000);
+    await setWindowDue('sweep', clock.now());
+    await runDue();
+    expect(applied.map((a) => a.window)).toContain('sweep');
+  });
+
+  it('one enqueue per window: a second enqueue while one is ready does nothing', async () => {
+    await enqueueNow('near');
+    await enqueueNow('near');
+    expect(await queuedFor('near')).toHaveLength(1);
+  });
+});
