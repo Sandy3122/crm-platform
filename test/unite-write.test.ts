@@ -2,7 +2,12 @@
 // call, reconcile before any resend, the three-outcome rule, one operation at a time per appointment, writes outrank
 // polls. The simulator stands in for Unite. Synthetic data only.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { addExternalRef, type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import {
+  addContactPoint,
+  addExternalRef,
+  type ContactCtx,
+  createContact,
+} from '../src/modules/contact/index.ts';
 import { openAttention } from '../src/modules/integration/attention.ts';
 import { patientOf } from '../src/modules/integration/unite-patient.ts';
 import {
@@ -78,6 +83,7 @@ const writeDeps: WriteDeps = {
     await openAttention(tx, { clock, registry }, item);
   },
   pacerGapMs: 0,
+  writesEnabled: true,
 };
 const pool = () => new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'm3-09', concurrency: 1 });
 const runDue = async () => {
@@ -374,6 +380,17 @@ describe('reschedule (fresh read, three outcomes, no blind retry)', () => {
   });
 });
 
+/**
+ * The EMR already holds the patient a CRM Contact came from: same PIN, name and mobile. A real create carries no PIN
+ * (the EMR matches on name and mobile), so a create for this Contact lands on this patient.
+ */
+async function knowPatient(tx: Parameters<typeof cctx>[0], contactId: string, pin: string): Promise<void> {
+  await addContactPoint(cctx(tx), contactId, { kind: 'phone', value: SECRET_MOBILE, primary: true });
+  sim.seedPatients([
+    { PIN: pin, ClinicId: 'C-1', Name: SECRET_NAME, Mobile: SECRET_MOBILE, DateOfBirth: null },
+  ]);
+}
+
 describe('create (PADR-005: submitting before the call, reconcile before any resend)', () => {
   async function crmBooking(): Promise<{ bookingId: string; contactId: string }> {
     return t.db.withTenant(A.tenantId, async (tx) => {
@@ -384,6 +401,7 @@ describe('create (PADR-005: submitting before the call, reconcile before any res
         scope: 'C-1',
         value: SECRET_PIN,
       });
+      await knowPatient(tx, contact.id, SECRET_PIN);
       const resource = (
         await sql<{
           id: string;
@@ -718,6 +736,7 @@ describe('review fixes: reschedule across days, acknowledged creates, stuck writ
         scope: 'C-1',
         value: pin,
       });
+      await knowPatient(tx, contact.id, pin);
       const resource = (
         await sql<{
           id: string;
@@ -889,6 +908,7 @@ describe('audit fixes: auth after a sent write, finished operations, error count
         scope: 'C-1',
         value: pin,
       });
+      await knowPatient(tx, contact.id, pin);
       const resource = (
         await sql<{
           id: string;
@@ -1043,5 +1063,66 @@ describe('one active operation per booking (review)', () => {
     const { bookingId } = await existing(appt('OB-1', '2026-06-03 09:00'));
     await request(bookingId, `new:${bookingId}`, 'create', { contact_id: uuidv7(), doctor_id: 'D-1' });
     await expect(request(bookingId, 'OB-1', 'cancel')).rejects.toBeInstanceOf(OperationInFlight);
+  });
+});
+
+describe('the live-write switch: off until the owner has agreed a live write test with Unite', () => {
+  async function crmBookingForSwitch(): Promise<{ bookingId: string; contactId: string }> {
+    return t.db.withTenant(A.tenantId, async (tx) => {
+      const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
+      await addExternalRef(cctx(tx), contact.id, {
+        connectionId: s.connection,
+        kind: UNITE_PIN_KIND,
+        scope: 'C-1',
+        value: 'PIN-SWITCH',
+      });
+      await knowPatient(tx, contact.id, 'PIN-SWITCH');
+      const resource = (
+        await sql<{
+          id: string;
+        }>`insert into platform.bookable_resource (name) values ('Doctor switch') returning id`.execute(tx.db)
+      ).rows[0]?.id as string;
+      const made = await createExternalBooking(
+        tx,
+        { clock },
+        {
+          locationId: s.loc,
+          serviceId: s.service,
+          resourceId: resource,
+          startsAt: new Date('2026-06-04T06:00:00Z'),
+          endsAt: new Date('2026-06-04T06:30:00Z'),
+          bookingStatus: 'booked',
+          attendeeStatus: 'booked',
+        },
+        contact.id,
+      );
+      return { bookingId: made.bookingId, contactId: contact.id };
+    });
+  }
+
+  it('with the switch off a requested write is never sent: it goes to a person at once, nothing is called, the poll is not held', async () => {
+    const { bookingId, contactId } = await crmBookingForSwitch();
+    writeDeps.writesEnabled = false;
+    try {
+      const callsBefore = sim.writes.length;
+      const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', {
+        contact_id: contactId,
+        doctor_id: 'D-1',
+        visit_type: 'Check-up',
+        start: '2026-06-04T06:00:00.000Z',
+        end: '2026-06-04T06:30:00.000Z',
+      });
+      await runDue();
+      expect(await opRow(operationId)).toMatchObject({
+        state: 'needs_attention',
+        error_code: 'writes_not_enabled',
+      });
+      expect(sim.writes.length).toBe(callsBefore); // nothing reached the simulator, so nothing would reach Unite
+      expect(attentionKinds).toContain('operation_conflict');
+      // a finished operation no longer holds the poll back
+      expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, s.loc))).toBe(false);
+    } finally {
+      writeDeps.writesEnabled = true;
+    }
   });
 });

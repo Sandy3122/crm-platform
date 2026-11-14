@@ -200,6 +200,7 @@ beforeAll(async () => {
     fetch: fake.fetch,
     alerts: recording,
     pacerGapMs: 0,
+    writesEnabled: true,
   });
   A = await makeTenant(t.db, 'Clinic Day', 'AE');
   loc['C-1'] = A.locationIds[0] as string;
