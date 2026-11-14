@@ -16,7 +16,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { massAbsenceGuard, parseZonedTime } from './adapter.ts';
-import type { UniteApi } from './api.ts';
+import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import {
   fingerprint,
@@ -280,7 +280,9 @@ async function readComplete(
 ): Promise<UniteAppointment[]> {
   if (ctx.signal.aborted) throw new UniteTimeoutError();
   try {
-    return await paced(ctx, deps, connectionId, pace, () => api.getAllAppointments(clinicId, from, to));
+    // two reads per window, each one paced: the live list and the cancelled list (a cancellation is a move from the
+    // first to the second, never an absence). If either fails the window is unknown; nothing is diffed.
+    return await readBothLists(api, clinicId, from, to, (read) => paced(ctx, deps, connectionId, pace, read));
   } catch (e) {
     if (!(e instanceof UniteOversizedError)) throw e;
     const halves = depth < MAX_SPLIT_DEPTH ? splitWindow(from, to) : null;

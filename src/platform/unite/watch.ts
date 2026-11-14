@@ -10,7 +10,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger, Logger, MetricsRegistry } from '../log/index.ts';
 import { enqueue, type Outcome, type Pool, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import type { UniteApi } from './api.ts';
+import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { PacerBusy, paced, type UniteConnectionRef, UniteNotConfigured } from './poll.ts';
 import {
@@ -243,8 +243,13 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
           try {
             await paced(ctx, deps, conn.id, pace, () => api.getClinics());
             await paced(ctx, deps, conn.id, pace, () => api.getDoctors(clinic.external_clinic_id));
-            await paced(ctx, deps, conn.id, pace, () =>
-              api.getAllAppointments(clinic.external_clinic_id, `${p.date} 00:00`, `${p.date} 23:59`),
+            // both lists: the check must see the shape of each (the cancelled list is a separate call)
+            await readBothLists(
+              api,
+              clinic.external_clinic_id,
+              `${p.date} 00:00`,
+              `${p.date} 23:59`,
+              (read) => paced(ctx, deps, conn.id, pace, read),
             );
           } catch (e) {
             if (e instanceof PacerBusy)
