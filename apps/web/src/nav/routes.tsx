@@ -3,6 +3,7 @@
 // in SCREENS by its path pattern; any other route in the config shows ComingSoon, never a blank page.
 import { type IndexRouteObject, Outlet, type RouteObject, redirect } from 'react-router';
 import { routes as activityRoutes } from '../screens/activity/routes';
+import { routes as calendarRoutes } from '../screens/calendar/routes';
 import { routes as companyRoutes } from '../screens/company/routes';
 import { routes as contactRoutes } from '../screens/contact/routes';
 import { routes as dealRoutes } from '../screens/deal/routes';
@@ -35,6 +36,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...leadRoutes,
   ...dealRoutes,
   ...activityRoutes,
+  ...calendarRoutes,
   ...settingsRoutes,
 };
 
