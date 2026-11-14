@@ -8,6 +8,7 @@ import {
   createUniteHttpApi,
   type UniteApi,
   UniteAuthError,
+  UniteRequestError,
   UniteShapeError,
 } from '../src/platform/unite/index.ts';
 
@@ -26,8 +27,9 @@ const jwt = (exp: number) =>
   `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.sig`;
 
 async function setup(
-  answers: Record<string, () => Response>,
+  answers: Record<string, (q: Record<string, string>) => Response>,
   cred: Record<string, string> = { app_id: 'APP-1', app_key: 'KEY-1', initial_token: 'AT-initial' },
+  expectEnvironment?: 'sandbox' | 'production',
 ): Promise<{ api: UniteApi; seen: Seen[]; clock: TestClock }> {
   const secrets = new InMemorySecretStore();
   const credentialRef = await secrets.put('unite_connection', JSON.stringify(cred));
@@ -38,6 +40,7 @@ async function setup(
     credentialRef,
     secrets,
     clock,
+    ...(expectEnvironment ? { expectEnvironment } : {}),
     fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       const u = new URL(String(url));
       seen.push({
@@ -49,7 +52,7 @@ async function setup(
       });
       const answer = answers[u.pathname.toLowerCase()];
       if (!answer) return new Response('{"Status":"Failed","Message":"no such endpoint"}', { status: 404 });
-      return answer();
+      return answer(Object.fromEntries(u.searchParams));
     }) as typeof fetch,
   });
   return { api, seen, clock };
@@ -151,32 +154,35 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
     expect(seen.find((s) => s.path === '/gateway/getdoctors')?.query).toEqual({});
   });
 
-  it('the appointment list: the sample row is read, the window is sent as DATES, "NULL" is no date, there is no visit type', async () => {
+  const sampleRow = {
+    appointmentid: 991000000115806,
+    status: 'AAC',
+    statusdescription: 'Appointment Awaiting Confirmation',
+    appointmentstarttime: '04-07-2024 15:30',
+    appointmentendtime: '04-07-2024 15:45',
+    remarks: '',
+    clinicname: 'Unite Clinic 1',
+    clinic_id: 'DHA-H-44JKWE',
+    doctorname: 'Dr. Chandar Jairamani',
+    doctor_id: 'DHA-REW688',
+    patientfullname: 'Arun',
+    patientmobilephone: '971-123456788',
+    patientpin: 9930164,
+    nationality: 'United Arab Emirates',
+    createdby: 'support',
+    createddatetime: '04-07-2024 15:12',
+    modifiedby: null,
+    modifieddatetime: 'NULL',
+  };
+
+  it('the appointment list is TWO reads (live, then cancelled); the window goes as DATES; a null doctor is "unassigned"; no visit type', async () => {
     const { api, seen } = await setup({
       '/gateway/authorize': authorize(),
-      '/gateway/getallappointments': () =>
-        ok([
-          {
-            appointmentid: 991000000115806,
-            status: 'AAC',
-            statusdescription: 'Appointment Awaiting Confirmation',
-            appointmentstarttime: '04-07-2024 15:30',
-            appointmentendtime: '04-07-2024 15:45',
-            remarks: '',
-            clinicname: 'Unite Clinic 1',
-            clinic_id: 'DHA-H-44JKWE',
-            doctorname: 'Dr. Chandar Jairamani',
-            doctor_id: 'DHA-REW688',
-            patientfullname: 'Arun',
-            patientmobilephone: '971-123456788',
-            patientpin: 9930164,
-            nationality: 'United Arab Emirates',
-            createdby: 'support',
-            createddatetime: '04-07-2024 15:12',
-            modifiedby: null,
-            modifieddatetime: 'NULL',
-          },
-        ]),
+      // the sandbox's default list leaves cancelled appointments out; the flag returns ONLY the cancelled ones
+      '/gateway/getallappointments': (q) =>
+        q.include_cancelled_appointment === 'true'
+          ? ok([{ ...sampleRow, appointmentid: 7, status: 'CVI', doctor_id: null }])
+          : ok([sampleRow]),
     });
     const rows = await api.getAllAppointments('DHA-H-44JKWE', '2024-07-04 00:00', '2024-07-04 23:59');
     expect(rows).toEqual([
@@ -194,12 +200,29 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
         RawStartTime: '04-07-2024 15:30',
         RawEndTime: '04-07-2024 15:45',
       },
+      expect.objectContaining({ AppointmentId: '7', StatusCode: 'CVI', DoctorId: 'UNASSIGNED' }),
     ]);
-    expect(seen.find((s) => s.path === '/gateway/getallappointments')?.query).toEqual({
-      clinic_id: 'DHA-H-44JKWE',
-      from_date: '04-07-2024',
-      to_date: '04-07-2024',
+    const calls = seen.filter((s) => s.path === '/gateway/getallappointments');
+    expect(calls.map((c) => c.query)).toEqual([
+      { clinic_id: 'DHA-H-44JKWE', from_date: '04-07-2024', to_date: '04-07-2024' },
+      {
+        clinic_id: 'DHA-H-44JKWE',
+        from_date: '04-07-2024',
+        to_date: '04-07-2024',
+        include_cancelled_appointment: 'true',
+      },
+    ]);
+  });
+
+  it('if the cancelled read fails the whole window is unknown: no half snapshot', async () => {
+    const { api } = await setup({
+      '/gateway/authorize': authorize(),
+      '/gateway/getallappointments': (q) =>
+        q.include_cancelled_appointment === 'true'
+          ? new Response('{"errors":{}}', { status: 400 })
+          : ok([sampleRow]),
     });
+    await expect(api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59')).rejects.toThrow();
   });
 
   it('an id that does not fit a JSON number exactly is a shape error (JSON.parse would have rounded it)', async () => {
@@ -238,7 +261,7 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
   it('slots: the sample answer is an object of days to times; the date goes as dd-MM-yyyy', async () => {
     const { api, seen } = await setup({
       '/gateway/authorize': authorize(),
-      '/gateway/getavailableslots': () =>
+      '/gateway/available-slots': () =>
         ok({ '2024-04-18': ['07:00 AM', '07:15 AM'], '2024-04-20': ['04:45 PM', '12:30 PM'] }),
     });
     const slots = await api.getAvailableSlots('DHA-H-44JKWE', 'DHA-REW688', '2024-04-18');
@@ -294,9 +317,26 @@ describe('writes (documents 7.1 to 7.3): unexercised against the sandbox, built 
     expect(seen.filter((s) => s.path === '/gateway/createappointment')).toHaveLength(0);
   });
 
-  it('update is a FULL update built from the freshly read record; the id is sent as a number; nothing is sent without that record', async () => {
+  const patientRow = {
+    patientPin: 77,
+    firstName: 'Mohammed',
+    middleName: '',
+    lastName: 'Moham',
+    gender: 'M',
+    mobileNo: '971-123456789',
+    emailId: null,
+    dob: '1990-03-14T00:00:00',
+    photoType: null,
+    photoId: null,
+    nationality: 'Nowhere',
+    city: '',
+    state: '',
+  };
+
+  it("update is a FULL update whose patient part is the EMR's own record (read by PIN), never the CRM's; nothing is sent without it", async () => {
     const { api, seen } = await setup({
       '/gateway/authorize': authorize(),
+      '/gateway/patientsearch': (q) => ok(q.pam_pin === '77' ? [patientRow] : []),
       '/gateway/updateappointment': () => ok({ appointmentid: 1516511616, appointmentstatus: 'AAC' }),
     });
     const current = {
@@ -304,8 +344,8 @@ describe('writes (documents 7.1 to 7.3): unexercised against the sandbox, built 
       ClinicId: 'DHA-H-123425',
       DoctorId: 'DHA-123456',
       PatientPIN: '77',
-      PatientName: 'Mohammed Moham',
-      PatientMobile: '971-123456789',
+      PatientName: 'whatever the CRM calls them',
+      PatientMobile: '+971999999999',
       StartTime: '2023-10-18 10:30',
       EndTime: '2023-10-18 10:45',
       StatusCode: 'AAC',
@@ -314,26 +354,38 @@ describe('writes (documents 7.1 to 7.3): unexercised against the sandbox, built 
     await expect(
       api.rescheduleAppointment('1516511616', { StartTime: '2023-10-18 11:00' }),
     ).rejects.toBeInstanceOf(UniteShapeError);
-    // the stored mobile is the vendor's own `971-...` form, which is not E.164: it is refused rather than guessed at
+    // a patient the EMR does not know under that PIN: nothing is written
     await expect(
-      api.rescheduleAppointment('1516511616', { StartTime: '2023-10-18 11:00' }, current),
+      api.rescheduleAppointment(
+        '1516511616',
+        { StartTime: '2023-10-18 11:00' },
+        { ...current, PatientPIN: '5' },
+      ),
     ).rejects.toThrow();
+    expect(seen.filter((s) => s.path === '/gateway/updateappointment')).toHaveLength(0);
     await api.rescheduleAppointment(
       '1516511616',
       { StartTime: '2023-10-18 11:00', EndTime: '2023-10-18 11:15' },
-      { ...current, PatientMobile: '+971123456789' },
+      current,
     );
     expect(seen.find((s) => s.path === '/gateway/updateappointment')?.body).toEqual({
       appointmentid: 1516511616,
       firstname: 'Mohammed',
       lastname: 'Moham',
-      gender: 'U',
+      gender: 'M',
       mobileno: '971-123456789',
       clinicid: 'DHA-H-123425',
       doctorid: 'DHA-123456',
       startdatetime: '18-10-2023 11:00',
       duration: '15',
     });
+    // the patient was read in the clinic of the appointment
+    expect(seen.filter((s) => s.path.toLowerCase() === '/gateway/patientsearch').at(-1)?.query).toMatchObject(
+      {
+        clinic_id: 'DHA-H-123425',
+        pam_pin: '77',
+      },
+    );
   });
 
   it('status update: the document body, the id as a number', async () => {
@@ -354,5 +406,88 @@ describe('writes (documents 7.1 to 7.3): unexercised against the sandbox, built 
       UniteShapeError,
     );
     expect(seen.filter((s) => s.path.includes('status'))).toHaveLength(0);
+  });
+});
+
+describe('patient search (the vendor API Explorer reference, checked on the sandbox)', () => {
+  it('one clinic, by PIN; the answer is camelCase and the mobile is kept as E.164', async () => {
+    const { api, seen } = await setup({
+      '/gateway/authorize': authorize(),
+      '/gateway/patientsearch': () =>
+        ok([
+          {
+            patientPin: 125737011,
+            firstName: 'Ada',
+            middleName: '',
+            lastName: 'Test',
+            gender: 'F',
+            mobileNo: '971-966544585',
+            emailId: null,
+            dob: '2005-01-01T00:00:00',
+            photoType: null,
+            photoId: null,
+            nationality: 'Nowhere',
+            city: '',
+            state: '',
+          },
+        ]),
+    });
+    expect(await api.patientSearch({ clinicId: 'C-1', pin: '125737011' })).toEqual([
+      {
+        PIN: '125737011',
+        ClinicId: 'C-1',
+        Name: 'Ada Test',
+        Mobile: '+971966544585',
+        DateOfBirth: '2005-01-01',
+        FirstName: 'Ada',
+        MiddleName: '',
+        LastName: 'Test',
+        Gender: 'F',
+      },
+    ]);
+    expect(seen.find((s) => s.path.toLowerCase() === '/gateway/patientsearch')?.query).toEqual({
+      clinic_id: 'C-1',
+      pam_pin: '125737011',
+    });
+  });
+});
+
+describe("the vendor's other failure word", () => {
+  it('Status "Exception" is a refused request, not a shape problem', async () => {
+    const { api } = await setup({
+      '/gateway/authorize': authorize(),
+      '/gateway/patientsearch': () =>
+        new Response(JSON.stringify({ Status: 'Exception', Message: 'x', Data: '' })),
+    });
+    await expect(api.patientSearch({ clinicId: 'C', pin: '1' })).rejects.toBeInstanceOf(UniteRequestError);
+  });
+});
+
+describe('the token names its environment (TEST is the sandbox)', () => {
+  const envToken = (environment: string | null) =>
+    `eyJ.${Buffer.from(JSON.stringify(environment === null ? {} : { environment })).toString('base64url')}.sig`;
+  const setupEnv = (environment: string | null, expect: 'sandbox' | 'production') =>
+    setup(
+      { '/gateway/authorize': authorize(240, envToken(environment)) },
+      { app_id: 'a', app_key: 'k' },
+      expect,
+    );
+
+  it('a sandbox connection accepts TEST and refuses any other environment', async () => {
+    await expect((await setupEnv('TEST', 'sandbox')).api.authenticate()).resolves.toBeTruthy();
+    await expect((await setupEnv('LIVE', 'sandbox')).api.authenticate()).rejects.toBeInstanceOf(
+      UniteAuthError,
+    );
+  });
+
+  it('a production connection refuses a TEST token; a token that names no environment is refused either way', async () => {
+    await expect((await setupEnv('TEST', 'production')).api.authenticate()).rejects.toBeInstanceOf(
+      UniteAuthError,
+    );
+    await expect((await setupEnv('LIVE', 'production')).api.authenticate()).resolves.toBeTruthy();
+    await expect((await setupEnv(null, 'sandbox')).api.authenticate()).rejects.toBeInstanceOf(UniteAuthError);
+    await expect((await setupEnv(null, 'production')).api.authenticate()).rejects.toBeInstanceOf(
+      UniteAuthError,
+    );
   });
 });

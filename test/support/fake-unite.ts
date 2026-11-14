@@ -45,7 +45,14 @@ export interface FakeUnite {
 
 export function fakeUnite(
   sim: UniteSimulator,
-  opts: { appId?: string; appKey?: string; initialToken?: string; expiresIn?: number } = {},
+  opts: {
+    appId?: string;
+    appKey?: string;
+    initialToken?: string;
+    expiresIn?: number;
+    /** what the token's `environment` claim says (the sandbox says TEST) */
+    environment?: string;
+  } = {},
 ): FakeUnite {
   const appId = opts.appId ?? 'test-app';
   const appKey = opts.appKey ?? 'test-key';
@@ -57,8 +64,17 @@ export function fakeUnite(
   const issue = (refresh?: string): Response => {
     try {
       const t = sim.authenticate(refresh);
-      access = t.accessToken;
-      return ok({ access_token: t.accessToken, refresh_token: t.refreshToken, expires_in: expiresIn });
+      // a JWT like the vendor's: it names its environment (TEST for the sandbox) and a lifetime in its exp claim
+      const claims = Buffer.from(
+        JSON.stringify({ jti: t.accessToken, environment: opts.environment ?? 'TEST', exp: 4_102_444_800 }),
+      ).toString('base64url');
+      access = `eyJhbGciOiJIUzI1NiJ9.${claims}.sig`;
+      return ok({
+        access_token: access,
+        refresh_token: t.refreshToken,
+        expires_in: expiresIn,
+        modules: 'Appointment',
+      });
     } catch (e) {
       if (e instanceof UniteAuthError)
         return json({ Status: 'Failed', Message: 'patient Ada Test refused' }, 401);
@@ -117,30 +133,34 @@ export function fakeUnite(
             `${dateFromWire(q('from_date'))} 00:00`,
             `${dateFromWire(q('to_date'))} 23:59`,
           );
+          // the default list leaves cancelled appointments out; include_cancelled_appointment=true returns ONLY those
+          const cancelledOnly = q('include_cancelled_appointment') === 'true';
           return ok(
-            rows.map((a) => ({
-              appointmentid: vendorId(a.AppointmentId),
-              status: a.StatusCode,
-              statusdescription: 'described by the vendor',
-              appointmentstarttime: toWire(a.StartTime),
-              appointmentendtime: toWire(a.EndTime),
-              remarks: '',
-              clinicname: 'Unite Clinic',
-              clinic_id: a.ClinicId,
-              doctorname: 'Dr Fake',
-              doctor_id: a.DoctorId,
-              patientfullname: a.PatientName,
-              patientmobilephone: a.PatientMobile,
-              patientpin: /^\d{1,15}$/.test(a.PatientPIN) ? Number(a.PatientPIN) : a.PatientPIN,
-              nationality: 'Nowhere',
-              createdby: 'support',
-              createddatetime: '01-01-2026 08:00',
-              modifiedby: null,
-              modifieddatetime: 'NULL', // the vendor sends the string "NULL"
-            })),
+            rows
+              .filter((a) => (a.StatusCode === 'CVI') === cancelledOnly)
+              .map((a) => ({
+                appointmentid: vendorId(a.AppointmentId),
+                status: a.StatusCode,
+                statusdescription: 'described by the vendor',
+                appointmentstarttime: toWire(a.StartTime),
+                appointmentendtime: toWire(a.EndTime),
+                remarks: '',
+                clinicname: 'Unite Clinic',
+                clinic_id: a.ClinicId,
+                doctorname: 'Dr Fake',
+                doctor_id: a.DoctorId,
+                patientfullname: a.PatientName,
+                patientmobilephone: a.PatientMobile,
+                patientpin: /^\d{1,15}$/.test(a.PatientPIN) ? Number(a.PatientPIN) : a.PatientPIN,
+                nationality: 'Nowhere',
+                createdby: 'support',
+                createddatetime: '01-01-2026 08:00',
+                modifiedby: null,
+                modifieddatetime: 'NULL', // the vendor sends the string "NULL"
+              })),
           );
         }
-        case '/gateway/getavailableslots': {
+        case '/gateway/available-slots': {
           // Data is { "YYYY-MM-DD": ["09:00 AM", ...] } for seven days, start times only
           const byDay: Record<string, string[]> = {};
           for (const s of sim.getAvailableSlots(q('clinic_id'), q('doctor_id'), dateFromWire(q('date')))) {
@@ -158,12 +178,26 @@ export function fakeUnite(
             ? { clinicId: q('clinic_id'), pin: q('pam_pin') }
             : { clinicId: q('clinic_id'), searchString: q('searchString') };
           return ok(
-            sim.patientSearch(query).map((p) => ({
-              pam_pin: p.PIN,
-              patientname: p.Name,
-              mobile: p.Mobile,
-              dateofbirth: p.DateOfBirth,
-            })),
+            sim.patientSearch(query).map((p) => {
+              const parts = p.Name.trim().split(/\s+/);
+              const last = parts.length > 1 ? (parts.pop() as string) : '';
+              const mobile = p.Mobile.replace(/\D/g, '');
+              return {
+                patientPin: /^\d{1,15}$/.test(p.PIN) ? Number(p.PIN) : p.PIN,
+                firstName: parts.join(' '),
+                middleName: '',
+                lastName: last,
+                gender: 'F',
+                mobileNo: mobile ? `${mobile.slice(0, 3)}-${mobile.slice(3)}` : '',
+                emailId: null,
+                dob: p.DateOfBirth ? `${p.DateOfBirth}T00:00:00` : null,
+                photoType: null,
+                photoId: null,
+                nationality: '',
+                city: '',
+                state: '',
+              };
+            }),
           );
         }
         case '/gateway/createappointment': {
