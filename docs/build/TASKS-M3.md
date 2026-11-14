@@ -139,13 +139,15 @@ Steps: absence-of-success alert per Location (no complete snapshot in 30 min); u
 Reviewers: independent-reviewer.
 
 ## M3-11 Available slots, PatientSearch, Finance simulator read
-Status: todo · Depends on: M3-09 · Migration: no · Decisions: PADR-061, Q-008, 05e §13, row 13
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-09 · Migration: no · Decisions: PADR-061, Q-008, 05e §13, row 13
+**Evidence:** done 2026-11-14. Deviation from the plan: no route. The staff availability route keeps answering 422 on a Unite Location (decided in M2; PADR-061 puts adapter slots on the assistant's path), so `listExternalSlots` and `searchExternalPatients` (`src/platform/unite/query.ts`) are paced services for their future callers (M9 assistant, M12 import). PatientSearch never returns another clinic's patient, whatever the client answers. The consume-once money endpoint is named only in the simulator side of the adapter (scan test). 8 tests.
 Steps: the availability service branches on the booking source (a Unite Location uses the adapter's slots, paced); PatientSearch by PIN within the clinic only; the Finance simulator windowed consume-once read with no persistence.
 - [ ] The availability route on a Unite Location returns adapter slots; PatientSearch at clinic A never returns clinic B; the Finance second read is empty (simulator only).
 Isolation: slots and patients resolved only through the caller's own binding. Reviewers: isolation-auditor.
 
 ## M3-12 Staff UI: connection settings page
-Status: todo · Depends on: M3-05, M3-10 · Migration: no
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-05, M3-10 · Migration: no
+**Evidence:** done 2026-11-14 (built and reviewed; ONE RED GATE). Settings > Integrations > Unite: connection list, create and replace credentials (write-only: never in URL, storage, logs, errors or the DOM after save), pause and resume, bind and disconnect with a confirm, visit-type mapping, doctors list; every state designed; 52 specs in four schemes and at 390 px, 11 unit tests. `ui-reviewer`: no high or medium, eight lows (stale screenshots; every 503 is blamed on secret storage because the server reuses `database_unavailable`; Replace credentials should be primary when sign-in fails; the list banner does not name the connection; the Location error is not tied to its field; Connect is enabled while Locations load; one extra request per card; Disconnect is not yet on the confirm list). **The all-JavaScript bundle is 402.04 kB against the 395 kB budget (7.04 kB over; the Unite chunk is 8.5 kB gzip). The budget is the owner's to change; it was not raised.**
 Steps: connection list, health, Location bindings, VisitType and doctor maps, pause/reconnect; designed states; i18n; the credential is write-only.
 - [ ] Playwright spec for both tenants: loading, empty, 403, error, unhealthy banner; axe; keyboard; RTL. Reviewers: ui-reviewer.
 
@@ -155,12 +157,14 @@ Steps: needs_attention, missing and possible-rebooking queue screens (resolve, l
 - [ ] A spec per queue with resolve flows; the badge reads states from the view. Reviewers: ui-reviewer, isolation-auditor (queue routes).
 
 ## M3-14 A9 on product code
-Status: todo · Depends on: M3-11 · Migration: no
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-11 · Migration: no
+**Evidence:** done 2026-11-14. `docs/status/PROOFS.md` section "M3 re-run": each of the 19 A9 criteria against a database-backed test; A9 stays PARTIAL because the live proofs (Q-046 B) are the owner's.
 Steps: a database-backed A9 suite over the work kinds and tables (all 19 cases plus first load and grace), five consecutive runs green.
 - [ ] `docs/status/PROOFS.md` A9 row updated: "PASS on simulator and product code; live proofs Q-046 B open (owner)"; never reads as fully closed. Reviewers: independent-reviewer.
 
 ## M3-15 Exit: a simulated clinic day end to end
-Status: todo · Depends on: M3-14 · Migration: no
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-14 · Migration: no
+**Evidence:** done 2026-11-14. `test/unite-clinic-day.test.ts`: a simulated day (10 steps) through the real registered kinds, the real HTTP client over a local fake, the secret store and real binding; green five times in a row. First-run jitter capped at 5 minutes (the nightly window first): the 10%-of-the-interval jitter had let the nightly window wait up to 2.4 hours after a bind.
 Steps: one clock-driven test file walks a synthetic day for 3 Locations: first load; front-desk edits in the simulator; cancel-and-recreate (auto link and a possible-rebooking item); a CRM write with a lost response; an outage (auth failure, unhealthy, polls paused, alert) and reconnect; a concurrent edit → staff queue; an unknown status code.
 - [ ] Every step asserts database state, events, feed origin and queue items; green five times. Reviewers: independent-reviewer.
 
