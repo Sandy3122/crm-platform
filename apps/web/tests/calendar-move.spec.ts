@@ -423,7 +423,7 @@ test.describe('the Move dialog', () => {
       if ((await page.evaluate(() => document.activeElement?.textContent?.trim())) === 'Move') break;
       await page.keyboard.press('Tab');
     }
-    await expect(page.getByRole('button', { name: 'Move' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Move', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Move booking' });
     await expect(dialog).toBeVisible();
@@ -542,7 +542,7 @@ test.describe('the Move dialog', () => {
     await page.locator('[data-cancelled]').click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Move' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Move', exact: true })).toHaveCount(0);
   });
 
   const refusals: { name: string; answer: Answer; text: RegExp }[] = [
