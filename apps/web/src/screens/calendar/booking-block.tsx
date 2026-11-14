@@ -6,7 +6,7 @@
 // Colour is the service's (a stripe and a light tint) and is never the only signal: the service name is always
 // written in the block. A cancelled booking is neutral, dashed and says "Cancelled".
 import { ChevronsDown, ChevronsUp } from 'lucide-react';
-import type { CSSProperties, PointerEvent, Ref } from 'react';
+import { type CSSProperties, type PointerEvent, type Ref, useState } from 'react';
 import type { MoveEndEvent, MoveMoveEvent } from 'react-aria';
 import { useMove } from 'react-aria/useMove';
 import { Button, type ButtonProps } from 'react-aria-components';
@@ -65,16 +65,25 @@ interface BlockProps extends Omit<ButtonProps, 'className' | 'style' | 'children
 }
 
 export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: BlockProps) {
+  // The hover text is kept closed from the press of a drag until the pointer comes back: the pointer is captured while
+  // dragging, so no "leave" ever reaches the block and the text would stay on screen after the drop.
+  const [tipOpen, setTipOpen] = useState(false);
   const { moveProps } = useMove({
     onMove: (e) => drag?.move(e),
-    onMoveEnd: (e) => drag?.end(e),
+    onMoveEnd: (e) => {
+      setTipOpen(false);
+      drag?.end(e);
+    },
   });
   const dragProps =
     drag && columnKey && block.draggable
       ? {
           onPointerDown: (e: PointerEvent<HTMLElement>) => {
             // the grid decides (mouse or pen, not busy); if so useMove follows the pointer from here
-            if (drag.press(block, columnKey, e)) moveProps.onPointerDown?.(e as never);
+            if (drag.press(block, columnKey, e)) {
+              setTipOpen(false);
+              moveProps.onPointerDown?.(e as never);
+            }
           },
         }
       : {};
@@ -87,7 +96,7 @@ export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: B
   } as CSSProperties;
   const muted = 'text-[color:var(--color-muted)] group-data-[hovered]:text-[color:var(--color-ink)]';
   return (
-    <TooltipTrigger>
+    <TooltipTrigger isOpen={tipOpen && !moving} onOpenChange={(open) => setTipOpen(open && !moving)}>
       <Button
         {...rest}
         {...dragProps}

@@ -191,7 +191,7 @@ function MoveForm({
               onSelectionChange={(key) => key !== null && setTime(String(key))}
             >
               {options.map((o) => (
-                <SelectItem key={o.id} id={o.id}>
+                <SelectItem key={o.id} id={o.id} textValue={o.label}>
                   <span className="tabular-nums">{o.label}</span>
                 </SelectItem>
               ))}

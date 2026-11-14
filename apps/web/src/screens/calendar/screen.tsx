@@ -586,24 +586,30 @@ export function Component() {
           </span>
         </div>
         {bannerMessage ? (
-          <FormErrorSummary
-            ref={bannerRef}
-            message={bannerMessage}
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={() => {
-                  reschedule.reset();
-                  setLocalNotice(null);
-                  setFailedMove(null);
-                  setFocusId(lastMoved.current);
-                }}
-              >
-                {t('calendar.move.dismiss', 'Dismiss')}
-              </Button>
-            }
-          />
+          // laid over the page, not in the flow: the alert appears after a drop and must not push the grid down (a
+          // layout shift under the pointer and the focused block). Opaque, so the text keeps its contrast over the grid.
+          <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-2xl">
+            <div className="pointer-events-auto rounded-[var(--radius-control)] bg-[var(--color-surface)] shadow-[var(--shadow-float)]">
+              <FormErrorSummary
+                ref={bannerRef}
+                message={bannerMessage}
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      reschedule.reset();
+                      setLocalNotice(null);
+                      setFailedMove(null);
+                      setFocusId(lastMoved.current);
+                    }}
+                  >
+                    {t('calendar.move.dismiss', 'Dismiss')}
+                  </Button>
+                }
+              />
+            </div>
+          </div>
         ) : null}
         <CalendarGrid
           drag={drag}
