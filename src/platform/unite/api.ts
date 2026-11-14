@@ -27,9 +27,13 @@ export interface UniteApi {
   patientSearch(query: PatientQuery): Promise<UnitePatient[]>;
   /** Returns the vendor's appointment id; the response carries no PIN (the next poll learns it). */
   createAppointment(clinicId: string, appt: Omit<UniteAppointment, 'AppointmentId'>): Promise<string>;
+  /**
+   * Returns nothing on purpose: after ANY write the caller re-reads the appointment (PADR-047 fresh-read protocol) and
+   * decides from that; an answer that lacks the record must never turn an applied write into a failure.
+   */
   rescheduleAppointment(
     appointmentId: string,
     changes: Partial<Pick<UniteAppointment, 'StartTime' | 'EndTime' | 'DoctorId'>>,
-  ): Promise<UniteAppointment>;
+  ): Promise<void>;
   updateAppointmentStatus(appointmentId: string, statusCode: string): Promise<void>;
 }

@@ -13,7 +13,9 @@ export function simulatedUniteApi(sim: UniteSimulator): UniteApi {
       sim.getAvailableSlots(clinicId, doctorId, fromDate),
     patientSearch: async (query) => sim.patientSearch(query),
     createAppointment: async (clinicId, appt) => sim.createAppointment(clinicId, appt),
-    rescheduleAppointment: async (id, changes) => sim.rescheduleAppointment(id, changes),
+    rescheduleAppointment: async (id, changes) => {
+      sim.rescheduleAppointment(id, changes);
+    },
     updateAppointmentStatus: async (id, statusCode) => sim.updateAppointmentStatus(id, statusCode),
   };
 }
