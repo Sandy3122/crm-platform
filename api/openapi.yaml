@@ -5475,6 +5475,80 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/attention:
+    get:
+      operationId: listUniteAttention
+      tags: [Integrations]
+      summary: The clinic's attention queue for the Unite sync
+      description: >
+        Needs `integrations.view` for the whole tenant. Newest first. Items carry ids and codes only: no name, no PIN,
+        no free text. Filtering by a Location of another tenant returns no items.
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, resolved] }
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/UniteAttentionKind' }
+        - name: location_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteAttentionPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/attention/{id}/resolve:
+    post:
+      operationId: resolveUniteAttention
+      tags: [Integrations]
+      summary: Resolve an item of the attention queue
+      description: >
+        Needs `integrations.manage` for the whole tenant. `dismissed` fits every open item (a person looked; nothing
+        to do). `confirmed_gone` fits `missing` and `needs_attention`: the appointment is gone in Unite, so the CRM
+        booking is cancelled (reason `cancelled_in_external_system`) when it is still booked. `linked` fits
+        `possible_rebooking`: the cancelled booking (`related_booking_id`) is linked to the new one (`booking_id`),
+        and when the cancelled attendee is linked to exactly one open Inquiry of the same Contact, the new attendee is
+        linked to it. A resolution that does not fit the kind is 400 with errors[] code `resolution_not_allowed`. An
+        unknown, malformed, already resolved or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteAttentionResolveRequest' }
+      responses:
+        '200':
+          description: Resolved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteAttentionItem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -6937,7 +7011,7 @@ components:
         truncated: { type: boolean }
     Booking:
       type: object
-      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at]
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, sync_state]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -6952,6 +7026,13 @@ components:
         attendee_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        sync_state:
+          description: >
+            How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is
+            on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not
+            have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+          type: [string, 'null']
+          enum: [waiting_for_unite, needs_attention, missing_in_external, in_sync, null]
     BookingAttendee:
       type: object
       required: [id, contact_id, status, overbooked, attended_at]
@@ -6964,7 +7045,7 @@ components:
         attended_at: { type: [string, 'null'], format: date-time }
     BookingDetail:
       type: object
-      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, cancel_reason, attendees]
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, sync_state, cancel_reason, attendees]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -6979,6 +7060,13 @@ components:
         attendee_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        sync_state:
+          description: >
+            How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is
+            on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not
+            have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+          type: [string, 'null']
+          enum: [waiting_for_unite, needs_attention, missing_in_external, in_sync, null]
         cancel_reason: { type: [string, 'null'] }
         attendees: { type: array, items: { $ref: '#/components/schemas/BookingAttendee' } }
     BookingPage:
@@ -7244,3 +7332,39 @@ components:
           type: array
           items: { $ref: '#/components/schemas/UniteDoctor' }
         next_cursor: { type: [string, 'null'] }
+    UniteAttentionKind:
+      type: string
+      enum: [missing, needs_attention, possible_rebooking, unknown_status, bad_time, no_pin, reopened, attendance_reverted, operation_conflict, operation_unknown]
+    UniteAttentionItem:
+      type: object
+      required: [id, kind, state, resolution, appointment_id, booking_id, related_booking_id, location_id, connection_id, due_at, created_at, resolved_at, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/UniteAttentionKind' }
+        state: { type: string, enum: [open, resolved] }
+        resolution: { type: [string, 'null'], enum: [dismissed, linked, restored, confirmed_gone, retried, null] }
+        appointment_id: { type: string }
+        booking_id: { type: [string, 'null'], format: uuid }
+        related_booking_id: { type: [string, 'null'], format: uuid }
+        location_id: { type: string, format: uuid }
+        connection_id: { type: string, format: uuid }
+        due_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    UniteAttentionPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/UniteAttentionItem' }
+        next_cursor: { type: [string, 'null'] }
+    UniteAttentionResolveRequest:
+      type: object
+      required: [resolution]
+      additionalProperties: false
+      properties:
+        resolution: { type: string, enum: [dismissed, linked, confirmed_gone] }

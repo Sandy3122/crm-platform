@@ -2482,6 +2482,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/unite/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The clinic's attention queue for the Unite sync
+         * @description Needs `integrations.view` for the whole tenant. Newest first. Items carry ids and codes only: no name, no PIN, no free text. Filtering by a Location of another tenant returns no items.
+         */
+        get: operations["listUniteAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/unite/attention/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an item of the attention queue
+         * @description Needs `integrations.manage` for the whole tenant. `dismissed` fits every open item (a person looked; nothing to do). `confirmed_gone` fits `missing` and `needs_attention`: the appointment is gone in Unite, so the CRM booking is cancelled (reason `cancelled_in_external_system`) when it is still booked. `linked` fits `possible_rebooking`: the cancelled booking (`related_booking_id`) is linked to the new one (`booking_id`), and when the cancelled attendee is linked to exactly one open Inquiry of the same Contact, the new attendee is linked to it. A resolution that does not fit the kind is 400 with errors[] code `resolution_not_allowed`. An unknown, malformed, already resolved or another tenant's id answers the same 404.
+         */
+        post: operations["resolveUniteAttention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3570,6 +3610,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * @description How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+             * @enum {string|null}
+             */
+            sync_state: "waiting_for_unite" | "needs_attention" | "missing_in_external" | "in_sync" | null;
         };
         BookingAttendee: {
             id: string;
@@ -3598,6 +3643,11 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * @description How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+             * @enum {string|null}
+             */
+            sync_state: "waiting_for_unite" | "needs_attention" | "missing_in_external" | "in_sync" | null;
             cancel_reason: string | null;
             attendees: components["schemas"]["BookingAttendee"][];
         };
@@ -3796,6 +3846,41 @@ export interface components {
         UniteDoctorPage: {
             data: components["schemas"]["UniteDoctor"][];
             next_cursor: string | null;
+        };
+        /** @enum {string} */
+        UniteAttentionKind: "missing" | "needs_attention" | "possible_rebooking" | "unknown_status" | "bad_time" | "no_pin" | "reopened" | "attendance_reverted" | "operation_conflict" | "operation_unknown";
+        UniteAttentionItem: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["UniteAttentionKind"];
+            /** @enum {string} */
+            state: "open" | "resolved";
+            /** @enum {string|null} */
+            resolution: "dismissed" | "linked" | "restored" | "confirmed_gone" | "retried" | null;
+            appointment_id: string;
+            /** Format: uuid */
+            booking_id: string | null;
+            /** Format: uuid */
+            related_booking_id: string | null;
+            /** Format: uuid */
+            location_id: string;
+            /** Format: uuid */
+            connection_id: string;
+            /** Format: date-time */
+            due_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            resolved_at: string | null;
+            version: number;
+        };
+        UniteAttentionPage: {
+            data: components["schemas"]["UniteAttentionItem"][];
+            next_cursor: string | null;
+        };
+        UniteAttentionResolveRequest: {
+            /** @enum {string} */
+            resolution: "dismissed" | "linked" | "confirmed_gone";
         };
     };
     responses: {
@@ -9623,6 +9708,76 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listUniteAttention: {
+        parameters: {
+            query?: {
+                state?: "open" | "resolved";
+                kind?: components["schemas"]["UniteAttentionKind"];
+                location_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteAttentionPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    resolveUniteAttention: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UniteAttentionResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Resolved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteAttentionItem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
