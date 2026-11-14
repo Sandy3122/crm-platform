@@ -11,6 +11,7 @@
 import { CalendarDays, CalendarX2, ChevronLeft, ChevronRight, Clock, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
+import { useLocation } from 'react-router';
 import { ApiError } from '@/api/errors';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { RecordPage } from '@/components/patterns/record-page';
@@ -272,7 +273,11 @@ export function Component() {
   const locationsQ = useLocationsQuery();
   const chosenLocation = useChosenLocation();
   const [view, setView] = useState<View>('day');
-  const [pickedDate, setPickedDate] = useState<LocalDate | null>(null);
+  // "Open in calendar" from a Lead's booking names the day in the navigation state (never in the address)
+  const arrival = useLocation().state as { date?: unknown } | null;
+  const [pickedDate, setPickedDate] = useState<LocalDate | null>(() =>
+    typeof arrival?.date === 'string' && isLocalDate(arrival.date) ? arrival.date : null,
+  );
   const [showCancelled, setShowCancelled] = useState(false);
   const [pickedResource, setPickedResource] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
