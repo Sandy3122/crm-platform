@@ -63,7 +63,13 @@ export async function scrubBookingTextOfContacts(
     update platform.booking_external_link set fingerprint = ${ERASED_TEXT}, visit_type_raw = null
     where booking_id in (select booking_id from platform.booking_attendee where contact_id = any(${contactIds}::uuid[]))
       and (fingerprint <> ${ERASED_TEXT} or visit_type_raw is not null)`.execute(tx.db);
+  // the same hash sits on the write records of these bookings (the fresh read before a write): overwritten the same way
+  const ops = await sql`
+    update platform.external_operation set fresh_fingerprint = ${ERASED_TEXT}
+    where booking_id in (select booking_id from platform.booking_attendee where contact_id = any(${contactIds}::uuid[]))
+      and fresh_fingerprint is distinct from ${ERASED_TEXT}`.execute(tx.db);
   return {
+    external_operation_fingerprints: Number(ops.numAffectedRows ?? 0),
     external_link_fingerprints: Number(links.numAffectedRows ?? 0),
     booking_seat_reasons: Number(seats.numAffectedRows ?? 0),
     booking_cancel_reasons: cancelled,

@@ -1196,6 +1196,12 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
       )
     )?.id as string;
     // the composition root's booking erasure hook (src/app/compose.ts), as the running API wires it
+    await q('A', (db) =>
+      sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, state, fresh_fingerprint, correlation_id)
+          values (${seeds.A.connection}, ${l.bookingId}, 'Au-2', 'cancel', 'applied_in_external', 'abcdef0123456789', ${uuidv7()})`.execute(
+        db,
+      ),
+    );
     const bookingHook: ErasureHook = async (c, e) =>
       scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
         const erased = new Set<string>();
@@ -1218,6 +1224,18 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
         ).rows[0],
     );
     expect(after).toEqual({ fingerprint: 'erased', visit_type_raw: null });
+    const op = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            fresh_fingerprint: string;
+          }>`select fresh_fingerprint from platform.external_operation where appointment_key = 'Au-2'`.execute(
+            db,
+          )
+        ).rows[0],
+    );
+    expect(op?.fresh_fingerprint).toBe('erased');
     // the next poll sees "changed" (the fingerprint differs), skips it (the person is erased) and writes nothing back
     await apply('A', { changed: [{ link: await link('A', 'Au-2'), current: a }] });
     const still = await q(
