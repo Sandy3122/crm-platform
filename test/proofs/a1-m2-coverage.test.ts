@@ -856,6 +856,103 @@ describe('A1 M2 routes: ids inside a body or a query', () => {
     expect(listA.data.map((g: Json) => g.id)).toContain(a.grant);
     expect(JSON.stringify(listA)).not.toContain(b.grant as string);
   });
+
+  // ---- M2 isolation audit (F9): the ids in a body or a query that the cases above did not reach -------------------
+
+  it('break-glass: opening a grant on a Contact of tenant A answers like an unknown Contact; tenant B opens one on its own', async () => {
+    const aContact = await contact(A);
+    const b = await grant(B); // the control: a doctor of B opens a grant on B's own Contact (201 is asserted inside)
+    expect(b.grant).toBeTruthy();
+    const open = (id: string) =>
+      call(b.doctorCookie as string, 'POST', '/v1/break-glass', {
+        contact_id: id,
+        reason_code: 'emergency',
+        note: 'Synthetic: covering a colleague',
+      });
+    const foreign = await open(aContact);
+    const unknown = await open(uuidv7());
+    expect(foreign.status, foreign.body).toBe(404);
+    expect(stable(foreign)).toEqual(stable(unknown));
+    expect(foreign.body).not.toContain(aContact);
+    // tenant A's Contact has no grant because of that call
+    const aGrants = await t.db.withTenant(A.tenant.tenantId, ({ db }) =>
+      db.selectFrom('iam.break_glass_grant').select('id').where('contact_id', '=', aContact).execute(),
+    );
+    expect(aGrants).toEqual([]);
+  });
+
+  it('resource PATCH: a Membership or a resource type of tenant A answers like an unknown one; tenant B links its own', async () => {
+    const aMember = await member(A.tenant, ['locations.view'], 'a-staff');
+    const bMember = await member(B.tenant, ['locations.view'], 'b-staff');
+    const aType = (await seeds.resourceType(A)).type as string;
+    const bType = (await seeds.resourceType(B)).type as string;
+    const res = (await seeds.resource(B)).res as string;
+    const patch = (body: Json) => call(B.cookie, 'PATCH', `${BASE}/resources/${res}`, body);
+    same(
+      'PATCH membership',
+      await patch({ membership_id: aMember.id }),
+      await patch({ membership_id: uuidv7() }),
+    );
+    same(
+      'PATCH resource type',
+      await patch({ resource_type_id: aType }),
+      await patch({ resource_type_id: uuidv7() }),
+    );
+    // the refused calls changed nothing
+    const after = JSON.parse((await call(B.cookie, 'GET', `${BASE}/resources/${res}`)).body);
+    expect(after).toMatchObject({ membership_id: null, resource_type_id: null, version: 1 });
+    // control: B's own Membership and type link
+    const linked = await patch({ membership_id: bMember.id, resource_type_id: bType });
+    expect(linked.status, linked.body).toBe(200);
+    expect(JSON.parse(linked.body)).toMatchObject({ id: res });
+    const now = JSON.parse((await call(B.cookie, 'GET', `${BASE}/resources/${res}`)).body);
+    expect(now).toMatchObject({ membership_id: bMember.id, resource_type_id: bType });
+  });
+
+  it('resource creation: a resource type of tenant A answers like an unknown one; tenant B creates with its own', async () => {
+    const aType = (await seeds.resourceType(A)).type as string;
+    const bType = (await seeds.resourceType(B)).type as string;
+    const create = (typeId: string) =>
+      call(B.cookie, 'POST', `${BASE}/resources`, { name: `Typed ${++seq}`, resource_type_id: typeId });
+    same('POST resource type', await create(aType), await create(uuidv7()));
+    const own = await create(bType);
+    expect(own.status, own.body).toBe(201);
+    expect(JSON.parse(own.body).resource_type_id).toBe(bType);
+  });
+
+  it('booking list: a resource or Location of tenant A answers like an unknown one; tenant B lists its own booking', async () => {
+    const aBooking = await booking(A, 1);
+    const bBooking = await booking(B, 1);
+    const list = (q: Record<string, string>) =>
+      call(
+        B.cookie,
+        'GET',
+        `/v1/bookings?${new URLSearchParams({ from: at('2026-12-01', '00:00'), to: at('2026-12-31', '00:00'), ...q })}`,
+      );
+    // a resource filter that matches nothing answers an empty page for tenant A's id and for an unknown id alike
+    const foreignRes = await list({ resource_id: aBooking.chair as string });
+    const unknownRes = await list({ resource_id: uuidv7() });
+    expect(foreignRes.status, foreignRes.body).toBe(unknownRes.status);
+    expect(stable(foreignRes)).toEqual(stable(unknownRes));
+    expect(foreignRes.body).not.toContain(aBooking.bk as string);
+    // a Location filter: the same 404 as an unknown Location
+    const foreignLoc = await list({ location_id: A.loc });
+    const unknownLoc = await list({ location_id: uuidv7() });
+    expect(foreignLoc.status).toBe(404);
+    expect(stable(foreignLoc)).toEqual(stable(unknownLoc));
+    // the unfiltered list of B never holds A's booking, and the same filters on B's own ids list B's booking
+    const mine = await list({});
+    expect(mine.status).toBe(200);
+    expect(mine.body).not.toContain(aBooking.bk as string);
+    for (const q of [{ resource_id: bBooking.chair as string }, { location_id: B.loc }] as Record<
+      string,
+      string
+    >[]) {
+      const own = await list(q);
+      expect(own.status, own.body).toBe(200);
+      expect(JSON.parse(own.body).data.map((x: Json) => x.id)).toContain(bBooking.bk);
+    }
+  });
 });
 
 describe('A1 M2 feed: change entries of bookings, holds and schedule rows stay with their tenant', () => {
