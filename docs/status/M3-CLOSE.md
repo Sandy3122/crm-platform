@@ -1,0 +1,79 @@
+# M3 close — Unite adapter, simulator first (2026-11-14)
+
+**Status: M3 is built on the branch `m3-unite-adapter` (all 16 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No live Unite endpoint was called at any point.**
+
+Written by the main session (Claude Code). Facts come from `git log`, `docs/build/TASKS-M3.md`, `docs/status/PROOFS.md` and the runs named below, all on 2026-11-14. The plan was drafted with an Opus planner from a `context-scout` brief; every owner decision in the plan was taken as recommended under your standing instruction of 2026-11-14.
+
+## 1. What was built
+
+| Task | What |
+|---|---|
+| M3-01 | `POST /v1/search` for Contacts; a Contact is written to the search index in the same transaction as every change (it never was); the add-person picker uses the route; deadlock and serialization failures answer a retryable 503 |
+| M3-02 | PADR-079 drafted (PROPOSED); the Unite status codes fixed to PADR-027's seven (the old list was wrong); one async `UniteApi` interface |
+| M3-03 | secret-store seam; migration 000034 (six tables) |
+| M3-04 | the Unite HTTP client (token refresh, the 401 rule, typed errors, size limits, no URL or key in any error) |
+| M3-05 | admin routes: create, rotate, pause and resume, bind and unbind a Location, visit-type map |
+| M3-06 | `unite.poll`: paced, complete-snapshot-only, mass-absence guard, first-load flag |
+| M3-07 | the sync entry into Scheduling and the applier (PIN, doctors, visit types, status map, first load with no events) |
+| M3-08 | absence never cancels; rebook linking; attention queue; the engine's 10-minute minimum hold |
+| M3-09 | `unite.write`: operation records, reconcile before resend, the three outcomes |
+| M3-10 | `unite.watch`: one absence alert per Location, the daily contract check, alerts as log events and counters |
+| M3-11 | paced slots and clinic-scoped patient search services |
+| M3-12, 13 | the Unite settings page; the attention queue (routes and the Needs attention screen); `sync_state` on every booking answer and the badge in the booking sheet; confirms for Mark attended and Mark no-show |
+| M3-16 | re-runs, the independent review, this note |
+| M3-14, 15 | A9 on product code (19 criteria mapped to database-backed tests); the simulated clinic day |
+
+Migrations on the branch: 000034 and 000035, both committed under your standing authorisation, both reviewed by `migration-reviewer` (000034: 2 mediums and 5 lows, 000035: 1 medium and 8 lows; all fixed). `migrations/current.sql` is empty.
+
+## 2. Gates and reviews
+
+Full local `npm run ci` on 2026-11-14 (with nothing else running): lint, types, boundaries, repo rules, knowledge index, dependency audit, migrations and catalog, web build, web accessibility, contrast, keyboard, network and right-to-left specs, telemetry privacy test and OpenAPI lint all PASS. **Two reds:** (1) **the web bundle budget: all JavaScript is 410.54 kB against 395 kB (15.54 kB over; 7.04 kB over before M3, 8.50 kB from the Unite settings page and the queue). It is your budget to change; it was not raised.** (2) One test of `unite-clinic-day` failed once under the full parallel load (the change-feed numbering wait ran out); the wait was widened and the whole backend suite then ran clean: **149 files, 2365 tests passed**. The same file passed alone four times. Not run here: GitHub Actions (blocked by billing), so no green remote checks exist. The oasdiff check is GitHub-only and was not run.
+
+Re-runs: A1, A3, A4, A8 and A9 five times in a row, green (8 files, 347 tests); A9 and the others keep their labels (`docs/status/PROOFS.md`).
+
+Reviews: `isolation-auditor` on M3-01 (2 mediums, fixed), on M3-05 to M3-07 (6 mediums; M1 to M4 fixed with tests; M5 and M6 are gaps 1 and the smaller list below) and on 000035, the attention routes, the write runner, the watch and the query services (2 mediums in `write.ts` and 6 lows, the mediums and four lows fixed with tests); `migration-reviewer` twice (000034: 2 mediums and 5 lows; 000035: 1 medium and 8 lows; all fixed); `ui-reviewer` on the picker, M3-12 and M3-13 (no open high or medium after the fixes); the independent milestone review (7 findings, all fixed with tests). Mutation checks were run on every new rule: each one failed a named test when broken and was restored. **The write-runner fencing and the new error counter have no mutation check of their own** (the fencing is exercised through the finished-operation tests).
+
+## 3. Exit criteria (claude/14 §4 M3)
+
+| Criterion | Evidence | Verdict |
+|---|---|---|
+| A9 on product code | `docs/status/PROOFS.md` "M3 re-run": 19 criteria against database-backed tests | PROVEN against the simulator; the live half is open |
+| A simulated clinic day end to end: front-desk edits, cancel-and-recreate, outage and reconnect, conflicts to the staff queue | `test/unite-clinic-day.test.ts`: 10 steps through the real work kinds, the real HTTP client over a local fake, the secret store and real binding; green five times in a row | PROVEN |
+| Live proofs under Q-046 B | owner action; needs the clinic's written agreement | OPEN (go-live prerequisite) |
+
+## 4. Gaps, critical first
+
+**No critical gap is open for the simulated exit. These need the owner:**
+
+1. **An erased patient comes back.** Erasure deletes the PIN reference. The next NEW appointment for that PIN creates a fresh Contact from Unite's name and mobile. The erasure ledger's fingerprint check does not cover the PIN yet. Recommendation: key a fingerprint of (connection, clinic, PIN) in the ledger and send a matching new appointment to the attention queue (`erased_patient`). Fix before the first real tenant. (Isolation audit M5.)
+2. **The wire field names are unverified.** The vendor's document is not in the repository; the names in `WIRE` (`src/platform/unite/http.ts`) are the best reading of the research notes. The daily contract check and the live proofs are what confirm them.
+3. **The two contradicted vendor behaviours** (cancelled appointments returned as CVI or vanishing; partial or full update) are simulated both ways and handled both ways; which one is true stays unknown until Q-046 B.
+4. **The secret store has no production implementation.** In-memory and local-file only (the local file is refused in production). The AWS Secrets Manager store is a go-live item (infrastructure is the owner's). PADR-041 says "UAE region" while the deployment is in Mumbai.
+5. **No staff route sends a write to Unite.** PADR-061 keeps the staff buttons at 422 on a Unite Location, so `unite.write` is machinery for workflows and the assistant (M6, M9). The staff availability route is unchanged (422); `listExternalSlots` and `searchExternalPatients` are services without a route until their callers exist.
+
+**Smaller items** (none blocks the merge): no test yet for the refusal of a sync update on a booking that holds a Scheduling slot (an invariant, not a user path); the Unite alerts are log events and counters only (nothing pages anyone); a poll that cannot find its credential configuration holds quietly; the cached Unite client keeps its token across a credential rotation; the stale-snapshot check takes no lock (an event can fire twice in a rare race); `query.ts` takes the clinic and the client from its caller and its lease release is not ownership-checked; the authorize call sends the app key in the URL query (not confirmed as a vendor requirement; needs the sandbox); an unhealthy connection stays held until an admin resumes it (rotating the credential does not clear it); `UniteNotConfigured` holds a poll quietly with no alert; the poll moves `unite_connection.version` without a change-feed entry; the cached Unite client keeps its token across a credential rotation until the vendor answers 401; the secrets-boundary scan misses `const { reveal } = store`; an attention item's feed entry always has origin `user`; the resolve route checks `integrations.manage` tenant-wide, not per Location; the catalog check does not cover views (a change to `tools/checks/` needs your approval); creating a connection puts the secret before the commit (an orphan on a commit failure); Contacts created in a first load carry feed origin `sync`, not `import` (PADR-079 reworded to say so).
+
+M2's open list (`docs/status/M2-CLOSE.md` §6) still stands: the oasdiff line, PADR-076 to 078, the Contact search route (now built, M3-01), step-up before break-glass.
+
+## 5. Owner-decision list (one list; recommendation first)
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Accept PADR-079 (first load, the sync entry, the mapping rules) | Accept |
+| 2 | The erased-patient rule (gap 1) | Build the fingerprint and the attention item before the first real tenant |
+| 3 | PADR-041: the secret store's region (UAE or the deployment's) | Amend to the deployment region at the next decision session |
+| 4 | The live proofs of Q-046 B with the clinic's written agreement | Schedule them before go-live; they decide the wire names and the two contradicted behaviours |
+| 5 | The AWS Secrets Manager implementation | A go-live task with the AWS accounts |
+| 6 | Finance (Q-055): the consume-once redesign | Decide at the first Unite production consumer; M3 only keeps the simulator side |
+| 7 | Raise the web bundle budget (recommend 420 kB for M3) or ask for the Unite chunk to be reduced | Raise to 420 kB; the gate is yours |
+| 8 | Confirm that the database migrations 000034 and 000035 were committed under your standing authorisation of 2026-11-14 (it is recorded only in the agent notes) | Confirm |
+| 9 | Merge the branch (one pull request; GitHub Actions is blocked by billing, so no green checks exist), then release `prod` with the tags `release/M1`, `release/M2`, `release/M3` | After item 1 of M2's list, item 7 here and the local gate run in section 2 |
+
+## 6. Project Knowledge documents to update at the next `/sync-knowledge`
+
+PADR-079 rows in the decisions index and the locator; `docs/status/PROOFS.md` A9 (section "M3 re-run") to 06b; the new routes and `sync_state` in the API contract notes; AGENTS.md "next number" is PADR-080.
+
+Sandbox credentials and the e-mail thread: you offered them; they are not in `.local/` yet. When they arrive, only read-only calls to the sandbox host will be made, the key goes only into the local-file secret store, and nothing is ever sent to the production host. That is what settles the unverified wire names (gap 2).
+
+Current session: M3-16 Re-runs, independent review, close note
+Next session: M4 planning (`/plan-milestone M4`), after the owner's decisions in section 5
