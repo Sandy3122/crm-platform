@@ -279,6 +279,13 @@ test.describe('drag to move: day view', () => {
   });
 });
 
+/** Rest the pointer on the block until its hover text shows (it opens after a short delay, and only once a pointer has been used on the page). */
+async function hoverBlock(page: Page): Promise<void> {
+  await page.getByRole('heading', { level: 2 }).first().click();
+  await block(page, CLEAN_9).hover();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+}
+
 test.describe('drag to move: refusals show on the page', () => {
   const cases: { name: string; answer: Answer; text: RegExp }[] = [
     { name: '409 slot_conflict (a taken slot)', answer: refuse(409, 'slot_conflict', 'Conflict'), text: /That slot is taken\. Pick another time\./ },
@@ -295,6 +302,7 @@ test.describe('drag to move: refusals show on the page', () => {
       await mockCalendar(page, data(), { '/v1/bookings': bookings, '/v1/bookings/:id/reschedule': reschedule });
       await page.goto('/calendar', { waitUntil: 'networkidle' });
       const dr = page.getByRole('group', { name: /^Test Dr One/ });
+      const gridBefore = await grid(page).boundingBox();
       await drag(page, block(page, CLEAN_9), { x: await centre(dr), y: (await yAt(dr, 11 * 60)) + 6 });
       const alert = page.getByRole('alert');
       await expect(alert).toContainText(c.text);
@@ -303,16 +311,65 @@ test.describe('drag to move: refusals show on the page', () => {
       // the block never left: same place, no outline
       await expect(dr.getByRole('button', { name: CLEAN_9 })).toBeVisible();
       await expect(page.locator('[data-drop-outline]')).toHaveCount(0);
-      // the alert is above the grid
-      const a = await alert.boundingBox();
+      // the alert is laid over the page: the grid did not move by a pixel, and the alert is whole inside the window
       const g = await grid(page).boundingBox();
-      expect((a?.y ?? 0) + (a?.height ?? 0)).toBeLessThanOrEqual((g?.y ?? 0) + 1);
+      expect(g?.y).toBe(gridBefore?.y);
+      expect(g?.height).toBe(gridBefore?.height);
+      const a = await alert.boundingBox();
+      expect(a?.y ?? -1).toBeGreaterThanOrEqual(0);
+      expect((a?.y ?? 0) + (a?.height ?? 0)).toBeLessThanOrEqual(900);
       // and can be dismissed, which puts focus back on the block
       await alert.getByRole('button', { name: 'Dismiss' }).click();
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(block(page, CLEAN_9)).toBeFocused();
     });
   }
+
+  for (const [name, minute] of [['far from the block', 11 * 60], ['a little way down, the pointer still over the block', 9 * 60 + 15]] as const) {
+    test(`the hover text of the dragged block is gone after a refused drop, ${name}`, async ({ browser }) => {
+      const page = await open(browser);
+      const { bookings, reschedule } = movableBookings(rows(), { refuse: refuse(409, 'slot_conflict', 'Conflict') });
+      await mockCalendar(page, data(), { '/v1/bookings': bookings, '/v1/bookings/:id/reschedule': reschedule });
+      await page.goto('/calendar', { waitUntil: 'networkidle' });
+      const dr = page.getByRole('group', { name: /^Test Dr One/ });
+      await hoverBlock(page);
+      await drag(page, block(page, CLEAN_9), { x: await centre(dr), y: (await yAt(dr, minute)) + 6 });
+      await expect(page.getByRole('alert')).toBeVisible();
+      await page.waitForTimeout(1200); // longer than the hover delay
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      // Escape in the middle of a drag, then let go
+      await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
+      await hoverBlock(page);
+      await drag(page, block(page, CLEAN_9), { x: await centre(dr), y: (await yAt(dr, minute)) + 6 }, { release: false });
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await page.waitForTimeout(1200);
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+    });
+  }
+
+  test('no hover text opens on the dragged block while it is dragged, even when the pointer passes back over it, and none is left after the drop', async ({ browser }) => {
+    const page = await open(browser);
+    const { bookings, reschedule } = movableBookings(rows(), { refuse: refuse(409, 'slot_conflict', 'Conflict') });
+    await mockCalendar(page, data(), { '/v1/bookings': bookings, '/v1/bookings/:id/reschedule': reschedule });
+    await page.goto('/calendar', { waitUntil: 'networkidle' });
+    const dr = page.getByRole('group', { name: /^Test Dr One/ });
+    await page.getByRole('heading', { level: 2 }).first().click(); // a pointer has been used on the page
+    const box = await block(page, CLEAN_9).boundingBox();
+    const x = await centre(dr);
+    await page.mouse.move(x, (box?.y ?? 0) + 6);
+    await page.mouse.down();
+    await page.mouse.move(x, (await yAt(dr, 13 * 60)) + 6, { steps: 8 }); // away from the block: dragging
+    await expect(page.locator('[data-drop-outline]')).toHaveCount(1);
+    await page.mouse.move(x, (box?.y ?? 0) + 10, { steps: 8 }); // back over the block it came from
+    await page.waitForTimeout(1200); // longer than the hover delay
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.mouse.move(x, (await yAt(dr, 11 * 60)) + 6, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await page.waitForTimeout(1200);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+  });
 
   test('a move that works leaves no alert on the page (a time skipped by a clock change is covered by the startInstant unit tests)', async ({ browser }) => {
     const page = await open(browser);
@@ -405,6 +462,26 @@ async function openDialog(page: Page, name = CLEAN_9): Promise<Locator> {
 }
 
 test.describe('the Move dialog', () => {
+  test('opening the Start time list logs no console warning or error (every item has a text value)', async ({ browser }) => {
+    const page = await open(browser);
+    const logged: string[] = [];
+    page.on('console', (m) => {
+      if (m.type() === 'warning' || m.type() === 'error') logged.push(`${m.type()}: ${m.text()}`);
+    });
+    page.on('pageerror', (e) => logged.push(`pageerror: ${e.message}`));
+    await mockCalendar(page, data());
+    await page.goto('/calendar', { waitUntil: 'networkidle' });
+    const dialog = await openDialog(page);
+    await startTime(dialog).click();
+    const list = page.getByRole('listbox');
+    await expect(list).toBeVisible();
+    expect(await list.getByRole('option').count()).toBeGreaterThan(10);
+    await page.keyboard.press('ArrowDown'); // moving through the list reads each item's text value
+    await page.keyboard.press('End');
+    await page.waitForTimeout(200);
+    expect(logged).toEqual([]);
+  });
+
   test('keyboard only: Enter on the block, Tab to Move, pick a free time, Enter: one POST with exactly {starts_at}, announced, focus on the moved block', async ({ browser }) => {
     const page = await open(browser);
     const { bookings, reschedule } = movableBookings(rows(), { delayMs: 600 });

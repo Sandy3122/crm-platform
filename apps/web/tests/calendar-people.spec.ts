@@ -138,6 +138,12 @@ test.describe('the buttons of a row follow the person\'s status', () => {
     await expect(sheet.getByText('Booked 1 · Confirmed 1 · Attended 1 · No-show 1 · Removed 1')).toBeVisible();
   });
 
+  test('everyone marked attended: the Attendance line says so plainly while the status stays Booked', async ({ browser }) => {
+    const { sheet } = await openSheet(browser, [person(1, 'attended'), person(2, 'attended'), person(3, 'attended')]);
+    await expect(sheet.getByText('Attended 3 of 3')).toBeVisible();
+    await expect(sheet.getByText('Booked', { exact: true }).first()).toBeVisible(); // the booking's own status is unchanged
+  });
+
   test('a person the caller cannot see still has the actions, named without a name', async ({ browser }) => {
     const { sheet } = await openSheet(browser, [{ ...attendee(1, null, 'booked') }]);
     await expect(sheet.getByRole('button', { name: "Mark attended, Person you can't see" })).toBeVisible();
