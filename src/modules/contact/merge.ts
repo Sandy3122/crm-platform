@@ -36,6 +36,7 @@ import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { type ContactCtx, type ContactRecord, getContact, logWrite } from './commands.ts';
+import { indexContact } from './search-index.ts';
 
 export type MergeStatus = 'proposed' | 'confirmed' | 'cancelled' | 'superseded';
 
@@ -397,6 +398,8 @@ export async function confirmMerge(
 
   // 6. the loser leaves search and the typed index; it becomes a tombstone
   await deleteSearchRows(c.tx, 'contact', loser.id);
+  // the survivor may have gained the loser's phone
+  await indexContact(c.tx, c.clock, survivor.id);
   await deleteFieldIndexRows(c.tx, 'contact', loser.id);
   const loserVersion = loser.version + 1;
   await c.tx.db
