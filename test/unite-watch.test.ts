@@ -186,7 +186,7 @@ describe('absence of success (PADR-046: no complete snapshot in 30 minutes)', ()
       locationId: s.loc,
       tenantId: A.tenantId,
     });
-    expect((events[0] as { info: { minutes: number } }).info.minutes).toBeGreaterThanOrEqual(31);
+    expect(Number(events[0]?.info.minutes)).toBeGreaterThanOrEqual(31);
     for (let i = 0; i < 5; i++) await tick();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
   });
