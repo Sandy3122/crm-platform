@@ -25,6 +25,9 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
+/** The minimum wait before an automation reacts to a cancellation that came from an external system (PADR-046). */
+export const SYNC_CANCEL_GRACE_MS = 10 * 60_000;
+
 export const WORKFLOW_EVENT_KIND = 'workflow.event';
 export const WORKFLOW_TIMER_KIND = 'workflow.timer';
 const HOUR = 3_600_000;
@@ -373,7 +376,13 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           });
         continue;
       }
-      const grace = ev.origin === 'sync' && wf.definition.syncGraceMs ? wf.definition.syncGraceMs : 0;
+      // PADR-046 (Stage 09 note): EVERY trigger of a sync-origin CANCELLATION waits out the grace hold, whatever the
+      // workflow says: the clinic may be re-booking the patient in Unite (cancel and recreate); a workflow may lengthen
+      // it, never shorten it
+      const grace =
+        ev.origin === 'sync'
+          ? Math.max(wf.definition.syncGraceMs ?? 0, ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0)
+          : 0;
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
           (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,

@@ -545,6 +545,41 @@ describe('A4.2 — cancel-and-recreate starts nothing (grace hold, rebook link, 
     await drain();
     expect(deliveredFor(b)).toHaveLength(1);
   });
+
+  it('PADR-046 Stage 09: EVERY trigger of a sync cancellation waits at least 10 minutes, a workflow cannot shorten it', async () => {
+    const cases: [string, WorkflowDefinition][] = [
+      ['no-grace', { steps: [{ id: 'notify', type: 'action', action: 'send_message' }] }],
+      [
+        'short-grace',
+        { syncGraceMs: 2 * MIN, steps: [{ id: 'notify', type: 'action', action: 'send_message' }] },
+      ],
+    ];
+    for (const [name, def] of cases) {
+      const fx = await fixture(`min-grace-${name}`);
+      await publish(fx, 'cancel-notice', 'booking.cancelled', def);
+      const b = await book(fx, at(44), 'sync');
+      await inTenant(fx, (tx) =>
+        cancelBooking(
+          tx,
+          { clock, events: events('sync') },
+          { bookingId: b, reason: 'removed in external system' },
+        ),
+      );
+      await drain();
+      await advanceTo(new Date(clock.now().getTime() + 9 * MIN));
+      expect(deliveredFor(b), `${name}: nothing before 10 minutes`).toHaveLength(0);
+      await advanceTo(new Date(clock.now().getTime() + 2 * MIN));
+      expect(deliveredFor(b), `${name}: sent once the hold is over`).toHaveLength(1);
+    }
+  });
+
+  it('a sync event that is not a cancellation is not held (a new booking from Unite fires at once)', async () => {
+    const fx = await fixture('sync-created');
+    await publish(fx, 'created-notice', 'booking.created', sendNow);
+    const b = await book(fx, at(46), 'sync');
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
 });
 
 // ---- 3. non-event origins, replays, no-ops ---------------------------------------------------------------------------
