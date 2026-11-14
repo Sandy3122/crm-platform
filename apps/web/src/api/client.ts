@@ -14,8 +14,17 @@ import type { paths } from './schema.gen';
 import { sessionStore } from './session';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
-/** Actions that take no Idempotency-Key: their answers carry a session secret, which is never stored for replay. */
-const NO_KEY = new Set(['/v1/auth/code', '/v1/auth/session', '/v1/auth/logout', '/v1/auth/switch']);
+/**
+ * POSTs that take no Idempotency-Key: the auth actions (their answers carry a session secret, which is never stored for
+ * replay) and search (a read: it only uses POST so the text travels in the body, never in the address).
+ */
+const NO_KEY = new Set([
+  '/v1/auth/code',
+  '/v1/auth/session',
+  '/v1/auth/logout',
+  '/v1/auth/switch',
+  '/v1/search',
+]);
 /** Here a 401 means "wrong code" or "not signed in yet", not "the session ended". */
 const SIGN_IN = new Set(['/v1/auth/code', '/v1/auth/session']);
 
