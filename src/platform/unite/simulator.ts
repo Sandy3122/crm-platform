@@ -7,6 +7,7 @@ import type {
   FaultKind,
   PatientQuery,
   SimulatorMode,
+  ListOptions,
   UniteAppointment,
   UniteClinic,
   UniteDoctor,
@@ -39,21 +40,30 @@ export class UniteSimulator {
   /** Every write the simulator received, in order, including ones that timed out (a blind retry shows up here). */
   readonly writes: string[] = [];
   #nextEffect: (() => void) | null = null;
-  #faultOnWriteOnly = false;
+  #faultScope: 'any' | 'write' | 'cancelled_list' = 'any';
 
   /**
    * The next API call hits this fault, once. `effect` runs when it fires, while the caller waits: a front-desk edit
    * that lands during an outage, for example.
    */
-  injectFault(fault: FaultKind | null, effect?: () => void, onWriteOnly = false): void {
+  injectFault(
+    fault: FaultKind | null,
+    effect?: () => void,
+    scope: 'any' | 'write' | 'cancelled_list' | boolean = 'any',
+  ): void {
     this.#nextFault = fault;
     this.#nextEffect = effect ?? null;
-    this.#faultOnWriteOnly = onWriteOnly;
+    this.#faultScope = scope === true ? 'write' : scope === false ? 'any' : scope;
+  }
+
+  /** The next read of the CANCELLED list meets the fault (the live list read before it is fine): a half-read window. */
+  injectCancelledListFault(fault: FaultKind): void {
+    this.injectFault(fault, undefined, 'cancelled_list');
   }
 
   /** Like injectFault, but reads pass untouched: only the next reschedule write meets the fault. */
   injectWriteFault(fault: FaultKind, effect?: () => void): void {
-    this.injectFault(fault, effect, true);
+    this.injectFault(fault, effect, 'write');
   }
 
   #fireEffect(): void {
@@ -189,8 +199,12 @@ export class UniteSimulator {
       this.#fireEffect();
       throw new UniteTimeoutError();
     }
+    if (fault === 'request_refused') throw new UniteRequestError(null);
     const id = `U-${randomUUID().slice(0, 8)}`;
-    const full: UniteAppointment = { ...appt, AppointmentId: id, ClinicId: clinicId };
+    // The real create carries no PIN (document 7.1): the EMR finds the patient by name AND mobile, or makes a new one.
+    // An empty PIN means "as the real contract": a second create for the same person-by-another-spelling is a duplicate.
+    const pin = appt.PatientPIN === '' ? this.#patientPinFor(clinicId, appt.PatientName, appt.PatientMobile) : appt.PatientPIN;
+    const full: UniteAppointment = { ...appt, PatientPIN: pin, AppointmentId: id, ClinicId: clinicId };
     let store = this.#clinics.get(clinicId);
     if (!store) {
       store = new Map();
@@ -205,6 +219,28 @@ export class UniteSimulator {
     return id;
   }
 
+  #nextNewPin = 9_000_001;
+
+  /** The patient of this clinic with this name AND mobile, or a new one (so a spelling change makes a duplicate patient). */
+  #patientPinFor(clinicId: string, name: string, mobile: string): string {
+    const norm = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase();
+    const digits = (m: string) => m.replace(/\D/g, '');
+    const same = (n: string, m: string) => norm(n) === norm(name) && digits(m) === digits(mobile);
+    for (const p of this.#patients.values())
+      if (p.ClinicId === clinicId && same(p.Name, p.Mobile)) return p.PIN;
+    for (const a of this.#clinics.get(clinicId)?.values() ?? [])
+      if (a.PatientPIN && same(a.PatientName, a.PatientMobile)) return a.PatientPIN;
+    const pin = String(this.#nextNewPin++);
+    this.#patients.set(`${clinicId}:${pin}`, {
+      PIN: pin,
+      ClinicId: clinicId,
+      Name: name,
+      Mobile: mobile,
+      DateOfBirth: null,
+    });
+    return pin;
+  }
+
   /** Update an appointment's status (PADR-047:358). */
   updateAppointmentStatus(appointmentId: string, statusCode: string): void {
     this.writes.push(`status:${appointmentId}:${statusCode}`);
@@ -217,6 +253,7 @@ export class UniteSimulator {
       this.#fireEffect();
       throw new UniteTimeoutError();
     }
+    if (fault === 'request_refused') throw new UniteRequestError(null);
     const appt = this.#findById(appointmentId);
     if (!appt) throw new UniteNotFoundError(appointmentId);
     appt.StatusCode = statusCode;
@@ -241,6 +278,7 @@ export class UniteSimulator {
       this.#fireEffect();
       throw new UniteTimeoutError();
     }
+    if (fault === 'request_refused') throw new UniteRequestError(null);
     const appt = this.#findById(appointmentId);
     if (!appt) throw new UniteNotFoundError(appointmentId);
 
@@ -274,9 +312,15 @@ export class UniteSimulator {
     for (const store of this.#clinics.values()) store.delete(appointmentId);
   }
 
-  /** getallappointments — the only read endpoint (PADR-046). */
-  getAllAppointments(clinicId: string, from: string, to: string): UniteAppointment[] {
-    const fault = this.#consumeFault();
+  /**
+   * getallappointments — the only list endpoint (PADR-046). With `opts` it answers like the vendor: the live list
+   * leaves cancelled appointments out, `{ cancelled: true }` returns ONLY the cancelled ones. Without `opts` it is the
+   * EMR's whole view (inspection and the in-memory decision logic); in `vanish` mode a cancelled appointment is in
+   * neither list.
+   */
+  getAllAppointments(clinicId: string, from: string, to: string, opts?: ListOptions): UniteAppointment[] {
+    const fault = this.#consumeFault(false, opts?.cancelled === true);
+    if (fault === 'request_refused') throw new UniteRequestError(null);
     if (fault === 'timeout') throw new UniteTimeoutError();
     if (fault === 'partial_response') throw new UnitePartialResponseError();
     if (fault === 'shape_error') throw new UniteShapeError();
@@ -288,7 +332,9 @@ export class UniteSimulator {
     if (!store) return [];
     const results: UniteAppointment[] = [];
     for (const appt of store.values()) {
-      if (this.#mode.cancelledBehaviour === 'vanish' && appt.StatusCode === 'CVI') continue;
+      const cancelled = appt.StatusCode === 'CVI';
+      if (this.#mode.cancelledBehaviour === 'vanish' && cancelled) continue;
+      if (opts !== undefined && cancelled !== (opts.cancelled === true)) continue;
       const raw = appt.StartTime;
       if (raw >= from && raw <= to) {
         if (fault === 'malformed_date') {
@@ -341,6 +387,7 @@ export class UniteSimulator {
     const fault = this.#consumeFault();
     if (fault === 'timeout') throw new UniteTimeoutError();
     if (fault === 'shape_error') throw new UniteShapeError();
+    if (fault === 'request_refused') throw new UniteRequestError(null);
     if (fault === 'auth_failure') {
       this.#tokenValid = false;
       throw new UniteAuthError(401);
@@ -353,12 +400,13 @@ export class UniteSimulator {
   }
   #outage = false;
 
-  #consumeFault(isWrite = false): FaultKind | null {
+  #consumeFault(isWrite = false, cancelledList = false): FaultKind | null {
     if (this.#outage) return 'timeout';
-    if (this.#faultOnWriteOnly && !isWrite) return null; // a read leaves a write-only fault for the write
+    if (this.#faultScope === 'write' && !isWrite) return null; // a read leaves a write-only fault for the write
+    if (this.#faultScope === 'cancelled_list' && !cancelledList) return null; // the live list leaves it for the other
     const f = this.#nextFault;
     this.#nextFault = null;
-    this.#faultOnWriteOnly = false;
+    this.#faultScope = 'any';
     return f;
   }
 }
@@ -368,6 +416,16 @@ export class UniteAuthError extends Error {
   constructor(code: number) {
     super(`Unite auth error: ${code}`);
     this.statusCode = code;
+  }
+}
+
+/** The vendor said `Status: "Failed"` or `"Exception"` (HTTP 200) or an HTTP error other than 401. Carries no vendor text. */
+export class UniteRequestError extends Error {
+  readonly httpStatus: number | null;
+  constructor(httpStatus: number | null) {
+    super(httpStatus === null ? 'unite request failed' : `unite request failed (${httpStatus})`);
+    this.name = 'UniteRequestError';
+    this.httpStatus = httpStatus;
   }
 }
 
