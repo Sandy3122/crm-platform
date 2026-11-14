@@ -684,3 +684,47 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
     expect(state?.state).toBe('dead');
   });
 });
+
+describe('the two contradicted vendor behaviours reach the product path differently (A9 case 16)', () => {
+  async function storeOneCancelled(): Promise<void> {
+    const root = await t.raw('postgres');
+    await root.query('delete from platform.booking_external_link');
+    await root.query('delete from platform.booking where location_id = $1', [seeds.locationId]);
+    await dbq(async (db) => {
+      const booking = (
+        await sql<{
+          id: string;
+        }>`insert into platform.booking (location_id, service_id, starts_at, ends_at, capacity)
+          values (${seeds.locationId}, ${seeds.serviceId}, '2026-06-03T05:00:00Z', '2026-06-03T05:30:00Z', 1) returning id`.execute(
+          db,
+        )
+      ).rows[0]?.id;
+      await sql`insert into platform.booking_external_link
+                  (booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+                values (${booking}, ${seeds.connectionId}, 'C-1', 'V-1', '2026-06-03 09:00', '2026-06-03 09:30', 'AAC',
+                        ${fingerprint(appt('V-1', '2026-06-03 09:00'))})`.execute(db);
+    });
+  }
+
+  it('CVI mode: the cancelled appointment is returned with status CVI, so the diff sees a CHANGE (a cancellation)', async () => {
+    await storeOneCancelled();
+    sim.setMode({ cancelledBehaviour: 'cvi', updateBehaviour: 'partial' });
+    sim.seed('C-1', [appt('V-1', '2026-06-03 09:00', { StatusCode: 'CVI' })]);
+    await enqueueNow('near');
+    await runDue();
+    const c = applied[0]?.change;
+    expect(c?.changed.map((x) => [x.current.AppointmentId, x.current.StatusCode])).toEqual([['V-1', 'CVI']]);
+    expect(c?.missing).toEqual([]);
+  });
+
+  it('vanish mode: the cancelled appointment simply disappears, so the diff sees it MISSING (held and queued, never cancelled by inference)', async () => {
+    await storeOneCancelled();
+    sim.setMode({ cancelledBehaviour: 'vanish', updateBehaviour: 'partial' });
+    sim.seed('C-1', [appt('V-1', '2026-06-03 09:00', { StatusCode: 'CVI' })]);
+    await enqueueNow('near');
+    await runDue();
+    const c = applied[0]?.change;
+    expect(c?.changed).toEqual([]);
+    expect(c?.missing.map((m) => m.appointmentId)).toEqual(['V-1']);
+  });
+});

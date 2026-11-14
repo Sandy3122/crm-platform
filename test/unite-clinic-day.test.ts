@@ -501,6 +501,22 @@ describe('a simulated clinic day (the M3 exit)', () => {
     ]);
   });
 
+  it('9. an appointment moved outside the narrow window is missing there and found in the wider one: the booking follows, nothing is cancelled (A9 case 4)', async () => {
+    // C1-12 is on 3 June, today in the near window; the front desk moves it 19 days out, where only the far window looks
+    sim.editAppointment('C1-12', { StartTime: '2026-06-22 11:00', EndTime: '2026-06-22 11:30' });
+    await pass(6);
+    expect((await linkRow('C1-12'))?.sync_state).toBe('missing_in_external'); // the near window no longer sees it
+    expect((await bookingRow('C1-12'))?.status).toBe('booked');
+    await pass(65); // the far window (hourly) reads it and finds it at its new time
+    const after = await bookingRow('C1-12');
+    expect(new Date(after?.starts_at as Date).toISOString()).toBe('2026-06-22T07:00:00.000Z'); // 11:00 in Dubai
+    expect(after?.status).toBe('booked');
+    expect((await linkRow('C1-12'))?.sync_state).toBe('in_sync');
+    expect(
+      (await items('missing')).filter((i) => i.appointment_id === 'C1-12').map((i) => i.resolution),
+    ).toEqual(['restored']);
+  });
+
   it('the whole day: no duplicate booking, no occupancy rows, the right events and queue, and nothing personal outside the Contact', async () => {
     // one booking per Unite appointment, and every live appointment is in the CRM
     expect(await count('platform.booking')).toBe(await count('platform.booking_external_link'));
