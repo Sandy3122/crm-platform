@@ -136,6 +136,14 @@ export async function mockCalendar(
     '/v1/scheduling/resources': page1(data.resources ?? [resource(1, { name: 'Test Dr One' }), resource(2, { name: 'Test Chair Two' })]),
     '/v1/scheduling/locations/:id/opening-hours': page1(data.hours ?? WEEK_HOURS),
     '/v1/scheduling/locations/:id/closures': page1(data.closures ?? []),
+    '/v1/scheduling/locations/:id/booking-rules': json({
+      slot_granularity_min: 15,
+      min_notice_min: 0,
+      max_days_ahead: 90,
+      is_default: true,
+      version: 1,
+    }),
+    '/v1/scheduling/availability': json({ data: [], truncated: false }),
     '/v1/bookings': bookingsAnswer(data.bookings ?? []),
     '/v1/bookings/:id': json(data.detail ?? bookingDetail(1)),
     ...over,
@@ -146,3 +154,54 @@ export async function mockCalendar(
 export function attendee(n: number, contactId: string | null, status: S['BookingAttendee']['status'] = 'confirmed'): S['BookingAttendee'] {
   return { id: sid('booking', 900 + n), contact_id: contactId, status, overbooked: false, attended_at: null };
 }
+
+/** One reschedule request as the browser sent it. */
+export interface Sent {
+  id: string;
+  body: unknown;
+  idempotencyKey: string | null;
+  ifMatch: string | null;
+}
+
+/**
+ * The bookings list and the reschedule route of a server that moves bookings (M2-11): `rows` is changed by a
+ * successful reschedule (same length, the new start), so the screen shows the booking in its new place after the list
+ * is read again. `refuse` answers instead of moving (a 409, a 400, a 422); every request is recorded either way.
+ */
+export function movableBookings(
+  rows: S['Booking'][],
+  opts: { refuse?: Answer; delayMs?: number } = {},
+): { bookings: Answer; reschedule: Answer & { sent: Sent[] } } {
+  const sent: Sent[] = [];
+  const reschedule: Answer & { sent: Sent[] } = Object.assign(
+    async (route: Route) => {
+      const req = route.request();
+      const id = new URL(req.url()).pathname.split('/').at(-2) ?? '';
+      const body = req.postDataJSON() as { starts_at?: string };
+      const headers = req.headers();
+      sent.push({ id, body, idempotencyKey: headers['idempotency-key'] ?? null, ifMatch: headers['if-match'] ?? null });
+      if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+      if (opts.refuse) return opts.refuse(route);
+      const row = rows.find((b) => b.id === id);
+      if (!row || !body.starts_at) return route.fulfill({ status: 404, json: {} });
+      const length = Date.parse(row.ends_at) - Date.parse(row.starts_at);
+      row.starts_at = new Date(Date.parse(body.starts_at)).toISOString();
+      row.ends_at = new Date(Date.parse(row.starts_at) + length).toISOString();
+      row.version += 1;
+      return route.fulfill({ status: 200, json: row });
+    },
+    { sent },
+  );
+  return { bookings: bookingsAnswer(rows), reschedule };
+}
+
+/** A problem answer with field errors, like a 400 `bad_request` the API sends. */
+export const refuseField =
+  (field: string, code: string, status = 400, top = 'bad_request'): Answer =>
+  (route) =>
+    route.fulfill({
+      status,
+      contentType: 'application/problem+json',
+      headers: { 'x-correlation-id': 'corr-0001' },
+      body: JSON.stringify({ type: `https://example.test/problems/${top}`, title: 'Bad request', status, code: top, errors: [{ field, code }] }),
+    });
