@@ -1,10 +1,12 @@
 // Seeds the development database with two synthetic tenants (UAE and India):  npm run seed:dev
 // Needs the dev sign-in settings from `npm run setup:dev` (the seed and the API must share the same keys).
-// Development only: it runs only when NODE_ENV is development or test (`npm run seed:dev` sets it).
+// Development only: it runs only when NODE_ENV is development or test (`npm run seed:dev` sets it), and only against a
+// database on this machine (tools/dev/seed-guard.ts).
 import { systemClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { Database } from '../src/platform/db/index.ts';
 import { DEMO_MARKETS, SEED_PERMISSIONS, SEED_STAFF_ROLE, seedAllDemos } from './dev/seed.ts';
+import { assertLocalDatabase, databaseUrlOf } from './dev/seed-guard.ts';
 
 if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
   console.error(
@@ -13,6 +15,13 @@ if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
   process.exit(1);
 }
 const config = loadConfig();
+// NODE_ENV is not enough: the host itself must be on this machine, checked before any connection is opened
+try {
+  assertLocalDatabase(databaseUrlOf(config.db));
+} catch (e) {
+  console.error(e instanceof Error ? e.message : 'seed:dev is for a local database only.');
+  process.exit(1);
+}
 if (!config.identity) {
   console.error('The sign-in keys are missing from .env.local. Run:  npm run setup:dev');
   process.exit(1);
