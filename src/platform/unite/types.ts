@@ -23,9 +23,24 @@ export interface AppointmentFingerprint {
   hash: string;
 }
 
-/** The contradicted vendor behaviours (Stage 11 notes, PADR-046:344, 047:372). */
+/** The doctor id of an appointment the EMR holds without a doctor (the list's `doctor_id` is null for these). */
+export const UNASSIGNED_DOCTOR = 'UNASSIGNED';
+
+/**
+ * Which of the vendor's two appointment lists one call reads (sandbox, 2026-11-14): the default list leaves cancelled
+ * appointments out; `include_cancelled_appointment=true` returns ONLY the cancelled ones.
+ */
+export interface ListOptions {
+  /** true: the cancelled list; omitted or false: the live list */
+  cancelled?: boolean;
+}
+
+/** The vendor behaviours (Stage 11 notes, PADR-046:344, 047:372; settled by the sandbox, UNITE-CONTRACT-GAPS L4). */
 export interface SimulatorMode {
-  /** CVI: cancelled appointments appear with StatusCode CVI; vanish: they disappear from results */
+  /**
+   * cvi (the real behaviour): a cancelled appointment leaves the live list and appears, status CVI, in the cancelled
+   * list. vanish (a FAULT, kept only to test the absence rules): it appears in neither list.
+   */
   cancelledBehaviour: 'cvi' | 'vanish';
   /** partial: only changed fields are applied; full: the full record must be sent on update */
   updateBehaviour: 'partial' | 'full';
@@ -42,7 +57,9 @@ export type FaultKind =
   | 'oversized'
   | 'mass_delete'
   | 'auth_failure'
-  | 'shape_error';
+  | 'shape_error'
+  /** the vendor answers HTTP 200 with `Status: "Exception"` or `"Failed"`: a refused request, not a broken one */
+  | 'request_refused';
 
 /** Connection health state (PADR-046:327). */
 export interface ConnectionHealth {

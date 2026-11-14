@@ -17,15 +17,23 @@ import type { Clock } from '../clock/index.ts';
 import { countryDashNumber } from '../locale/index.ts';
 import type { SecretRef, SecretStore } from '../secrets/index.ts';
 import type { UniteApi } from './api.ts';
-import { UniteAuthError, UniteOversizedError, UniteShapeError, UniteTimeoutError } from './simulator.ts';
-import type {
-  AuthToken,
-  PatientQuery,
-  UniteAppointment,
-  UniteClinic,
-  UniteDoctor,
-  UnitePatient,
-  UniteSlot,
+import {
+  UniteAuthError,
+  UniteOversizedError,
+  UniteRequestError,
+  UniteShapeError,
+  UniteTimeoutError,
+} from './simulator.ts';
+import {
+  type AuthToken,
+  type ListOptions,
+  type PatientQuery,
+  UNASSIGNED_DOCTOR,
+  type UniteAppointment,
+  type UniteClinic,
+  type UniteDoctor,
+  type UnitePatient,
+  type UniteSlot,
 } from './types.ts';
 
 export const MAX_ROWS = 2_000; // PADR-022: split the window above this
@@ -34,15 +42,7 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 /** Refresh when this share of the token's life has passed (PADR-046: refresh ahead of expires_in). */
 const REFRESH_AT = 0.8;
 
-/** The vendor said `Status: "Failed"` (or an HTTP error other than 401). Carries no vendor text. */
-export class UniteRequestError extends Error {
-  readonly httpStatus: number | null;
-  constructor(httpStatus: number | null) {
-    super(httpStatus === null ? 'unite request failed' : `unite request failed (${httpStatus})`);
-    this.name = 'UniteRequestError';
-    this.httpStatus = httpStatus;
-  }
-}
+export { UniteRequestError };
 
 /** The one table of vendor names (per the v0.0.5 document; unverified against the sandbox, see the header). */
 export const WIRE = {
@@ -102,8 +102,7 @@ export const WIRE = {
   },
 } as const;
 
-/** The doctor id of an appointment the EMR holds without a doctor. */
-export const UNASSIGNED_DOCTOR = 'UNASSIGNED';
+export { UNASSIGNED_DOCTOR };
 
 /** Slots come in 15-minute steps in the document's sample; the answer carries start times only. */
 export const SLOT_MINUTES = 15;
@@ -287,7 +286,7 @@ export interface UniteHttpConfig {
    * a token of another environment is refused before any data is read, whatever host was configured.
    */
   expectEnvironment?: 'sandbox' | 'production';
-  /** the wait between the two calls one list read makes (the pacer's gap is per read); 0 in tests */
+  /** the wait between the calls one update makes (it reads the patient first); 0 in tests */
   interCallGapMs?: number;
 }
 
@@ -465,24 +464,23 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
         .map((o) => ({ DoctorId: str(o, d.id), ClinicId: clinicId, Name: optStr(o, d.name) ?? '' }));
     },
 
-    async getAllAppointments(clinicId: string, from: string, to: string): Promise<UniteAppointment[]> {
+    async getAllAppointments(
+      clinicId: string,
+      from: string,
+      to: string,
+      opts?: ListOptions,
+    ): Promise<UniteAppointment[]> {
       // dates only: the window is whole days (a day is the smallest piece that can be asked for)
       const window = { clinic_id: clinicId, from_date: localToWireDate(from), to_date: localToWireDate(to) };
-      // The default list leaves CANCELLED appointments out; `include_cancelled_appointment=true` returns ONLY the
-      // cancelled ones (checked against the sandbox, 2026-11-14). A complete snapshot is both lists together: a window
-      // read from one list alone would show every cancellation as an absence. If either call fails the window is unknown.
-      const live = limited(rowsOf(await call('GET', WIRE.paths.appointments, { query: window })));
-      if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
-      const cancelled = limited(
-        rowsOf(
-          await call('GET', WIRE.paths.appointments, {
-            query: { ...window, include_cancelled_appointment: 'true' },
-          }),
-        ),
-      );
-      // one row per appointment id, whatever the answers hold: a repeated id must not become two bookings
+      // ONE list per call. The default list leaves CANCELLED appointments out; `include_cancelled_appointment=true`
+      // returns ONLY the cancelled ones (checked against the sandbox, 2026-11-14). A complete snapshot is both lists:
+      // the caller makes the two calls (`readBothLists`) so each one is paced, and a failure of either leaves the
+      // window unknown.
+      const query = opts?.cancelled ? { ...window, include_cancelled_appointment: 'true' } : window;
+      const rows = limited(rowsOf(await call('GET', WIRE.paths.appointments, { query })));
+      // one row per appointment id, whatever the answer holds: a repeated id must not become two bookings
       const byId = new Map<string, UniteAppointment>();
-      for (const o of [...live, ...cancelled]) {
+      for (const o of rows) {
         const a = toAppointment(o);
         byId.set(a.AppointmentId, a);
       }
