@@ -97,11 +97,11 @@ export function refusalWords(op: Op, error: ApiError): string | null {
         { bookings: bookingsWord() },
       );
   }
-  // 503: no secret store is configured, so nothing was stored (the API says nothing more, and neither does this)
+  // 503 (`database_unavailable`): the API does not say why, so neither does this blame one cause
   if (error.status === 503 && (op === 'create' || op === 'rotate')) {
     return t(
       'unite.error.noSecretStore',
-      'Your clinic’s secret storage is not set up yet, so the App ID and key cannot be saved. Ask the platform team to set it up.',
+      'Could not save the connection. Secret storage may not be set up yet, or the service is busy. Try again; if it keeps happening, ask your administrator.',
     );
   }
   if (error.status === 404) {

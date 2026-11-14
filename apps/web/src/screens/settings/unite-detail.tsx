@@ -183,7 +183,7 @@ function LocationsSection({ connection }: { connection: ConnectionDetail }) {
         <Button
           variant="outline"
           size="sm"
-          isDisabled={!lookup.isLoading && free.length === 0}
+          isDisabled={lookup.isLoading || free.length === 0}
           onPress={() => setBinding(true)}
         >
           <Icon icon={Plus} name="Plus" className="size-4" />
@@ -404,6 +404,12 @@ export function ConnectionView({ id, headingRef }: { id: string; headingRef: Ref
   }
   const c = query.data;
   const kind = healthKind(c);
+  const replaceButton = (
+    <Button variant={kind === 'failing' ? 'default' : 'outline'} onPress={() => setReplacing(true)}>
+      <Icon icon={KeyRound} name="KeyRound" className="size-4" />
+      {t('unite.credentials.button', 'Replace credentials')}
+    </Button>
+  );
   const success = when(c.last_success_at);
   const failure = when(c.last_failure_at);
   return (
@@ -415,11 +421,10 @@ export function ConnectionView({ id, headingRef }: { id: string; headingRef: Ref
       })}
       actions={
         <>
+          {/* when Unite refused the sign-in, replacing the credentials is the way out: it is the main button */}
+          {kind === 'failing' ? replaceButton : null}
           <StateButtons connection={c} />
-          <Button variant="outline" onPress={() => setReplacing(true)}>
-            <Icon icon={KeyRound} name="KeyRound" className="size-4" />
-            {t('unite.credentials.button', 'Replace credentials')}
-          </Button>
+          {kind === 'failing' ? null : replaceButton}
         </>
       }
     >

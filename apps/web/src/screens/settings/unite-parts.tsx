@@ -50,8 +50,11 @@ export function environmentWord(environment: 'sandbox' | 'production'): string {
     : t('unite.environment.sandbox', 'Sandbox');
 }
 
-/** The banner on a connection that is not healthy: what is happening and what to do. Nothing for a healthy one. */
-export function HealthBanner({ kind }: { kind: HealthKind }) {
+/**
+ * The banner on a connection that is not healthy: what is happening and what to do. Nothing for a healthy one. On the
+ * list, `title` names which connection (or how many) so the banner is not read as being about all of them.
+ */
+export function HealthBanner({ kind, title }: { kind: HealthKind; title?: string }) {
   if (kind === 'healthy') return null;
   const text: Record<Exclude<HealthKind, 'healthy'>, { title: string; body: string }> = {
     failing: {
@@ -88,7 +91,7 @@ export function HealthBanner({ kind }: { kind: HealthKind }) {
         className={`mt-0.5 size-5 shrink-0 ${tone === 'danger' ? 'text-[var(--color-danger)]' : 'text-[var(--color-warning)]'}`}
       />
       <div className="min-w-0">
-        <p className="font-medium text-[var(--color-ink)]">{text[kind].title}</p>
+        <p className="font-medium text-[var(--color-ink)]">{title ?? text[kind].title}</p>
         <p className="mt-0.5 text-[length:var(--text-sm)] text-[var(--color-ink)]">{text[kind].body}</p>
       </div>
     </div>

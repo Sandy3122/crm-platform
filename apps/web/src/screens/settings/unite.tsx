@@ -106,7 +106,15 @@ function ConnectionList() {
       {t('unite.add', 'Add connection')}
     </Button>
   );
-  const anyFailing = list.rows.some((c) => healthKind(c) === 'failing');
+  const failing = list.rows.filter((c) => healthKind(c) === 'failing');
+  const failingTitle =
+    failing.length === 1
+      ? t('unite.banner.failing.one', 'Unite refused the saved sign-in details for {name}', {
+          name: failing[0]?.name ?? '',
+        })
+      : t('unite.banner.failing.many', 'Unite refused the saved sign-in details for {count} connections', {
+          count: failing.length,
+        });
   return (
     <SettingsPage
       title={t('unite.title', 'Unite')}
@@ -118,7 +126,7 @@ function ConnectionList() {
       {...(list.status === 'success' && !list.hasNextPage ? { count: list.rows.length } : {})}
       actions={add}
     >
-      {anyFailing ? <HealthBanner kind="failing" /> : null}
+      {failing.length > 0 ? <HealthBanner kind="failing" title={failingTitle} /> : null}
       <RecordList
         query={list}
         isEmpty={list.rows.length === 0}

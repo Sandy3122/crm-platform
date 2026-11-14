@@ -220,6 +220,28 @@ for (const t of tenants) {
       await expect(page.getByText('Last failure')).toBeVisible();
     });
 
+    test('when sign-in fails, Replace credentials comes first and is the main button; Resume and Pause stay secondary', async ({ page }) => {
+      await open(page, populated(t), t, detailPath(B));
+      const header = page.getByRole('button', { name: /^(Replace credentials|Resume|Pause)$/ });
+      await expect(header.first()).toHaveText('Replace credentials');
+      const bg = (name: string) =>
+        page.getByRole('button', { name, exact: true }).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(await bg('Replace credentials')).not.toBe(await bg('Resume'));
+      // a healthy connection keeps it secondary, after Pause
+      await page.goto(detailPath(A));
+      await expect(page.getByRole('heading', { name: 'Test connection A', level: 1 })).toBeVisible();
+      expect(await bg('Replace credentials')).toBe(await bg('Pause'));
+    });
+
+    test('the banner on the list says which connection (or how many) Unite refused', async ({ page }) => {
+      const w = populated(t);
+      await open(page, w, t);
+      await expect(page.locator('[data-state="unhealthy"]')).toContainText('Unite refused the saved sign-in details for Test connection B');
+      w.conns = w.conns.map((c) => (c.id === C.id ? { ...c, health: 'unhealthy' as const } : { ...c }));
+      await page.reload();
+      await expect(page.locator('[data-state="unhealthy"]')).toContainText('Unite refused the saved sign-in details for 2 connections');
+    });
+
     test('Pause, then Resume: no body, a key of its own, and the health follows', async ({ page }) => {
       const w = populated(t);
       await open(page, w, t, detailPath(A));
@@ -262,6 +284,25 @@ for (const t of tenants) {
       await sheet.getByRole('button', { name: 'Connect Location' }).click();
       await expect(sheet.getByText('This field is required.').first()).toBeVisible();
       expect(w.sent).toHaveLength(0);
+      // the missing-Location message belongs to its select: described by it, not a loose line
+      const trigger = listbox(sheet);
+      const describedBy = (await trigger.getAttribute('aria-describedby')) ?? '';
+      expect(describedBy).not.toBe('');
+      const texts = await Promise.all(
+        describedBy.split(' ').map((i) => sheet.locator(`[id="${i}"]`).first().textContent()),
+      );
+      expect(texts.join(' ')).toContain('This field is required.');
+    });
+
+    test('Connect a Location waits while the Locations are read', async ({ page }) => {
+      const w = populated(t);
+      await mockUnite(page, w, [...t.places], {
+        '/v1/locations': slow(1500, (route) => route.fulfill({ json: { data: [...t.places], next_cursor: null } })),
+      });
+      await page.goto(detailPath(A));
+      await expect(page.getByRole('heading', { name: 'Test connection A', level: 1 })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Connect a Location', exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Connect a Location', exact: true })).toBeEnabled({ timeout: 8000 });
     });
 
     test('a Location that still has bookings made in Scheduling is refused in words and the sheet stays', async ({
@@ -461,7 +502,7 @@ test.describe('create: the credential is write-only', () => {
     await expect(sheet).toBeVisible();
   });
 
-  test('503 says the clinic’s secret storage is not set up yet, and nothing else', async ({ page }) => {
+  test('503 does not blame one cause: it says the connection was not saved and what to try', async ({ page }) => {
     const w = emptyWorld();
     w.refuse.create = refuse(503, 'database_unavailable', `Service not ready ${KEY}`);
     await open(page, w, tenants[1]);
@@ -472,7 +513,8 @@ test.describe('create: the credential is write-only', () => {
     await sheet.getByLabel('App key').fill(KEY);
     await sheet.getByRole('button', { name: 'Add connection' }).click();
     const alert = sheet.getByRole('alert');
-    await expect(alert).toContainText('secret storage is not set up yet');
+    await expect(alert).toContainText('Could not save the connection. Secret storage may not be set up yet, or the service is busy.');
+    await expect(alert).toContainText('ask your administrator');
     expect(await alert.innerText()).not.toContain(KEY);
     await expect(sheet).toBeVisible();
   });

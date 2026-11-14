@@ -284,12 +284,8 @@ export function BindLocationForm({
           setErrors((e) => ({ ...e, location_id: undefined }));
           setLocationId(v);
         }}
+        {...(errors.location_id ? { error: errors.location_id } : {})}
       />
-      {errors.location_id ? (
-        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-          {errors.location_id}
-        </p>
-      ) : null}
       <FormField
         name="external_clinic_id"
         label={t('unite.field.clinicId', 'Unite clinic ID')}
