@@ -175,6 +175,11 @@ Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: 
 Steps: re-run A1 (new tables), A3 (5×, new kinds), A4 (sync-state guard), A8 (occupancy writer scan, Unite skip); write `docs/status/M3-CLOSE.md` (gaps, owner list: PADR-079 accept, PADR-041 region, AWS secret implementation, Q-046 B live proofs, Q-055 Finance); independent review with no open high or medium finding.
 - [ ] The close note says plainly: simulated exit passed, M3 not go-live ready until Q-046 B.
 
+## M3-17 The adapter against the vendor documents and the live sandbox
+Status: done 2026-11-15 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-16 · Migration: no
+**Evidence:** `docs/status/UNITE-CONTRACT-GAPS.md`. The vendor documents (v0.0.5, the Explorer reference, the handover note of the e-mail thread) and read-only sandbox calls showed that most wire names in the client were guesses. Fixed and tested: names, minutes for token life, dates-only list windows (oversized windows split by day), the cancelled list read together with the live one, slots path and shape, patient search, an update that sends the EMR's own patient record, the token-environment guard (`TEST` is the sandbox), the optional `initial_token` credential field, reconcile by PIN or mobile, `Exception` as a refused request, a doctor-less appointment. New `test/unite-wire-document.test.ts` (19 tests from the document's own sample bodies, mutation-checked on token life); the real client read 143 appointments, 672 slots and patient records from the sandbox. Open: visit types have no source in the list, name search, duplicate patients on create, the first-token host, key rotation (register section "Still open"). The credential form in the settings page has no `initial_token` field yet (the API accepts it).
+- [x] No write was sent to the sandbox and no money endpoint was called.
+
 ## Risks
 
 - The sync entry bypasses the 422 rule and occupancy: the repo rule (only `unite.*` kinds) keeps it from becoming a back door.

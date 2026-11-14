@@ -1,6 +1,6 @@
 # M3 close — Unite adapter, simulator first (2026-11-14)
 
-**Status: M3 is built on the branch `m3-unite-adapter` (all 16 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No live Unite endpoint was called at any point.**
+**Status: M3 is built on the branch `m3-unite-adapter` (all 17 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No live Unite endpoint was called at any point.**
 
 Written by the main session (Claude Code). Facts come from `git log`, `docs/build/TASKS-M3.md`, `docs/status/PROOFS.md` and the runs named below, all on 2026-11-14. The plan was drafted with an Opus planner from a `context-scout` brief; every owner decision in the plan was taken as recommended under your standing instruction of 2026-11-14.
 
@@ -21,6 +21,7 @@ Written by the main session (Claude Code). Facts come from `git log`, `docs/buil
 | M3-11 | paced slots and clinic-scoped patient search services |
 | M3-12, 13 | the Unite settings page; the attention queue (routes and the Needs attention screen); `sync_state` on every booking answer and the badge in the booking sheet; confirms for Mark attended and Mark no-show |
 | M3-16 | re-runs, the independent review, this note |
+| M3-17 | the adapter checked against the vendor documents and the live sandbox (reads only): wire names, the cancelled list, patient search, the environment guard, the `initial_token` credential field |
 | M3-14, 15 | A9 on product code (19 criteria mapped to database-backed tests); the simulated clinic day |
 
 Migrations on the branch: 000034 and 000035, both committed under your standing authorisation, both reviewed by `migration-reviewer` (000034: 2 mediums and 5 lows, 000035: 1 medium and 8 lows; all fixed). `migrations/current.sql` is empty.
@@ -46,8 +47,8 @@ Reviews: `isolation-auditor` on M3-01 (2 mediums, fixed), on M3-05 to M3-07 (6 m
 **No critical gap is open for the simulated exit. These need the owner:**
 
 1. **An erased patient comes back.** Erasure deletes the PIN reference. The next NEW appointment for that PIN creates a fresh Contact from Unite's name and mobile. The erasure ledger's fingerprint check does not cover the PIN yet. Recommendation: key a fingerprint of (connection, clinic, PIN) in the ledger and send a matching new appointment to the attention queue (`erased_patient`). Fix before the first real tenant. (Isolation audit M5.)
-2. **The wire field names are unverified.** The vendor's document is not in the repository; the names in `WIRE` (`src/platform/unite/http.ts`) are the best reading of the research notes. The daily contract check and the live proofs are what confirm them.
-3. **The two contradicted vendor behaviours** (cancelled appointments returned as CVI or vanishing; partial or full update) are simulated both ways and handled both ways; which one is true stays unknown until Q-046 B.
+2. **The wire names were wrong and are now checked (M3-17).** On 2026-11-14 and 15 the vendor's documents arrived and the owner's sandbox credentials made read-only calls possible. The client now follows the document and the sandbox (`docs/status/UNITE-CONTRACT-GAPS.md`): field names, token life in minutes, dates-only list windows, the cancelled list, slots, patient search, and a guard that refuses a token whose environment is not the connection's. The writes (create, update) are built from the document and have not been sent to the sandbox.
+3. **The contradicted vendor behaviours are settled by the sandbox.** A cancelled appointment leaves the default list and appears only in the cancelled list (`include_cancelled_appointment=true`), so every window is read twice; the update needs the patient part, which the client takes from the EMR's own patient record. What is still open is in section O of that register (visit types have no source, name search, duplicate patients on create).
 4. **The secret store has no production implementation.** In-memory and local-file only (the local file is refused in production). The AWS Secrets Manager store is a go-live item (infrastructure is the owner's). PADR-041 says "UAE region" while the deployment is in Mumbai.
 5. **No staff route sends a write to Unite.** PADR-061 keeps the staff buttons at 422 on a Unite Location, so `unite.write` is machinery for workflows and the assistant (M6, M9). The staff availability route is unchanged (422); `listExternalSlots` and `searchExternalPatients` are services without a route until their callers exist.
 
@@ -67,7 +68,8 @@ M2's open list (`docs/status/M2-CLOSE.md` §6) still stands: the oasdiff line, P
 | 6 | Finance (Q-055): the consume-once redesign | Decide at the first Unite production consumer; M3 only keeps the simulator side |
 | 7 | Raise the web bundle budget (recommend 420 kB for M3) or ask for the Unite chunk to be reduced | Raise to 420 kB; the gate is yours |
 | 8 | Confirm that the database migrations 000034 and 000035 were committed under your standing authorisation of 2026-11-14 (it is recorded only in the agent notes) | Confirm |
-| 9 | Merge the branch (one pull request; GitHub Actions is blocked by billing, so no green checks exist), then release `prod` with the tags `release/M1`, `release/M2`, `release/M3` | After item 1 of M2's list, item 7 here and the local gate run in section 2 |
+| 9 | Set `UNITE_SANDBOX_URL` to `https://ucexternalapiprod.uniteuae.care` (the host Unite's own Explorer uses for the sandbox; the token says `TEST`), and rotate the App Key and the portal password if the earlier consolidated note was shared | Do both; the environment guard protects the CRM either way |
+| 10 | Merge the branch (one pull request; GitHub Actions is blocked by billing, so no green checks exist), then release `prod` with the tags `release/M1`, `release/M2`, `release/M3` | After item 1 of M2's list, item 7 here and the local gate run in section 2 |
 
 ## 6. Project Knowledge documents to update at the next `/sync-knowledge`
 
