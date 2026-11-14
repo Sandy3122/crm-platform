@@ -141,7 +141,12 @@ beforeAll(async () => {
       permissions,
       bus: new EventBus(registry, clock),
     });
-    registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: store });
+    registerIntegrationRoutes(server.app, server.pipeline, {
+      clock,
+      registry,
+      secrets: store,
+      bus: new EventBus(registry, clock),
+    });
   };
   api = await startApi(t.db, clock, { registry, permissions, configure: configure(secrets) });
   bare = await startApi(t.db, clock, { registry, permissions, configure: configure(undefined) });
