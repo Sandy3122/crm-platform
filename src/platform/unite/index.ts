@@ -21,6 +21,7 @@ export {
   MAX_ROWS,
   REQUEST_TIMEOUT_MS,
   slotToLocal,
+  UNASSIGNED_DOCTOR,
   type UniteHttpConfig,
   UniteRequestError,
   WIRE,

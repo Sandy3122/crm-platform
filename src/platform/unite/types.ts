@@ -106,6 +106,11 @@ export interface UnitePatient {
   Name: string;
   Mobile: string;
   DateOfBirth: string | null;
+  /** the EMR's own name parts and gender (M, F or U): what a full appointment update sends back unchanged */
+  FirstName?: string;
+  MiddleName?: string;
+  LastName?: string;
+  Gender?: string;
 }
 
 /** PatientSearch needs the clinic and one of a PIN or a search string (07_CRM_RESEARCH R-001). */

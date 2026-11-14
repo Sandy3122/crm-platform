@@ -52,9 +52,10 @@ export const WIRE = {
     clinics: '/gateway/getclinics',
     doctors: '/gateway/getdoctors',
     appointments: '/gateway/getallappointments',
-    // the document says `available-slots` in the text and `getavailableslots` in its example: unresolved until the sandbox
-    slots: '/gateway/getavailableslots',
-    // NOT in the v0.0.5 document (the thread says it was released on 4 October): path and fields are guesses
+    // the document says `available-slots` in the text and `getavailableslots` in its example: the sandbox answers the first
+    // (the second is a 404; checked 2026-11-14)
+    slots: '/gateway/available-slots',
+    // NOT in the v0.0.5 document; read from the vendor's API Explorer reference and checked against the sandbox
     patientSearch: '/gateway/PatientSearch',
     create: '/gateway/createappointment',
     update: '/gateway/updateappointment',
@@ -64,6 +65,15 @@ export const WIRE = {
   read: {
     clinic: { id: 'clinic_id', name: 'name' },
     doctor: { id: 'doctor_id', name: 'name', clinics: 'clinics' },
+    patient: {
+      pin: 'patientPin',
+      first: 'firstName',
+      middle: 'middleName',
+      last: 'lastName',
+      gender: 'gender',
+      mobile: 'mobileNo',
+      dob: 'dob',
+    },
     appointment: {
       id: 'appointmentid',
       status: 'status',
@@ -80,6 +90,7 @@ export const WIRE = {
   write: {
     id: 'appointmentid',
     firstName: 'firstname',
+    middleName: 'middlename',
     lastName: 'lastname',
     gender: 'gender',
     mobile: 'mobileno',
@@ -90,6 +101,9 @@ export const WIRE = {
     status: 'appointmentstatus',
   },
 } as const;
+
+/** The doctor id of an appointment the EMR holds without a doctor. */
+export const UNASSIGNED_DOCTOR = 'UNASSIGNED';
 
 /** Slots come in 15-minute steps in the document's sample; the answer carries start times only. */
 export const SLOT_MINUTES = 15;
@@ -169,7 +183,8 @@ function toAppointment(o: Json): UniteAppointment {
   return {
     AppointmentId: str(o, w.id),
     ClinicId: str(o, w.clinic),
-    DoctorId: str(o, w.doctor),
+    // a few appointments have no doctor yet (doctor_id is null in the sandbox list): they sit on one "unassigned" doctor
+    DoctorId: o[w.doctor] === null ? UNASSIGNED_DOCTOR : str(o, w.doctor),
     PatientPIN: str(o, w.pin),
     PatientName: optStr(o, w.name) ?? '',
     PatientMobile: vendorMobileToE164(optStr(o, w.mobile) ?? ''),
@@ -222,6 +237,24 @@ function patientBody(name: string, mobileE164: string): Json {
   return { [w.firstName]: first, [w.lastName]: last, [w.gender]: 'U', [w.mobile]: mobile };
 }
 
+/**
+ * The token names its environment (`TEST` for the sandbox). A sandbox connection accepts only `TEST`; a production
+ * connection accepts only a token that names another environment. A token without the claim is refused either way.
+ */
+function environmentMatches(accessToken: string, expected: 'sandbox' | 'production'): boolean {
+  try {
+    const payload = accessToken.split('.')[1];
+    if (!payload) return false;
+    const env = (JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { environment?: unknown })
+      .environment;
+    if (typeof env !== 'string' || env.trim() === '') return false;
+    const isTest = env.trim().toUpperCase() === 'TEST';
+    return expected === 'sandbox' ? isTest : !isTest;
+  } catch {
+    return false;
+  }
+}
+
 /** The lifetime of an access token: the earlier of `expires_in` (minutes, per the document) and the token's own `exp`. */
 function lifetimeMs(accessToken: string, expiresInMinutes: number, nowMs: number): number {
   let ms = expiresInMinutes * 60_000;
@@ -249,6 +282,13 @@ export interface UniteHttpConfig {
   fetch: typeof fetch;
   clock: Clock;
   timeoutMs?: number;
+  /**
+   * The environment the connection says it is. The token's own `environment` claim must agree (`TEST` is the sandbox);
+   * a token of another environment is refused before any data is read, whatever host was configured.
+   */
+  expectEnvironment?: 'sandbox' | 'production';
+  /** the wait between the two calls one list read makes (the pacer's gap is per read); 0 in tests */
+  interCallGapMs?: number;
 }
 
 interface TokenState {
@@ -260,6 +300,7 @@ interface TokenState {
 
 export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
   const timeoutMs = cfg.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const gapMs = cfg.interCallGapMs ?? 0;
   let token: TokenState | null = null;
 
   async function credentials(): Promise<{ app_id: string; app_key: string; initial_token?: string }> {
@@ -320,7 +361,10 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     return { status: res.status, body };
   }
 
-  const failed = (body: unknown): boolean => isObj(body) && body.Status === 'Failed';
+  // The vendor says `Failed`, and the sandbox also says `Exception` (a patient search by a PIN it cannot resolve):
+  // anything but `Success` in the envelope is a refused request, never data.
+  const failed = (body: unknown): boolean =>
+    isObj(body) && typeof body.Status === 'string' && body.Status !== 'Success';
 
   async function authenticate(refreshToken?: string): Promise<AuthToken> {
     const cred = await credentials();
@@ -348,6 +392,8 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       expiresIn <= 0
     )
       throw new UniteShapeError();
+    if (cfg.expectEnvironment && !environmentMatches(accessToken, cfg.expectEnvironment))
+      throw new UniteAuthError(403);
     const issuedAt = cfg.clock.now().getTime();
     const expiresInMs = lifetimeMs(accessToken, expiresIn, issuedAt); // `expires_in` is in MINUTES (document 2.1)
     token = { accessToken, refreshToken: newRefresh, issuedAt, expiresInMs };
@@ -401,7 +447,7 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     return rows;
   };
 
-  return {
+  const api: UniteApi = {
     authenticate,
 
     async getClinics(): Promise<UniteClinic[]> {
@@ -420,17 +466,23 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     },
 
     async getAllAppointments(clinicId: string, from: string, to: string): Promise<UniteAppointment[]> {
-      const rows = limited(
+      // dates only: the window is whole days (a day is the smallest piece that can be asked for)
+      const window = { clinic_id: clinicId, from_date: localToWireDate(from), to_date: localToWireDate(to) };
+      // The default list leaves CANCELLED appointments out; `include_cancelled_appointment=true` returns ONLY the
+      // cancelled ones (checked against the sandbox, 2026-11-14). A complete snapshot is both lists together: a window
+      // read from one list alone would show every cancellation as an absence. If either call fails the window is unknown.
+      const live = limited(rowsOf(await call('GET', WIRE.paths.appointments, { query: window })));
+      if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+      const cancelled = limited(
         rowsOf(
           await call('GET', WIRE.paths.appointments, {
-            // dates only: the window is whole days (a day is the smallest piece that can be asked for)
-            query: { clinic_id: clinicId, from_date: localToWireDate(from), to_date: localToWireDate(to) },
+            query: { ...window, include_cancelled_appointment: 'true' },
           }),
         ),
       );
-      // one row per appointment id, whatever the answer holds: a repeated id must not become two bookings
+      // one row per appointment id, whatever the answers hold: a repeated id must not become two bookings
       const byId = new Map<string, UniteAppointment>();
-      for (const o of rows) {
+      for (const o of [...live, ...cancelled]) {
         const a = toAppointment(o);
         byId.set(a.AppointmentId, a);
       }
@@ -467,16 +519,28 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
         if (query.searchString.trim().length === 0) return [];
         q.searchString = query.searchString;
       }
+      const p = WIRE.read.patient;
       const rows = rowsOf(await call('GET', WIRE.paths.patientSearch, { query: q }));
       return rows
-        .map((o) => ({
-          PIN: str(o, 'pam_pin'),
-          ClinicId: query.clinicId,
-          Name: optStr(o, 'patientname') ?? '',
-          Mobile: optStr(o, 'mobile') ?? '',
-          DateOfBirth: optStr(o, 'dateofbirth') ?? null,
-        }))
-        .filter((p) => !('pin' in query) || p.PIN === query.pin);
+        .map((o) => {
+          const first = optStr(o, p.first) ?? '';
+          const middle = optStr(o, p.middle) ?? '';
+          const last = optStr(o, p.last) ?? '';
+          const dob = optStr(o, p.dob);
+          const gender = (optStr(o, p.gender) ?? '').trim().toUpperCase();
+          return {
+            PIN: str(o, p.pin),
+            ClinicId: query.clinicId,
+            Name: [first, middle, last].filter((x) => x.trim() !== '').join(' '),
+            Mobile: vendorMobileToE164(optStr(o, p.mobile) ?? ''),
+            DateOfBirth: dob && /^\d{4}-\d{2}-\d{2}/.test(dob) ? dob.slice(0, 10) : null,
+            FirstName: first,
+            MiddleName: middle,
+            LastName: last,
+            Gender: gender === 'M' || gender === 'F' ? gender : 'U',
+          };
+        })
+        .filter((x) => !('pin' in query) || x.PIN === query.pin);
     },
 
     async createAppointment(
@@ -504,16 +568,27 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       changes: Partial<Pick<UniteAppointment, 'StartTime' | 'EndTime' | 'DoctorId'>>,
       current?: UniteAppointment,
     ): Promise<void> {
-      // The vendor's update is a FULL update (document 7.2: patient, clinic, doctor, start are all mandatory), so the
-      // record as freshly read is the base and only the changed values replace it. Without it nothing is sent.
+      // The vendor's update needs the patient, clinic, doctor and start together (document 7.2). The patient part is the
+      // EMR's OWN record of the patient (read by PIN, in this clinic), sent back unchanged: an update never rewrites the
+      // patient's name, gender or mobile with anything the CRM holds. Without the record nothing is sent.
       if (!current) throw new UniteShapeError();
+      if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+      const patient = (await api.patientSearch({ clinicId: current.ClinicId, pin: current.PatientPIN }))[0];
+      if (!patient?.FirstName) throw new UniteRequestError(null);
+      const mobile = countryDashNumber(patient.Mobile);
+      if (mobile === null) throw new UniteRequestError(null);
       const w = WIRE.write;
       const start = changes.StartTime ?? current.StartTime;
       const end = changes.EndTime ?? current.EndTime;
+      if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
       await call('POST', WIRE.paths.update, {
         body: {
           [w.id]: idNumber(appointmentId),
-          ...patientBody(current.PatientName, current.PatientMobile),
+          [w.firstName]: patient.FirstName,
+          ...(patient.MiddleName ? { [w.middleName]: patient.MiddleName } : {}),
+          [w.lastName]: patient.LastName ?? '',
+          [w.gender]: patient.Gender ?? 'U',
+          [w.mobile]: mobile,
           [w.clinic]: current.ClinicId,
           [w.doctor]: changes.DoctorId ?? current.DoctorId,
           [w.start]: localToWire(start),
@@ -529,4 +604,5 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       });
     },
   };
+  return api;
 }

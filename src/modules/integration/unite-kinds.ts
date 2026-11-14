@@ -56,6 +56,10 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         secrets: o.secrets,
         fetch: o.fetch ?? fetch,
         clock: o.clock,
+        // the token must name the environment the connection claims (a sandbox connection only ever gets a TEST token)
+        expectEnvironment: conn.environment,
+        // one list read is two calls (live and cancelled): keep the pacer's gap between them
+        interCallGapMs: o.pacerGapMs ?? 500,
       });
       clients.set(key, api);
     }
