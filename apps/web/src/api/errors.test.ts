@@ -172,3 +172,76 @@ describe('fieldMessage: the wrong-state and length codes of the actions (M1-18c2
     expect(fieldMessage('already_open')).toMatch(/open/i);
   });
 });
+
+describe('bookings: the codes a move meets (M2-11)', () => {
+  const generic = problemMessage(problem(400, 'some_unknown_code'));
+  const fieldGeneric = fieldMessage('some_unknown_code');
+
+  it('each field code inside a 400 has its own plain words, none shared and none the code', () => {
+    const codes = [
+      'slot_not_available',
+      'overbooked_cannot_move',
+      'not_allowed_now',
+      'last_attendee',
+      'duplicate',
+    ];
+    const seen = new Set<string>();
+    for (const code of codes) {
+      const text = fieldMessage(code);
+      expect(text, code).not.toBe(fieldGeneric);
+      expect(text, code).not.toContain(code);
+      seen.add(text);
+    }
+    expect(seen.size).toBe(codes.length);
+  });
+
+  it('says what to do', () => {
+    expect(fieldMessage('slot_not_available')).toMatch(/not free.*pick another time/i);
+    expect(fieldMessage('overbooked_cannot_move')).toMatch(/cannot be moved.*cancel it and book again/i);
+    expect(fieldMessage('last_attendee')).toMatch(/last person cannot be taken out/i);
+    expect(fieldMessage('duplicate')).toMatch(/twice/i);
+    expect(fieldMessage('not_allowed_now')).toMatch(/current state/i);
+  });
+
+  it('a 400 bad_request carries them to the message under the field', () => {
+    const e = new ApiError({
+      status: 400,
+      code: 'bad_request',
+      fieldErrors: [{ field: 'starts_at', code: 'slot_not_available' }],
+    });
+    expect(e.toProblemDetails().errors?.starts_at?.[0]).toBe(fieldMessage('slot_not_available'));
+  });
+
+  it('each top-level code has its own words, none shared, none the code, no record word', () => {
+    const cases: [number, string][] = [
+      [409, 'slot_conflict'],
+      [409, 'capacity_full'],
+      [409, 'attendee_contact_mismatch'],
+      [409, 'attendee_already_linked'],
+      [422, 'field_owned_by_external_system'],
+    ];
+    const seen = new Set<string>();
+    for (const [status, code] of cases) {
+      const text = problemMessage(problem(status, code));
+      expect(text, code).not.toBe(generic);
+      expect(text, code).not.toContain(code);
+      // the Location code is the one that names the records (as the screen words it); no vendor name anywhere
+      if (code !== 'field_owned_by_external_system')
+        expect(text, code).not.toMatch(/\b(booking|appointment|contact|patient)s?\b/i);
+      expect(text, code).not.toMatch(/unite/i);
+      seen.add(text);
+    }
+    expect(seen.size).toBe(cases.length);
+    expect(problemMessage(problem(409, 'slot_conflict'))).toBe('That slot is taken. Pick another time.');
+    expect(problemMessage(problem(422, 'field_owned_by_external_system'))).toMatch(
+      /another system.*change them there/i,
+    );
+  });
+
+  it('a field code that arrives as a top-level code gets the same words', () => {
+    expect(problemMessage(problem(400, 'slot_not_available'))).toBe(fieldMessage('slot_not_available'));
+    expect(problemMessage(problem(400, 'overbooked_cannot_move'))).toBe(
+      fieldMessage('overbooked_cannot_move'),
+    );
+  });
+});
