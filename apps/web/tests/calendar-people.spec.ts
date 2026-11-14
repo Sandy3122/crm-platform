@@ -198,6 +198,10 @@ const ACTIONS = [
   { name: 'Remove', path: 'cancel', done: 'Test Contact 1 removed from the booking', status: 'Removed', from: 'booked' as const },
 ];
 
+/** The two actions that ask first: attended moves the funnel and neither can be undone here. */
+const ASKS = ['Mark attended', 'Mark no-show'];
+const ask = (page: Page) => page.getByRole('alertdialog');
+
 test.describe('an action on a person', () => {
   for (const a of ACTIONS) {
     test(`${a.name}: one POST to /attendees/{id}/${a.path} with no body and a key, the list and the block read again, announced`, async ({ browser }) => {
@@ -205,6 +209,13 @@ test.describe('an action on a person', () => {
       const block = page.getByRole('button', { name: /Test group class, 10:00.*2 of 4/ });
       await expect(block).toBeVisible();
       await sheet.getByRole('button', { name: `${a.name}, Test Contact 1` }).click();
+      if (ASKS.includes(a.name)) {
+        // these two ask first (DESIGN_SYSTEM.md): nothing is sent until the dialog's main button is pressed
+        expect(server.calls, 'nothing is sent before the answer').toHaveLength(0);
+        await page.getByRole('alertdialog').getByRole('button', { name: a.name, exact: true }).click();
+      } else {
+        await expect(page.getByRole('alertdialog'), 'Confirm and Remove run at once').toHaveCount(0);
+      }
       await expect(live(sheet)).toHaveText(new RegExp(a.done));
       const call = only(server.calls);
       expect(call.action).toBe(a.path);
@@ -220,15 +231,39 @@ test.describe('an action on a person', () => {
     });
   }
 
-  test('a second press while it runs sends nothing more, and a press on another row does not send either', async ({ browser }) => {
-    const { server, sheet } = await openSheet(browser, [person(1, 'booked'), person(2, 'booked')], { delayMs: 500 });
-    const first = sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' });
-    await first.click();
-    await first.click({ force: true });
-    await sheet.getByRole('button', { name: 'Mark attended, Test Contact 2' }).click({ force: true });
+  test('a second press while it runs sends nothing more, and the rows behind the dialog cannot be pressed', async ({ browser }) => {
+    const { page, server, sheet } = await openSheet(browser, [person(1, 'booked'), person(2, 'booked')], { delayMs: 500 });
+    await sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' }).click();
+    const yes = ask(page).getByRole('button', { name: 'Mark attended', exact: true });
+    await yes.click();
+    // while it is sending, the main button reads "Saving…" and a second press does nothing
+    await ask(page).getByRole('button', { name: 'Saving…' }).click({ force: true });
     await expect(row(sheet, 1)).toContainText('Attended');
     expect(server.calls).toHaveLength(1);
     expect(server.calls[0]?.attendeeId).toBe(server.detail.attendees[0]?.id);
+  });
+
+  test('Mark attended and Mark no-show ask first: the question names the person and the action, Cancel and Escape send nothing and return focus', async ({ browser }) => {
+    const { page, server, sheet } = await openSheet(browser, [person(1, 'confirmed'), person(2, 'booked')]);
+    const attended = sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' });
+    await attended.click();
+    await expect(ask(page)).toContainText('Mark Test Contact 1 as attended?');
+    await expect(ask(page)).toContainText('moves the person’s lead on in the funnel and cannot be undone here');
+    // the safe button has the focus, so Enter on opening never confirms
+    await expect(ask(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await ask(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask(page)).toHaveCount(0);
+    await expect(attended).toBeFocused();
+    const noShow = sheet.getByRole('button', { name: 'Mark no-show, Test Contact 2' });
+    await noShow.click();
+    await expect(ask(page)).toContainText('Mark Test Contact 2 as no-show?');
+    await expect(ask(page)).toContainText('This cannot be undone here.');
+    await page.keyboard.press('Escape');
+    await expect(ask(page)).toHaveCount(0);
+    await expect(noShow).toBeFocused();
+    expect(server.calls, 'nothing was sent').toHaveLength(0);
+    await expect(row(sheet, 1)).toContainText('Confirmed');
+    await expect(row(sheet, 2)).toContainText('Booked');
   });
 
   test('focus: after Confirm it is on the same row\'s next action; after Mark attended, on the row, never on the page', async ({ browser }) => {
@@ -236,17 +271,23 @@ test.describe('an action on a person', () => {
     await sheet.getByRole('button', { name: 'Confirm, Test Contact 1' }).click();
     await expect(sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' })).toBeFocused();
     await sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' }).click();
+    await ask(page).getByRole('button', { name: 'Mark attended', exact: true }).click();
     await expect(row(sheet, 1)).toBeFocused();
     await expect(row(sheet, 1)).toContainText('Attended');
     expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('LI');
   });
 
   test('keyboard only: Tab to the button, Enter marks attended, focus lands on the row', async ({ browser }) => {
-    const { server, sheet } = await openSheet(browser, [person(1, 'confirmed')]);
+    const { page, server, sheet } = await openSheet(browser, [person(1, 'confirmed')]);
     const attended = sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' });
     await attended.focus();
     await expect(attended).toBeFocused();
     await attended.press('Enter');
+    expect(server.calls, 'Enter on the row button only asks').toHaveLength(0);
+    await expect(ask(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(ask(page).getByRole('button', { name: 'Mark attended', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect.poll(() => server.calls.length).toBe(1);
     await expect(row(sheet, 1)).toBeFocused();
   });
@@ -270,14 +311,17 @@ test.describe('refusals of an action', () => {
   });
 
   test('a Location kept in another system answers 422: the words are the generic ones, in an alert that takes focus', async ({ browser }) => {
-    const { server, sheet } = await openSheet(browser, [person(1, 'booked')], {
+    const { page, server, sheet } = await openSheet(browser, [person(1, 'booked')], {
       refuse: () => refuse(422, 'field_owned_by_external_system', 'Owned elsewhere'),
     });
     await sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' }).click();
-    const alert = sheet.getByRole('alert');
+    await ask(page).getByRole('button', { name: 'Mark attended', exact: true }).click();
+    // the refusal is shown in the dialog, which stays open and takes focus (not behind it, in the sheet's banner)
+    const alert = ask(page).getByRole('alert');
     await expect(alert).toContainText('This Location’s bookings are kept in another system, so they cannot be changed here. Change them there.');
     await expect(alert).toBeFocused();
-    expect(alert).not.toContainText(/unite/i);
+    await expect(alert).not.toContainText(/unite/i);
+    await ask(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(row(sheet, 1)).toContainText('Booked');
     expect(server.calls).toHaveLength(1);
   });

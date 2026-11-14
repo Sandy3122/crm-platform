@@ -549,3 +549,104 @@ test.describe('calendar review fixes', () => {
     expect(new URL(page.url()).search).toBe('');
   });
 });
+
+/* ---------------------------------------------------------------- the sync badge (M3-13) */
+
+const SYNC_DATA: CalendarData = {
+  ...DATA,
+  bookings: [
+    booking(1, { starts_at: '2030-03-11T05:00:00.000Z', ends_at: '2030-03-11T05:30:00.000Z', sync_state: 'waiting_for_unite' }), // 09:00 Dr
+    booking(3, { starts_at: '2030-03-11T06:15:00.000Z', ends_at: '2030-03-11T06:45:00.000Z', sync_state: 'needs_attention' }), // 10:15 Dr
+    booking(4, { starts_at: '2030-03-11T07:00:00.000Z', ends_at: '2030-03-11T07:30:00.000Z', sync_state: 'missing_in_external' }), // 11:00 Dr
+    booking(7, { starts_at: '2030-03-11T08:00:00.000Z', ends_at: '2030-03-11T08:30:00.000Z', sync_state: 'in_sync' }), // 12:00 Dr
+    booking(8, { starts_at: '2030-03-11T09:00:00.000Z', ends_at: '2030-03-11T09:30:00.000Z' }), // 13:00 Dr, no link (null)
+  ],
+};
+const syncDetails = new Map(
+  SYNC_DATA.bookings?.map((b) => [b.id, bookingDetail(0, { ...b, id: b.id })] as const),
+);
+const syncAnswers: Record<string, Answer> = {
+  '/v1/bookings/:id': (route) => {
+    const found = syncDetails.get(new URL(route.request().url()).pathname.split('/').at(-1) ?? '');
+    return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: {} });
+  },
+};
+const sync = (page: Page, state: string) => page.locator(`[data-booking-id][data-sync="${state}"]`);
+
+test.describe('the sync badge on bookings', () => {
+  test('a block shows an icon, and its name and hover text carry the words, only when the booking is not in step with Unite', async ({ browser }) => {
+    const page = await open(browser);
+    await mockCalendar(page, SYNC_DATA, syncAnswers);
+    await goto(page);
+    await expect(page.locator('[data-booking-id][data-sync]')).toHaveCount(3);
+    await expect(sync(page, 'waiting_for_unite')).toHaveAccessibleName(/Test cleaning, 09:00\s*–\s*09:30, Test Dr One, Saved, waiting for Unite/);
+    await expect(sync(page, 'needs_attention')).toHaveAccessibleName(/, Needs attention$/);
+    await expect(sync(page, 'missing_in_external')).toHaveAccessibleName(/, Missing in Unite$/);
+    // in step with Unite, and no link at all: nothing is said
+    for (const hour of ['12:00', '13:00']) {
+      const block = page.getByRole('button', { name: new RegExp(`Test cleaning, ${hour}`) });
+      await expect(block).toBeVisible();
+      await expect(block).not.toHaveAttribute('data-sync', /.+/);
+      expect(await block.getAttribute('aria-label')).not.toMatch(/Unite|attention/i);
+    }
+    // an icon is drawn even where the words do not fit
+    await expect(sync(page, 'waiting_for_unite').locator('svg')).toHaveCount(1);
+    // the hover text is the full line, words included (it opens after the library's short delay)
+    await page.getByRole('radio', { name: 'Day' }).hover(); // the pointer is in the page before it reaches a block
+    await sync(page, 'missing_in_external').hover();
+    await expect(page.getByRole('tooltip')).toContainText('Missing in Unite', { timeout: 8000 });
+    await sync(page, 'needs_attention').hover();
+    await expect(page.getByRole('tooltip')).toContainText('Needs attention', { timeout: 8000 });
+  });
+
+  for (const [state, words, help] of [
+    ['waiting_for_unite', 'Saved, waiting for Unite', 'Tell the person only once Unite has confirmed it.'],
+    ['needs_attention', 'Needs attention', 'Unite and the CRM disagree about this booking.'],
+    ['missing_in_external', 'Missing in Unite', 'Unite did not list this booking the last time it was read.'],
+  ] as const) {
+    test(`the sheet shows "${words}" with help in plain words`, async ({ browser }) => {
+      const page = await open(browser);
+      await mockCalendar(page, SYNC_DATA, syncAnswers);
+      await goto(page);
+      await sync(page, state).click();
+      const sheet = page.getByRole('dialog');
+      await expect(sheet.locator(`[data-sync="${state}"]`)).toHaveText(words);
+      await expect(sheet).toContainText(help);
+      await expect(sheet.locator('[data-sync]')).toHaveCount(1);
+    });
+  }
+
+  test('the sheet of a booking in step with Unite, or with no link, has no sync line', async ({ browser }) => {
+    const page = await open(browser);
+    await mockCalendar(page, SYNC_DATA, syncAnswers);
+    await goto(page);
+    for (const hour of ['12:00', '13:00']) {
+      await page.getByRole('button', { name: new RegExp(`Test cleaning, ${hour}`) }).click();
+      const sheet = page.getByRole('dialog');
+      await expect(sheet.getByText('Confirmed 1')).toBeVisible();
+      await expect(sheet.locator('[data-sync]')).toHaveCount(0);
+      await expect(sheet).not.toContainText('Unite');
+      await page.keyboard.press('Escape');
+    }
+  });
+
+  for (const scheme of ['light', 'dark'] as const) {
+    for (const rtl of [false, true]) {
+      test(`a11y and contrast with the badges: ${scheme}${rtl ? ' rtl' : ''}`, async ({ browser }) => {
+        const page = await open(browser, { scheme, rtl });
+        await mockCalendar(page, SYNC_DATA, syncAnswers);
+        await goto(page);
+        await expect(page.locator('[data-booking-id][data-sync]')).toHaveCount(3);
+        const day = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+        expect(day.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+        await page.screenshot({ path: `${SHOTS}/calendar-sync-${scheme}${rtl ? '-rtl' : ''}.png` }).catch(() => undefined);
+        await sync(page, 'needs_attention').click();
+        await expect(page.getByRole('dialog').locator('[data-sync]')).toBeVisible();
+        await page.waitForTimeout(300);
+        const sheet = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
+        expect(sheet.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+        await page.screenshot({ path: `${SHOTS}/calendar-sync-sheet-${scheme}${rtl ? '-rtl' : ''}.png` }).catch(() => undefined);
+      });
+    }
+  }
+});

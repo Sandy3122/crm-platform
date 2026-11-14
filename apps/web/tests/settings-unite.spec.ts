@@ -557,12 +557,14 @@ test.describe('accessibility in light, dark and right-to-left', () => {
         page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
       await page.goto(LIST);
       await expect(page.getByText('Test connection A')).toBeVisible();
-      expect(await wide()).toBeLessThanOrEqual(0);
+      // each card reads its own detail, so the Locations line settles after the first paint: wait for it
+      await expect(page.getByText('CLINIC-1042')).toBeVisible();
+      await expect.poll(wide).toBeLessThanOrEqual(0);
       await expectNoSeriousViolations(page);
       await shot(page, `unite-list-phone-${scheme}`);
       await page.goto(detailPath(A));
       await expect(page.getByRole('list', { name: 'Visit types' }).getByRole('listitem')).toHaveCount(3);
-      expect(await wide()).toBeLessThanOrEqual(0);
+      await expect.poll(wide).toBeLessThanOrEqual(0);
       await expectNoSeriousViolations(page);
       await shot(page, `unite-detail-phone-${scheme}`);
       await context.close();

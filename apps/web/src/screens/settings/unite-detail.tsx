@@ -3,8 +3,7 @@
 // Opened from the list by `?connection=<id>` (an id and nothing else, so no name is ever in the address).
 //
 // Disconnect asks first and says what happens: the Location goes back to Scheduling, and it is refused while bookings
-// from Unite are still ahead. (It is not yet on the confirm list of DESIGN_SYSTEM.md, which is outside this task's
-// files: noted in the M3-12 report.) Everything else runs at once: Pause and Resume are reversible, a mapping is one
+// from Unite are still ahead. (It is on the confirm list of DESIGN_SYSTEM.md since M3-13.) Everything else runs at once: Pause and Resume are reversible, a mapping is one
 // choice that can be changed back.
 import { ArrowLeft, KeyRound, MapPin, Pause, Play, Plus, Stethoscope, Unplug } from 'lucide-react';
 import { type Ref, useEffect, useRef, useState } from 'react';
