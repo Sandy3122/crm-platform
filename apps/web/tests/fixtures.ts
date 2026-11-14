@@ -53,7 +53,7 @@ export interface Sent {
 
 /** Answers by HTTP method (a path such as /v1/companies has a GET list and a POST create). */
 export const byMethod =
-  (answers: Partial<Record<'GET' | 'POST' | 'PATCH' | 'DELETE', Answer>>): Answer =>
+  (answers: Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', Answer>>): Answer =>
   (route) => {
     const answer = answers[route.request().method() as 'GET'];
     return answer ? answer(route) : route.fulfill({ status: 405, body: '' });
@@ -88,7 +88,7 @@ const UUID_V = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  */
 export function expectWrite(
   sent: Sent | undefined,
-  want: { method: 'POST' | 'PATCH' | 'DELETE'; path: string; ifMatch?: string; body?: unknown },
+  want: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; ifMatch?: string; body?: unknown },
 ): string {
   expect(sent, `a ${want.method} ${want.path} was sent`).toBeDefined();
   if (!sent) return '';

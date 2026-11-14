@@ -273,7 +273,10 @@ test.describe('locations and integrations', () => {
     await expect(page.getByRole('heading', { name: 'Integrations', level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Unite EMR' })).toBeVisible();
     await expect(page.getByText('Not available yet').first()).toBeVisible();
-    await expect(page.getByText('Planned: milestone M3')).toBeVisible();
+    // Unite EMR has a Settings page now: it links there instead of naming a milestone
+    await expect(page.getByText('Planned: milestone M3')).toHaveCount(0);
+    await expect(page.getByText('Planned: milestone M4').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open Unite EMR settings' })).toHaveAttribute('href', '/settings/integrations/unite');
     await expect(page.getByText(/connected/i)).toHaveCount(0);
     await expect(page.getByRole('button')).toHaveCount(await page.getByRole('button').count());
     await shot(page, 'settings-integrations');
