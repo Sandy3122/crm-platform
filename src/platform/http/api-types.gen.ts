@@ -3053,12 +3053,20 @@ export interface components {
             /** @description Opaque cursor from a previous page. */
             cursor?: string;
         };
+        /**
+         * @description A reference to tell people apart in a picker: the name, the Location, and the two things a front desk uses to
+         *     tell two people of the same name apart. They show what `GET /v1/contacts` shows the same caller for the same
+         *     Contact (the date of birth, and the last four digits of the primary phone, never the whole number).
+         */
         SearchResult: {
             /** Format: uuid */
             id: string;
             name: string;
             /** Format: uuid */
             location_id: string | null;
+            /** Format: date */
+            date_of_birth: string | null;
+            phone_last4: string | null;
         };
         SearchResultPage: {
             data: components["schemas"]["SearchResult"][];

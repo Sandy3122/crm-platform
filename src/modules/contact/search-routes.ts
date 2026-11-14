@@ -1,6 +1,6 @@
 // Search API (M3-01; PADR-013 Stage 11 note 05a:393, PADR-040, 053): POST /v1/search. The search text travels in
 // the JSON body only (never the URL, never a log line); read-only, so no Idempotency-Key; at most 50 per page with
-// an opaque cursor and no totals. Results are references with display names: { id, name, location_id }. Contacts
+// an opaque cursor and no totals. Results are references to tell people apart: { id, name, location_id, date_of_birth, phone_last4 } (what the list shows the same caller). Contacts
 // only for now: another entity type is 400 until its presenter exists. Candidates come from the one search layer
 // with the caller's own reach (Location scope and the treating-doctor scope); each is then re-checked against the
 // Contact itself, so a stale search row never shows an erased, merged or moved-away Contact.
@@ -12,7 +12,7 @@ import { isUuid } from '../../platform/ids.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import { findCandidates, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
-import { getContacts } from './commands.ts';
+import { getContacts, listContactPointsFor } from './commands.ts';
 
 interface SearchBody {
   entity_type: string;
@@ -25,11 +25,13 @@ interface SearchBody {
 
 const resultSchema = {
   type: 'object',
-  required: ['id', 'name', 'location_id'],
+  required: ['id', 'name', 'location_id', 'date_of_birth', 'phone_last4'],
   properties: {
     id: { type: 'string' },
     name: { type: 'string' },
     location_id: { type: ['string', 'null'] },
+    date_of_birth: { type: ['string', 'null'] },
+    phone_last4: { type: ['string', 'null'] },
   },
 } as const;
 
@@ -143,13 +145,29 @@ export function registerContactSearchRoutes(
         const inScope = (locationId: string | null) =>
           scope === 'all' ||
           (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
+        const points = await listContactPointsFor(
+          p.tx,
+          [...records.values()].filter((r) => r.status === 'active'),
+        );
         const data = [];
         for (const id of ids) {
           const r = records.get(id);
           // re-checked against the Contact itself: a stale row never shows an inactive or out-of-reach Contact
           if (r?.status !== 'active' || held.has(r.id)) continue;
           if (!inScope(r.locationId) && !treated.has(r.id)) continue;
-          data.push({ id: r.id, name: r.name, location_id: r.locationId });
+          // the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
+          // unconditionally: if it ever becomes permission-gated there, gate it here the same way)
+          const pts = points.get(r.id) ?? [];
+          const phone =
+            pts.find((x) => x.kind === 'phone' && x.isPrimary) ?? pts.find((x) => x.kind === 'phone');
+          const last4 = phone ? phone.value.replace(/\D/g, '').slice(-4) : '';
+          data.push({
+            id: r.id,
+            name: r.name,
+            location_id: r.locationId,
+            date_of_birth: r.dateOfBirth,
+            phone_last4: last4.length > 0 ? last4 : null,
+          });
         }
         // a full page of candidates may have more behind it; the cursor is the last CANDIDATE, not the last shown
         const last = candidates.at(-1);

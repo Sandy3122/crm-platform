@@ -6169,12 +6169,18 @@ components:
         cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
     SearchResult:
       type: object
-      required: [id, name, location_id]
+      required: [id, name, location_id, date_of_birth, phone_last4]
       additionalProperties: false
+      description: |
+        A reference to tell people apart in a picker: the name, the Location, and the two things a front desk uses to
+        tell two people of the same name apart. They show what `GET /v1/contacts` shows the same caller for the same
+        Contact (the date of birth, and the last four digits of the primary phone, never the whole number).
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         location_id: { type: [string, 'null'], format: uuid }
+        date_of_birth: { type: [string, 'null'], format: date }
+        phone_last4: { type: [string, 'null'], pattern: '^[0-9]{1,4}$' }
     SearchResultPage:
       type: object
       required: [data, next_cursor]
