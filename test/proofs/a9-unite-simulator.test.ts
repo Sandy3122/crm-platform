@@ -411,10 +411,14 @@ describe('Proof A9 — Unite pipeline tests', () => {
   // ─── Criterion 10: Unknown status code → needs_attention ──────────────
   describe('A9-10: unknown status code → needs_attention (PADR-027)', () => {
     it('known codes are recognised', () => {
-      expect(isKnownStatusCode('APH')).toBe(true);
-      expect(isKnownStatusCode('CVI')).toBe(true);
-      expect(isKnownStatusCode('CNF')).toBe(true);
-      expect(isKnownStatusCode('DNA')).toBe(true);
+      // PADR-027's seven codes (05b:251); CNF, DNA, ARR and the like are not Unite codes
+      for (const code of ['AAC', 'YTC', 'CNR', 'ACF', 'APH', 'NSW', 'CVI'])
+        expect(isKnownStatusCode(code), code).toBe(true);
+    });
+
+    it('codes that PADR-027 does not list are unknown, however plausible they look', () => {
+      for (const code of ['CNF', 'DNA', 'ARR', 'aph', ' APH', ''])
+        expect(isKnownStatusCode(code), code).toBe(false);
     });
 
     it('unknown code flagged', () => {

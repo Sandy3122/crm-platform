@@ -75,3 +75,35 @@ export interface RebookMatch {
   sameLocation: boolean;
   withinWindow: boolean;
 }
+
+/** A clinic of a Unite facility (getclinics). */
+export interface UniteClinic {
+  ClinicId: string;
+  Name: string;
+}
+
+/** A doctor of one clinic (getdoctors). */
+export interface UniteDoctor {
+  DoctorId: string;
+  ClinicId: string;
+  Name: string;
+}
+
+/** A free slot from the available-slots call (zone-less local times, like appointments). */
+export interface UniteSlot {
+  DoctorId: string;
+  StartTime: string;
+  EndTime: string;
+}
+
+/** A patient from PatientSearch. The PIN is unique within its clinic, never across clinics (PADR-015). */
+export interface UnitePatient {
+  PIN: string;
+  ClinicId: string;
+  Name: string;
+  Mobile: string;
+  DateOfBirth: string | null;
+}
+
+/** PatientSearch needs the clinic and one of a PIN or a search string (07_CRM_RESEARCH R-001). */
+export type PatientQuery = { clinicId: string; pin: string } | { clinicId: string; searchString: string };
