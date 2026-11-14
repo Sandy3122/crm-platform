@@ -341,7 +341,7 @@ describe('an unknown window is never diffed', () => {
   it('an oversized answer is read in halves, never as a partial result; the boundary appointment counts once', async () => {
     sim.seed(
       'C-1',
-      ['09:00', '10:00', '11:00', '12:00', '13:00'].flatMap((h, i) => [appt(`S-${i}`, `2026-06-03 ${h}`)]),
+      [3, 4, 5, 6, 7].map((day, i) => appt(`S-${i}`, `2026-06-0${day} 09:00`)), // one per day: whole days split
     );
     sim.setOversizeThreshold(2);
     pollDeps.pacerGapMs = 0; // many small calls in one run: no real waiting in a test
@@ -358,7 +358,7 @@ describe('an unknown window is never diffed', () => {
     expect(apiCalls.filter((c) => c === 'getAllAppointments').length).toBeGreaterThan(2);
   });
 
-  it('a window that stays oversized down to one minute stays unknown (a failure, not a partial diff)', async () => {
+  it('a window that stays oversized down to one day stays unknown (a failure, not a partial diff)', async () => {
     sim.seed('C-1', [
       appt('X-1', '2026-06-03 09:00'),
       appt('X-2', '2026-06-03 09:00'),

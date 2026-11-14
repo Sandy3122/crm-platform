@@ -95,39 +95,34 @@ describe('jitter', () => {
   });
 });
 
-describe('splitting an oversized window', () => {
-  it('two halves that together cover the window exactly, with no minute in both', () => {
-    const halves = splitWindow('2026-06-01 00:00', '2026-06-03 00:00');
-    expect(halves).toEqual([
-      { from: '2026-06-01 00:00', to: '2026-06-02 00:00' },
-      { from: '2026-06-02 00:01', to: '2026-06-03 00:00' },
+describe('splitting an oversized window (the vendor list takes whole days only)', () => {
+  it('two halves of whole days that together cover the window exactly, with no day in both', () => {
+    expect(splitWindow('2026-06-01 00:00', '2026-06-03 23:59')).toEqual([
+      { from: '2026-06-01 00:00', to: '2026-06-01 23:59' },
+      { from: '2026-06-02 00:00', to: '2026-06-03 23:59' },
+    ]);
+    expect(splitWindow('2026-06-01 00:00', '2026-06-02 23:59')).toEqual([
+      { from: '2026-06-01 00:00', to: '2026-06-01 23:59' },
+      { from: '2026-06-02 00:00', to: '2026-06-02 23:59' },
     ]);
   });
 
-  it('splits again and again down to a minute, then refuses', () => {
-    let pieces: { from: string; to: string }[] = [{ from: '2026-06-01 00:00', to: '2026-06-01 00:08' }];
-    for (let i = 0; i < 6; i++) {
-      pieces = pieces.flatMap((p) => splitWindow(p.from, p.to) ?? [p]);
-    }
-    // every minute from 00:00 to 00:08 is in exactly one piece
-    const covered: string[] = [];
-    for (const p of pieces) {
-      const [h1, m1] = p.from.slice(11).split(':').map(Number) as [number, number];
-      const [h2, m2] = p.to.slice(11).split(':').map(Number) as [number, number];
-      for (let m = h1 * 60 + m1; m <= h2 * 60 + m2; m++) covered.push(String(m));
-    }
-    expect(covered.sort((a, b) => Number(a) - Number(b))).toEqual([
-      '0',
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-      '6',
-      '7',
-      '8',
+  it('splits again and again down to single days, then refuses', () => {
+    let pieces: { from: string; to: string }[] = [{ from: '2026-06-01 00:00', to: '2026-06-09 23:59' }];
+    for (let i = 0; i < 6; i++) pieces = pieces.flatMap((p) => splitWindow(p.from, p.to) ?? [p]);
+    // every day from the 1st to the 9th is in exactly one piece, and each piece is one day
+    expect(pieces.map((p) => p.from.slice(0, 10))).toEqual([
+      '2026-06-01',
+      '2026-06-02',
+      '2026-06-03',
+      '2026-06-04',
+      '2026-06-05',
+      '2026-06-06',
+      '2026-06-07',
+      '2026-06-08',
+      '2026-06-09',
     ]);
-    expect(splitWindow('2026-06-01 00:00', '2026-06-01 00:01')).toBeNull();
-    expect(splitWindow('2026-06-01 00:00', '2026-06-01 00:00')).toBeNull();
+    for (const p of pieces) expect(p.to.slice(0, 10)).toBe(p.from.slice(0, 10));
+    expect(splitWindow('2026-06-01 00:00', '2026-06-01 23:59')).toBeNull();
   });
 });

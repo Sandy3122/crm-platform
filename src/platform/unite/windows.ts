@@ -102,23 +102,24 @@ export function windowRange(kind: WindowKind, now: Date, zone: string): { from: 
   return { from: `${addDays(today, w.fromDays)} 00:00`, to: `${addDays(today, w.toDays)} 23:59` };
 }
 
-const asNaiveMs = (local: string): number => Date.parse(`${local.replace(' ', 'T')}:00Z`);
-const fromNaiveMs = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+const dayMs = (date: string): number => Date.parse(`${date}T00:00:00Z`);
 
 /**
- * Split an oversized window (more than 2,000 rows or 5 MB, PADR-022) into two halves that together cover it exactly:
- * [from, mid] and [mid + 1 minute, to]. Returns null when the window is already one minute or less (it cannot split).
+ * Split an oversized window (more than 2,000 rows or 5 MB, PADR-022) into two halves of WHOLE DAYS that together cover
+ * it exactly: [from, a day's 23:59] and [the next day 00:00, to]. The vendor's list takes dates only (document 7.4), so a
+ * day is the smallest piece that can be asked for. Returns null when the window is one day or less: it cannot split.
  */
 export function splitWindow(
   from: string,
   to: string,
 ): [{ from: string; to: string }, { from: string; to: string }] | null {
-  const a = asNaiveMs(from);
-  const b = asNaiveMs(to);
-  if (!(b - a > MIN)) return null;
-  const mid = a + Math.floor((b - a) / 2 / MIN) * MIN;
+  const fromDate = from.slice(0, 10);
+  const toDate = to.slice(0, 10);
+  const days = Math.round((dayMs(toDate) - dayMs(fromDate)) / DAY);
+  if (!(days >= 1)) return null;
+  const midDate = addDays(fromDate, Math.floor((days - 1) / 2));
   return [
-    { from, to: fromNaiveMs(mid) },
-    { from: fromNaiveMs(mid + MIN), to },
+    { from, to: `${midDate} 23:59` },
+    { from: `${addDays(midDate, 1)} 00:00`, to },
   ];
 }
