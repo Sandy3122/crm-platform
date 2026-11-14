@@ -75,7 +75,8 @@ const PAGING = {
   cursor: { type: 'string', minLength: 1, maxLength: 200 },
 } as const;
 const PAGING_QUERY = { type: 'object', additionalProperties: false, properties: PAGING } as const;
-const CREDENTIALS = { app_id: TEXT(500), app_key: TEXT(500) } as const;
+// `initial_token` is the vendor-issued first bearer of the authorize call (Unite API v0.0.5, 2.1); optional until the sandbox says
+const CREDENTIALS = { app_id: TEXT(500), app_key: TEXT(500), initial_token: TEXT(4000) } as const;
 
 const obj = (properties: Record<string, object>) =>
   ({ type: 'object', required: Object.keys(properties), properties }) as const;
@@ -250,8 +251,12 @@ export function registerIntegrationRoutes(
     (() => {
       throw new ProblemError(SECRETS_UNAVAILABLE);
     })();
-  const credentialOf = (b: { app_id: string; app_key: string }) =>
-    JSON.stringify({ app_id: b.app_id, app_key: b.app_key });
+  const credentialOf = (b: { app_id: string; app_key: string; initial_token?: string }) =>
+    JSON.stringify({
+      app_id: b.app_id,
+      app_key: b.app_key,
+      ...(b.initial_token ? { initial_token: b.initial_token } : {}),
+    });
 
   /** Permission (403) first, then the body (400): a caller without the right learns nothing from the body. */
   async function writer(req: FastifyRequest, p: PipelineContext): Promise<void> {
@@ -284,7 +289,13 @@ export function registerIntegrationRoutes(
   );
 
   app.post<{
-    Body: { name: string; environment: 'sandbox' | 'production'; app_id: string; app_key: string };
+    Body: {
+      name: string;
+      environment: 'sandbox' | 'production';
+      app_id: string;
+      app_key: string;
+      initial_token?: string;
+    };
   }>(
     BASE,
     {
@@ -340,7 +351,7 @@ export function registerIntegrationRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { app_id: string; app_key: string } }>(
+  app.post<{ Params: { id: string }; Body: { app_id: string; app_key: string; initial_token?: string } }>(
     `${BASE}/:id/credentials`,
     {
       attachValidation: true,

@@ -5,7 +5,7 @@
 const PATTERNS: [RegExp, string][] = [
   // credentials in a query string or a form: Unite's authorize call carries app_id and app_key in the URL
   [
-    /\b(app_id|app_key|api_key|apikey|password|secret|token|access_token|refresh_token)=[^&\s"']+/gi,
+    /\b(app_id|app_key|initial_token|api_key|apikey|password|secret|token|access_token|refresh_token)=[^&\s"']+/gi,
     '$1=[redacted]',
   ],
   // the query of any URL: it may carry names, phones or keys (PADR-053)

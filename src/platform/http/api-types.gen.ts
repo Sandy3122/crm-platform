@@ -3729,6 +3729,7 @@ export interface components {
         UniteCredentials: {
             app_id: string;
             app_key: string;
+            initial_token?: string;
         };
         UniteConnectionCreate: {
             name: string;
@@ -3736,6 +3737,7 @@ export interface components {
             environment: "sandbox" | "production";
             app_id: string;
             app_key: string;
+            initial_token?: string;
         };
         UniteConnection: {
             /** Format: uuid */

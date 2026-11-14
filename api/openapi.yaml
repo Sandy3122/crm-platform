@@ -7177,6 +7177,7 @@ components:
       properties:
         app_id: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
         app_key: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        initial_token: { type: string, minLength: 1, maxLength: 4000, writeOnly: true }
     UniteConnectionCreate:
       type: object
       required: [name, environment, app_id, app_key]
@@ -7186,6 +7187,7 @@ components:
         environment: { type: string, enum: [sandbox, production] }
         app_id: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
         app_key: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        initial_token: { type: string, minLength: 1, maxLength: 4000, writeOnly: true }
     UniteConnection:
       type: object
       required:

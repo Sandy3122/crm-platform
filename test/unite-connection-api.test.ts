@@ -450,6 +450,24 @@ describe('read, rotate, pause and resume', () => {
     problem(await post(admin, `${BASE}/${conn.id}/credentials`, { app_id: 'a' }), 'bad_request');
   });
 
+  it("the vendor's first token is optional, stored with the credential, and in no response or row", async () => {
+    const conn = await newConnection();
+    const ref = await refOf(A.tenantId, conn.id);
+    const c = await post(admin, `${BASE}/${conn.id}/credentials`, {
+      app_id: 'app-with-token',
+      app_key: 'zqk-with-token',
+      initial_token: 'AT-zqk-first-token',
+    });
+    ok(c, 200);
+    expect(c.body).not.toContain('AT-zqk-first-token');
+    expect(JSON.parse(await secrets.reveal(ref))).toEqual({
+      app_id: 'app-with-token',
+      app_key: 'zqk-with-token',
+      initial_token: 'AT-zqk-first-token',
+    });
+    expect(await scan(['AT-zqk-first-token'])).toEqual({});
+  });
+
   it('pause sets health paused; resume sets it healthy with no failures', async () => {
     const conn = await newConnection();
     await t.db.withTenant(A.tenantId, ({ db }) =>
