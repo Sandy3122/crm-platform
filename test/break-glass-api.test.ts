@@ -511,7 +511,9 @@ describe('a grant opens exactly one Contact, is audited, alerts and hides the no
         { name: NAME_MARK },
       );
     });
-    expect(found).toEqual([]);
+    // search: the doctor finds the Contact they TREAT (indexed when it was created), and never the granted one
+    expect(found.map((r) => r.recordId)).toEqual([ids.treated as string]);
+    expect(found.map((r) => r.recordId)).not.toContain(ids.target as string);
     // a grant is for reading: a change is refused
     const patch = await call(
       'PATCH',
