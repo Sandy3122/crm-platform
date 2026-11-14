@@ -1055,7 +1055,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
         .executeTakeFirstOrThrow(),
     );
 
-  it('on a Scheduling Location: confirm, then attended moves the funnel marker; no_show does not', async () => {
+  it('on a Scheduling Location: confirm, then attended sets the attended_at marker (the funnel is proved in funnel-attended-e2e.test.ts); no_show does not', async () => {
     const source = bookingSourceFor([]);
     const x = await bookingWithAttendee();
     const act = (action: 'confirm' | 'attended' | 'no_show') =>
@@ -1297,6 +1297,32 @@ describe('isolation — another tenant answers like an unknown record', () => {
     await expect(app.query('update platform.resource_occupancy set resource_id = $1', [r2])).rejects.toThrow(
       /permission denied/,
     );
+    // M2 audit F2 (000033): crm_app may update the overbook reason only so the Contact erasure hook can put the marker
+    // in; the guard trigger refuses any other text, and a row without a reason cannot get one
+    const boss = await staff(A, ['scheduling.overbook']);
+    const over = await run(A, boss, (tx, deps) =>
+      createBooking(tx, deps, {
+        locationId: locA,
+        serviceId: fx.plain,
+        startsAt: at('19:00'),
+        resourceIds: [r1],
+        overbook: { reason: 'squeezed in on purpose' },
+      }),
+    );
+    const slotOf = `booking_resource_id in (select id from platform.booking_resource where booking_id = $1)`;
+    await expect(
+      app.query(`update platform.resource_occupancy set overbook_reason = 'rewritten' where ${slotOf}`, [
+        over.id,
+      ]),
+    ).rejects.toThrow(/only ever replaced by the erasure marker/);
+    await expect(
+      app.query(`update platform.resource_occupancy set overbook_reason = 'erased' where ${slotOf}`, [b.id]),
+    ).rejects.toThrow(/only ever replaced by the erasure marker/); // b is not overbooked: no reason to replace
+    const scrubbed = await app.query(
+      `update platform.resource_occupancy set overbook_reason = 'erased' where ${slotOf} returning overbooked, overbook_reason`,
+      [over.id],
+    );
+    expect(scrubbed.rows).toEqual([{ overbooked: true, overbook_reason: 'erased' }]);
   });
 
   it('the application role cannot delete occupancy or change its tenant', async () => {

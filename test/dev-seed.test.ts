@@ -13,6 +13,7 @@ import { loadConfig } from '../src/platform/config/index.ts';
 import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import {
+  DEMO_MARKETS,
   MARKET_IN,
   SEED_ADMIN_EMAIL,
   SEED_PERMISSIONS,
@@ -21,6 +22,7 @@ import {
   seedAllDemos,
   seedDemo,
 } from '../tools/dev/seed.ts';
+import { SEED_DOCTOR_PERMISSIONS } from '../tools/dev/seed-scheduling.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, cookieFrom, post } from './support/identity.ts';
@@ -160,8 +162,29 @@ describe('seed and sign-in through the API composition', () => {
         'deals.manage',
         'tasks.view',
         'tasks.manage',
+        // M2 exit demo: the front desk uses Scheduling and reads reports (still nothing administrative)
+        'scheduling.view',
+        'bookings.view',
+        'bookings.manage',
+        'scheduling.overbook',
+        'reports.view',
       ].sort(),
     );
+  });
+
+  it('the doctor persona holds exactly the four treating-scope reads (break-glass comes from its own role); reserved addresses only', () => {
+    const catalogue = buildPermissionCatalogue();
+    for (const p of SEED_DOCTOR_PERMISSIONS) expect(catalogue.has(p), p).toBe(true);
+    expect([...SEED_DOCTOR_PERMISSIONS].sort()).toEqual(
+      ['contacts.view', 'bookings.view', 'scheduling.view', 'inquiries.view'].sort(),
+    );
+    for (const m of DEMO_MARKETS)
+      for (const email of [m.staffEmail, m.adminEmail, m.doctorEmail])
+        expect(email, m.key).toMatch(/^dev\.[a-z.]+@example\.invalid$/);
+    expect(DEMO_MARKETS.map((m) => m.doctorEmail)).toEqual([
+      'dev.doctor@example.invalid',
+      'dev.doctor.india@example.invalid',
+    ]);
   });
 
   it('the seeded admin holds the Tenant admin role (M2-03a); the seeded front-desk person still cannot read roles', async () => {

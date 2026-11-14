@@ -1192,3 +1192,172 @@ describe('audit follow-ups (isolation-auditor, M2-03)', () => {
     expect(await hidden.text()).toBe(await unknown.text());
   });
 });
+
+// M2 isolation audit follow-ups (F1, F5). No new Problem code: field_owned_by_external_system and not_found exist, so the
+// oasdiff gate in GitHub CI is not touched.
+describe('M2 isolation audit: eligibility delete and the working-hours lock', () => {
+  const sleep = (ms: number) => new Promise<'pending'>((r) => setTimeout(() => r('pending'), ms));
+  /** the status of a request, or 'pending' when it has not answered within `ms` */
+  const statusWithin = (res: Promise<Response>, ms: number) =>
+    Promise.race([res.then((r) => r.status), sleep(ms)]);
+
+  const eligibilityRows = async (svcId: string): Promise<string[]> =>
+    (await ok(await get(admin, `${BASE}/services/${svcId}/eligibility`), 200)).data.map((r: Json) => r.id);
+  const serviceVersion = async (svcId: string): Promise<number> =>
+    (await ok(await get(admin, `${BASE}/services/${svcId}`), 200)).version;
+  /** a row that POST would refuse (it names a resource of the external Location), written straight into the table */
+  const insertRow = (serviceId: string, resourceId: string) =>
+    t.db.withTenant(A.tenantId, async ({ db }) =>
+      db
+        .insertInto('platform.booking_service_eligibility')
+        .values({ service_id: serviceId, resource_id: resourceId })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+        .then((r) => r.id),
+    );
+  const insertChair = (name: string, locationId: string | null) =>
+    t.db.withTenant(A.tenantId, async ({ db }) =>
+      db
+        .insertInto('platform.bookable_resource')
+        .values({ name, ...(locationId ? { location_id: locationId } : {}), updated_at: new Date() })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+        .then((r) => r.id),
+    );
+
+  it('F1: deleting an eligibility row that names a resource of the external Location is 422 and the row stays; at a Scheduling-owned Location it works', async () => {
+    const svc = await newService();
+    const fixedExt = await insertChair(`Ext chair ${++seq}`, locUnite);
+    const rowExt = await insertRow(svc.id, fixedExt);
+    // a person whose only working hours are at the external Location is owned there too
+    const personExt = await insertChair(`Ext person ${++seq}`, null);
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await db
+        .insertInto('platform.resource_working_hours')
+        .values({
+          resource_id: personExt,
+          location_id: locUnite,
+          weekday: 2,
+          starts_at: '09:00',
+          ends_at: '10:00',
+        })
+        .execute();
+    });
+    const rowPerson = await insertRow(svc.id, personExt);
+    const versionBefore = await serviceVersion(svc.id);
+
+    for (const row of [rowExt, rowPerson]) {
+      await problem(
+        await send('DELETE', admin, `${BASE}/services/${svc.id}/eligibility/${row}`),
+        'field_owned_by_external_system',
+      );
+    }
+    // nothing was removed, nothing was counted as a change
+    expect(await eligibilityRows(svc.id)).toEqual(expect.arrayContaining([rowExt, rowPerson]));
+    expect(await serviceVersion(svc.id)).toBe(versionBefore);
+
+    // control: a row naming a resource at a Scheduling-owned Location still deletes
+    const owned = await insertChair(`Own chair ${++seq}`, locA1);
+    const rowOwned = await insertRow(svc.id, owned);
+    const del = await ok(
+      await send('DELETE', admin, `${BASE}/services/${svc.id}/eligibility/${rowOwned}`),
+      200,
+    );
+    expect(del.id).toBe(rowOwned);
+    expect(await eligibilityRows(svc.id)).not.toContain(rowOwned);
+    // control: a type row (no resource named) deletes too
+    const type = await created(
+      await post(admin, `${BASE}/resource-types`, { name: `Kind ${++seq}` }),
+      'ResourceType',
+    );
+    const typeRow = await created(
+      await post(admin, `${BASE}/services/${svc.id}/eligibility`, { resource_type_id: type.id }),
+      'ServiceEligibility',
+    );
+    await ok(await send('DELETE', admin, `${BASE}/services/${svc.id}/eligibility/${typeRow.id}`), 200);
+  });
+
+  it("F1: another tenant's eligibility row answers the same 404 as an unknown one (not 422), and tenant B deletes its own", async () => {
+    const svcA = await newService();
+    const rowA = await insertRow(svcA.id, await insertChair(`Ext chair ${++seq}`, locUnite));
+    const svcB = await created(
+      await post(adminB, `${BASE}/services`, { name: `B cleaning ${++seq}`, duration_minutes: 30 }),
+      'BookingService',
+    );
+    const del = async (svc: string, row: string) => {
+      const res = await send('DELETE', adminB, `${BASE}/services/${svc}/eligibility/${row}`);
+      return { status: res.status, body: await res.text() };
+    };
+    // A's row under B's own service, and A's service with A's row, against unknown ids
+    const foreignRow = await del(svcB.id, rowA);
+    expect(foreignRow.status).toBe(404);
+    expect(foreignRow).toEqual(await del(svcB.id, uuidv7()));
+    const foreignBoth = await del(svcA.id, rowA);
+    expect(foreignBoth.status).toBe(404);
+    expect(foreignBoth).toEqual(await del(uuidv7(), uuidv7()));
+    expect(await eligibilityRows(svcA.id)).toContain(rowA);
+    // control: tenant B deletes a row of its own
+    const type = await created(
+      await post(adminB, `${BASE}/resource-types`, { name: `B kind ${++seq}` }),
+      'ResourceType',
+    );
+    const own = await created(
+      await post(adminB, `${BASE}/services/${svcB.id}/eligibility`, { resource_type_id: type.id }),
+      'ServiceEligibility',
+    );
+    expect((await del(svcB.id, own.id)).status).toBe(200);
+  });
+
+  it('F5: an unauthorised DELETE of working hours answers 404 like an unknown one and takes no lock on the resource', async () => {
+    // a chair at the second Location: tenant-wide admin sees it, mgr1 (manage at the first Location only) does not
+    const chair = await insertChair(`Hidden chair ${++seq}`, locA2);
+    const rowId = await t.db.withTenant(A.tenantId, async ({ db }) =>
+      db
+        .insertInto('platform.resource_working_hours')
+        .values({ resource_id: chair, location_id: locA2, weekday: 3, starts_at: '09:00', ends_at: '12:00' })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+        .then((r) => r.id),
+    );
+    const path = (res: string, row: string) => `${BASE}/resources/${res}/working-hours/${row}`;
+
+    // same answer as for an unknown resource and an unknown row (no lock held yet)
+    const hidden = await send('DELETE', mgr1, path(chair, rowId));
+    const unknownRes = await send('DELETE', mgr1, path(uuidv7(), rowId));
+    const unknownRow = await send('DELETE', mgr1, path(chair, uuidv7()));
+    expect(hidden.status).toBe(404);
+    const hiddenBody = await hidden.text();
+    expect(hiddenBody).toBe(await unknownRes.text());
+    expect(hiddenBody).toBe(await unknownRow.text());
+
+    // another session holds the resource row's lock (as a long-running writer would)
+    const holder = await t.raw('postgres');
+    await holder.query('begin');
+    await holder.query('select id from platform.bookable_resource where id = $1 for update', [chair]);
+    const pending: Promise<unknown>[] = [];
+    try {
+      const watch = (p: Promise<Response>) => {
+        pending.push(p.catch(() => undefined));
+        return p;
+      };
+      // the caller who may not see the resource must be answered at once, without waiting for the lock
+      const refusedNotFound = await statusWithin(watch(send('DELETE', mgr1, path(chair, rowId))), 1500);
+      // a viewer without the manage right anywhere is 403 before anything is read
+      const refusedForbidden = await statusWithin(watch(send('DELETE', viewer, path(chair, rowId))), 1500);
+      // control: the authorised admin does wait for the lock, so this probe can see a lock
+      const authorised = send('DELETE', admin, path(chair, rowId));
+      pending.push(authorised.catch(() => undefined));
+      const adminWhileLocked = await statusWithin(authorised, 1500);
+      expect({ refusedNotFound, refusedForbidden, adminWhileLocked }).toEqual({
+        refusedNotFound: 404,
+        refusedForbidden: 403,
+        adminWhileLocked: 'pending',
+      });
+      await holder.query('rollback');
+      expect((await authorised).status).toBe(200);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      await Promise.all(pending);
+    }
+  }, 30_000);
+});

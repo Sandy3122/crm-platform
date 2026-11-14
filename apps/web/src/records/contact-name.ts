@@ -9,8 +9,8 @@ import { api, unwrap } from '@/api/client';
  * failure (403, 404, 410, 500) leaves `name` undefined and the link reads "Open contact": a missing nicety, never
  * an error page. One read per detail screen, never one per list row.
  */
-export function useContactName(contactId: string | null | undefined) {
-  const query = useQuery({
+export function useContactNameQuery(contactId: string | null | undefined) {
+  return useQuery({
     queryKey: ['contacts', contactId, 'name'],
     enabled: Boolean(contactId),
     retry: false,
@@ -22,5 +22,8 @@ export function useContactName(contactId: string | null | undefined) {
       return contact.name;
     },
   });
-  return query.data as string | undefined;
+}
+
+export function useContactName(contactId: string | null | undefined) {
+  return useContactNameQuery(contactId).data as string | undefined;
 }

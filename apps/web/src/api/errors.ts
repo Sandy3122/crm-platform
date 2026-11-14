@@ -165,6 +165,20 @@ export function fieldMessage(code: string): string {
         'api.field.duplicateIds',
         'The same record is selected twice. Clear the selection and try again.',
       );
+    // bookings (M2-11): moving a booking, and people on a booking. No record word (this file cannot reach the tenant's words).
+    case 'slot_not_available':
+      return t('api.field.slotNotAvailable', 'That time is not free any more. Pick another time.');
+    case 'overbooked_cannot_move':
+      return t(
+        'api.field.overbookedCannotMove',
+        'This is over capacity, so it cannot be moved. Cancel it and book again.',
+      );
+    case 'not_allowed_now':
+      return t('api.field.notAllowedNow', 'This cannot be done in its current state. Reload and check.');
+    case 'last_attendee':
+      return t('api.field.lastAttendee', 'The last person cannot be taken out. Cancel it instead.');
+    case 'duplicate':
+      return t('api.field.duplicate', 'The same person is listed twice. Remove one.');
     case 'invalid':
     case 'type':
       return t('api.field.invalidValue', 'This value is not valid. Check it and try again.');
@@ -238,6 +252,26 @@ export function problemMessage(e: ApiError): string {
       return t(
         'api.problem.subjectMismatch',
         'The records chosen do not belong together. Close this form and start again from the record’s own page.',
+      );
+    // bookings (M2-11). Codes that need a record word are worded by the screen (calendar/refusal.ts).
+    case 'slot_conflict':
+      return t('api.problem.slotConflict', 'That slot is taken. Pick another time.');
+    case 'capacity_full':
+      return t('api.problem.capacityFull', 'This session is full. Pick another time.');
+    case 'slot_not_available':
+    case 'overbooked_cannot_move':
+      return fieldMessage(e.code);
+    case 'attendee_contact_mismatch':
+      return t(
+        'api.problem.attendeeContactMismatch',
+        'This is a different person from the one listed. Check who it is and try again.',
+      );
+    case 'attendee_already_linked':
+      return t('api.problem.attendeeAlreadyLinked', 'This person is already on the list.');
+    case 'field_owned_by_external_system':
+      return t(
+        'api.problem.externalSystem',
+        'This Location’s bookings are kept in another system, so they cannot be changed here. Change them there.',
       );
     case 'request_in_progress':
       return t(

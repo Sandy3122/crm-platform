@@ -438,16 +438,15 @@ describe('A1 API pattern for Contact: cross-tenant ids look unknown', () => {
     expect(stable(malformed)).toEqual(stable(unknown));
     expect(foreign.body).not.toContain(mine);
     expect(foreign.body).not.toContain(A.tenantId);
-    const patch = (id: string) =>
-      write(cookieB, 'PATCH', `/v1/contacts/${id}`, { name: 'hijack' }).then(async (r) => ({
-        s: r.status,
-        b: await r.json(),
-      }));
+    const patch = async (id: string) => {
+      const res = await write(cookieB, 'PATCH', `/v1/contacts/${id}`, { name: 'hijack' });
+      return stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
+    };
     const pf = await patch(mine);
     const pu = await patch(uuidv7());
-    expect(pf).toEqual(pu);
+    expect(pf).toEqual(pu); // status, headers (apart from Date and X-Correlation-Id) and body
     expect(await patch('not-an-id')).toEqual(pu);
-    expect(pf.s).toBe(404);
+    expect(pf.status).toBe(404);
     // the Contact is untouched
     expect((await (await read(cookieA, `/v1/contacts/${mine}`)).json()).name).toBe('Tenant A person');
   });
@@ -456,17 +455,25 @@ describe('A1 API pattern for Contact: cross-tenant ids look unknown', () => {
     const list = await (await read(cookieB, '/v1/contacts?limit=200')).text();
     expect(list).not.toContain(mine);
     expect(list).not.toContain('a-person@example.com');
+    const whole = async (res: Response) =>
+      stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
     const res = await write(cookieB, 'POST', '/v1/contacts', {
       name: 'Wrong site',
       location_id: A.locationIds[0],
     });
-    // refused like a Location that does not exist (same status and body), never "it belongs to someone else"
+    // refused like a Location that does not exist (same status, headers and body), never "it belongs to someone else"
     const unknown = await write(cookieB, 'POST', '/v1/contacts', {
       name: 'Wrong site',
       location_id: uuidv7(),
     });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual(await unknown.json());
+    expect(await whole(res)).toEqual(await whole(unknown));
+    // the control: tenant B's own Location is accepted on the same route
+    const own = await write(cookieB, 'POST', '/v1/contacts', {
+      name: 'Right site',
+      location_id: B.locationIds[0],
+    });
+    expect(own.status).toBe(201);
   });
 
   it('the median timing of the 404 cases stays within 5 ms of each other', async () => {

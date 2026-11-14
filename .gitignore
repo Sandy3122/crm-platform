@@ -13,3 +13,11 @@ test-output/
 .orchestration/
 *.tsbuildinfo
 .local/
+
+# UI screenshots stay on this machine and are never pushed (owner decision 2026-11-14)
+apps/web/screenshots/
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/tests/**/*-darwin.png
+.playwright-mcp/
+.DS_Store

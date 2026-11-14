@@ -17,7 +17,7 @@ import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
-import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
+import { type ApiHarness, makeSession, stable, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 declare global {
@@ -172,30 +172,38 @@ describe('merge over HTTP', () => {
     const unknown = await post(cookieA, '/v1/contact-merges', { loser_id: mine, survivor_id: uuidv7() });
     const malformed = await post(cookieA, '/v1/contact-merges', { loser_id: mine, survivor_id: 'nope' });
     expect([other.status, unknown.status, malformed.status]).toEqual([404, 404, 404]);
-    const strip = (b: Record<string, unknown>) => ({ ...b, correlation_id: undefined, instance: undefined });
-    const [o, u] = [strip(await other.json()), strip(await unknown.json())];
-    expect(JSON.stringify(o)).toBe(JSON.stringify(u));
+    // the whole answer: status, headers (apart from Date and X-Correlation-Id) and body
+    const whole = async (res: Response) =>
+      stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
+    const wholeUnknown = await whole(unknown);
+    expect(await whole(other)).toEqual(wholeUnknown);
+    // a malformed id in the body is a schema refusal only if the route says so; today it answers the same 404
+    expect(await whole(malformed)).toEqual(wholeUnknown);
 
     const keep = await contact(cookieA, A, 'Iso Keep');
     const p = await (await post(cookieA, '/v1/contact-merges', { loser_id: mine, survivor_id: keep })).json();
-    const foreignRead = await read(cookieB, `/v1/contact-merges/${p.id}`);
-    const unknownRead = await read(cookieB, `/v1/contact-merges/${uuidv7()}`);
-    expect([foreignRead.status, unknownRead.status]).toEqual([404, 404]);
-    expect((await post(cookieB, `/v1/contact-merges/${p.id}/confirm`)).status).toBe(404);
-    expect((await post(cookieB, `/v1/contact-merges/${p.id}/cancel`)).status).toBe(404);
-    // foreign, unknown and malformed ids answer byte-identically on read, confirm and cancel
+    // the control: tenant B proposes, reads and cancels a merge of its own Contacts on the same routes
+    const b1 = await contact(cookieB, B, 'Iso B One');
+    const b2 = await contact(cookieB, B, 'Iso B Two');
+    const ownProposal = await post(cookieB, '/v1/contact-merges', { loser_id: b1, survivor_id: b2 });
+    expect(ownProposal.status).toBe(201);
+    const ownId = (await ownProposal.json()).id as string;
+    expect((await read(cookieB, `/v1/contact-merges/${ownId}`)).status).toBe(200);
+    // foreign, unknown and malformed ids answer byte-identically (status, headers and body) on read, confirm and cancel
     const same = async (make: (id: string) => Promise<Response>) => {
-      const bodies = [];
+      const answers = [];
       for (const id of [p.id, uuidv7(), 'not-an-id']) {
         const res = await make(id);
         expect(res.status).toBe(404);
-        bodies.push(JSON.stringify(strip(await res.json())));
+        answers.push(await whole(res));
       }
-      expect(new Set(bodies).size).toBe(1);
+      expect(answers[0]).toEqual(answers[1]);
+      expect(answers[2]).toEqual(answers[1]);
     };
     await same((id) => read(cookieB, `/v1/contact-merges/${id}`));
     await same((id) => post(cookieB, `/v1/contact-merges/${id}/confirm`));
     await same((id) => post(cookieB, `/v1/contact-merges/${id}/cancel`));
+    expect((await post(cookieB, `/v1/contact-merges/${ownId}/cancel`)).status).toBe(200);
     // a foreign Contact as the loser is refused the same way
     expect((await post(cookieA, '/v1/contact-merges', { loser_id: theirs, survivor_id: mine })).status).toBe(
       404,

@@ -198,6 +198,44 @@ async function summaries(tx: TenantTx, rows: BookingRow[]) {
   }));
 }
 
+/**
+ * The change feed entry and the audit row of one booking write (ids, versions and codes only; never the cancel reason,
+ * a name or a time). The routes call it after every booking command; so does the dev seed (one path for both).
+ */
+export async function recordBookingWrite(
+  tx: TenantTx,
+  deps: { registry: WorkRegistry; clock: Clock },
+  w: {
+    actor: { actorType: 'membership' | 'service_client'; actorId: string; correlationId: string };
+    origin: 'user' | 'integration';
+    bookingId: string;
+    action: string;
+    op: 'created' | 'updated';
+    data?: Record<string, string | number | boolean>;
+  },
+): Promise<void> {
+  const b = await tx.db
+    .selectFrom('platform.booking')
+    .select('version')
+    .where('id', '=', w.bookingId)
+    .executeTakeFirstOrThrow();
+  await recordChange(tx, deps.registry, deps.clock, {
+    entityType: 'booking',
+    entityId: w.bookingId,
+    entityVersion: b.version,
+    op: w.op,
+    origin: w.origin,
+    correlationId: w.actor.correlationId,
+  });
+  await audit(tx, {
+    ...w.actor,
+    action: w.action,
+    entityType: 'booking',
+    entityId: w.bookingId,
+    data: { version: b.version, ...(w.data ?? {}) },
+  });
+}
+
 export function registerBookingRoutes(
   app: FastifyInstance,
   pipeline: Pipeline,
@@ -224,26 +262,18 @@ export function registerBookingRoutes(
     op: 'created' | 'updated',
     data: Record<string, string | number | boolean> = {},
   ) {
-    const b = await p.tx.db
-      .selectFrom('platform.booking')
-      .select('version')
-      .where('id', '=', bookingId)
-      .executeTakeFirstOrThrow();
-    await recordChange(p.tx, registry, clock, {
-      entityType: 'booking',
-      entityId: bookingId,
-      entityVersion: b.version,
-      op,
-      origin: p.principal.kind === 'membership' ? 'user' : 'integration',
-      correlationId: String(req.id),
-    });
-    await audit(p.tx, {
-      ...actorOf(req, p),
-      action,
-      entityType: 'booking',
-      entityId: bookingId,
-      data: { version: b.version, ...data },
-    });
+    await recordBookingWrite(
+      p.tx,
+      { registry, clock },
+      {
+        actor: actorOf(req, p),
+        origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+        bookingId,
+        action,
+        op,
+        data,
+      },
+    );
   }
 
   const anyManage = async (p: PipelineContext) => {
@@ -697,6 +727,7 @@ export function registerBookingRoutes(
     ['confirm', 'confirm'],
     ['attended', 'attended'],
     ['no-show', 'no_show'],
+    ['cancel', 'cancel'],
   ] as const) {
     app.post<{ Params: { id: string; attendeeId: string } }>(
       `/v1/bookings/:id/attendees/:attendeeId/${segment}`,
@@ -713,7 +744,7 @@ export function registerBookingRoutes(
             { clock, sourceOf: () => source, events: eventsOf(req, p) },
             { bookingId: cur.id, attendeeId, action },
           );
-          await wrote(req, p, cur.id, `booking.attendance_${action}`, 'updated');
+          await wrote(req, p, cur.id, `booking.attendance_${action}`, 'updated', { attendee_id: attendeeId });
           const a = await p.tx.db
             .selectFrom('platform.booking_attendee')
             .select(['id', 'status'])
@@ -809,6 +840,7 @@ export function registerBookingRoutes(
           }
           await assertSchedulingOwns(p.tx, row.location_id);
         }
+        // no fixed Location (a person): deliberately no Location check; the hold is short-lived and the right is held
         await releaseReservation(p.tx, row.id);
         await audit(p.tx, {
           ...actorOf(req, p),

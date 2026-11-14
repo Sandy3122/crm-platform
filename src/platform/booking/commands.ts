@@ -188,6 +188,7 @@ export async function createBooking(
   return { id: booking.id };
 }
 
+type LockedBooking = Awaited<ReturnType<typeof lockBooking>>;
 async function lockBooking(tx: TenantTx, bookingId: string) {
   // The row lock serialises capacity checks and state changes on one Booking.
   const r = await sql<{
@@ -218,6 +219,25 @@ export async function addAttendee(
   if (!input.overbook && (taken.rows[0]?.n ?? 0) >= b.capacity) throw new ProblemError('capacity_full');
   const full = (taken.rows[0]?.n ?? 0) >= b.capacity;
   const beyond = input.overbook !== undefined && full; // overbooking a session with room is an ordinary join
+  // someone taken out earlier and added back: the old row comes back (the table keeps one row per person and booking)
+  const back = await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({
+      status: 'booked',
+      attended_at: null,
+      overbooked: beyond,
+      overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
+      updated_at: deps.clock.now(),
+    })
+    .where('booking_id', '=', b.id)
+    .where('contact_id', '=', input.contactId)
+    .where('status', '=', 'cancelled')
+    .returning('id')
+    .executeTakeFirst();
+  if (back) {
+    await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
+    return back;
+  }
   try {
     const added = await tx.db
       .insertInto('platform.booking_attendee')
@@ -339,10 +359,15 @@ export async function linkRebooking(
 ): Promise<void> {
   if (input.cancelledBookingId === input.newBookingId)
     throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'invalid' }] });
-  const old = await lockBooking(tx, input.cancelledBookingId);
+  // both Bookings are locked in id order (two links of the same pair the other way round cannot deadlock); each must
+  // exist in this tenant (else 404), then the checks run in the order they always did
+  const [first, second] = [input.cancelledBookingId, input.newBookingId].sort();
+  const locked = new Map<string, LockedBooking>();
+  for (const id of [first, second] as string[]) locked.set(id, await lockBooking(tx, id));
+  const old = locked.get(input.cancelledBookingId) as LockedBooking;
   if (old.status !== 'cancelled')
     throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'not_cancelled' }] });
-  const next = await lockBooking(tx, input.newBookingId); // must exist in this tenant (else 404)
+  const next = locked.get(input.newBookingId) as LockedBooking;
   if (next.status !== 'booked')
     throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'not_booked' }] });
   await tx.db
@@ -358,11 +383,16 @@ export async function linkRebooking(
 
 export const REBOOKED = 'rebooked';
 
-export type AttendanceAction = 'confirm' | 'attended' | 'no_show';
-const NEXT: Record<AttendanceAction, { to: 'confirmed' | 'attended' | 'no_show'; from: string[] }> = {
+export type AttendanceAction = 'confirm' | 'attended' | 'no_show' | 'cancel';
+const NEXT: Record<
+  AttendanceAction,
+  { to: 'confirmed' | 'attended' | 'no_show' | 'cancelled'; from: string[] }
+> = {
   confirm: { to: 'confirmed', from: ['booked'] },
   attended: { to: 'attended', from: ['booked', 'confirmed'] },
   no_show: { to: 'no_show', from: ['booked', 'confirmed'] },
+  // takes one person out of a group booking; the seat is free again (the capacity count skips cancelled rows)
+  cancel: { to: 'cancelled', from: ['booked', 'confirmed'] },
 };
 
 /**
@@ -403,6 +433,19 @@ export async function recordAttendance(
     throw new ProblemError('bad_request', {
       errors: [{ field: 'action', code: 'not_allowed_now' }],
     });
+  }
+  if (input.action === 'cancel') {
+    // a booking with nobody left would keep the slot for no one: the caller cancels the booking instead
+    // (the throw rolls this change back with the transaction)
+    const left = await tx.db
+      .selectFrom('platform.booking_attendee')
+      .select('id')
+      .where('booking_id', '=', b.id)
+      .where('status', '<>', 'cancelled')
+      .limit(1)
+      .executeTakeFirst();
+    if (!left)
+      throw new ProblemError('bad_request', { errors: [{ field: 'attendee', code: 'last_attendee' }] });
   }
   // attended starts the N months, no-show takes the attendee out of the relationship's history
   await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });

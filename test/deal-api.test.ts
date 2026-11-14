@@ -795,14 +795,29 @@ describe('isolation', () => {
     });
     expect(delForeign.status).toBe(404);
     expect(stable(delForeign)).toEqual(stable(delUnknown));
-    expect((await post(cookieB, `/v1/deals/${b.d}/parties`, { contact_id: g, role: 'payer' })).status).toBe(
-      404,
-    );
-    // B cannot open a Deal on A's Inquiry; B's list holds only B's
+    const whole = async (res: Response) =>
+      stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
+    const partyForeign = await post(cookieB, `/v1/deals/${b.d}/parties`, { contact_id: g, role: 'payer' });
+    const partyUnknown = await post(cookieB, `/v1/deals/${b.d}/parties`, {
+      contact_id: uuidv7(),
+      role: 'payer',
+    });
+    expect(partyForeign.status).toBe(404);
+    expect(await whole(partyForeign)).toEqual(await whole(partyUnknown));
+    // B cannot open a Deal on A's Inquiry (same answer as an unknown Inquiry); B's list holds only B's
     const aInquiry = (await (await read(manager, `/v1/deals/${d}`)).json()).inquiry_id as string;
-    expect(
-      (await post(cookieB, '/v1/deals', { inquiry_id: aInquiry, amount_minor: 1, currency: 'INR' })).status,
-    ).toBe(404);
+    const openForeign = await post(cookieB, '/v1/deals', {
+      inquiry_id: aInquiry,
+      amount_minor: 1,
+      currency: 'INR',
+    });
+    const openUnknown = await post(cookieB, '/v1/deals', {
+      inquiry_id: uuidv7(),
+      amount_minor: 1,
+      currency: 'INR',
+    });
+    expect(openForeign.status).toBe(404);
+    expect(await whole(openForeign)).toEqual(await whole(openUnknown));
     const listB = await (await read(cookieB, '/v1/deals?limit=200')).json();
     expect(listB.data.map((x: { id: string }) => x.id)).toEqual([b.d]);
     // A is unchanged

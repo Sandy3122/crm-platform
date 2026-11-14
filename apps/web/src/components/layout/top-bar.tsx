@@ -1,10 +1,12 @@
-import { ChevronDown, LogOut, Monitor, Moon, Search, Sun, User } from 'lucide-react';
+import { Check, ChevronDown, LogOut, Monitor, Moon, Search, Sun, User } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
 import {
   Button,
   Dialog,
   DialogTrigger,
   Menu,
   MenuItem,
+  MenuSection,
   MenuTrigger,
   Popover,
   Separator,
@@ -14,6 +16,7 @@ import { logout } from '@/api/auth';
 import { ApiError } from '@/api/errors';
 import { Icon } from '@/components/ui/icon';
 import { Kbd } from '@/components/ui/kbd';
+import { getStoredTheme, setTheme, subscribeTheme, type Theme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useLocationsQuery } from '@/records/lookups';
 import { t } from '@/records/t';
@@ -123,8 +126,16 @@ function LocationsInfo() {
   );
 }
 
+const THEMES: { id: Theme; icon: typeof Sun; iconName: string; label: () => string }[] = [
+  { id: 'light', icon: Sun, iconName: 'Sun', label: () => t('topbar.theme.light', 'Light theme') },
+  { id: 'dark', icon: Moon, iconName: 'Moon', label: () => t('topbar.theme.dark', 'Dark theme') },
+  { id: 'system', icon: Monitor, iconName: 'Monitor', label: () => t('topbar.theme.system', 'System theme') },
+];
+
 function UserMenu() {
   const navigate = useNavigate();
+  // the palette can change the theme while this menu stays mounted: read it from the one store
+  const theme = useSyncExternalStore(subscribeTheme, getStoredTheme, getStoredTheme);
   // logout clears every client cache even when the server cannot be reached; then the sign-in screen
   const signOut = () => {
     void logout()
@@ -134,7 +145,7 @@ function UserMenu() {
   return (
     <MenuTrigger>
       <Button
-        aria-label="User menu"
+        aria-label={t('topbar.userMenu', 'User menu')}
         className="flex size-8 items-center justify-center rounded-[var(--radius-full)] bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] text-[var(--color-accent)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
       >
         <Icon icon={User} name="User" className="size-4" />
@@ -144,18 +155,28 @@ function UserMenu() {
         className="w-52 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-float)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
       >
         <Menu className="outline-none">
-          <MenuItem className={menuItemClass}>
-            <Icon icon={Sun} name="Sun" className="size-4" />
-            <span>Light theme</span>
-          </MenuItem>
-          <MenuItem className={menuItemClass}>
-            <Icon icon={Moon} name="Moon" className="size-4" />
-            <span>Dark theme</span>
-          </MenuItem>
-          <MenuItem className={menuItemClass}>
-            <Icon icon={Monitor} name="Monitor" className="size-4" />
-            <span>System theme</span>
-          </MenuItem>
+          <MenuSection
+            aria-label={t('topbar.theme.group', 'Theme')}
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[theme]}
+            onSelectionChange={(keys) => {
+              const next = [...keys][0];
+              if (next === 'light' || next === 'dark' || next === 'system') setTheme(next);
+            }}
+          >
+            {THEMES.map(({ id, icon, iconName, label }) => (
+              <MenuItem key={id} id={id} textValue={label()} className={menuItemClass}>
+                {({ isSelected }) => (
+                  <>
+                    <Icon icon={icon} name={iconName} className="size-4" />
+                    <span className="flex-1">{label()}</span>
+                    {isSelected ? <Icon icon={Check} name="Check" className="size-4" /> : null}
+                  </>
+                )}
+              </MenuItem>
+            ))}
+          </MenuSection>
           <Separator className="my-1 h-px bg-[var(--color-line)]" />
           <MenuItem
             onAction={signOut}
@@ -165,7 +186,7 @@ function UserMenu() {
             )}
           >
             <Icon icon={LogOut} name="LogOut" className="size-4" />
-            <span>Sign out</span>
+            <span>{t('topbar.signOut', 'Sign out')}</span>
           </MenuItem>
         </Menu>
       </Popover>

@@ -106,6 +106,7 @@ export function SheetForm({
   onCancel,
   onReload,
   action,
+  cancelLabel,
   children,
 }: {
   write: Pick<
@@ -122,6 +123,8 @@ export function SheetForm({
   onReload: () => void;
   /** another action next to the message, for example a link to the record this one was merged into */
   action?: ReactNode;
+  /** the safe button's name when "Cancel" would mislead (something was already done: "Close") */
+  cancelLabel?: string;
   children: ReactNode;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -202,7 +205,7 @@ export function SheetForm({
       </div>
       <FormActions className="px-6">
         <Button variant="outline" onPress={onCancel}>
-          {write.locked ? t('form.close', 'Close') : t('form.cancel', 'Cancel')}
+          {write.locked ? t('form.close', 'Close') : (cancelLabel ?? t('form.cancel', 'Cancel'))}
         </Button>
         {write.locked ? null : (
           <Button ref={submitRef} type="submit" isPending={write.pending}>

@@ -11,6 +11,7 @@ import {
   CommandList,
 } from '@/components/ui/command';
 import { Icon } from '@/components/ui/icon';
+import { effectiveTheme, setTheme } from '@/lib/theme';
 import { NAV, type NavItem } from '@/nav/config';
 import { label, msg } from '@/nav/labels';
 
@@ -70,9 +71,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 <CommandItem
                   textValue={msg({ id: 'palette.toggleTheme', message: 'Toggle theme' })}
                   onAction={() => {
-                    const html = document.documentElement;
-                    const current = html.dataset.theme;
-                    html.dataset.theme = current === 'dark' ? 'light' : 'dark';
+                    setTheme(effectiveTheme() === 'dark' ? 'light' : 'dark');
                     onOpenChange(false);
                   }}
                 >

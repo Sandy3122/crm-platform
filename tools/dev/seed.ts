@@ -28,6 +28,16 @@ import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/pl
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { ensureTenantAdminRole } from '../../src/platform/policy/index.ts';
 import { provisionTenant } from '../../src/platform/tenancy/index.ts';
+import {
+  type DoctorSeedResult,
+  pickDemoPlaces,
+  SCHEDULING_AE,
+  SCHEDULING_IN,
+  type SchedulingDemo,
+  type SchedulingSeedResult,
+  seedDoctorPersona,
+  seedSchedulingDemo,
+} from './seed-scheduling.ts';
 
 /** One demo person: every market lists exactly eight, in the same order (the records below refer to them by place). */
 export interface DemoPerson {
@@ -49,6 +59,8 @@ export interface DemoMarket {
   staffEmail: string;
   /** the second seeded person: holds the "Tenant admin" role (every permission), for the Settings and Scheduling pages */
   adminEmail: string;
+  /** the third seeded person (M2-08/09 exit demo): a doctor who sees the patients they treat, plus audited break-glass */
+  doctorEmail: string;
   countryCode: 'AE' | 'IN';
   locations: [string, string, string];
   currency: 'AED' | 'INR';
@@ -56,6 +68,8 @@ export interface DemoMarket {
   /** amounts in minor units (fils or paise) for the three deals */
   dealAmounts: [number, number, number];
   people: [DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson];
+  /** the Scheduling demo of the first Location (M2 exit) */
+  scheduling: SchedulingDemo;
 }
 
 export const SEED_TENANT_NAME = 'Demo Dental Group (synthetic)';
@@ -64,6 +78,8 @@ export const SEED_STAFF_EMAIL = 'dev.staff@example.invalid';
 export const SEED_STAFF_EMAIL_IN = 'dev.staff.india@example.invalid';
 export const SEED_ADMIN_EMAIL = 'dev.admin@example.invalid';
 export const SEED_ADMIN_EMAIL_IN = 'dev.admin.india@example.invalid';
+export const SEED_DOCTOR_EMAIL = 'dev.doctor@example.invalid';
+export const SEED_DOCTOR_EMAIL_IN = 'dev.doctor.india@example.invalid';
 
 /** The UAE tenant (the original M1-18d seed): Dubai clinics, 050 numbers, AED, age of majority 21. */
 export const MARKET_AE: DemoMarket = {
@@ -71,6 +87,7 @@ export const MARKET_AE: DemoMarket = {
   tenantName: SEED_TENANT_NAME,
   staffEmail: SEED_STAFF_EMAIL,
   adminEmail: SEED_ADMIN_EMAIL,
+  doctorEmail: SEED_DOCTOR_EMAIL,
   countryCode: 'AE',
   locations: ['Marina clinic', 'Downtown clinic', 'Jumeirah clinic'],
   currency: 'AED',
@@ -108,6 +125,7 @@ export const MARKET_AE: DemoMarket = {
     },
     { name: 'Hana Suleiman', location: 1, language: 'ar', phone: '050 123 4508' },
   ],
+  scheduling: SCHEDULING_AE,
 };
 
 /** The India tenant: Indian clinics, mobile numbers in the national form, INR, age of majority 18. */
@@ -116,6 +134,7 @@ export const MARKET_IN: DemoMarket = {
   tenantName: 'Demo Dental Group India (synthetic)',
   staffEmail: SEED_STAFF_EMAIL_IN,
   adminEmail: SEED_ADMIN_EMAIL_IN,
+  doctorEmail: SEED_DOCTOR_EMAIL_IN,
   countryCode: 'IN',
   locations: ['Bandra clinic', 'Banjara Hills clinic', 'Indiranagar clinic'],
   currency: 'INR',
@@ -152,13 +171,15 @@ export const MARKET_IN: DemoMarket = {
     },
     { name: 'Hana Suleiman', location: 1, language: 'hi', phone: '98765 43508' },
   ],
+  scheduling: SCHEDULING_IN,
 };
 
 export const DEMO_MARKETS = [MARKET_AE, MARKET_IN] as const;
 
 /**
- * What the seeded person may do: look at and change the five record types, and see Locations. Not roles, retention,
- * erasure or any other admin key (an admin needs the stronger sign-in of 05f 7.2, which does not exist yet).
+ * What the seeded person may do: look at and change the five record types, see Locations, use Scheduling (its
+ * configuration, bookings and overbooking) and read reports. Not roles, retention, erasure or any other admin key (an
+ * admin needs the stronger sign-in of 05f 7.2, which does not exist yet).
  */
 export const SEED_PERMISSIONS = [
   'locations.view',
@@ -172,6 +193,11 @@ export const SEED_PERMISSIONS = [
   'deals.manage',
   'tasks.view',
   'tasks.manage',
+  'scheduling.view',
+  'bookings.view',
+  'bookings.manage',
+  'scheduling.overbook',
+  'reports.view',
 ] as const;
 
 export interface SeedResult {
@@ -190,15 +216,119 @@ function yearsAndHalfAgo(now: Date, years: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Both demo tenants, UAE first. Each is skipped when it is already there. */
+export type DemoResult = SeedResult & {
+  market: DemoMarket['key'];
+  /** permissions added to the two seeded people's roles in this run (a tenant seeded before they existed) */
+  permissionsAdded: number;
+  /** false: the seed's front-desk role is gone or renamed, so its permissions were not topped up */
+  staffRoleFound: boolean;
+  scheduling: SchedulingSeedResult;
+  doctor: DoctorSeedResult;
+};
+
+/**
+ * Both demo tenants, UAE first. A tenant that is already there keeps its records; what later milestones added (the
+ * seeded people's new permissions, the Scheduling demo, the doctor persona) is topped up, once: a second run changes
+ * nothing.
+ */
 export async function seedAllDemos(deps: {
   db: Database;
   clock: Clock;
   keys: IdentityKeys;
-}): Promise<(SeedResult & { market: DemoMarket['key'] })[]> {
-  const out: (SeedResult & { market: DemoMarket['key'] })[] = [];
-  for (const market of DEMO_MARKETS) out.push({ ...(await seedDemo(deps, market)), market: market.key });
+}): Promise<DemoResult[]> {
+  const out: DemoResult[] = [];
+  for (const market of DEMO_MARKETS) {
+    const base = await seedDemo(deps, market);
+    const top = await topUpDemo(deps, market, base.tenantId);
+    out.push({ ...base, market: market.key, ...top });
+  }
   return out;
+}
+
+/** The name of the seeded front-desk role (dev data only). */
+export const SEED_STAFF_ROLE = 'Front desk (dev seed)';
+
+/**
+ * The parts of the demo that came after the tenant: permissions of the seeded people, the Scheduling demo (on the
+ * Location the API lists first), the external Location's chair and imported bookings, and the doctor persona. It never
+ * throws over what a person changed on the demo since (a renamed Location, an extra role): those parts are left.
+ */
+async function topUpDemo(
+  deps: { db: Database; clock: Clock; keys: IdentityKeys },
+  market: DemoMarket,
+  tenantId: string,
+): Promise<{
+  permissionsAdded: number;
+  staffRoleFound: boolean;
+  scheduling: SchedulingSeedResult;
+  doctor: DoctorSeedResult;
+}> {
+  const { db, clock, keys } = deps;
+  // these calls find the existing Membership (joinTenant answers "existing"); the doctor is new in M2 and made once
+  const staff = await addStaffMember(db, keys, { tenantId, email: market.staffEmail });
+  const admin = await addStaffMember(db, keys, { tenantId, email: market.adminEmail });
+  const doctor = await addStaffMember(db, keys, { tenantId, email: market.doctorEmail });
+  const ensured = await ensureTenantAdminRole(db, {
+    tenantId,
+    membershipId: admin.membershipId,
+    catalogue: buildPermissionCatalogue(),
+  });
+  // the seed's own front-desk role, reached through the seeded person's assignment (another role they were given in
+  // Settings is never touched); when it is gone or renamed, nothing is added
+  const staffAdded = await db.withTenant(tenantId, async ({ db: tx }) => {
+    const role = await tx
+      .selectFrom('iam.role_assignment as a')
+      .innerJoin('iam.role as r', 'r.id', 'a.role_id')
+      .select('r.id')
+      .where('a.membership_id', '=', staff.membershipId)
+      .where('r.is_system', '=', false)
+      .where('r.name', '=', SEED_STAFF_ROLE)
+      .executeTakeFirst();
+    if (!role) return null;
+    const held = new Set(
+      (
+        await tx
+          .selectFrom('iam.role_permission')
+          .select('permission')
+          .where('role_id', '=', role.id)
+          .execute()
+      ).map((r) => r.permission),
+    );
+    const missing = SEED_PERMISSIONS.filter((p) => !held.has(p));
+    if (missing.length > 0)
+      await tx
+        .insertInto('iam.role_permission')
+        .values(missing.map((permission) => ({ role_id: role.id, permission })))
+        .execute();
+    return missing.length;
+  });
+  const permissionsAdded = (staffAdded ?? 0) + ensured.added;
+  const staffRoleFound = staffAdded !== null;
+
+  // which Location gets which part: by id order (the order the API lists them in), never by a name a person can
+  // change; each part then looks for itself whether it is already there
+  const places = await db.withTenant(tenantId, (tx) =>
+    pickDemoPlaces(tx, {
+      external: market.scheduling.externalSecondLocation,
+      preferredExternal: market.locations[1],
+    }),
+  );
+  const scheduling = await seedSchedulingDemo(
+    { db, clock },
+    { tenantId, places, membershipId: staff.membershipId, demo: market.scheduling },
+  );
+  const doctorResult = await seedDoctorPersona(
+    { db, clock },
+    {
+      tenantId,
+      locationId: places.locationId,
+      adminMembershipId: admin.membershipId,
+      staffMembershipId: staff.membershipId,
+      doctorMembershipId: doctor.membershipId,
+      demo: market.scheduling,
+    },
+  );
+  return { permissionsAdded, staffRoleFound, scheduling, doctor: doctorResult };
 }
 
 export async function seedDemo(
@@ -233,7 +363,7 @@ export async function seedDemo(
   await db.withTenant(tenantId, async ({ db: tx }) => {
     const role = await tx
       .insertInto('iam.role')
-      .values({ name: 'Front desk (dev seed)' })
+      .values({ name: SEED_STAFF_ROLE })
       .returning('id')
       .executeTakeFirstOrThrow();
     await tx

@@ -778,3 +778,235 @@ No outside facts used. Repository only: claude/14 line 53; 05e lines 47 and 52; 
 - Build for launch: nothing new.
 - Design the seam now: the ready scanner source.
 - Restored with the external identity provider (not on a measurement trigger).
+
+## 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-14 after the independent M2 review, which found this a medium: an accepted decision changed without a record). Amends PADR-033 (05b lines 420, 421 and 425; ACCEPTED 2026-10-14, consolidated reading 05e §4 row 033). Refines PADR-008 and PADR-016 (module boundaries) for this one projection. Under 05f > 05e > Part 2 it governs once accepted.
+
+### Exact text that changes
+
+- 05b line 420: "built from Scheduling's published Booking events; staff-assigned entries feed the same table. Scheduling does not know it exists." becomes "refreshed inside the same transaction as every booking write, by one platform call (`refreshServiceRelationships`) made from Scheduling's booking commands; staff-assigned entries feed the same table. Scheduling knows only that one call, not the table (PADR-076)."
+- 05b line 421: "N is a platform-bounded, versioned tenant parameter" is unchanged. Added: "A change of N rebuilds the tenant's `booking_derived` rows through the rebuild work kind (origin `parameter_change`, no business events), because `valid_until` is stored with N already added (PADR-076)."
+- 05b line 425: "rebuilt after restores and on demand" is unchanged. Added: "through one per-tenant rebuild work kind; it runs once for existing bookings before the first tenant whose Locations use Scheduling goes live (PADR-076)."
+- 05b line 437 (Stage 05 note, break-glass part): see PADR-077.
+
+These snapshot lines change at the next `/sync-knowledge`. `docs/knowledge/` is not edited.
+
+### Decision
+
+1. As built (M2-08): every booking command calls `refreshServiceRelationships(tx, clock, target)` after its write, in the same tenant transaction. Callers: `createBooking` (`src/platform/booking/commands.ts:186`), `addAttendee` (238, 253), `rescheduleBooking` (312), `cancelBooking` (348), `recordAttendance` (451), and the Contact merge `reassignAttendees` (556). The import is at line 15.
+2. The derivation runs in one SQL statement (`project`, `src/platform/relationship/index.ts:61-96`). It serves both the incremental refresh (111-134) and the full rebuild (`rebuildServiceRelationships`, 137-139), so "rebuild equals incremental" holds by construction. A per-Contact advisory lock, taken in id order (98-104), stops two concurrent bookings of one Contact from writing a stale result. Erased Contacts get no row (78-79). The erasure hook deletes rows under the same lock (142-155). Validity is compared at access time (172). There is no expiry job.
+3. N stays 12 months for now (`RELATIONSHIP_MONTHS`, `relationshipMonths(tx)` seam, index.ts:27-28). Before the first tenant whose Locations use Scheduling goes live, it becomes the tenant parameter `relationship.months` in the existing registry (`src/platform/parameters`). Platform bounds and the default are an owner question (recommended: bounds 1–60, default 12). The registry gains a `months` unit (today it allows `days | hours | count`, parameters/index.ts:19).
+4. A rebuild work kind, `relationship.rebuild` (per tenant), is built before that same go-live. It declares pool (d), low priority, ordering key = tenant, expiry, pause behaviour (held while the tenant is paused), retry, lease, timeout and dead-letter owner (platform operator), as AGENTS.md requires. It is enqueued: (a) after a restore; (b) on an operator command; (c) by a change of `relationship.months`, with origin `parameter_change` and no business events, like `src/modules/inquiry/inactivity.ts`; (d) once after migration 000032, when the last old app copy has stopped (the table starts empty for bookings made before it).
+5. Layers: core platform capability: the projection, its lock and its rebuild (`src/platform/relationship`). Domain logic: the validity rule (which attendee states count). Tenant configuration: N only, inside platform bounds. Reusable platform capability: the same projection serves doctor–patient, agent–client and stylist–client. Vertical module: only the permission that uses it (`clinical_record.view`, unchanged). Not dynamic: the rule itself and the lock order.
+
+### Problem/Context
+
+PADR-033 says the projection is built from Scheduling's published events and that Scheduling does not know it exists. M2-08 built it as a direct call from the booking commands. The deviation was noted in the task file (TASKS-M2, M2-08) but never recorded as a decision. The review also found that N is a constant and that nothing calls the rebuild. A second finding: the projector stores `valid_until = last attended_at + N` when the row is written (`src/platform/relationship/index.ts:67-71`), while PADR-033's Stage 04 note (05b:436) says the current N always applies at access time, so a change of N must also rebuild the rows.
+
+### Alternatives (strongest case for each)
+
+- (a) Event-driven projection: a consumer of `booking.*` and `attendance.changed`, as PADR-033 says. Strongest case: clean ownership, because Scheduling imports nothing from Identity & Access. Costs: events are optional in the commands (`emitBooking` returns early when no event sink is passed, commands.ts:51); the merge (`reassignAttendees`, 539-558) emits no booking event; import, restore and migration origins never emit events (AGENTS.md; `src/platform/automation/registry.ts:8`). So the projection would silently miss merges, imports and any caller without a sink. Between the commit and the event drain, a doctor is denied a patient they were just booked with. PADR-033 accepts a lag for polled Unite bookings, but here the CRM owns the booking, so the lag would be self-made.
+- (b) Read view over `booking_attendee` at query time. Strongest case: always consistent, no table to maintain. PADR-033 already rejected it: the scope filter runs inside every list, search and export, with a join into another module's tables on every row.
+- (c) Chosen: a same-transaction call. The relationship commits or rolls back with the booking. No write path can be missed, the merge and erasure hooks share one lock, and the rebuild uses the same SQL.
+
+### Reason
+
+Access control on health data must not depend on a step that can be skipped. A same-transaction call covers every writer, including merge and the future import, and leaves no ordering gap. Failing closed (PADR-033) then only has to cover the polled external-system lag, as intended.
+
+### Trade-offs
+
+- Scheduling's commands depend on `src/platform/relationship`. Both are under `src/platform/`, so `.dependency-cruiser.cjs` allows it (its rules forbid platform importing modules, core importing verticals, module internals, and cycles). `npm run boundaries` passes.
+- The projector reads Scheduling's tables (`platform.booking`, `booking_attendee`, `booking_resource`) directly. This is the cross-module read PADR-033 warned about when it rejected (b). The difference: it runs once per write, not inside every list. This record accepts it for this projection only. The SQL stays in one file.
+- Each booking write does a bit more work (one lock per attendee and one upsert).
+- A future external booking writer (the M3 Unite adapter) must go through these commands (claude/14 already requires that). A direct table write would skip the projection.
+
+### Risks
+
+- A new writer of `booking_attendee` outside `commands.ts` skips the refresh. Today only commands.ts inserts attendees. Mitigation: a repo rule, like the occupancy-writer rule of 05f §7.1 #19 (a `tools/checks/` change, owner approval).
+- N changes but rows keep the old N, until the work kind of Decision 4 exists.
+- The table is empty for bookings made before 000032, until the one-time rebuild runs. Harmless today because no production tenant exists.
+- Open low: on a shared booking, the merge keeps the loser's row.
+- The parameter registry has no unit for months or minutes (`'days' | 'hours' | 'count'`): two units must be added.
+
+### Operational Impact
+
+- A runbook line: "after a restore, enqueue `relationship.rebuild` for the tenant".
+- An operator command to enqueue it on demand.
+- The setup check for Resource-to-Membership links is unchanged (`?crm_link=missing`).
+
+### Security/Scalability Impact
+
+- Access cannot run ahead of or behind the bookings the CRM owns.
+- Isolation is unchanged: the table is under RLS (migration 000032), and the lock key includes the tenant.
+- Cost per write is bounded by attendees per booking (at most 50). The rebuild is per tenant, in pool (d).
+
+### Future Migration Path
+
+If Identity & Access is ever split from Scheduling, replace the call with an outbox consumer that covers every origin, including merge and import. The derivation SQL and the rebuild stay as they are.
+
+### Sources (read 2026-11-14)
+
+No outside facts used. Repository only: 05b lines 416-439 (PADR-033); 05e §4 row 033; `src/platform/relationship/index.ts`; `src/platform/booking/commands.ts`; `src/platform/parameters/index.ts`; `src/modules/inquiry/inactivity.ts`; `.dependency-cruiser.cjs`; `migrations/committed/000032-*.sql`; `docs/build/TASKS-M2.md` (M2-08); the independent M2 review (2026-11-14).
+
+### Classification
+
+- Build for launch: the same-transaction refresh (built); before the first Scheduling tenant, the tenant parameter N and the `relationship.rebuild` work kind with its one-time run.
+- Design the seam now: the `relationshipMonths(tx)` seam (built).
+- Not needed until measurements justify: an outbox-based projection.
+
+### Follow-ups (not done here)
+
+- Task (before the first Scheduling tenant): parameter `relationship.months` with a `months` unit, plus the `relationship.rebuild` work kind, with isolation tests.
+- At `/sync-knowledge`: 05b lines 420, 421 and 425; index row 033/076; AGENTS.md and STAGE17.md "next number" becomes PADR-079.
+
+## 11. PADR-077 — Break-glass is a per-Contact, time-limited grant on the existing Membership (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-14; the review rated it low/medium). Amends PADR-007 (05a lines 248 and 254; ACCEPTED 2026-10-14, 05e §4 row 007) and the break-glass part of the PADR-033 Stage 05 note (05b line 437). Operator support access (PADR-023: temporary, tenant-approved, read-only Membership) is unchanged.
+
+### Exact text that changes
+
+- 05a line 254: "it is a temporary scope grant on the existing Membership (with reason, expiry and audit)" becomes "it is a time-limited grant for ONE Contact, kept in `iam.break_glass_grant` and keyed to the existing Membership (reason code and note, expiry, revocation, audit on every read); it opens only that Contact's own record, never lists, search, writes or other modules' sub-routes (PADR-077)".
+- 05a line 248 (Stage 02 note): "break-glass and platform operator support access reuse the same primitive — a temporary Membership" is read as "operator support access uses a temporary Membership (PADR-023); break-glass uses the per-Contact grant (PADR-077)".
+- 05b line 437: "a temporary scope grant on the existing Membership" becomes "a per-Contact grant on the existing Membership (PADR-077)".
+
+### Decision
+
+1. As built (M2-09): table `iam.break_glass_grant`: tenant RLS, foreign key to `iam.membership`, `reason_code` in emergency / covering_colleague / referral / other, `note` of 1–300 characters, `expires_at > created_at`, no delete; `crm_app` updates only `revoked_at`, `last_alerted_at` and `note` (migration 000032). Logic in `src/platform/policy/break-glass.ts`: default 60 minutes, maximum 240. The note is never returned. Grants are compared at access time. Erasure replaces the note with a marker and ends the grants.
+2. A grant opens exactly one door: `GET /v1/contacts/{id}`, and only while the caller still holds `break_glass.use` (`src/modules/contact/routes.ts`). Lists, search, writes and other modules' Contact sub-routes are not opened. Every read writes an audit row (ids only).
+3. The alert is a log event plus a counter, sent after commit, at most one "used" alert per grant per 10 minutes. The counters `break_glass_granted_total` and `break_glass_used_total` are in a registry that nothing exports: no metrics route exists in `src`. Until there is one, the log line is the alert. Recommendation: export the counters with an alarm as soon as the API metrics endpoint exists, and before the first real tenant.
+4. Layers: core platform capability: the grant table, the access-time check, the audit and the alert. Tenant configuration: who holds `break_glass.use`. Domain logic: the reason codes. Vertical module: none. Not dynamic: the maximum duration and the alert interval.
+
+### Problem/Context
+
+PADR-007's Stage 05 note asked for "a temporary scope grant on the existing Membership". A scope on the role assignment widens a whole permission, for example `contacts.view` at a Location, across lists, search and exports. For a doctor who needs one patient's record in an emergency, that is far more than the need.
+
+### Alternatives (strongest case for each)
+
+- (a) A temporary scope on the role assignment, as written. Strongest case: no new table; it reuses the scope machinery and one enforcement point. Cost: it opens every list and search the scope covers, it is hard to audit per patient, and reverting a role assignment is riskier than ending a row.
+- (b) A second temporary Membership (the Stage 02 reading, the PADR-023 primitive). Strongest case: the same primitive as operator access. Already rejected in Stage 05: it splits one person's identity and history.
+- (c) Chosen: a per-Contact grant keyed to the existing Membership. It is the smallest blast radius (one record), each read is audited against one patient, and ending a grant does not touch roles.
+
+### Reason
+
+Emergency access should open what the emergency needs and nothing more. The person's identity still lives in one Membership, so the spirit of the Stage 05 note (not a second Membership) is kept.
+
+### Trade-offs
+
+- One more table and one more place the Contact read checks (a third way in, next to Location and treating scope).
+- A doctor who needs several patients asks several times.
+- Grants do not show up in role screens. Live grants are listed by `GET /v1/break-glass` (the caller's own only).
+
+### Risks
+
+- **Step-up is not built.** PADR-071 Decision 4 (05f §5, accepted, Build for launch) requires a fresh sign-in code within the last 10 minutes for break-glass. No step-up exists in `src`. This is outside this amendment, but it must be built before break-glass is used by a real tenant.
+- The alert reaches nobody until log alarms or a metrics export exist. Audit rows remain the record.
+- Two concurrent POSTs with different Idempotency-Keys can make two live grants for one Contact. Each is audited and alerted (open low).
+- Open owner questions (TASKS-M2, M2-09): whether health and sensitive fields show in an emergency read; the 200 no-op instead of 409; the `update (note)` grant.
+- There is no break-glass screen yet. The demo is API only (independent review, exit criteria).
+
+### Operational Impact
+
+- Operators find a grant through the log line (request tenant and correlation id) and its audit rows.
+- Until a metrics export exists, a CloudWatch Logs metric filter on `break_glass.used` is the cheapest alarm (an AWS set-up item, owner action).
+
+### Security/Scalability Impact
+
+- Narrower than the accepted design. The grant cannot widen lists or search.
+- Removing `break_glass.use` closes every open grant at once.
+- Expiry is checked at access time on the platform clock.
+- Indexed by (tenant, membership, expires_at) and (tenant, contact); cost is negligible.
+
+### Future Migration Path
+
+- Export the counters to the metrics endpoint and an alarm.
+- A tenant-admin view of all live grants.
+- A break-glass screen in the staff UI.
+- A tenant setting for the default duration inside the platform maximum, if a tenant asks for it.
+
+### Sources (read 2026-11-14)
+
+No outside facts used. Repository only: 05a lines 235-259 (PADR-007); 05b line 437; 05e §4 rows 007 and 023; 05f PADR-071 Decision 4; `migrations/committed/000032-*.sql`; `src/platform/policy/break-glass.ts`; `src/modules/contact/routes.ts`; `docs/build/TASKS-M2.md` (M2-09); the independent M2 review.
+
+### Classification
+
+- Build for launch: the grant (built); step-up (PADR-071 Decision 4, not built); counter export and alarm before the first real tenant.
+- Design the seam now: a tenant setting for the default duration.
+- Not needed until measurements justify: none.
+
+### Follow-ups (not done here)
+
+- Task: step-up for break-glass (and the other PADR-071 Decision 4 actions).
+- Task: metrics export (with the API metrics endpoint) plus a log-alarm fallback.
+- At `/sync-knowledge`: 05a lines 248 and 254, 05b line 437, index row 007/077.
+
+## 12. PADR-078 — Reservation hold default and the quick-booking entry points (REFINEMENT AND AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-14). Refines PADR-061 (05e line 181) on the hold. Amends PADR-061 (05e line 185 and the Classification "calendar screens", line 207) on the Conversation entry. PADR-061 is ACCEPTED (2026-10-14).
+
+### Exact text that changes
+
+- 05e line 181: "(mentor default 10 minutes)" becomes "(default 10 minutes; a tenant parameter `booking.hold_minutes` inside platform bounds, PADR-078)".
+- 05e line 185: "quick booking from a Conversation or Inquiry" becomes "quick booking from an Inquiry (M2); from a Conversation with the shared inbox (M4, PADR-078)".
+- 05e line 207: "calendar screens" is read the same way for the Conversation entry.
+
+### Decision
+
+1. The hold stays 10 minutes for now: `RESERVATION_HOLD_MS = 10 * 60_000` (`src/platform/booking/commands.ts`). This matches PADR-061's own text, so the hold itself is not a deviation from PADR-061. The open item is owner decision 3 (TASKS-M2, "one tenant parameter").
+2. The hold becomes the tenant parameter `booking.hold_minutes` in the existing registry. Recommended platform bounds: 2–30 minutes, default 10. The registry gains a `minutes` unit. Recommended timing: with M9 tenant settings, and before the assistant books in WhatsApp (PADR-054 D), whichever comes first. A change applies to new holds only and emits no business event.
+3. A client cannot choose the length. The hold route calls `createReservation` without `holdMs` (`src/modules/scheduling/bookings.ts`). `holdMs` stays an internal option, used by tests.
+4. Quick booking: built from the Lead (Inquiry) page (`apps/web/src/screens/lead/book-form.tsx`, `book-flow.ts`, `book-pending.ts`; `lead-book.spec.ts` 71 tests). From a Conversation it is not built, because no Conversation screen exists (the inbox is a mock). It moves to M4 (shared inbox), using the same sheet and the same booking command.
+5. Layers: core platform capability: holds, their expiry work item and the constraint. Tenant configuration: the hold length inside bounds. Domain logic: none new. Vertical module: none. The quick-booking sheet is a reusable UI part.
+
+### Problem/Context
+
+Owner decision 3 recommended "keep 10 minutes, one tenant parameter". M2-06 built the constant and left the parameter. M2-11 could not build the Conversation entry because no Conversation screen exists.
+
+### Alternatives (strongest case for each)
+
+- Keep the constant. Strongest case: one value, nothing to configure, and it matches the text. Cost: a clinic whose patients answer slowly in WhatsApp cannot lengthen it without a release.
+- A Location-level parameter. Strongest case: Locations differ. Cost: no recorded need, and more settings.
+- Chosen: a tenant parameter with platform bounds, on the registry that exists. For the Conversation entry: defer to M4, rather than build a booking entry on a mock screen.
+
+### Reason
+
+The hold length is a business choice about patient response time, so it belongs in configuration. The bounds stop abuse: a long hold blocks a chair. An entry point should be built on the screen that will really host it.
+
+### Trade-offs
+
+- A settings field and a parameter test.
+- M2's "quick booking from a Conversation" demo point is not shown in M2.
+
+### Risks
+
+- A tenant sets a long hold and real patients cannot book the slot. Mitigated by the 30-minute maximum.
+- The M4 inbox forgets the booking entry. Mitigation: name it in the M4 task file.
+
+### Operational Impact
+
+None now. The expiry work item (`booking.reservation_expire`) is unchanged, and the work item becomes due when the hold ends.
+
+### Security/Scalability Impact
+
+None. Holds already count in the exclusion constraint. The bounds cap how long a slot can be held.
+
+### Future Migration Path
+
+- A per-Location value only if a tenant asks.
+- The online self-booking page (PADR-061 future path) uses the same parameter.
+
+### Sources (read 2026-11-14)
+
+No outside facts used. Repository only: 05e lines 167-207 (PADR-061); `src/platform/booking/commands.ts`; `src/modules/scheduling/bookings.ts`; `src/platform/parameters/index.ts`; claude/14 §4 M4; `docs/build/TASKS-M2.md`.
+
+### Classification
+
+- Build for launch: `booking.hold_minutes` (M9 or before assistant booking); the Conversation entry with M4.
+- Design the seam now: none.
+- Not needed until measurements justify: per-Location hold length.
+
+### Follow-ups (not done here)
+
+- Add "quick booking from a Conversation" to the M4 task file.
+- A parameter task in M9.
+- At `/sync-knowledge`: 05e lines 181, 185 and 207, index row 061/078.

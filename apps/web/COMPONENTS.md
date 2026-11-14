@@ -7,7 +7,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Button
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: react-aria-components 1.22.1 (shared) · Bundle cost: ~0.3 KB gzip (component only)
 - Adaptations: design tokens, logical properties, data-attribute states, variant map without cva
 - Gallery: `/_gallery` · Tests: pending
@@ -16,7 +16,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Input
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
 - Adaptations: design tokens, logical properties, data-invalid for error state
 - Gallery: `/_gallery` · Tests: pending
@@ -25,7 +25,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Textarea
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
 - Adaptations: design tokens, logical properties, min-h-20 resize-vertical
 - Gallery: `/_gallery` · Tests: pending
@@ -34,7 +34,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Select
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
 - Adaptations: design tokens, logical properties, popover with shadow-float
 - Gallery: `/_gallery` · Tests: pending
@@ -43,7 +43,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### ComboBox
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.4 KB gzip
 - Adaptations: design tokens, logical properties, shares styling with Select
 - Gallery: `/_gallery` · Tests: pending
@@ -52,7 +52,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Checkbox
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, inline SVG check/indeterminate, min radius 4px
 - Gallery: `/_gallery` · Tests: pending
@@ -61,7 +61,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### RadioGroup
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, vertical layout, accent dot
 - Gallery: `/_gallery` · Tests: pending
@@ -70,7 +70,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Switch
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
 - Adaptations: design tokens, RTL thumb flip, duration-fast animation
 - Gallery: `/_gallery` · Tests: pending
@@ -79,7 +79,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Label
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.1 KB gzip
 - Adaptations: design tokens; also exports FieldDescription
 - Gallery: `/_gallery` · Tests: pending
@@ -88,7 +88,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Field
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, label-above layout, FieldError with icon
 - Gallery: `/_gallery` · Tests: pending
@@ -97,7 +97,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Dialog
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
 - Adaptations: design tokens, backdrop-blur overlay, radius-dialog, shadow-float, data-attribute animations; M1-18c2: `DialogContent` takes `isOpen`, `onOpenChange`, `isKeyboardDismissDisabled` (controlled without a DialogTrigger, like the Sheet) and `role="alertdialog"`
 - Gallery: `/_gallery` · Tests: pending (the confirm dialog built on it is tested in `tests/forms-company-links.spec.ts`, `forms-deals.spec.ts`, `forms-activities.spec.ts`)
@@ -106,7 +106,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Sheet
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.6 KB gzip
 - Adaptations: design tokens, logical sides (start/end), slide animation; `SheetContent` also takes `isOpen` and `onOpenChange` (controlled, no trigger)
 - Gallery: `/_gallery` · Tests: pending
@@ -115,7 +115,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Popover
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, overlay arrow, auto-flip placement
 - Gallery: `/_gallery` · Tests: pending
@@ -124,7 +124,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### DropdownMenu
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
 - Adaptations: design tokens, destructive variant, accent highlight, separator
 - Gallery: `/_gallery` · Tests: pending
@@ -133,7 +133,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Tooltip
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.2 KB gzip
 - Adaptations: design tokens, inverted colors, 700ms delay
 - Gallery: `/_gallery` · Tests: pending
@@ -142,7 +142,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Tabs
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, underline selected tab, muted unselected
 - Gallery: `/_gallery` · Tests: pending
@@ -151,7 +151,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Breadcrumb
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.3 KB gzip
 - Adaptations: design tokens, RTL chevron flip via Icon component
 - Gallery: `/_gallery` · Tests: pending
@@ -160,7 +160,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Separator
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.1 KB gzip
 - Adaptations: design tokens, horizontal/vertical orientation
 - Gallery: `/_gallery` · Tests: pending
@@ -250,7 +250,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Command
 - Source: project (React Aria Autocomplete)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.6 KB gzip
 - Adaptations: design tokens, search icon, accent highlight, no search history stored
 - Gallery: `/_gallery` · Tests: pending
@@ -259,7 +259,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### Calendar
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components + @internationalized/date, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components and @internationalized/date, checked 2026-10-25; corrected 2026-11-14)
 - Dependencies added: @internationalized/date 3.12.4 (shared) · Bundle cost: ~1 KB gzip
 - Adaptations: design tokens, accent selected day, today indicator
 - Gallery: `/_gallery` · Tests: pending
@@ -268,7 +268,7 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 ### DatePicker
 - Source: project (React Aria base)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (react-aria-components + @internationalized/date, checked 2026-10-25)
+- Licence: Apache-2.0 (react-aria-components and @internationalized/date, checked 2026-10-25; corrected 2026-11-14)
 - Dependencies added: none (shared) · Bundle cost: ~0.5 KB gzip
 - Adaptations: design tokens, popover calendar, date segment styling
 - Gallery: `/_gallery` · Tests: pending
@@ -317,7 +317,7 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 ### FormPattern (FormSection, FormField, FormActions, FormErrorSummary, FormErrorsProvider, useFormErrors, useFieldError)
 - Source: project
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: project code (wraps ui/Field, react-aria-components MIT)
+- Licence: project code (wraps ui/Field, react-aria-components Apache-2.0)
 - Dependencies added: none · Bundle cost: ~1.5 KB gzip
 - Adaptations: maps RFC 9457 `errors` to fields, 412 shows the version-conflict message; server error clears when the field is edited; sticky actions bar
 - Gallery: pending · Tests: pending
@@ -384,6 +384,42 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Tests: `src/records/{status-rules,role-code,currency,write-rules}.test.ts`, `src/lib/format.test.ts`, `src/api/errors.test.ts`; `tests/forms-leads.spec.ts`, `forms-deals.spec.ts`, `forms-activities.spec.ts`, `forms-company-links.spec.ts` (every write asserts method, path, If-Match on a PATCH only, a UUID Idempotency-Key, X-CSRF-Token and the exact body)
 - Used in: `src/screens/{lead,deal,activity,contact}/*`
 - Named gaps (API): no referrer pick on a new lead (its own route; the list of referrers has no name to show), no staff list (no assignee), no custom-field definitions, no list of activity types (`type_code` is left at its default `manual`), no deal lost-reason list of its own (the tenant's lost reasons are offered, by their key), no search (a company is picked from the paged list)
+
+### SegmentedControl and the Calendar (M2-10)
+- Source: project (React Aria base: `ToggleButtonGroup` and `ToggleButton` of react-aria-components 1.22.1, already a dependency; nothing new imported, no calendar library: PADR-070 item 10, FullCalendar's resource views are paid)
+- Licence: project code (Apache-2.0 base)
+- Dependencies added: none (no new package) · Bundle cost: the calendar is one lazy chunk of 11.0 kB gzip (`screens/calendar/routes.ts`), loaded only when the Calendar opens; all JavaScript 361.1 to 372.7 kB of 380, entry 167.9 to 168.3 of 170
+- `src/components/ui/segmented-control.tsx`: `SegmentedControl`, `SegmentedItem` (one choice of a few, always one selected, radio-group keyboard use: Day | Week); height follows `--row-height`
+- The date field is the native `<input type="date">` through the registered `Input` (as the record forms do), NOT the React Aria `DatePicker`: the React Aria date picker and calendar add about 50 kB gzip, which breaks the 380 kB budget (measured: 417.7 kB with it, 372.7 kB without). The browser's own picker is keyboard and screen-reader accessible and follows the page language
+- Words and state: the booking record word is in the core catalogue (`src/nav/entities.ts`, key `booking`; read through `labels.ts`; the tenant words page does not offer it yet). The Location a person chose is one in-memory store, `src/records/location-choice.ts` (cleared with the rest of the client state); the top-bar Location button stays information only
+- `src/index.css` (changed): eight service colours `--color-svc-1..8` (light in `:root`, dark in both dark blocks). Colours are assigned by the position of the service id in the sorted list modulo 8, so up to eight services never share one. A block is a tint of the colour with ink text and the service name always written: colour never carries the meaning alone
+- `src/screens/calendar/`: `calendar-math.ts` (pure: local days and weeks on the Location's clock, lanes for overlaps, the time axis, colour index; unit tested incl. a clock-change day in Europe/London and Asia/Dubai, Asia/Kolkata), `grid.tsx` (time axis, columns, closed days, now line, skeleton), `booking-block.tsx` (a real button; mouse and pen drag through `useMove`, see below), `booking-sheet.tsx` (detail, with the Move button for a booked booking), `data.ts` (queries), `screen.tsx`, `words.ts`, `time-text.ts`, `clock.ts` (the one source of "now")
+- Gallery: `/_gallery` (Segmented control) · Tests: `src/screens/calendar/calendar-math.test.ts`; `tests/calendar.spec.ts` (day, week, states, keyboard, sheet, privacy and network, axe in light, dark and right-to-left)
+- Used in: `src/screens/calendar/*`
+
+### Moving a booking: drag and the Move dialog (M2-11, part A)
+- Source: project code on the same React Aria family (Apache-2.0, `react-aria` 3.53.1 package.json, checked 2026-11-14). One new dependency, `react-aria` pinned exactly at 3.53.1 (the version `react-aria-components` 1.22.1 already installs; the lock file gains one line). Only `useMove` is imported (`react-aria/useMove`); NOT `useDrag`/`useDrop` (measured +22 kB gzip)
+- Bundle cost (gzip): the calendar chunk 11.9 to 17.2 kB; all JavaScript 373.94 to 379.99 kB (limit raised by the owner to 395 kB on 2026-11-14; entry 168.29 to 168.34 of 170); `useMove` itself about 0.6 kB. About 15 kB are left for M2-12 and later
+- `src/screens/calendar/drag.ts` (the gesture: mouse and pen only, 4 px before a press becomes a drag, target found by hit-testing `data-column-key` so right-to-left needs no x-maths, edge auto-scroll, Escape and a cancelled pointer stop it), `move-dialog.tsx` ("Move to..." for the keyboard and single-pointer: a date field, a Start time list of the step times over the hours shown, free times as buttons, the Location's time zone when it is not the viewer's; WCAG 2.2 2.5.7), `reschedule.ts` (the one write: POST `/v1/bookings/{id}/reschedule`, body exactly `{starts_at}`), `refusal.ts` (words that need the booking word), `calendar-math.ts` (snapping, drop target, edge scroll, free starts: unit tested)
+- `useMove`'s own key handler is NOT used: it would swallow the arrow keys the scrolling grid needs. Touch does not drag (it must scroll the grid); pen may drag but is UNTESTED (a pen on a tablet may pan the grid instead); the Move dialog is the way. A drag that loses its pointer-up (window blur, context menu, hidden tab) is cancelled for good
+- Tests: `tests/calendar-move.spec.ts` (drag in day and week view, right-to-left, refusals on the page, the dialog by keyboard, refusals in the dialog, axe in light, dark and right-to-left)
+
+### Book appointment from a Lead (M2-11, part B)
+- Source: project code on components already in this register (Sheet through `FormSheet`/`SheetForm`, Select, Field, Input, Textarea, Button, Toast); no new dependency and no new `components/ui` file. Licence: Apache-2.0 (react-aria-components, as above)
+- Bundle cost (gzip), measured against a copy of the same tree with only these changes reverted: the sheet is a lazy chunk loaded when "Book appointment" is pressed: `book-form` 5.2 kB, plus 3.4 kB for the calendar's reads and time helpers, which now sit in a chunk shared by the Calendar and the sheet (the calendar's own chunk is 2.8 kB smaller), and +0.5 kB in the Lead's actions chunk: all JavaScript +6.3 kB net; entry +0.01 kB (the preload table in the entry names the new chunk files). The page's warning Banner is NOT reused: exporting it from the entry chunk measured +0.14 kB of first load, so the sheet repeats its look in a small local box
+- `src/screens/lead/book-form.tsx` (the sheet: service, resource, date with its long form, free times; then `POST /v1/bookings`, `GET /v1/bookings/{id}`, `POST /v1/inquiries/{id}/attendee-links`; "Booked, but not linked to this lead yet" with Retry, the booking-stands notices (no permission, a different person, already linked, the Lead gone), the overbook reason, the other-system notice on open, the read-only "It may have been booked" state), `book-flow.ts` (pure and unit tested: the bodies, finding the Lead's person on the booking, the words of every refusal), `book-pending.ts` (a booking made from a Lead whose link is not done, by Lead id, in memory only, cleared with the client state: closing the sheet cannot make a second booking), `book-words.ts` (the button, title and confirmation words from the catalogue message `entity.booking.appointment`), `actions.tsx` (the button; lazy import)
+- `records/form-sheet.tsx` (changed): `SheetForm` takes an optional `cancelLabel` ("Close" once something was already done); nothing else changes. `calendar/screen.tsx` (one change, allowed by the owner's brief): the first day shown is read once from the navigation state (`{date}`), never from the address
+- Reuses `calendar/data.ts` (`useServices`, `useResources`, `useFreeStarts`), `calendar/time-text.ts`, `calendar/calendar-math.ts` and `records/location-choice.ts`; imports nothing else from the calendar
+- Known gap: the Lead page shows no linked booking (there is no field or view for it)
+- Tests: `tests/lead-book.spec.ts` (the three calls in order with one Idempotency-Key each and the exact bodies, no slot hold, link failure and Retry, close and reopen, an unknown outcome, no permission to link, mismatch and already linked, overbook with a new key, overbook 403, erased and merged contact, other system on open, the day in the Calendar, keyboard only, axe in light, dark and right-to-left for eight states), `src/screens/lead/book-flow.test.ts`
+
+### People on a group booking: row actions, Add person, overbook prompt, cancel form (M2-12)
+- Source: project code on the existing primitives (React Aria `ListBox` for the picker list, the registered `Button`, `Field`, `Input`, `Textarea`, `DialogContent`, `Badge`, `FormErrorSummary`); no new package and no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above)
+- Dependencies added: none · Bundle cost (gzip): the calendar chunk (`screen-*.js`, the one holding `calendar.people.*`) 14,568 to 18,684 bytes (first round 18,057: rows, rules and the action write about 1.6 kB, Add person with the overbook step about 1.2 kB, the cancel form about 0.4 kB; the review fixes added about 0.6 kB); all JavaScript 386.44 to 390.31 kB of 395 (the 386.44 start already held the other builder's Lead booking sheet), which is over the 2.5 to 3 kB allowance; entry 168.38 to 168.32 of 170 (not touched)
+- `src/screens/calendar/`: `people.tsx` (the People section: a row per person with the actions of their status, Show all past ten, the refusal banner, focus and announcements), `attendee-rules.ts` (pure: which actions a status offers, the words of the refusals that need the booking word; unit tested), `attendee-writes.ts` (the three writes through `records/write.ts`, each keeping the refusal's code for the screen to branch on), `add-person-dialog.tsx` (picker with a second line from the same list answer, then the over-capacity step), `cancel-booking-dialog.tsx` (a form with a reason, not a confirm dialog; opened from the sheet footer's "Cancel booking" or from the last-person refusal), `focus-first.ts` (focus for a dialog that opens over the sheet, once its entering transition is over: `autoFocus` alone does not work there)
+- KNOWN GAP: there is no Contact search route, so the picker lists the Contacts the API gives 25 at a time and the filter narrows only what is loaded. Needs a real search route later (PADR-053: search text goes in a POST body, never a URL)
+- Tests: `tests/calendar-people.spec.ts` (state-aware buttons, one POST per action with no body and a key, double press, focus, refusals, picker paging, filter and second line, duplicate, full session and overbook with a new key, 403, read-only cancelled booking, Unite 422, Show all, keyboard only with and without reduced motion, axe in light, dark and right-to-left for the sheet, picker, overbook prompt and cancel form); `src/screens/calendar/attendee-rules.test.ts`
+- Used in: `src/screens/calendar/booking-sheet.tsx`
 
 ---
 

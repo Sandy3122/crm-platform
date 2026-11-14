@@ -134,6 +134,9 @@ const send = (
     redirect: 'manual',
   });
 const post = (cookie: string, path: string, body: unknown = {}) => send('POST', cookie, path, body);
+/** the whole answer: status, headers (apart from Date and X-Correlation-Id) and body */
+const whole = async (res: Response) =>
+  stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
 const read = (cookie: string, path: string) =>
   fetch(url(path), { ...withSession(cookie), redirect: 'manual' });
 const company = async (name: string, extra: Record<string, unknown> = {}) => {
@@ -390,12 +393,23 @@ describe('isolation', () => {
       const unknown = await capture(url(unknownPath), init(unknownPath));
       expect(foreign.status, `${method} ${path}`).toBe(404);
       expect(stable(foreign), `${method} ${path}`).toEqual(stable(unknown));
+      // a malformed id (in either position) answers the same as an unknown one
+      for (const bad of [
+        path.replace(/[0-9a-f-]{36}/, 'not-a-uuid'),
+        path.replace(/[0-9a-f-]{36}(?!.*[0-9a-f-]{36})/, 'not-a-uuid'),
+      ]) {
+        const malformed = await capture(url(bad), init(bad));
+        expect(stable(malformed), `${method} ${bad}`).toEqual(stable(unknown));
+      }
     }
     const list = await (await read(cookieB, '/v1/companies?include_archived=true&limit=200')).json();
     expect(list.data).toEqual([]);
     // B cannot link its own Contact to A's Company
     const pb = await contact(B, 'Http Foreign B Member', cookieB);
-    expect((await post(cookieB, `/v1/companies/${co}/contacts`, { contact_id: pb })).status).toBe(404);
+    const linkForeign = await post(cookieB, `/v1/companies/${co}/contacts`, { contact_id: pb });
+    const linkUnknown = await post(cookieB, `/v1/companies/${uuidv7()}/contacts`, { contact_id: pb });
+    expect(linkForeign.status).toBe(404);
+    expect(await whole(linkForeign)).toEqual(await whole(linkUnknown));
     expect((await (await read(manager, `/v1/companies/${co}/contacts`)).json()).data).toHaveLength(1);
   });
 });

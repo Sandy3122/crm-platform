@@ -234,6 +234,9 @@ const send = (
     redirect: 'manual',
   });
 const post = (cookie: string, path: string, body: unknown = {}) => send('POST', cookie, path, body);
+/** the whole answer: status, headers (apart from Date and X-Correlation-Id) and body */
+const whole = async (res: Response) =>
+  stable({ status: res.status, headers: [...res.headers.entries()], body: await res.text() });
 const patch = (cookie: string, path: string, body: unknown, version: number) =>
   send('PATCH', cookie, path, body, { 'if-match': `"${version}"` });
 const read = (cookie: string, path: string) =>
@@ -762,7 +765,10 @@ describe('isolation', () => {
     const byForeign = await read(cookieB, `/v1/conversations?contact_id=${p}`);
     if (byForeign.status === 200) expect((await byForeign.json()).data).toEqual([]);
     else expect(byForeign.status).toBe(404);
-    expect((await post(cookieB, '/v1/conversations', { channel: 'sms', contact_id: p })).status).toBe(404);
+    const contactForeign = await post(cookieB, '/v1/conversations', { channel: 'sms', contact_id: p });
+    const contactUnknown = await post(cookieB, '/v1/conversations', { channel: 'sms', contact_id: uuidv7() });
+    expect(contactForeign.status).toBe(404);
+    expect(await whole(contactForeign)).toEqual(await whole(contactUnknown));
     const viaInquiry = await post(cookieB, '/v1/conversations', {
       channel: 'sms',
       contact_id: pb,
@@ -774,10 +780,14 @@ describe('isolation', () => {
       inquiry_id: uuidv7(),
     });
     expect(viaInquiry.status).not.toBe(201);
-    expect(viaInquiry.status).toBe(viaUnknown.status);
-    expect(
-      (await post(cookieB, '/v1/conversations', { channel: 'sms', location_id: A.locationIds[0] })).status,
-    ).not.toBe(201);
+    expect(await whole(viaInquiry)).toEqual(await whole(viaUnknown));
+    const locForeign = await post(cookieB, '/v1/conversations', {
+      channel: 'sms',
+      location_id: A.locationIds[0],
+    });
+    const locUnknown = await post(cookieB, '/v1/conversations', { channel: 'sms', location_id: uuidv7() });
+    expect(locForeign.status).not.toBe(201);
+    expect(await whole(locForeign)).toEqual(await whole(locUnknown));
     expect(await (await read(manager, `/v1/conversations/${id}`)).json()).toMatchObject({
       version: 2,
       flagged_for_staff: false,

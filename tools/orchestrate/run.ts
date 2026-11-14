@@ -247,7 +247,8 @@ function done(id: string): number {
   );
   const log = run('git', ['log', 'origin/main..HEAD', '--format=%an <%ae>%x1f%B%x1e'])
     .out.split('\x1e')
-    .filter((c) => c.trim());
+    .map((c) => c.trim()) // git adds a newline after each record: without this every record after the first starts with it
+    .filter(Boolean);
   const badAuthor = log.filter((c) => !c.startsWith('Seeram Sandeep <seeram87@gmail.com>')).length;
   const badText = log.flatMap((c) => forbiddenInMessage(c));
   row(
