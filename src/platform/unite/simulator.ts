@@ -1,11 +1,25 @@
 // Unite EMR simulator (PADR-046, 047; proof A9). Models the Unite API including the contradicted
 // vendor behaviours and consume-once Finance semantics. Never calls a live endpoint.
 import { createHash, randomUUID } from 'node:crypto';
-import type { AuthToken, ConnectionHealth, FaultKind, SimulatorMode, UniteAppointment } from './types.ts';
+import type {
+  AuthToken,
+  ConnectionHealth,
+  FaultKind,
+  PatientQuery,
+  SimulatorMode,
+  UniteAppointment,
+  UniteClinic,
+  UniteDoctor,
+  UnitePatient,
+  UniteSlot,
+} from './types.ts';
 
 export class UniteSimulator {
   readonly #clinics = new Map<string, Map<string, UniteAppointment>>();
   readonly #financeConsumed = new Set<string>();
+  readonly #clinicList = new Map<string, UniteClinic>();
+  readonly #doctors = new Map<string, UniteDoctor>();
+  readonly #patients = new Map<string, UnitePatient>();
   #mode: SimulatorMode = { cancelledBehaviour: 'cvi', updateBehaviour: 'partial' };
   #nextFault: FaultKind | null = null;
   #tokenValid = true;
@@ -88,6 +102,67 @@ export class UniteSimulator {
       this.#clinics.set(clinicId, store);
     }
     for (const a of appointments) store.set(a.AppointmentId, { ...a });
+  }
+
+  /** Seed the clinics, doctors and patients of the facility (synthetic data only). */
+  seedClinics(clinics: UniteClinic[]): void {
+    for (const c of clinics) this.#clinicList.set(c.ClinicId, { ...c });
+  }
+  seedDoctors(doctors: UniteDoctor[]): void {
+    for (const d of doctors) this.#doctors.set(`${d.ClinicId}:${d.DoctorId}`, { ...d });
+  }
+  seedPatients(patients: UnitePatient[]): void {
+    for (const p of patients) this.#patients.set(`${p.ClinicId}:${p.PIN}`, { ...p });
+  }
+
+  /** getclinics. */
+  getClinics(): UniteClinic[] {
+    this.#throwForReadFault();
+    return [...this.#clinicList.values()].map((c) => ({ ...c }));
+  }
+
+  /** getdoctors: the doctors of one clinic. */
+  getDoctors(clinicId: string): UniteDoctor[] {
+    this.#throwForReadFault();
+    return [...this.#doctors.values()].filter((d) => d.ClinicId === clinicId).map((d) => ({ ...d }));
+  }
+
+  /**
+   * Available slots for one doctor: every full hour from 09:00 to 17:00 on the seven days from `fromDate`
+   * (YYYY-MM-DD), minus the hours an appointment of that doctor starts in. Deterministic; the shape is what matters.
+   */
+  getAvailableSlots(clinicId: string, doctorId: string, fromDate: string): UniteSlot[] {
+    this.#throwForReadFault();
+    const taken = new Set<string>();
+    for (const a of this.#clinics.get(clinicId)?.values() ?? [])
+      if (a.DoctorId === doctorId && a.StatusCode !== 'CVI') taken.add(a.StartTime.slice(0, 13));
+    const slots: UniteSlot[] = [];
+    const start = new Date(`${fromDate}T00:00:00Z`);
+    for (let d = 0; d < 7; d++) {
+      const day = new Date(start.getTime() + d * 86_400_000).toISOString().slice(0, 10);
+      for (let h = 9; h < 17; h++) {
+        const hh = String(h).padStart(2, '0');
+        if (taken.has(`${day} ${hh}`)) continue;
+        slots.push({
+          DoctorId: doctorId,
+          StartTime: `${day} ${hh}:00`,
+          EndTime: `${day} ${String(h + 1).padStart(2, '0')}:00`,
+        });
+      }
+    }
+    return slots;
+  }
+
+  /** PatientSearch: ONE clinic only; the same PIN at another clinic is another patient (PADR-015). */
+  patientSearch(query: PatientQuery): UnitePatient[] {
+    this.#throwForReadFault();
+    const inClinic = [...this.#patients.values()].filter((p) => p.ClinicId === query.clinicId);
+    if ('pin' in query) return inClinic.filter((p) => p.PIN === query.pin).map((p) => ({ ...p }));
+    const needle = query.searchString.trim().toLowerCase();
+    if (needle.length === 0) return [];
+    return inClinic
+      .filter((p) => p.Name.toLowerCase().includes(needle) || p.Mobile.includes(needle))
+      .map((p) => ({ ...p }));
   }
 
   /** Create an appointment. Returns the new ID, or throws on timeout fault. */
@@ -218,6 +293,17 @@ export class UniteSimulator {
       if (a) return a;
     }
     return undefined;
+  }
+
+  /** The faults every plain read meets: a timeout, a lost token or a changed shape. */
+  #throwForReadFault(): void {
+    const fault = this.#consumeFault();
+    if (fault === 'timeout') throw new UniteTimeoutError();
+    if (fault === 'shape_error') throw new UniteShapeError();
+    if (fault === 'auth_failure') {
+      this.#tokenValid = false;
+      throw new UniteAuthError(401);
+    }
   }
 
   #consumeFault(isWrite = false): FaultKind | null {
