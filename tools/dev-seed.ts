@@ -75,7 +75,7 @@ ${DEMO_MARKETS.map((m) => `  ${m.countryCode}: ${m.staffEmail} (front desk), ${m
 The front-desk person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, view Locations,
 Scheduling (settings, bookings, overbooking) and reports. The admin person holds the Tenant admin role. The doctor holds
 ${SEED_DOCTOR_PERMISSIONS.join(', ')} in the treating scope (only the patients booked on "${DOCTOR_RESOURCE}", which is
-linked to them) and break_glass.use, to open one other patient with a reason (audited). Only the Contact routes know the
+linked to them) break_glass.use and locations.view, to open one other patient with a reason (audited). Only the Contact routes know the
 treating scope today: the bookings, Scheduling and leads routes stay closed to the doctor (fail closed).`);
 } finally {
   await db.close();

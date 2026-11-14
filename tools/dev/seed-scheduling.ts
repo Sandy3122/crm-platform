@@ -587,7 +587,12 @@ export async function seedDoctorPersona(
     };
     const roles: { name: string; permissions: readonly string[]; scope: GrantScope }[] = [
       { name: SEED_DOCTOR_ROLE, permissions: SEED_DOCTOR_PERMISSIONS, scope: { type: 'treating_doctor' } },
-      { name: SEED_BREAK_GLASS_ROLE, permissions: ['break_glass.use'], scope: { type: 'tenant' } },
+      // locations.view: Location names only (no patient data), so the web shell can show the Locations to the doctor
+      {
+        name: SEED_BREAK_GLASS_ROLE,
+        permissions: ['break_glass.use', 'locations.view'],
+        scope: { type: 'tenant' },
+      },
     ];
     for (const r of roles) {
       let roleId = (

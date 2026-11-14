@@ -485,8 +485,8 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
       expect(other, r.market).toBeTruthy();
 
       const cookie = await signIn(email);
-      // pinned: the doctor holds no locations.view (not asked for); the web shell's Location lookups get 403
-      expect((await get(cookie, '/v1/locations')).status).toBe(403);
+      // the doctor can list Locations (names only), so the web shell shows them; no patient data comes with it
+      expect((await get(cookie, '/v1/locations')).status).toBe(200);
       const list = await get(cookie, '/v1/contacts');
       expect(list.status, r.market).toBe(200);
       expect(new Set((list.body.data as { id: string }[]).map((c) => c.id))).toEqual(treated);
