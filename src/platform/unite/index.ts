@@ -103,3 +103,12 @@ export {
   WINDOWS,
   windowRange,
 } from './windows.ts';
+export type { ExternalWriteKind, PatientRef, WriteAttention, WriteChange, WriteDeps } from './write.ts';
+export {
+  hasOpenWrite,
+  OperationInFlight,
+  requestExternalWrite,
+  UNITE_WRITE_KIND,
+  uniteWriteKind,
+  writeOrderingKey,
+} from './write.ts';

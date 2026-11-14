@@ -133,7 +133,7 @@ export function enqueueWindowPoll(
   });
 }
 
-class PacerBusy extends Error {}
+export class PacerBusy extends Error {}
 
 /** `apiFor` found no host or no secret store: the poll holds and looks again later; nothing is counted as a failure. */
 export class UniteNotConfigured extends Error {
@@ -235,7 +235,7 @@ async function releasePacer(tx: TenantTx, connectionId: string, at: Date, gap: n
 }
 
 /** What one run knows about its own pacing: the earliest instant its next call may start. */
-interface Pace {
+export interface Pace {
   nextAt: number;
 }
 
@@ -244,9 +244,9 @@ interface Pace {
  * that finds the pacer busy sends the run back (PacerBusy). Later calls of the same run (a split window) wait out
  * their own gap here, so a run that has started keeps going.
  */
-async function paced<T>(
+export async function paced<T>(
   ctx: Parameters<WorkKind['handler']>[0],
-  deps: UniteDeps,
+  deps: Pick<UniteDeps, 'clock' | 'pacerGapMs'>,
   connectionId: string,
   pace: Pace,
   call: () => Promise<T>,
