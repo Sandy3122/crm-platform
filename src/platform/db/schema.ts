@@ -637,6 +637,8 @@ export interface UniteWindowStateTable {
   last_attempt_at: Date | null;
   last_complete_at: Date | null;
   first_load_completed_at: Date | null;
+  /** M3-10: set while the 30-minute absence-of-success alert is up for this Location (near window row) */
+  success_alert_at: Date | null;
   last_row_count: number | null;
   consecutive_failures: Generated<number>;
 }

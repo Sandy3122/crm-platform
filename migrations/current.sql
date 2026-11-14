@@ -132,5 +132,10 @@ grant select on platform.booking_sync_state to crm_app;
 
 -- (the change feed already knows 'sync_attention_item' and 'external_operation': 000034)
 
+-- M3-10 (PADR-046): "no complete snapshot in 30 minutes" raises ONE alert per Location, and clears when snapshots return.
+-- This column remembers that the alert is up (set on the near window's row).
+alter table platform.unite_window_state add column if not exists success_alert_at timestamptz;
+grant update (success_alert_at) on platform.unite_window_state to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 35';

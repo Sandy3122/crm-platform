@@ -16,7 +16,7 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { ChangeOp } from '../../platform/db/schema.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
-import { enqueueWindowPoll, firstDueAt, WINDOW_KINDS } from '../../platform/unite/index.ts';
+import { enqueueWatch, enqueueWindowPoll, firstDueAt, WINDOW_KINDS } from '../../platform/unite/index.ts';
 import { createService, type SchedulingCtx } from '../scheduling/index.ts';
 
 export type IntegrationCtx = SchedulingCtx;
@@ -298,6 +298,8 @@ export async function bindLocation(
       { id: w.id, connectionId, locationId: input.locationId, kind: w.window_kind },
       new Date(w.next_due_at),
     );
+  // the connection's operations watch (absence of success, the daily contract check); one per connection
+  await enqueueWatch(c.tx, c.registry, c.clock, connectionId);
 
   await touchConnection(
     c,

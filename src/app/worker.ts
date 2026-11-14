@@ -9,13 +9,15 @@ import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
-import { createLogger } from '../platform/log/index.ts';
+import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
+import { createUniteAlerts } from '../platform/unite/index.ts';
 import { inactivity } from './inquiry-config.ts';
 
 const config = loadConfig();
-const log = createLogger({ clock: systemClock }).with({
+const rootLogger = createLogger({ clock: systemClock });
+const log = rootLogger.with({
   tenantId: 'platform',
   correlationId: 'worker-process',
 });
@@ -35,6 +37,8 @@ registerUniteKinds(runtime.registry, {
     ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
     : undefined,
   hosts: config.unite,
+  // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
+  alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),
 });
 // the same inactivity config the API uses (src/app/inquiry-config.ts)
 registerInquiryKinds(runtime.registry, {

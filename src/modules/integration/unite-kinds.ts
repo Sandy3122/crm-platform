@@ -7,11 +7,14 @@ import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import {
   createUniteHttpApi,
   hasOpenWrite,
+  type UniteAlerts,
   type UniteApi,
   type UniteConnectionRef,
   UniteNotConfigured,
   unitePollKind,
+  uniteWatchKind,
   uniteWriteKind,
+  type WatchAlerts,
 } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { openAttention } from './attention.ts';
@@ -24,6 +27,8 @@ export interface UniteKindOptions {
   /** absent: no connection can be polled (no credential can be read) */
   secrets?: SecretStore | undefined;
   hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
+  alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** tests give a local fake; production leaves it out (the global fetch) */
   fetch?: typeof fetch | undefined;
   onAttention?:
@@ -58,6 +63,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
     unitePollKind({
       clock: o.clock,
       apiFor,
+      ...(o.alerts ? { alerts: o.alerts } : {}),
       // writes outrank polls: a poll yields while the connection has a write open (PADR-047)
       hasPendingWrite: hasOpenWrite,
       applier: createUniteSyncApplier({
@@ -78,4 +84,5 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       },
     }),
   );
+  registry.register(uniteWatchKind({ clock: o.clock, apiFor, ...(o.alerts ? { alerts: o.alerts } : {}) }));
 }
