@@ -381,7 +381,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // it, never shorten it
       const grace =
         ev.origin === 'sync'
-          ? Math.max(wf.definition.syncGraceMs ?? 0, ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0)
+          ? Math.max(
+              wf.definition.syncGraceMs ?? 0,
+              ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
+            )
           : 0;
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run

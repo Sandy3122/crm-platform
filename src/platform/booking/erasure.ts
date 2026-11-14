@@ -56,7 +56,15 @@ export async function scrubBookingTextOfContacts(
         and cancel_reason <> ${ERASED_TEXT}`.execute(tx.db);
     cancelled = Number(r.numAffectedRows ?? 0);
   }
+  // The external link's fingerprint hashes the person's Unite PIN with data that stays in clear on the same row (the
+  // time, the doctor, the status): with the PIN as the only unknown it could be guessed back. It is overwritten with a
+  // constant, and the raw visit type goes with it; the poll then skips these links (their Contact is erased).
+  const links = await sql`
+    update platform.booking_external_link set fingerprint = ${ERASED_TEXT}, visit_type_raw = null
+    where booking_id in (select booking_id from platform.booking_attendee where contact_id = any(${contactIds}::uuid[]))
+      and (fingerprint <> ${ERASED_TEXT} or visit_type_raw is not null)`.execute(tx.db);
   return {
+    external_link_fingerprints: Number(links.numAffectedRows ?? 0),
     booking_seat_reasons: Number(seats.numAffectedRows ?? 0),
     booking_cancel_reasons: cancelled,
     booking_slot_reasons: await scrubOccupancyReasons(tx, bookingIds, ERASED_TEXT),
