@@ -641,6 +641,66 @@ export interface UniteWindowStateTable {
   consecutive_failures: Generated<number>;
 }
 
+/** M3-08 (migration 000035): the clinic's attention queue for the Unite sync. Ids and codes only. */
+export interface SyncAttentionItemTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  location_id: string;
+  kind:
+    | 'missing'
+    | 'needs_attention'
+    | 'possible_rebooking'
+    | 'unknown_status'
+    | 'bad_time'
+    | 'no_pin'
+    | 'reopened'
+    | 'attendance_reverted'
+    | 'operation_conflict'
+    | 'operation_unknown';
+  appointment_id: string;
+  booking_id: string | null;
+  related_booking_id: string | null;
+  state: Generated<'open' | 'resolved'>;
+  resolution: 'dismissed' | 'linked' | 'restored' | 'confirmed_gone' | 'retried' | null;
+  due_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  resolved_at: Date | null;
+  resolved_by: string | null;
+  version: Generated<number>;
+}
+
+/** M3-09 (migration 000035): the record of every write to Unite (PADR-047). */
+export interface ExternalOperationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  booking_id: string;
+  appointment_key: string;
+  kind: 'create' | 'reschedule' | 'cancel' | 'status_update';
+  state: Generated<
+    'pending' | 'submitting' | 'applied_in_external' | 'outcome_unknown' | 'needs_attention' | 'abandoned'
+  >;
+  attempts: Generated<number>;
+  change: Generated<unknown>;
+  fresh_fingerprint: string | null;
+  error_code: string | null;
+  correlation_id: string;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  last_attempt_at: Date | null;
+  version: Generated<number>;
+}
+
+/** The read-only sync state of a booking (a view, PADR-047). */
+export interface BookingSyncStateView {
+  tenant_id: string;
+  booking_id: string;
+  unite_connection_id: string;
+  sync_state: 'waiting_for_unite' | 'needs_attention' | 'missing_in_external' | 'in_sync';
+}
+
 export interface LocationBookingRuleTable {
   tenant_id: TenantId;
   location_id: string;
@@ -1346,6 +1406,9 @@ export interface DB {
   'contact.external_ref': ContactExternalRefTable;
   'platform.booking_external_link': BookingExternalLinkTable;
   'platform.unite_window_state': UniteWindowStateTable;
+  'platform.sync_attention_item': SyncAttentionItemTable;
+  'platform.external_operation': ExternalOperationTable;
+  'platform.booking_sync_state': BookingSyncStateView;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;

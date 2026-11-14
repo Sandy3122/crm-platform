@@ -21,6 +21,9 @@ const EXPECTED = [
   'contact.external_ref',
   'platform.booking_external_link',
   'platform.unite_window_state',
+  // migration 000035 (M3-08, M3-09)
+  'platform.sync_attention_item',
+  'platform.external_operation',
 ];
 
 async function seed(name: string): Promise<Side> {
@@ -69,6 +72,10 @@ async function seed(name: string): Promise<Side> {
     );
     await sql`insert into platform.unite_window_state (unite_connection_id, location_id, window_kind, next_due_at)
               values (${ids.connection}, ${locationId}, 'near', '2026-06-02T09:00:00Z')`.execute(db);
+    await sql`insert into platform.sync_attention_item (unite_connection_id, location_id, kind, appointment_id, booking_id)
+              values (${ids.connection}, ${locationId}, 'missing', 'A-1', ${ids.booking})`.execute(db);
+    await sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, correlation_id)
+              values (${ids.connection}, ${ids.booking}, 'A-1', 'cancel', ${uuidv7()})`.execute(db);
   });
   return { tenantId: tn.tenantId, locationId, ids };
 }
@@ -83,11 +90,11 @@ afterAll(async () => {
 });
 
 describe('A1 M3 tables (migration 000034)', () => {
-  it('the tables found in the migration are exactly the six M3 tables', () => {
+  it('the tables found in migrations 000034 and 000035 are exactly the eight M3 tables', () => {
     const fromMigration = [
       ...new Set(
         readdirSync('migrations/committed')
-          .filter((f) => /^000034-/.test(f))
+          .filter((f) => /^00003[45]-/.test(f))
           .flatMap((f) =>
             [
               ...readFileSync(`migrations/committed/${f}`, 'utf8').matchAll(
@@ -97,19 +104,13 @@ describe('A1 M3 tables (migration 000034)', () => {
           ),
       ),
     ];
-    // before the commit the SQL is still in current.sql
-    const source =
-      fromMigration.length > 0
-        ? fromMigration
-        : [
-            ...new Set(
-              [
-                ...readFileSync('migrations/current.sql', 'utf8').matchAll(
-                  /create table (?:if not exists )?(\w+\.\w+)/gi,
-                ),
-              ].map((m) => m[1] as string),
-            ),
-          ];
+    // a migration still pending in current.sql counts too (it is empty once 000035 is committed)
+    const pending = [
+      ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+        /create table (?:if not exists )?(\w+\.\w+)/gi,
+      ),
+    ].map((m) => m[1] as string);
+    const source = [...new Set([...fromMigration, ...pending])];
     expect([...source].sort()).toEqual([...EXPECTED].sort());
   });
 
@@ -219,6 +220,21 @@ describe('A1 M3 tables (migration 000034)', () => {
             values (${A.ids.connection}, ${B.locationId}, 'far', '2026-06-02T09:00:00Z')`,
       ],
       [
+        'attention item -> connection',
+        sql`insert into platform.sync_attention_item (unite_connection_id, location_id, kind, appointment_id)
+            values (${A.ids.connection}, ${B.locationId}, 'missing', 'X-1')`,
+      ],
+      [
+        'attention item -> booking',
+        sql`insert into platform.sync_attention_item (unite_connection_id, location_id, kind, appointment_id, booking_id)
+            values (${B.ids.connection}, ${B.locationId}, 'missing', 'X-2', ${A.ids.booking})`,
+      ],
+      [
+        'operation -> booking',
+        sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, correlation_id)
+            values (${B.ids.connection}, ${A.ids.booking}, 'X-3', 'cancel', ${uuidv7()})`,
+      ],
+      [
         'connection -> fallback service',
         sql`insert into platform.unite_connection (name, credential_ref, fallback_service_id)
             values ('Sneaky', 'sec_unite_connection_11111111111111111111111111111111', ${A.ids.service})`,
@@ -290,5 +306,53 @@ describe('A1 M3 tables (migration 000034)', () => {
       await sql`insert into contact.external_ref (contact_id, connection_id, kind, value)
                 values (${A.ids.contact}, ${A.ids.connection}, 'other_ref', 'X-1')`.execute(db);
     });
+  });
+
+  it('one open item per (connection, appointment, kind), and one ACTIVE operation per appointment', async () => {
+    const dupItem = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into platform.sync_attention_item (unite_connection_id, location_id, kind, appointment_id)
+                values (${A.ids.connection}, ${A.locationId}, 'missing', 'A-1')`.execute(db);
+    });
+    await expect(dupItem).rejects.toThrow(/duplicate key|unique/);
+    // a resolved item does not block a new one
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`update platform.sync_attention_item set state = 'resolved', resolution = 'dismissed', resolved_at = now()
+                 where appointment_id = 'A-1'`.execute(db);
+      await sql`insert into platform.sync_attention_item (unite_connection_id, location_id, kind, appointment_id)
+                values (${A.ids.connection}, ${A.locationId}, 'missing', 'A-1')`.execute(db);
+    });
+    const twoOps = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, correlation_id)
+                values (${A.ids.connection}, ${A.ids.booking}, 'A-1', 'reschedule', ${uuidv7()})`.execute(db);
+    });
+    await expect(twoOps).rejects.toThrow(/duplicate key|unique/);
+    // once the first is finished, another may start
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`update platform.external_operation set state = 'applied_in_external' where appointment_key = 'A-1'`.execute(
+        db,
+      );
+      await sql`insert into platform.external_operation (unite_connection_id, booking_id, appointment_key, kind, correlation_id)
+                values (${A.ids.connection}, ${A.ids.booking}, 'A-1', 'reschedule', ${uuidv7()})`.execute(db);
+    });
+  });
+
+  it('the sync-state view shows the caller\'s tenant only, and "waiting for Unite" while an operation is open', async () => {
+    const stateOf = (s: Side) =>
+      t.db.withTenant(
+        s.tenantId,
+        async ({ db }) =>
+          (
+            await sql<{
+              booking_id: string;
+              sync_state: string;
+            }>`select booking_id, sync_state from platform.booking_sync_state`.execute(db)
+          ).rows,
+      );
+    const a = await stateOf(A);
+    const b = await stateOf(B);
+    expect(a.map((r) => r.booking_id)).toEqual([A.ids.booking]);
+    expect(b.map((r) => r.booking_id)).toEqual([B.ids.booking]);
+    expect(a[0]?.sync_state).toBe('waiting_for_unite'); // the open reschedule from the previous test
+    expect(b[0]?.sync_state).toBe('waiting_for_unite'); // B seeded an open cancel
   });
 });
