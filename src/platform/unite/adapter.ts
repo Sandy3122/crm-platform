@@ -160,11 +160,7 @@ export function splitOversized(appointments: UniteAppointment[], chunkSize: numb
   return chunks;
 }
 
-/** Determine if an unknown status code should be preserved or flagged (PADR-027). */
-export function isKnownStatusCode(code: string): boolean {
-  const KNOWN = new Set(['APH', 'CVI', 'CNF', 'DNA', 'ARR', 'INP', 'COM', 'SCH', 'PND', 'WAI']);
-  return KNOWN.has(code);
-}
+export { isKnownStatusCode } from './status.ts';
 
 /** Auth refresh: returns a new token or signals unhealthy connection. */
 export function handleAuthRefresh(
