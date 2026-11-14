@@ -297,9 +297,9 @@ const localOf = (iso: string | undefined, zone: string): string | null => {
 /** The vendor's `dd-MM-yyyy HH:mm` (or the platform's own form, when no raw string was kept) as `YYYY-MM-DD HH:mm`. */
 const digitsOf = (v: string): string => v.replace(/\D/g, '');
 /**
- * Did Unite create the appointment we asked for? Clinic, doctor, start and the patient's PIN must match; a mobile is
- * compared only when both sides have one (the list may leave it out or format it differently) and the name is not
- * compared at all (it is typed by the front desk). The PIN is what ties it to the person.
+ * Did Unite create the appointment we asked for? Clinic, doctor and start must match, and the person: the same PIN (a
+ * mobile is compared only when both sides have one) or, when Unite made a new patient, the same mobile number. The
+ * name is not compared at all (it is typed by the front desk).
  */
 export function matchesCreated(
   a: UniteAppointment,
@@ -308,16 +308,17 @@ export function matchesCreated(
   startLocal: string,
   patient: { pin: string; mobile: string },
 ): boolean {
-  if (
-    a.ClinicId !== clinicId ||
-    a.DoctorId !== doctorId ||
-    a.StartTime !== startLocal ||
-    a.PatientPIN !== patient.pin
-  )
-    return false;
+  if (a.ClinicId !== clinicId || a.DoctorId !== doctorId || a.StartTime !== startLocal) return false;
+  // A create carries no PIN (Unite finds the patient by name and mobile, or makes a new one), so the match is the
+  // person's PIN OR the same mobile number: a duplicate patient made by that create must still be found, or the one
+  // retry after a lost answer would make a second duplicate.
+  if (a.PatientPIN === patient.pin) {
+    const theirs = digitsOf(a.PatientMobile);
+    const ours = digitsOf(patient.mobile);
+    return theirs === '' || ours === '' || theirs === ours;
+  }
   const theirs = digitsOf(a.PatientMobile);
-  const ours = digitsOf(patient.mobile);
-  return theirs === '' || ours === '' || theirs === ours;
+  return theirs !== '' && theirs === digitsOf(patient.mobile);
 }
 
 const rawToLocal = (raw: string): string | null => {
@@ -809,11 +810,15 @@ class Runner {
     try {
       await this.#send(() =>
         // the full triple, so the vendor's partial and full update behaviours (they contradict each other) both work
-        this.#api.rescheduleAppointment(link.appointmentId, {
-          StartTime: startLocal,
-          EndTime: endLocal,
-          DoctorId: doctor,
-        }),
+        this.#api.rescheduleAppointment(
+          link.appointmentId,
+          {
+            StartTime: startLocal,
+            EndTime: endLocal,
+            DoctorId: doctor,
+          },
+          before,
+        ),
       );
     } catch (e) {
       if (typedFailure(e) !== 'timeout') throw e;

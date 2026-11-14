@@ -8,10 +8,13 @@
 // Never leaked: the credential (read from the secret store only here), the URL (it carries app_id and app_key on
 // authorize) and the vendor's free-text message (it may name a patient). Errors carry a fixed code only.
 //
-// !! The wire field names below are the best reading of docs/knowledge/07_CRM_RESEARCH.md R-001 (the vendor's
-// document 0.0.5 is not in the repository). They are UNVERIFIED until the daily contract check (M3-10) and the live
-// proofs of Q-046 B run against the sandbox; they are kept in ONE table (`WIRE`) so a correction is one edit.
+// The wire names below follow the vendor's Appointment Integration API v0.0.5 (docs/unite-conversations, read on
+// 2026-11-14; the gap register is docs/status/UNITE-CONTRACT-GAPS.md). They are still UNVERIFIED against the sandbox:
+// the document contradicts itself in places (token life, the slots path) and the live proofs of Q-046 B settle it. All
+// names are kept in ONE table (`WIRE`) so a correction is one edit. READS and WRITES use different spellings
+// (`clinic_id` on a read, `clinicid` on a write) and have separate maps.
 import type { Clock } from '../clock/index.ts';
+import { countryDashNumber } from '../locale/index.ts';
 import type { SecretRef, SecretStore } from '../secrets/index.ts';
 import type { UniteApi } from './api.ts';
 import { UniteAuthError, UniteOversizedError, UniteShapeError, UniteTimeoutError } from './simulator.ts';
@@ -41,7 +44,7 @@ export class UniteRequestError extends Error {
   }
 }
 
-/** The one table of vendor names (UNVERIFIED, see the header). */
+/** The one table of vendor names (per the v0.0.5 document; unverified against the sandbox, see the header). */
 export const WIRE = {
   paths: {
     authorize: '/gateway/authorize',
@@ -49,26 +52,47 @@ export const WIRE = {
     clinics: '/gateway/getclinics',
     doctors: '/gateway/getdoctors',
     appointments: '/gateway/getallappointments',
-    // the vendor document is inconsistent between "available-slots" and "getavailableslots"
+    // the document says `available-slots` in the text and `getavailableslots` in its example: unresolved until the sandbox
     slots: '/gateway/getavailableslots',
+    // NOT in the v0.0.5 document (the thread says it was released on 4 October): path and fields are guesses
     patientSearch: '/gateway/PatientSearch',
     create: '/gateway/createappointment',
     update: '/gateway/updateappointment',
     updateStatus: '/gateway/updateappointmentstatus',
   },
-  appointment: {
+  /** what a READ answer calls things */
+  read: {
+    clinic: { id: 'clinic_id', name: 'name' },
+    doctor: { id: 'doctor_id', name: 'name', clinics: 'clinics' },
+    appointment: {
+      id: 'appointmentid',
+      status: 'status',
+      start: 'appointmentstarttime',
+      end: 'appointmentendtime',
+      clinic: 'clinic_id',
+      doctor: 'doctor_id',
+      pin: 'patientpin',
+      name: 'patientfullname',
+      mobile: 'patientmobilephone',
+    },
+  },
+  /** what a WRITE request calls things (no PIN, no end time and no status exist on a create) */
+  write: {
     id: 'appointmentid',
+    firstName: 'firstname',
+    lastName: 'lastname',
+    gender: 'gender',
+    mobile: 'mobileno',
     clinic: 'clinicid',
     doctor: 'doctorid',
-    pin: 'patientpin',
-    name: 'patientname',
-    mobile: 'patientmobile',
-    start: 'starttime',
-    end: 'endtime',
-    status: 'status',
-    visitType: 'visittype',
+    start: 'startdatetime',
+    duration: 'duration',
+    status: 'appointmentstatus',
   },
 } as const;
+
+/** Slots come in 15-minute steps in the document's sample; the answer carries start times only. */
+export const SLOT_MINUTES = 15;
 
 type Json = Record<string, unknown>;
 
@@ -92,6 +116,12 @@ export function localToWire(local: string): string {
   return `${m[3]}-${m[2]}-${m[1]} ${m[4]}:${m[5]}`;
 }
 
+/** `2026-06-02 09:00` plus minutes, still a zone-less local string. */
+function addMinutes(local: string, minutes: number): string {
+  const t = Date.parse(`${local.replace(' ', 'T')}:00Z`) + minutes * 60_000;
+  return new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+}
+
 /** Slot: day `YYYY-MM-DD` and `hh:mm AM/PM` → `YYYY-MM-DD HH:mm`. */
 export function slotToLocal(day: string, time: string): string {
   const m = SLOT_TIME.exec(time.trim());
@@ -107,12 +137,21 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 const str = (o: Json, k: string): string => {
   const v = o[k];
   if (typeof v === 'string' && v.length > 0) return v;
-  if (typeof v === 'number' && Number.isFinite(v)) return String(v); // ids up to 15 digits arrive as numbers sometimes
+  // ids arrive as JSON numbers; one that does not fit exactly (JSON.parse would have rounded it) must never be used
+  if (typeof v === 'number' && Number.isSafeInteger(v)) return String(v);
   throw new UniteShapeError();
 };
 const optStr = (o: Json, k: string): string | undefined => {
   const v = o[k];
-  return typeof v === 'string' || typeof v === 'number' ? String(v) : undefined;
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? String(v) : undefined;
+  return typeof v === 'string' ? v : undefined;
+};
+/** An id for a request body: the vendor types ids as integers, and one that is not a safe integer is refused. */
+const idNumber = (id: string): number | string => {
+  if (!/^\d+$/.test(id)) return id; // not a vendor id (only the simulator makes these): sent as it is
+  const n = Number(id);
+  if (!Number.isSafeInteger(n)) throw new UniteShapeError(); // digits that do not fit exactly are never sent
+  return n;
 };
 
 /** The rows of an answer: the envelope's `Data`, or a bare array. A missing or non-array body is a shape error. */
@@ -124,7 +163,7 @@ function rowsOf(body: unknown): Json[] {
 }
 
 function toAppointment(o: Json): UniteAppointment {
-  const w = WIRE.appointment;
+  const w = WIRE.read.appointment;
   const rawStart = str(o, w.start);
   const rawEnd = str(o, w.end);
   return {
@@ -133,14 +172,70 @@ function toAppointment(o: Json): UniteAppointment {
     DoctorId: str(o, w.doctor),
     PatientPIN: str(o, w.pin),
     PatientName: optStr(o, w.name) ?? '',
-    PatientMobile: optStr(o, w.mobile) ?? '',
+    PatientMobile: vendorMobileToE164(optStr(o, w.mobile) ?? ''),
     StartTime: wireToLocal(rawStart),
     EndTime: wireToLocal(rawEnd),
     StatusCode: str(o, w.status),
-    VisitType: optStr(o, w.visitType) ?? '',
+    // the v0.0.5 list has no visit type (gap A6 in docs/status/UNITE-CONTRACT-GAPS.md): every appointment uses the
+    // connection's fallback service until Unite says where a visit type can be read
+    VisitType: '',
     RawStartTime: rawStart,
     RawEndTime: rawEnd,
   };
+}
+
+/** The vendor writes `Country Code - Mobile Number` (`971-123456788`); the platform keeps E.164 (`+971123456788`). */
+function vendorMobileToE164(raw: string): string {
+  const m = /^\s*(\d{1,3})\s*-\s*(\d{4,14})\s*$/.exec(raw);
+  return m ? `+${m[1]}${m[2]}` : raw.trim();
+}
+
+/** `2026-06-02 09:00` → `02-06-2026`: the list takes whole days only. */
+function localToWireDate(local: string): string {
+  const m = LOCAL_DT.exec(local);
+  if (!m) throw new UniteShapeError();
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+/** The minutes between two zone-less local strings (the vendor's create and update take a duration, not an end). */
+function minutesBetween(startLocal: string, endLocal: string): number {
+  const t = (l: string) => Date.parse(`${l.replace(' ', 'T')}:00Z`);
+  const m = Math.round((t(endLocal) - t(startLocal)) / 60_000);
+  if (!Number.isFinite(m) || m <= 0 || m > 24 * 60) throw new UniteShapeError();
+  return m;
+}
+
+/** `Ada Test Person` → first `Ada Test`, last `Person`. A single word is refused: both names are mandatory. */
+function splitName(full: string): { first: string; last: string } {
+  const parts = full.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) throw new UniteRequestError(null);
+  return { first: parts.slice(0, -1).join(' '), last: parts[parts.length - 1] as string };
+}
+
+/** The patient part of a create or an update (mandatory in the document): never logged, never stored. */
+function patientBody(name: string, mobileE164: string): Json {
+  const { first, last } = splitName(name);
+  const mobile = countryDashNumber(mobileE164);
+  if (mobile === null) throw new UniteRequestError(null);
+  const w = WIRE.write;
+  // gender is mandatory and the Contact does not hold it: U (unknown) is the document's own value for that
+  return { [w.firstName]: first, [w.lastName]: last, [w.gender]: 'U', [w.mobile]: mobile };
+}
+
+/** The lifetime of an access token: the earlier of `expires_in` (minutes, per the document) and the token's own `exp`. */
+function lifetimeMs(accessToken: string, expiresInMinutes: number, nowMs: number): number {
+  let ms = expiresInMinutes * 60_000;
+  try {
+    const payload = accessToken.split('.')[1];
+    if (payload) {
+      const exp = (JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { exp?: unknown }).exp;
+      if (typeof exp === 'number' && Number.isFinite(exp) && exp * 1000 > nowMs)
+        ms = Math.min(ms, exp * 1000 - nowMs);
+    }
+  } catch {
+    // not a JWT: expires_in decides
+  }
+  return ms;
 }
 
 // ---- the client -----------------------------------------------------------------------------------------------
@@ -167,7 +262,7 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
   const timeoutMs = cfg.timeoutMs ?? REQUEST_TIMEOUT_MS;
   let token: TokenState | null = null;
 
-  async function credentials(): Promise<{ app_id: string; app_key: string }> {
+  async function credentials(): Promise<{ app_id: string; app_key: string; initial_token?: string }> {
     // the ONLY reveal of a Unite credential (test/secrets-boundary.test.ts)
     const raw = await cfg.secrets.reveal(cfg.credentialRef);
     let parsed: unknown;
@@ -178,7 +273,12 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     }
     if (!isObj(parsed) || typeof parsed.app_id !== 'string' || typeof parsed.app_key !== 'string')
       throw new UniteAuthError(401);
-    return { app_id: parsed.app_id, app_key: parsed.app_key };
+    // the vendor-issued first token that authorizes the authorize call (document 2.1); optional until the sandbox says
+    const initial =
+      typeof parsed.initial_token === 'string' && parsed.initial_token.length > 0
+        ? parsed.initial_token
+        : undefined;
+    return { app_id: parsed.app_id, app_key: parsed.app_key, ...(initial ? { initial_token: initial } : {}) };
   }
 
   async function send(
@@ -230,7 +330,10 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
           bearer: refreshToken as string,
           body: { app_id: cred.app_id, app_key: cred.app_key, token: token?.accessToken ?? '' },
         })
-      : await send('GET', WIRE.paths.authorize, { query: { app_id: cred.app_id, app_key: cred.app_key } });
+      : await send('GET', WIRE.paths.authorize, {
+          query: { app_id: cred.app_id, app_key: cred.app_key },
+          ...(cred.initial_token ? { bearer: cred.initial_token } : {}),
+        });
     if (r.status === 401 || r.status === 403) throw new UniteAuthError(401);
     if (r.status >= 400 || failed(r.body)) throw new UniteAuthError(401);
     const o = isObj(r.body) && isObj(r.body.Data) ? r.body.Data : r.body;
@@ -245,13 +348,10 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       expiresIn <= 0
     )
       throw new UniteShapeError();
-    token = {
-      accessToken,
-      refreshToken: newRefresh,
-      issuedAt: cfg.clock.now().getTime(),
-      expiresInMs: expiresIn * 1000,
-    };
-    return { accessToken, refreshToken: newRefresh, expiresIn };
+    const issuedAt = cfg.clock.now().getTime();
+    const expiresInMs = lifetimeMs(accessToken, expiresIn, issuedAt); // `expires_in` is in MINUTES (document 2.1)
+    token = { accessToken, refreshToken: newRefresh, issuedAt, expiresInMs };
+    return { accessToken, refreshToken: newRefresh, expiresIn: Math.floor(expiresInMs / 1000) };
   }
 
   async function ensureToken(): Promise<string> {
@@ -305,44 +405,58 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     authenticate,
 
     async getClinics(): Promise<UniteClinic[]> {
+      const c = WIRE.read.clinic;
       const rows = rowsOf(await call('GET', WIRE.paths.clinics));
-      return rows.map((o) => ({ ClinicId: str(o, 'clinicid'), Name: optStr(o, 'clinicname') ?? '' }));
+      return rows.map((o) => ({ ClinicId: str(o, c.id), Name: optStr(o, c.name) ?? '' }));
     },
 
     async getDoctors(clinicId: string): Promise<UniteDoctor[]> {
-      const rows = rowsOf(await call('GET', WIRE.paths.doctors, { query: { clinic_id: clinicId } }));
-      return rows.map((o) => ({
-        DoctorId: str(o, 'doctorid'),
-        ClinicId: clinicId,
-        Name: optStr(o, 'doctorname') ?? '',
-      }));
+      // the call takes no clinic: each doctor lists the clinics they work at, and the filter is ours
+      const d = WIRE.read.doctor;
+      const rows = rowsOf(await call('GET', WIRE.paths.doctors));
+      return rows
+        .filter((o) => Array.isArray(o[d.clinics]) && (o[d.clinics] as unknown[]).includes(clinicId))
+        .map((o) => ({ DoctorId: str(o, d.id), ClinicId: clinicId, Name: optStr(o, d.name) ?? '' }));
     },
 
     async getAllAppointments(clinicId: string, from: string, to: string): Promise<UniteAppointment[]> {
       const rows = limited(
         rowsOf(
           await call('GET', WIRE.paths.appointments, {
-            query: { clinic_id: clinicId, from_date: localToWire(from), to_date: localToWire(to) },
+            // dates only: the window is whole days (a day is the smallest piece that can be asked for)
+            query: { clinic_id: clinicId, from_date: localToWireDate(from), to_date: localToWireDate(to) },
           }),
         ),
       );
-      return rows.map(toAppointment);
+      // one row per appointment id, whatever the answer holds: a repeated id must not become two bookings
+      const byId = new Map<string, UniteAppointment>();
+      for (const o of rows) {
+        const a = toAppointment(o);
+        byId.set(a.AppointmentId, a);
+      }
+      return [...byId.values()];
     },
 
     async getAvailableSlots(clinicId: string, doctorId: string, fromDate: string): Promise<UniteSlot[]> {
-      const rows = rowsOf(
-        await call('GET', WIRE.paths.slots, {
-          query: { clinic_id: clinicId, doctor_id: doctorId, date: fromDate },
-        }),
-      );
-      return rows.map((o) => {
-        const day = str(o, 'date');
-        return {
-          DoctorId: doctorId,
-          StartTime: slotToLocal(day, str(o, 'starttime')),
-          EndTime: slotToLocal(day, str(o, 'endtime')),
-        };
+      const asDate = /^\d{4}-\d{2}-\d{2}/.test(fromDate)
+        ? localToWireDate(`${fromDate.slice(0, 10)} 00:00`)
+        : fromDate;
+      const body = await call('GET', WIRE.paths.slots, {
+        query: { clinic_id: clinicId, doctor_id: doctorId, date: asDate },
       });
+      // `Data` is an object: { "YYYY-MM-DD": ["07:00 AM", ...] } for seven days; start times only
+      const data = isObj(body) ? body.Data : undefined;
+      if (!isObj(data)) throw new UniteShapeError();
+      const out: UniteSlot[] = [];
+      for (const [day, times] of Object.entries(data)) {
+        if (!Array.isArray(times)) throw new UniteShapeError();
+        for (const t of times) {
+          if (typeof t !== 'string') throw new UniteShapeError();
+          const start = slotToLocal(day, t);
+          out.push({ DoctorId: doctorId, StartTime: start, EndTime: addMinutes(start, SLOT_MINUTES) });
+        }
+      }
+      return out;
     },
 
     async patientSearch(query: PatientQuery): Promise<UnitePatient[]> {
@@ -369,18 +483,15 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       clinicId: string,
       appt: Omit<UniteAppointment, 'AppointmentId'>,
     ): Promise<string> {
-      const w = WIRE.appointment;
+      // Unite finds the patient by name and mobile (or creates one): there is no PIN, no end time and no status here
+      const w = WIRE.write;
       const body = await call('POST', WIRE.paths.create, {
         body: {
+          ...patientBody(appt.PatientName, appt.PatientMobile),
           [w.clinic]: clinicId,
           [w.doctor]: appt.DoctorId,
-          [w.pin]: appt.PatientPIN,
-          [w.name]: appt.PatientName,
-          [w.mobile]: appt.PatientMobile,
           [w.start]: localToWire(appt.StartTime),
-          [w.end]: localToWire(appt.EndTime),
-          [w.status]: appt.StatusCode,
-          [w.visitType]: appt.VisitType,
+          [w.duration]: String(minutesBetween(appt.StartTime, appt.EndTime)),
         },
       });
       const o = isObj(body) && isObj(body.Data) ? body.Data : body;
@@ -391,22 +502,30 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
     async rescheduleAppointment(
       appointmentId: string,
       changes: Partial<Pick<UniteAppointment, 'StartTime' | 'EndTime' | 'DoctorId'>>,
+      current?: UniteAppointment,
     ): Promise<void> {
-      const w = WIRE.appointment;
+      // The vendor's update is a FULL update (document 7.2: patient, clinic, doctor, start are all mandatory), so the
+      // record as freshly read is the base and only the changed values replace it. Without it nothing is sent.
+      if (!current) throw new UniteShapeError();
+      const w = WIRE.write;
+      const start = changes.StartTime ?? current.StartTime;
+      const end = changes.EndTime ?? current.EndTime;
       await call('POST', WIRE.paths.update, {
         body: {
-          [w.id]: appointmentId,
-          ...(changes.StartTime ? { [w.start]: localToWire(changes.StartTime) } : {}),
-          ...(changes.EndTime ? { [w.end]: localToWire(changes.EndTime) } : {}),
-          ...(changes.DoctorId ? { [w.doctor]: changes.DoctorId } : {}),
+          [w.id]: idNumber(appointmentId),
+          ...patientBody(current.PatientName, current.PatientMobile),
+          [w.clinic]: current.ClinicId,
+          [w.doctor]: changes.DoctorId ?? current.DoctorId,
+          [w.start]: localToWire(start),
+          [w.duration]: String(minutesBetween(start, end)),
         },
       });
     },
 
     async updateAppointmentStatus(appointmentId: string, statusCode: string): Promise<void> {
-      const w = WIRE.appointment;
+      const w = WIRE.write;
       await call('POST', WIRE.paths.updateStatus, {
-        body: { [w.id]: appointmentId, [w.status]: statusCode },
+        body: { [w.id]: idNumber(appointmentId), [w.status]: statusCode },
       });
     },
   };

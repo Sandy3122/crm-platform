@@ -43,3 +43,10 @@ export function formatPhone(e164: string, displayCountry: string): string {
   if (!parsed) return e164;
   return parsed.country === displayCountry ? parsed.formatNational() : parsed.formatInternational();
 }
+
+/** An E.164 number as `971-501234567` (country code, a dash, the national number), or null when it cannot be read. */
+export function countryDashNumber(e164: string): string | null {
+  const parsed = parsePhoneNumberFromString(e164);
+  if (!parsed) return null;
+  return `${parsed.countryCallingCode}-${parsed.nationalNumber}`;
+}

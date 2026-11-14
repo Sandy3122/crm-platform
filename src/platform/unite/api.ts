@@ -34,6 +34,8 @@ export interface UniteApi {
   rescheduleAppointment(
     appointmentId: string,
     changes: Partial<Pick<UniteAppointment, 'StartTime' | 'EndTime' | 'DoctorId'>>,
+    /** the record as freshly read: the vendor's update is a full update, so the HTTP client builds the body from it */
+    current?: UniteAppointment,
   ): Promise<void>;
   updateAppointmentStatus(appointmentId: string, statusCode: string): Promise<void>;
 }
