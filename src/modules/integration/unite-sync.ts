@@ -13,6 +13,7 @@
 // reminder trigger fires for appointments that already existed (PADR-079). Later polls use origin `sync` with events.
 // Nothing here logs: the audit rows and change entries carry ids, versions and codes only.
 import { audit } from '../../platform/audit/index.ts';
+import { linkRebooking } from '../../platform/booking/commands.ts';
 import {
   createExternalBooking,
   type ExternalAttendeeStatus,
@@ -30,6 +31,7 @@ import {
   fingerprint,
   mapUniteStatus,
   parseZonedTime,
+  type StoredLink,
   type SyncApplier,
   type UniteAppointment,
 } from '../../platform/unite/index.ts';
@@ -41,17 +43,31 @@ import {
   createContact,
   findContactByExternalRef,
 } from '../contact/index.ts';
+import { type InquiryCtx, linkAttendee, listInquiriesOfContact } from '../inquiry/index.ts';
 import { createResource, type SchedulingCtx } from '../scheduling/index.ts';
+import { openAttention, resolveAttentionFor } from './attention.ts';
 
 export const UNITE_PIN_KIND = 'unite_pin';
+/** A new appointment this soon after a cancellation we detected may be the same visit moved (PADR-046). */
+export const REBOOK_WINDOW_MS = 30 * 60_000;
 
 /** Something a person must look at (M3-08 makes these a queue). Ids and codes only. */
 export interface AttentionItem {
-  kind: 'unknown_status' | 'bad_time' | 'no_pin' | 'reopened' | 'attendance_reverted';
+  kind:
+    | 'unknown_status'
+    | 'bad_time'
+    | 'no_pin'
+    | 'reopened'
+    | 'attendance_reverted'
+    | 'missing'
+    | 'needs_attention'
+    | 'possible_rebooking';
   connectionId: string;
   locationId: string;
   appointmentId: string;
   bookingId?: string;
+  relatedBookingId?: string;
+  dueAt?: Date;
 }
 
 export interface UniteSyncDeps {
@@ -124,8 +140,9 @@ class Applier {
       .execute())
       this.#visitTypes.set(v.raw_value, v.service_id);
 
+    // changes first: a cancellation seen in this snapshot is what a new appointment of the same person may be linked to
+    for (const c of change.changed) await this.#change(c.link, c.current);
     for (const appt of change.added) await this.#add(appt);
-    for (const c of change.changed) await this.#change(c.link.bookingId, c.link.linkId, c.current);
 
     const touched = change.unchanged.map((u) => u.link.linkId);
     if (touched.length > 0)
@@ -133,6 +150,78 @@ class Applier {
                    set last_seen_at = ${this.#in.now}, sync_state = 'in_sync',
                        version = case when sync_state = 'in_sync' then version else version + 1 end
                  where id = any(${touched}::uuid[])`.execute(this.#tx.db);
+    // an appointment that was missing and is here again: its open items end by themselves
+    const back = [...change.unchanged.map((u) => u.link), ...change.changed.map((c) => c.link)].filter(
+      (l) => l.syncState !== 'in_sync',
+    );
+    await resolveAttentionFor(
+      this.#tx,
+      this.#deps,
+      {
+        connectionId: connection.id,
+        appointmentIds: back.map((l) => l.appointmentId),
+        kinds: ['missing', 'needs_attention'],
+      },
+      'restored',
+      this.#correlationId,
+    );
+
+    for (const l of change.missing) await this.#missing(l);
+  }
+
+  /**
+   * An appointment the snapshot lacks (PADR-046): nothing is cancelled, ever. The first absence marks the link
+   * `missing_in_external` and opens a "missing" item that holds its reminders (a person decides); a later absence in a
+   * WIDE window (nightly or the sweep) confirms it as needs-attention. If it comes back, the items end by themselves.
+   */
+  async #missing(l: StoredLink): Promise<void> {
+    const base = {
+      connectionId: this.#in.connection.id,
+      locationId: this.#in.locationId,
+      appointmentId: l.appointmentId,
+      bookingId: l.bookingId,
+    };
+    if (l.syncState === 'in_sync') {
+      await this.#tx.db
+        .updateTable('platform.booking_external_link')
+        .set({ sync_state: 'missing_in_external', updated_at: this.#in.now })
+        .set((eb) => ({ version: eb('version', '+', 1) }))
+        .where('id', '=', l.linkId)
+        .execute();
+      // a person must look before the reminder would go out: due an hour before the visit, or at once if that has passed
+      const b = await this.#tx.db
+        .selectFrom('platform.booking')
+        .select('starts_at')
+        .where('id', '=', l.bookingId)
+        .executeTakeFirstOrThrow();
+      const due = new Date(Math.max(this.#in.now.getTime(), new Date(b.starts_at).getTime() - 60 * 60_000));
+      await openAttention(
+        this.#tx,
+        this.#deps,
+        { ...base, kind: 'missing', dueAt: due },
+        this.#correlationId,
+      );
+      await audit(this.#tx, {
+        actorType: 'system',
+        actorId: null,
+        action: 'unite.sync.appointment.missing',
+        entityType: 'booking',
+        entityId: l.bookingId,
+        correlationId: this.#correlationId,
+        data: {},
+      });
+    } else if (
+      l.syncState === 'missing_in_external' &&
+      (this.#in.window === 'nightly' || this.#in.window === 'sweep')
+    ) {
+      await this.#tx.db
+        .updateTable('platform.booking_external_link')
+        .set({ sync_state: 'needs_attention', updated_at: this.#in.now })
+        .set((eb) => ({ version: eb('version', '+', 1) }))
+        .where('id', '=', l.linkId)
+        .execute();
+      await openAttention(this.#tx, this.#deps, { ...base, kind: 'needs_attention' }, this.#correlationId);
+    }
   }
 
   // ---- mapping -----------------------------------------------------------------------------------------------
@@ -144,14 +233,22 @@ class Applier {
     return startsAt && endsAt && endsAt > startsAt ? { startsAt, endsAt } : null;
   }
 
-  async #attention(kind: AttentionItem['kind'], a: UniteAppointment, bookingId?: string): Promise<void> {
-    await this.#deps.onAttention?.(this.#tx, {
+  async #attention(
+    kind: AttentionItem['kind'],
+    a: UniteAppointment,
+    bookingId?: string,
+    extra: Pick<AttentionItem, 'relatedBookingId' | 'dueAt'> = {},
+  ): Promise<void> {
+    const item: AttentionItem = {
       kind,
       connectionId: this.#in.connection.id,
       locationId: this.#in.locationId,
       appointmentId: a.AppointmentId,
       ...(bookingId ? { bookingId } : {}),
-    });
+      ...extra,
+    };
+    await openAttention(this.#tx, this.#deps, item, this.#correlationId);
+    await this.#deps.onAttention?.(this.#tx, item);
   }
 
   /** The doctor's resource: created the first time the doctor is seen (key: connection + DoctorId). */
@@ -293,9 +390,12 @@ class Applier {
       .execute();
     await this.#record(made.bookingId, made.version, 'created', 'unite.sync.booking.created');
     if (!status.known) await this.#attention('unknown_status', a, made.bookingId);
+    if (status.booking === 'booked' && !this.#in.firstLoad)
+      await this.#tryRebook(a, made.bookingId, made.attendeeId, contactId);
   }
 
-  async #change(bookingId: string, linkId: string, a: UniteAppointment): Promise<void> {
+  async #change(link: StoredLink, a: UniteAppointment): Promise<void> {
+    const { bookingId, linkId } = link;
     const t = this.#times(a);
     if (!t) return this.#attention('bad_time', a, bookingId);
     const status = mapStatus(a.StatusCode);
@@ -350,6 +450,94 @@ class Applier {
       await this.#record(bookingId, result.version, 'updated', 'unite.sync.booking.updated');
     if (!status.known) await this.#attention('unknown_status', a, bookingId);
     for (const f of result.flags) await this.#attention(f, a, bookingId);
+  }
+
+  /**
+   * Cancel-and-recreate (PADR-046): Unite has no "move", so a front desk that moves a patient cancels one appointment and
+   * creates another. A NEW appointment of the same person within 30 minutes of a cancellation we detected, at the same
+   * Location, is linked to it when the person has exactly one open Inquiry linked to the cancelled booking (the cancel
+   * is marked `rebooked`, the Inquiry follows, audited). Anything less certain (another clinic, several candidates, no
+   * or several open Inquiries) goes to the staff queue as a possible rebooking; nothing is ever guessed.
+   */
+  async #tryRebook(
+    a: UniteAppointment,
+    newBookingId: string,
+    newAttendeeId: string,
+    contactId: string,
+  ): Promise<void> {
+    const since = new Date(this.#in.now.getTime() - REBOOK_WINDOW_MS);
+    type Row = { booking_id: string; attendee_id: string; location_id: string; clinic_id: string };
+    const recent = (samePerson: ReturnType<typeof sql>) =>
+      sql<Row>`
+      select l.booking_id, at.id as attendee_id, b.location_id, l.clinic_id
+        from platform.booking_external_link l
+        join platform.booking b on b.id = l.booking_id
+        join platform.booking_attendee at on at.booking_id = b.id
+       where l.unite_connection_id = ${this.#in.connection.id} and ${samePerson}
+         and b.status = 'cancelled' and b.rebooked_booking_id is null and l.raw_status = 'CVI'
+         and l.updated_at >= ${since} and l.booking_id <> ${newBookingId}
+       order by l.updated_at desc`.execute(this.#tx.db);
+    const same = (await recent(sql`at.contact_id = ${contactId}`)).rows;
+    // the same PIN at ANOTHER clinic of the connection is another Contact: a possible rebooking at best
+    const elsewhere = (
+      await recent(sql`at.contact_id in (
+        select r.contact_id from contact.external_ref r
+         where r.connection_id = ${this.#in.connection.id} and r.kind = ${UNITE_PIN_KIND}
+           and r.value = ${a.PatientPIN} and r.scope <> ${this.#in.clinicId} and r.contact_id <> ${contactId})`)
+    ).rows;
+
+    const strong = same.filter(
+      (r) => r.location_id === this.#in.locationId && r.clinic_id === this.#in.clinicId,
+    );
+    if (strong.length === 1 && same.length === 1) {
+      const old = strong[0] as Row;
+      const linked = (
+        await sql<{ inquiry_id: string }>`select inquiry_id from platform.rv_inquiry_attendee
+                                           where booking_attendee_id = ${old.attendee_id}`.execute(
+          this.#tx.db,
+        )
+      ).rows.map((r) => r.inquiry_id);
+      const open = (await listInquiriesOfContact(this.#tx, contactId)).filter(
+        (i) => i.outcome === 'open' && linked.includes(i.id),
+      );
+      if (open.length === 1) {
+        await linkRebooking(
+          this.#tx,
+          {
+            clock: this.#deps.clock,
+            events: { bus: this.#deps.bus, origin: 'sync', correlationId: this.#correlationId },
+          },
+          { cancelledBookingId: old.booking_id, newBookingId },
+        );
+        const ictx: InquiryCtx = {
+          tx: this.#tx,
+          clock: this.#deps.clock,
+          registry: this.#deps.registry,
+          actor: { actorType: 'system', actorId: null, correlationId: this.#correlationId },
+          origin: 'sync',
+          bus: this.#deps.bus,
+        };
+        await linkAttendee(ictx, (open[0] as { id: string }).id, {
+          bookingAttendeeId: newAttendeeId,
+          method: 'auto_matched',
+        });
+        await audit(this.#tx, {
+          actorType: 'system',
+          actorId: null,
+          action: 'unite.sync.rebooking.linked',
+          entityType: 'booking',
+          entityId: old.booking_id,
+          correlationId: this.#correlationId,
+          data: { new_booking_id: newBookingId },
+        });
+        return;
+      }
+    }
+    const candidate = strong[0] ?? same[0] ?? elsewhere[0];
+    if (candidate)
+      await this.#attention('possible_rebooking', a, newBookingId, {
+        relatedBookingId: candidate.booking_id,
+      });
   }
 
   async #record(
