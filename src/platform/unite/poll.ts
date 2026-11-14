@@ -472,6 +472,21 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         const at = clock.now();
         // the claim is held until this transaction commits: a lost claim rolls the whole apply back
         if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
+        // The binding may have changed while Unite was being asked (no transaction was open): an unbind, a rebind to
+        // another clinic or connection, a pause. Re-read it under a row lock, in the transaction that applies: an unbind
+        // waits for this apply, and an apply never writes bookings into a Location that Scheduling owns again (A8).
+        const bound = (
+          await sql<{ clinic_id: string; c_state: string; health: string }>`
+            select b.external_clinic_id as clinic_id, c.state as c_state, c.health
+              from platform.location_booking_connection b
+              join platform.unite_connection c on c.id = b.unite_connection_id
+             where b.location_id = ${c.window.locationId} and b.unite_connection_id = ${conn.id} and b.state = 'active'
+             for update of b`.execute(tx.db)
+        ).rows[0];
+        if (!bound || bound.clinic_id !== clinicId || bound.c_state !== 'active')
+          return { status: 'dropped', reason: 'unbound_or_changed' };
+        if (bound.health !== 'healthy')
+          return { status: 'reschedule', notBefore: new Date(at.getTime() + HOLD_RETRY_MS) };
         const links = await loadLinks(
           tx,
           conn.id,

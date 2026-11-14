@@ -2,7 +2,7 @@
 // external booking connection, or Scheduling when it has none. Reads platform.location_booking_connection inside the
 // caller's tenant transaction; another tenant's Location has no visible rows, so it reads as Scheduling (the caller
 // has already established that the Location is theirs).
-import type { TenantTx } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { assertFieldWritable, type BookingSource, bookingSourceFor } from './source.ts';
 
 export async function bookingSourceOfLocation(tx: TenantTx, locationId: string): Promise<BookingSource> {
@@ -17,6 +17,11 @@ export async function bookingSourceOfLocation(tx: TenantTx, locationId: string):
 
 /** Scheduling configuration of a Location is owned by the external system on such a Location: 422. */
 export async function assertSchedulingOwns(tx: TenantTx, locationId: string): Promise<void> {
+  // The Location row is held FOR SHARE until the caller's transaction ends: a binding of this Location to an external
+  // system (which locks the row FOR UPDATE and counts the live bookings) waits for a booking that has already passed
+  // this check, and a booking that starts after the binding sees it. Without the lock a booking could commit
+  // just after the bind counted zero, leaving a Scheduling booking with occupancy at an external Location.
+  await sql`select id from platform.location where id = ${locationId} for share`.execute(tx.db);
   assertFieldWritable(await bookingSourceOfLocation(tx, locationId), true);
 }
 
