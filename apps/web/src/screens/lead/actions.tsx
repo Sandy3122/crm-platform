@@ -3,8 +3,8 @@
 // "New deal" and "New activity". All run from side sheets (no route, so nothing about the person is in the address).
 // The stage can be changed on any lead: moving a closed lead to an open stage is how it is reopened (the API has no
 // separate reopen). The buttons show for everyone: the client has no permissions source, so a 403 is shown in words.
-import { ArrowRightLeft, Pencil, Plus } from 'lucide-react';
-import { lazy, useState } from 'react';
+import { ArrowRightLeft, CalendarPlus, Pencil, Plus } from 'lucide-react';
+import { lazy, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -16,10 +16,13 @@ import { FormSheet } from '@/records/form-sheet';
 import { lower, t } from '@/records/t';
 import { NewActivityButton } from '../activity/actions';
 import { NewDealButton } from '../deal/actions';
+import { appointmentWord, bookTitle } from './book-words';
 import { type Lead, useLeadRecord } from './shared';
 
 const LeadForm = lazy(() => import('./form'));
 const StageForm = lazy(() => import('./stage-form'));
+// the booking sheet is loaded when the button is pressed, never with the page (it carries the calendar's reads)
+const BookForm = lazy(() => import('./book-form'));
 
 /** "New lead" for the Contact's leads tab. After a save it opens the new Lead. */
 export function NewLeadButton({ contact }: { contact: { id: string; location_id?: string | null } }) {
@@ -64,6 +67,9 @@ export function NewLeadButton({ contact }: { contact: { id: string; location_id?
 export function LeadActions({ lead }: { lead: Lead }) {
   const [editing, setEditing] = useState(false);
   const [staging, setStaging] = useState(false);
+  const [booking, setBooking] = useState(false);
+  // true while the booking and its link are being sent: the sheet cannot be closed by the person until it ends
+  const bookingBusy = useRef(false);
   const read = useLeadRecord(lead.id);
   const etag = read.data?.etag ?? null;
   const lead1 = lower(entityLabel('inquiry', 'one'));
@@ -84,6 +90,10 @@ export function LeadActions({ lead }: { lead: Lead }) {
         variant="outline"
         subject={{ leadId: lead.id, contactId: lead.contact_id, locationId: lead.location_id }}
       />
+      <Button variant="outline" onPress={() => setBooking(true)}>
+        <Icon icon={CalendarPlus} name="CalendarPlus" className="size-4" />
+        {bookTitle()}
+      </Button>
       <FormSheet
         open={editing}
         onClose={() => setEditing(false)}
@@ -127,6 +137,28 @@ export function LeadActions({ lead }: { lead: Lead }) {
             toast(t('leads.stage.done', 'Stage changed'));
           }}
         />
+      </FormSheet>
+      <FormSheet
+        open={booking}
+        onClose={() => {
+          if (!bookingBusy.current) setBooking(false);
+        }}
+        title={bookTitle()}
+        description={
+          name
+            ? t(
+                'leads.book.description.named',
+                'Book a free time for {name}. The {appointment} is linked to this {lead}.',
+                { name, lead: lead1, appointment: lower(appointmentWord()) },
+              )
+            : t('leads.book.description', 'Book a free time. The {appointment} is linked to this {lead}.', {
+                lead: lead1,
+                appointment: lower(appointmentWord()),
+              })
+        }
+        fields={4}
+      >
+        <BookForm lead={lead} working={bookingBusy} onClose={() => setBooking(false)} />
       </FormSheet>
     </>
   );
