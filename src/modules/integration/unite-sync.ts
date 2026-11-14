@@ -43,9 +43,10 @@ import {
   createContact,
   findContactByExternalRef,
 } from '../contact/index.ts';
-import { type InquiryCtx, linkAttendee, listInquiriesOfContact } from '../inquiry/index.ts';
+import { type InquiryCtx, linkAttendee } from '../inquiry/index.ts';
 import { createResource, type SchedulingCtx } from '../scheduling/index.ts';
 import { openAttention, resolveAttentionFor } from './attention.ts';
+import { openInquiryOfAttendee } from './rebook.ts';
 
 export const UNITE_PIN_KIND = 'unite_pin';
 /** A new appointment this soon after a cancellation we detected may be the same visit moved (PADR-046). */
@@ -491,16 +492,8 @@ class Applier {
     );
     if (strong.length === 1 && same.length === 1) {
       const old = strong[0] as Row;
-      const linked = (
-        await sql<{ inquiry_id: string }>`select inquiry_id from platform.rv_inquiry_attendee
-                                           where booking_attendee_id = ${old.attendee_id}`.execute(
-          this.#tx.db,
-        )
-      ).rows.map((r) => r.inquiry_id);
-      const open = (await listInquiriesOfContact(this.#tx, contactId)).filter(
-        (i) => i.outcome === 'open' && linked.includes(i.id),
-      );
-      if (open.length === 1) {
+      const inquiryId = await openInquiryOfAttendee(this.#tx, old.attendee_id, contactId);
+      if (inquiryId !== null) {
         await linkRebooking(
           this.#tx,
           {
@@ -517,7 +510,7 @@ class Applier {
           origin: 'sync',
           bus: this.#deps.bus,
         };
-        await linkAttendee(ictx, (open[0] as { id: string }).id, {
+        await linkAttendee(ictx, inquiryId, {
           bookingAttendeeId: newAttendeeId,
           method: 'auto_matched',
         });

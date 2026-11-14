@@ -172,7 +172,7 @@ export async function resolveAttentionItem(
   tx: TenantTx,
   deps: Deps,
   id: string,
-  by: { membershipId: string; correlationId: string },
+  by: { membershipId: string; correlationId: string; actorType?: 'membership' | 'service_client' },
   resolution: AttentionResolution,
 ): Promise<AttentionRecord | null> {
   if (!isUuid(id)) return null;
@@ -195,7 +195,7 @@ export async function resolveAttentionItem(
     correlationId: by.correlationId,
   });
   await audit(tx, {
-    actorType: 'membership',
+    actorType: by.actorType ?? 'membership',
     actorId: by.membershipId,
     action: 'unite.sync.attention.resolved',
     entityType: 'sync_attention_item',
@@ -206,6 +206,11 @@ export async function resolveAttentionItem(
   return toRecord(row);
 }
 
+/**
+ * The queue, newest first (created_at, then id). `after` is the last item of the previous page (keyset paging: the
+ * order is by the business clock's time, which need not follow the database's id order). The caller asks for one
+ * more than it shows to know whether a next page exists.
+ */
 export async function listAttention(
   tx: TenantTx,
   q: {
@@ -213,7 +218,7 @@ export async function listAttention(
     kind?: AttentionKind;
     locationIds?: string[];
     limit: number;
-    after?: string;
+    after?: { createdAt: Date; id: string };
   },
 ): Promise<AttentionRecord[]> {
   let b = tx.db
@@ -224,8 +229,26 @@ export async function listAttention(
   if (q.state) b = b.where('state', '=', q.state);
   if (q.kind) b = b.where('kind', '=', q.kind);
   if (q.locationIds) b = b.where('location_id', 'in', q.locationIds);
-  if (q.after && isUuid(q.after)) b = b.where('id', '<', q.after);
+  const after = q.after;
+  if (after)
+    b = b.where((eb) =>
+      eb.or([
+        eb('created_at', '<', after.createdAt),
+        eb.and([eb('created_at', '=', after.createdAt), eb('id', '<', after.id)]),
+      ]),
+    );
   return (await b.limit(q.limit).execute()).map(toRecord);
+}
+
+/** One item of the queue (any state), or null when unknown, malformed or another tenant's. */
+export async function getAttention(tx: TenantTx, id: string): Promise<AttentionRecord | null> {
+  if (!isUuid(id)) return null;
+  const r = await tx.db
+    .selectFrom('platform.sync_attention_item')
+    .select(COLUMNS)
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return r ? toRecord(r) : null;
 }
 
 /** True while an open item holds the booking's reminders back (a missing appointment, PADR-046). */
