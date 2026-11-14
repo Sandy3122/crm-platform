@@ -56,7 +56,8 @@ Facts the owner must supply: none for M3 (simulator data is invented). The live 
 ---
 
 ## M3-01 Search route `POST /v1/search` (Contacts first) and 40P01 mapping (M2 gaps 3 and 12)
-Status: in progress (Claude Code) · Depends on: M2 merged · Migration: no · Decisions: PADR-040 search layer, M2-CLOSE §6 row 5
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M2 merged · Migration: no · Decisions: PADR-040 search layer, M2-CLOSE §6 row 5
+**Evidence:** done 2026-11-14 (Claude Code). `POST /v1/search` for Contacts (text in the body, 50 a page, cursor, no totals; result `{id, name, location_id, date_of_birth, phone_last4}` so two people of one name can be told apart); a Contact is written to the search index in the SAME transaction as every change (create, update, phone add/remove, merge): the index was never written before, so the route would have found nobody; held Contacts are filtered by the hold table, not by the index row; deadlock/serialization failures answer a retryable 503; the add-person picker searches through it. Tests: `contact-search-api` 23, `contact-search-treating` 11, `http-deadlock` 2; mutation checks run (indexing removed, hold check removed, Location re-check removed). `isolation-auditor` found two mediums, both fixed with tests; `ui-reviewer` found one high (names alone) and five lows, all fixed.
 Steps: (1) `POST /v1/search` as the accepted PADR-013 Stage 11 note fixes it (05a:393: text in the JSON body, read-only, exempt from Idempotency-Key, 50 per page, cursor, no totals, display names under field visibility); the plan's first name `/v1/contacts/search` was wrong and is dropped. This task serves `entity_type: contact` only (other entity types answer 400 until their presenters exist); through the one search layer (`findCandidates`); (2) the add-person picker uses it; (3) map 40P01 to a retryable Problem (or one retry inside `withTenant`), reusing an existing code.
 - [ ] `test/contact-search-api.test.ts`: name, phone and external-ref hits; paging; another tenant gets empty results; erased Contacts absent.
 - [ ] A forced-deadlock test answers retryable instead of 500.
@@ -73,7 +74,8 @@ Steps: (1) PADR-079 (PROPOSED) in `docs/decisions/05f_*.md`: first load, sync en
 Isolation: none (pure). Reviewers: independent-reviewer.
 
 ## M3-03 Secret store seam and migration 000034
-Status: todo · Depends on: M3-02 · Migration: **000034** · Decisions: PADR-041, 015, 037, rows 8 and 10
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-02 · Migration: **000034** · Decisions: PADR-041, 015, 037, rows 8 and 10
+**Evidence:** done 2026-11-14. Secret-store seam (`src/platform/secrets`: in memory and local file, refused in production; `reveal` called only by the Unite HTTP client, enforced by `test/secrets-boundary.test.ts`), credentials redacted in URLs and forms, migration 000034 COMMITTED (six tables; `migration-reviewer` found 2 mediums and 5 lows, all fixed: a Unite PIN is never stored without its clinic, column-level grants, index for the due scan). `test/proofs/a1-m3-coverage.test.ts` covers RLS, cross-tenant references and the constraints.
 Tables: `unite_connection`; new columns on `location_booking_connection`; `unite_doctor_map`; `unite_visit_type_map`; `contact_external_ref`; `booking_external_link`; `unite_window_state`; change-entry entity types widened (the 000031 pattern).
 - [ ] `db-catalog` passes; RLS isolation test per table; A1 coverage lists them.
 - [ ] Partial unique index: two active bindings on one Location fail; a clinic id unique per (tenant, connection).
@@ -81,7 +83,8 @@ Tables: `unite_connection`; new columns on `location_booking_connection`; `unite
 Isolation: tenant B cannot see or bind tenant A's connection; a cross-tenant FK insert fails. Reviewers: migration-reviewer, isolation-auditor.
 
 ## M3-04 Unite HTTP client behind `UniteApi`
-Status: todo · Depends on: M3-03 · Migration: no · Decisions: R-001 (07:47-101), PADR-046 auth, row 14
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-03 · Migration: no · Decisions: R-001 (07:47-101), PADR-046 auth, row 14
+**Evidence:** done 2026-11-14. `src/platform/unite/http.ts` behind `UniteApi` (token refresh at 80% of expires_in, a 401 triggers one refresh then the call once more, typed errors, 2,000 rows / 5 MB limits, no URL, key, token or vendor text in any error). One contract suite runs against the simulator and the client over a local fake that uses its OWN literal wire names. **The wire field names are the best reading of the research notes and UNVERIFIED until the daily contract check and the live proofs of Q-046 B run against the sandbox** (they are in one table, `WIRE`). `UniteApi.rescheduleAppointment` returns nothing: after any write the caller re-reads.
 Steps: `src/platform/unite/http.ts` with an injected fetch; token manager (refresh at 80% of `expires_in`; 401 → one refresh → unhealthy); `dd-MM-yyyy HH:mm` parse/format with the Location zone, raw kept; body `Status: 'Failed'` → typed errors; shape validation → `UniteShapeError`; split above 2,000 rows or 5 MB.
 - [ ] One contract suite runs against both the simulator and the HTTP client (local fake) with the same expectations.
 - [ ] Log-capture test: no URL, app_key or token in the logger or an error message.
@@ -89,13 +92,15 @@ Steps: `src/platform/unite/http.ts` with an injected fetch; token manager (refre
 Reviewers: independent-reviewer, isolation-auditor.
 
 ## M3-05 Connection service: bind Locations, map doctors and VisitTypes, health
-Status: todo · Depends on: M3-04 · Migration: no · Decisions: PADR-015, 037, 061, rows 6 and 10
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-04 · Migration: no · Decisions: PADR-015, 037, 061, rows 6 and 10
+**Evidence:** done 2026-11-14. Admin routes (`src/modules/integration`): create, rotate, pause/resume, bind/unbind a Location (refused while live bookings exist in the system being left), visit-type map, doctors list; binding makes every Scheduling write answer 422 at that Location. 27 tests (a not-yours id answers the same 404 byte for byte). Deviation: "already bound" and "live bookings" answer 400 `bad_request` with an `errors[]` code, no 409 code fits. Bind enqueues the first poll of each window and the connection's watch.
 Steps: admin routes and commands to create a connection (secret put), bind a Location, list and edit the VisitType and doctor maps, read health, pause and reconnect; auto-create doctors and the unmapped service on connect; change feed and audit on each write; Idempotency-Key.
 - [ ] `test/unite-connection-api.test.ts`: binding makes `bookingSourceOfLocation` external (scheduling routes answer 422); a second active binding gives 409; a credential never appears in any response.
 Isolation: not-yours, unknown and malformed ids answer the same 404. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M3-06 Poll work kinds, pacer and snapshot persistence
-Status: todo · Depends on: M3-05 · Migration: no · Decisions: PADR-046 windows, PADR-022, row 11
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-05 · Migration: no · Decisions: PADR-046 windows, PADR-022, row 11
+**Evidence:** done 2026-11-14. `unite.poll` (pool b): per (connection, Location, window); one paced call at a time (`pacer_*` columns, 2 a second); only a COMPLETE snapshot is diffed (timeout, partial, shape: window unknown, retried with a backoff); oversized windows are read in halves; mass-absence guard; first-load flag; holds while the connection is unhealthy or a write is open. The apply re-checks the binding under a row lock (audit M1). 25 poll tests + 8 window tests; mutation checks on the guard and the pacer.
 Steps: `unite.poll` (pool b, ordering key `unite:poll:<conn>:<loc>:<window>`, self-rescheduling with jitter, pause hold); the pacer row; writes-first yield; complete-only diff against `booking_external_link` fingerprints; window state; nightly sweep.
 - [ ] Partial, timeout or shape error → window unknown, no diff, retried (A9 case 1 on the database).
 - [ ] 20 queued polls on one connection never exceed 1 in flight or 2/s (clock-driven); a pending write makes the poll yield.
@@ -103,7 +108,8 @@ Steps: `unite.poll` (pool b, ordering key `unite:poll:<conn>:<loc>:<window>`, se
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M3-07 Sync apply through Scheduling (origin sync) and first load
-Status: todo · Depends on: M3-06 · Migration: no · Decisions: rows 1-7, PADR-006, 027
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-06 · Migration: no · Decisions: rows 1-7, PADR-006, 027
+**Evidence:** done 2026-11-14. The sync entry (`src/platform/booking/external.ts`: bookings from Unite without occupancy rows; the ONLY importer is the applier, scanned by a test) and the applier (`src/modules/integration/unite-sync.ts`): PIN as the only way to a Contact, doctors and visit types that never block, PADR-027 status map, first load = origin `import` and NO business events (200 appointments, 0 events). External References are searchable, move on a merge, are deleted by an erasure. 000035 started (`current.sql`): an external booking may change doctor; a database guard refuses to move a resource link that holds occupancy rows. PADR-079 wording corrected: Contacts carry origin `sync` even in a first load.
 Steps: `applyExternalAppointment` in `src/modules/scheduling/` (create, update, cancel, attendance; explicit start and end; no occupancy; system actor); Contact by PIN ref; first-load pass (origin `import`, no events) then `sync`; external wins on owned fields (CRM patch → 422 `field_owned_by_external_system`).
 - [ ] First load of 200 simulated appointments: 200 bookings, 0 `booking.created` events, change entries origin `import`; the next snapshot's new appointment emits exactly one event, origin `sync`.
 - [ ] Overlapping appointments for one doctor apply without 23P01.
@@ -111,20 +117,23 @@ Steps: `applyExternalAppointment` in `src/modules/scheduling/` (create, update, 
 Isolation: an appointment never links to another tenant's Contact even with the same PIN. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M3-08 Migration 000035: absence, mass-absence, rebook linking, grace hold
-Status: todo · Depends on: M3-07 · Migration: **000035** (`external_operation`, `sync_attention_item`, `sync_state` read view) · Decisions: PADR-046 absence, rebook, grace; row 12
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-07 · Migration: **000035** (`external_operation`, `sync_attention_item`, `sync_state` read view) · Decisions: PADR-046 absence, rebook, grace; row 12
+**Evidence:** done 2026-11-14. Absence never cancels: first absence = `missing_in_external` + a "missing" attention item (due an hour before the visit) that holds reminders; a later absence in a WIDE window (nightly, sweep) = needs attention; reappearing resolves both. Rebook linking: strong match (same Contact, Location, clinic, within 30 minutes of the cancellation detected, exactly one open Inquiry linked to the cancelled booking) links and the Inquiry follows; anything less certain is a possible-rebooking item. The engine holds EVERY trigger of a sync cancellation for at least 10 minutes (A4 test + mutation check). Tables `sync_attention_item`, `external_operation` and the read view `booking_sync_state` are in the PENDING 000035 (not yet committed).
 Steps: `missing_in_external` → next complete snapshot plus wide sweep → needs_attention, never cancelled; reminders held while the staff task is open; mass-absence guard (>20% and ≥5); rebook within 30 min (same connection, PIN, Location, exactly one open Inquiry) → `linkRebooking`, else possible_rebooking item; the engine's minimum grace on sync cancellations.
 - [ ] Mutation checks: guard off → alert absent; grace off → automation runs early; a missing booking's status stays unchanged.
 Isolation: queue items tenant-scoped; cross-tenant resolve gives 404. Reviewers: migration-reviewer, isolation-auditor.
 
 ## M3-09 Operation records and write work kinds ("saved, waiting for Unite")
-Status: todo · Depends on: M3-08 · Migration: no · Decisions: PADR-047, 005
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-08 · Migration: no · Decisions: PADR-047, 005
+**Evidence:** done 2026-11-14. `unite.write` (pool a): operation records in the caller's transaction, `submitting` committed before the call, reconcile before any resend (clinic, doctor, start, patient; two misses then ONE retry then a person), fresh read and the three outcomes for reschedule, attended or gone is never cancelled, one active operation per appointment (index + check), writes outrank polls, no personal data in the operation row or the work item (the patient is looked up when the write runs). 24 tests; mutation checks on the fresh-read conflict and on reconcile. No staff route sends a write: PADR-061 keeps the staff buttons at 422 on a Unite Location; this is the machinery for workflows and the assistant.
 Steps: `unite.write` (pool a, ordering key per appointment) for create, reschedule, cancel, status update; the operation row in the same transaction as the CRM change and the outbox entry; `submitting` committed before the call; create timeout → `outcome_unknown` → reconcile before any retry; reschedule fresh read, re-fetch, three outcomes; cancel refused on APH; patient told only after the re-fetch confirms; `sync_state` on booking reads.
 - [ ] A9 cases 6-9 and 18 on the database; a second active op on one appointment fails at the unique index.
 - [ ] A crash between commit and call → the next attempt reconciles and never sends twice.
 Isolation: op rows and the view under RLS. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M3-10 Alerts and daily contract check
-Status: todo · Depends on: M3-09 · Migration: no · Decisions: PADR-046 health bullets
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-09 · Migration: no · Decisions: PADR-046 health bullets
+**Evidence:** done 2026-11-14. `unite.watch`: ONE absence-of-success alert per Location after 30 minutes without a complete snapshot, cleared on recovery (state in `success_alert_at`); the daily contract check (clinics, doctors, a one-day window; shape failures alert, an auth failure makes the connection unhealthy); alerts are log events and counters with ids and codes only. 12 tests.
 Steps: absence-of-success alert per Location (no complete snapshot in 30 min); unhealthy, unknown-status and mass-absence alerts through the logger plus counters; `unite.contract_check` daily reusing M3-04's shape validators.
 - [ ] Clock-driven: 31 minutes without success raises one alert per Location (not per poll); recovery clears it.
 Reviewers: independent-reviewer.
