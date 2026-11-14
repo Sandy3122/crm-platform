@@ -10,8 +10,11 @@ export interface UniteAppointment {
   PatientMobile: string;
   StartTime: string; // zone-less, e.g. "2026-06-02 09:00"
   EndTime: string;
-  StatusCode: string; // APH = attended, CVI = cancelled by clinic/patient, CNF = confirmed, ...
+  StatusCode: string; // APH = attended, CVI = cancelled, ACF = confirmed, ... (PADR-027: ./status.ts)
   VisitType: string;
+  /** the vendor's own date strings as received (dd-MM-yyyy HH:mm); kept beside the parsed times (PADR-046) */
+  RawStartTime?: string;
+  RawEndTime?: string;
 }
 
 /** Fingerprint of an appointment for snapshot diffing (PADR-046): hash of the fields that matter. */

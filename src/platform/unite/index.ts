@@ -14,6 +14,18 @@ export {
   splitOversized,
 } from './adapter.ts';
 export type { UniteApi } from './api.ts';
+export {
+  createUniteHttpApi,
+  localToWire,
+  MAX_BYTES,
+  MAX_ROWS,
+  REQUEST_TIMEOUT_MS,
+  slotToLocal,
+  type UniteHttpConfig,
+  UniteRequestError,
+  WIRE,
+  wireToLocal,
+} from './http.ts';
 export type { OperationRecord, WriteApi } from './operations.ts';
 export { OperationRunner } from './operations.ts';
 export type {
