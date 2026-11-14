@@ -3,6 +3,13 @@
 // by construction, redaction catches what slips into an allowed field (for example an error code).
 
 const PATTERNS: [RegExp, string][] = [
+  // credentials in a query string or a form: Unite's authorize call carries app_id and app_key in the URL
+  [
+    /\b(app_id|app_key|api_key|apikey|password|secret|token|access_token|refresh_token)=[^&\s"']+/gi,
+    '$1=[redacted]',
+  ],
+  // the query of any URL: it may carry names, phones or keys (PADR-053)
+  [/(\bhttps?:\/\/[^\s?"'#]+)\?[^\s"'#]*/gi, '$1?[query]'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, '[token]'],
   [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[token]'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, '[email]'],
