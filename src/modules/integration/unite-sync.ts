@@ -33,6 +33,7 @@ import {
   parseZonedTime,
   type StoredLink,
   type SyncApplier,
+  UNASSIGNED_DOCTOR,
   type UniteAppointment,
   type WriteDeps,
 } from '../../platform/unite/index.ts';
@@ -314,7 +315,10 @@ class Applier {
       origin: this.#origin,
     };
     // booking_resource names are unique per tenant: check first, a unique violation would abort the transaction
-    const base = `Doctor ${doctorId}`.slice(0, 190);
+    const base = (doctorId === UNASSIGNED_DOCTOR ? 'Doctor not assigned' : `Doctor ${doctorId}`).slice(
+      0,
+      190,
+    );
     const taken = await this.#tx.db
       .selectFrom('platform.bookable_resource')
       .select('id')

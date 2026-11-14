@@ -156,7 +156,19 @@ export class UniteSimulator {
   /** PatientSearch: ONE clinic only; the same PIN at another clinic is another patient (PADR-015). */
   patientSearch(query: PatientQuery): UnitePatient[] {
     this.#throwForReadFault();
-    const inClinic = [...this.#patients.values()].filter((p) => p.ClinicId === query.clinicId);
+    // a patient with an appointment at this clinic is a patient of the clinic, seeded or not (the EMR holds both)
+    const known = new Map<string, UnitePatient>();
+    for (const a of this.#clinics.get(query.clinicId)?.values() ?? [])
+      if (a.PatientPIN && !known.has(a.PatientPIN))
+        known.set(a.PatientPIN, {
+          PIN: a.PatientPIN,
+          ClinicId: query.clinicId,
+          Name: a.PatientName,
+          Mobile: a.PatientMobile,
+          DateOfBirth: null,
+        });
+    for (const p of this.#patients.values()) if (p.ClinicId === query.clinicId) known.set(p.PIN, p);
+    const inClinic = [...known.values()];
     if ('pin' in query) return inClinic.filter((p) => p.PIN === query.pin).map((p) => ({ ...p }));
     const needle = query.searchString.trim().toLowerCase();
     if (needle.length === 0) return [];
