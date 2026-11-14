@@ -658,9 +658,12 @@ describe('tenant isolation', () => {
 
   it('the feed can be numbered and read for the Contact writes', async () => {
     const entries = await (async () => {
-      for (let i = 0; i < 20; i++) {
+      // the sequencer numbers an entry only when no older transaction is open anywhere in the cluster (other test
+      // files run at the same time), so wait for that instead of trying a fixed number of times in a row
+      for (let i = 0; i < 100; i++) {
         const r = await t.db.withTenant(A.tenantId, (tx) => sequence(tx, clock));
         if (r.waiting === 0) break;
+        await new Promise((done) => setTimeout(done, 100));
       }
       return t.db.withTenant(A.tenantId, (tx) => readFeed(tx, 0n));
     })();

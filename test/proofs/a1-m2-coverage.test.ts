@@ -864,9 +864,12 @@ describe('A1 M2 feed: change entries of bookings, holds and schedule rows stay w
     const h = await hold(A);
     const bb = await booking(B, 1);
     const drain = async (s: Side) => {
-      for (let i = 0; i < 20; i++) {
-        const n = await t.db.withTenant(s.tenant.tenantId, (tx) => sequence(tx, clock));
-        if (!n) break;
+      // the sequencer numbers an entry only when no older transaction is open anywhere in the cluster (other test
+      // files run at the same time), so wait until nothing is left unnumbered
+      for (let i = 0; i < 100; i++) {
+        const r = await t.db.withTenant(s.tenant.tenantId, (tx) => sequence(tx, clock));
+        if (r.waiting === 0) break;
+        await new Promise((done) => setTimeout(done, 100));
       }
     };
     await drain(A);
