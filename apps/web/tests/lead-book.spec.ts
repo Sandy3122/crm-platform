@@ -147,14 +147,15 @@ test.describe('the happy path', () => {
     const s = scene();
     const calls = track(page);
     const sheet = await openSheet(page, s);
+    // the free times are shown only after the availability call was made: wait for them, then read the call
+    await expect(chip(sheet, '14:00')).toBeVisible();
+    await expect(chip(sheet, '14:30')).toBeVisible();
     // the Lead's Location is the Location: its zone decides the day and the times
     expect(s.availability.urls.at(-1)?.searchParams.get('location_id')).toBe(id('location', 1));
     expect(s.availability.urls.at(-1)?.searchParams.get('service_id')).toBe(CLEAN.id);
     expect(s.availability.urls.at(-1)?.searchParams.get('resource_id')).toBe(DR.id);
     expect(s.availability.urls.at(-1)?.searchParams.get('from')).toBe('2030-03-11');
     expect(s.availability.urls.at(-1)?.searchParams.get('to')).toBe('2030-03-11');
-    await expect(chip(sheet, '14:00')).toBeVisible();
-    await expect(chip(sheet, '14:30')).toBeVisible();
     const readsBefore = s.leadReads();
     await chip(sheet, '14:00').click();
     await expect(chip(sheet, '14:00')).toHaveAttribute('aria-pressed', 'true');
