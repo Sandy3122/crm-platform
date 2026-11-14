@@ -15,12 +15,15 @@
 // code (`already_exists`, `already_bound`, `live_bookings_exist`), as in the Scheduling routes.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { type ProblemCode, ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
+import { type AttentionKind, type AttentionRecord, listAttention } from './attention.ts';
+import { resolveAttentionByStaff, type StaffResolution } from './attention-resolve.ts';
 import {
   activeBindingsOf,
   type BindingRecord,
@@ -43,6 +46,20 @@ import {
 import { INTEGRATIONS_MANAGE as MANAGE, INTEGRATIONS_VIEW as VIEW } from './permissions.ts';
 
 const BASE = '/v1/integrations/unite/connections';
+const QUEUE = '/v1/integrations/unite/attention';
+const ATTENTION_KINDS: readonly AttentionKind[] = [
+  'missing',
+  'needs_attention',
+  'possible_rebooking',
+  'unknown_status',
+  'bad_time',
+  'no_pin',
+  'reopened',
+  'attendance_reverted',
+  'operation_conflict',
+  'operation_unknown',
+];
+const STAFF_RESOLUTIONS: readonly StaffResolution[] = ['dismissed', 'linked', 'confirmed_gone'];
 const DEFAULT_LIMIT = 50;
 /** The 503 when no secret store is configured (see the header). */
 const SECRETS_UNAVAILABLE: ProblemCode = 'database_unavailable';
@@ -99,6 +116,21 @@ const detailSchema = obj({
 });
 const visitTypeSchema = obj({ id: S, raw_value: S, service_id: NS, first_seen_at: S, updated_at: S });
 const doctorSchema = obj({ id: S, doctor_id: S, external_name: S, resource_id: S, created_at: S });
+const attentionSchema = obj({
+  id: S,
+  kind: S,
+  state: S,
+  resolution: NS,
+  appointment_id: S,
+  booking_id: NS,
+  related_booking_id: NS,
+  location_id: S,
+  connection_id: S,
+  due_at: NS,
+  created_at: S,
+  resolved_at: NS,
+  version: { type: 'integer' },
+});
 
 const iso = (d: Date | null) => (d === null ? null : new Date(d).toISOString());
 /** The response of a connection: a list of fields, so the credential reference can never slip into it. */
@@ -139,6 +171,22 @@ const presentDoctor = (r: DoctorRecord) => ({
   resource_id: r.resource_id,
   created_at: iso(r.created_at),
 });
+/** An item of the attention queue: ids and codes only (the table holds nothing else). */
+const presentAttention = (r: AttentionRecord) => ({
+  id: r.id,
+  kind: r.kind,
+  state: r.state,
+  resolution: r.resolution,
+  appointment_id: r.appointmentId,
+  booking_id: r.bookingId,
+  related_booking_id: r.relatedBookingId,
+  location_id: r.locationId,
+  connection_id: r.connectionId,
+  due_at: iso(r.dueAt),
+  created_at: iso(r.createdAt),
+  resolved_at: iso(r.resolvedAt),
+  version: r.version,
+});
 
 const refuse = (field: string, code: string): ProblemError =>
   new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -148,6 +196,15 @@ function decodeCursor(cursor: string | undefined): string | undefined {
   const id = Buffer.from(cursor, 'base64url').toString('utf8');
   if (!isUuid(id)) throw refuse('cursor', 'invalid');
   return id;
+}
+/** The queue's cursor: the last item's time and id (the order is created_at, then id, both descending). */
+const encodeAttentionCursor = (r: AttentionRecord) =>
+  Buffer.from(`${new Date(r.createdAt).toISOString()}|${r.id}`).toString('base64url');
+function decodeAttentionCursor(cursor: string | undefined): { createdAt: Date; id: string } | undefined {
+  if (cursor === undefined) return undefined;
+  const [at, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  if (!at || !id || !isUuid(id) || Number.isNaN(Date.parse(at))) throw refuse('cursor', 'invalid');
+  return { createdAt: new Date(at), id };
 }
 const out = <T, U>(p: Paged<T>, present: (r: T) => U) => ({
   data: p.rows.map(present),
@@ -167,9 +224,9 @@ function invalid(err: Error & { validation?: { instancePath: string; keyword: st
 export function registerIntegrationRoutes(
   app: FastifyInstance,
   pipeline: Pipeline,
-  deps: { clock: Clock; registry: WorkRegistry; secrets: SecretStore | undefined },
+  deps: { clock: Clock; registry: WorkRegistry; secrets: SecretStore | undefined; bus: EventBus },
 ): void {
-  const { clock, registry, secrets } = deps;
+  const { clock, registry, secrets, bus } = deps;
 
   const ctxOf = (req: FastifyRequest, p: PipelineContext): IntegrationCtx => ({
     tx: p.tx,
@@ -462,6 +519,97 @@ export function registerIntegrationRoutes(
         );
       });
       return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+  // ---- the attention queue (M3-13; PADR-046) ----------------------------------------------------------------------
+
+  app.get<{
+    Querystring: {
+      state?: 'open' | 'resolved';
+      kind?: AttentionKind;
+      location_id?: string;
+      limit?: number;
+      cursor?: string;
+    };
+  }>(
+    QUEUE,
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            state: { type: 'string', enum: ['open', 'resolved'] },
+            kind: { type: 'string', enum: [...ATTENTION_KINDS] },
+            location_id: ID,
+            ...PAGING,
+          },
+        },
+        response: { 200: page(attentionSchema) },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await p.access.require(VIEW);
+        const q = req.query;
+        if (q.location_id !== undefined && !isUuid(q.location_id)) throw refuse('location_id', 'invalid');
+        const limit = q.limit ?? DEFAULT_LIMIT;
+        const rows = await listAttention(p.tx, {
+          state: q.state,
+          kind: q.kind,
+          locationIds: q.location_id === undefined ? undefined : [q.location_id],
+          limit: limit + 1,
+          after: decodeAttentionCursor(q.cursor),
+        });
+        const kept = rows.slice(0, limit);
+        const last = kept[kept.length - 1];
+        return {
+          data: kept.map(presentAttention),
+          next_cursor: rows.length > limit && last ? encodeAttentionCursor(last) : null,
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { resolution: StaffResolution } }>(
+    `${QUEUE}/:id/resolve`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['resolution'],
+          additionalProperties: NOTHING,
+          properties: { resolution: { type: 'string', enum: [...STAFF_RESOLUTIONS] } },
+        },
+        response: { 200: attentionSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await writer(req, p);
+        const member = p.principal.kind === 'membership';
+        const done =
+          (await resolveAttentionByStaff(
+            {
+              tx: p.tx,
+              clock,
+              registry,
+              bus,
+              actor: {
+                actorType: member ? 'membership' : 'service_client',
+                actorId: p.principal.id,
+                correlationId: String(req.id),
+              },
+              origin: member ? 'user' : 'integration',
+            },
+            req.params.id,
+            req.body.resolution,
+          )) ?? notFound();
+        return { status: 200, body: presentAttention(done) };
+      });
+      return send(reply, r);
     },
   );
 }

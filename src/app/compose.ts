@@ -234,7 +234,7 @@ export function composeApi(deps: {
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
   registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
-  registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets });
+  registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets, bus });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
