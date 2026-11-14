@@ -160,6 +160,12 @@ describe('seed and sign-in through the API composition', () => {
         'deals.manage',
         'tasks.view',
         'tasks.manage',
+        // M2 exit demo: the front desk uses Scheduling and reads reports (still nothing administrative)
+        'scheduling.view',
+        'bookings.view',
+        'bookings.manage',
+        'scheduling.overbook',
+        'reports.view',
       ].sort(),
     );
   });
