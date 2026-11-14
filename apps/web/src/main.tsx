@@ -10,6 +10,7 @@ import { onSessionEnded } from '@/api/client';
 import { queryClient } from '@/api/query';
 import { signInContext } from '@/api/session';
 import { Toaster } from '@/components/ui/toast';
+import { initTheme } from '@/lib/theme';
 import { registerServiceWorker } from './pwa.ts';
 import { router } from './router.tsx';
 import './lib/i18n';
@@ -41,6 +42,9 @@ function AriaLanguage({ children }: { children: React.ReactNode }) {
   const { i18n: lingui } = useLingui();
   return <AriaLocale locale={lingui.locale || 'en'}>{children}</AriaLocale>;
 }
+
+// the saved light/dark choice, before the first render so the page never flashes the other theme
+initTheme();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');
