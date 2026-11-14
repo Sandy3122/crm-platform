@@ -46,6 +46,14 @@ export {
   registerErasureRoutes,
 } from './erasure.ts';
 export {
+  addExternalRef,
+  deleteExternalRefs,
+  type ExternalRefKey,
+  type ExternalRefMatch,
+  findContactByExternalRef,
+  moveExternalRefs,
+} from './external-ref.ts';
+export {
   cancelMerge,
   confirmMerge,
   getMergeRequest,

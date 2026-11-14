@@ -43,6 +43,7 @@ import {
 } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { type ContactCtx, getContact } from './commands.ts';
+import { deleteExternalRefs } from './external-ref.ts';
 import { primaryPhoneOf } from './search-index.ts';
 
 export const CONTACT_ERASURE_KIND = 'contact.erasure';
@@ -256,6 +257,7 @@ export async function eraseContact(
       .execute();
     await deleteSearchRows(c.tx, 'contact', r.id);
     await deleteFieldIndexRows(c.tx, 'contact', r.id);
+    await deleteExternalRefs(c.tx, [r.id]);
     await recordChange(c.tx, c.registry, c.clock, {
       entityType: 'contact',
       entityId: r.id,
