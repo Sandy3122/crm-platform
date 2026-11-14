@@ -728,3 +728,54 @@ describe('the two contradicted vendor behaviours reach the product path differen
     expect(c?.missing.map((m) => m.appointmentId)).toEqual(['V-1']);
   });
 });
+
+describe('review fix: a snapshot that may predate a write is not applied', () => {
+  it('a write at this Location that finishes while the poll is reading: nothing is applied, the poll looks again shortly', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const booking = await dbq(
+      async (db) =>
+        (
+          await sql<{
+            id: string;
+          }>`insert into platform.booking (location_id, service_id, starts_at, ends_at, capacity)
+          values (${seeds.locationId}, ${seeds.serviceId}, '2026-06-03T05:00:00Z', '2026-06-03T05:30:00Z', 1) returning id`.execute(
+            db,
+          )
+        ).rows[0]?.id as string,
+    );
+    const inner = simulatedUniteApi(sim);
+    const original = pollDeps.apiFor;
+    pollDeps.apiFor = () =>
+      ({
+        ...inner,
+        getAllAppointments: async (...a: Parameters<UniteApi['getAllAppointments']>) => {
+          const rows = await inner.getAllAppointments(...a);
+          // a CRM write finishes now: the snapshot above may not contain it
+          await dbq((db) =>
+            sql`insert into platform.external_operation
+                    (unite_connection_id, booking_id, appointment_key, kind, state, correlation_id, created_at, updated_at)
+                  values (${seeds.connectionId}, ${booking}, 'W-RACE', 'reschedule', 'applied_in_external', ${uuidv7()},
+                          ${new Date(clock.now().getTime() + 1)}, ${new Date(clock.now().getTime() + 1)})`.execute(
+              db,
+            ),
+          );
+          return rows;
+        },
+      }) as UniteApi;
+    try {
+      await enqueueNow('near');
+      await runDue();
+    } finally {
+      pollDeps.apiFor = original;
+    }
+    expect(applied).toHaveLength(0);
+    expect((await windowRow('near'))?.first_load_completed_at).toBeNull();
+    const q = await queuedFor('near');
+    expect(q).toHaveLength(1);
+    expect(new Date((q[0] as { not_before: Date }).not_before).getTime()).toBe(clock.now().getTime() + 2_000);
+    // the next read starts after the write finished: it is applied
+    clock.advance(3_000);
+    await runDue();
+    expect(applied).toHaveLength(1);
+  });
+});

@@ -49,6 +49,7 @@ let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
 let registry: WorkRegistry;
 let sim: UniteSimulator;
+let fake: ReturnType<typeof fakeUnite>;
 let connectionId = '';
 const loc: Record<'C-1' | 'C-2', string> = { 'C-1': '', 'C-2': '' };
 const alerts: { kind: string; info: Record<string, unknown> }[] = [];
@@ -103,13 +104,31 @@ const appt = (
   DoctorId: clinic === 'C-1' ? 'D-1' : 'D-2',
   PatientPIN: `P-${id}`,
   PatientName: `Patient ${id}`,
-  PatientMobile: '',
+  PatientMobile: `+97150${String(1000000 + [...id].reduce((n, ch) => n + ch.charCodeAt(0), 0)).slice(1)}`,
   StartTime: start,
   EndTime: `${start.slice(0, 11)}${String(Number(start.slice(11, 13))).padStart(2, '0')}:30`,
   StatusCode: 'AAC',
   VisitType: 'Check-up',
   ...over,
 });
+const connectionHealth = () =>
+  q(
+    async (db) =>
+      (
+        await sql<{
+          health: string;
+        }>`select health from platform.unite_connection where id = ${connectionId}`.execute(db)
+      ).rows[0]?.health,
+  );
+const lastSuccess = () =>
+  q(
+    async (db) =>
+      (
+        await sql<{
+          t: Date | null;
+        }>`select last_success_at as t from platform.unite_connection where id = ${connectionId}`.execute(db)
+      ).rows[0]?.t,
+  );
 const linkRow = (id: string) =>
   q(
     async (db) =>
@@ -169,7 +188,7 @@ const ictx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]): Inq
 beforeAll(async () => {
   t = await createTestDb();
   sim = new UniteSimulator();
-  const fake = fakeUnite(sim);
+  fake = fakeUnite(sim);
   const secrets = new InMemorySecretStore();
   registry = new WorkRegistry();
   registry.register(feedSequencerKind(clock, () => registry));
@@ -384,65 +403,60 @@ describe('a simulated clinic day (the M3 exit)', () => {
     const versionAfterWrite = (await bookingRow('C1-06'))?.version;
     await pass(6); // the poll reads the same appointment again: unchanged, no news
     expect((await bookingRow('C1-06'))?.version).toBe(versionAfterWrite);
-    expect(await events('booking.rescheduled')).toBe(1); // only the front-desk move of step 2
+    // the CRM booking followed Unite's confirmed record (once): 19:00 in Dubai is 15:00Z; the poll then saw no change
+    expect(new Date((await bookingRow('C1-06'))?.starts_at as Date).toISOString()).toBe(
+      '2026-06-02T15:00:00.000Z',
+    );
+    expect(await events('booking.rescheduled')).toBe(2); // the front-desk move of step 2 and this confirmed write
   });
 
-  it('5. outage: the credential is refused, the connection is unhealthy, the polls hold; the reconnect resumes them', async () => {
-    const applyCountBefore = await count(
-      'platform.booking_external_link',
-      sql`last_seen_at > ${new Date(clock.now().getTime() - 1)}`,
-    );
+  it('5. a refused credential: the connection is unhealthy and NOTHING is asked of Unite while it is held; the reconnect resumes the polls', async () => {
     sim.invalidateRefresh();
     sim.injectFault('auth_failure');
     await pass(6);
-    const health = await q(
-      async (db) =>
-        (
-          await sql<{
-            health: string;
-          }>`select health from platform.unite_connection where id = ${connectionId}`.execute(db)
-        ).rows[0]?.health,
-    );
-    expect(health).toBe('unhealthy');
+    expect(await connectionHealth()).toBe('unhealthy');
     expect(alerts.some((a) => a.kind === 'connection_unhealthy')).toBe(true);
-    // held: another half hour passes and nothing is asked of Unite
-    const written = sim.writes.length;
+    // held: another half hour passes and Unite is not asked for anything (reads included: the fake sees every request)
+    const asked = fake.calls.length;
     await pass(30);
-    expect(sim.writes.length).toBe(written);
-    expect(applyCountBefore).toBeGreaterThanOrEqual(0);
-    // Unite is back; an admin resumes the connection
+    expect(fake.calls.length).toBe(asked);
+    // Unite accepts the credential again; the admin resumes the connection (the resume route's effect: health and
+    // failures reset; the route itself is tested in unite-connection-api.test.ts)
     sim.restoreAuth();
     await q((db) =>
       sql`update platform.unite_connection set health = 'healthy', consecutive_failures = 0 where id = ${connectionId}`.execute(
         db,
       ),
     );
-    const successBefore = await q(
-      async (db) =>
-        (
-          await sql<{
-            t: Date | null;
-          }>`select last_success_at as t from platform.unite_connection where id = ${connectionId}`.execute(
-            db,
-          )
-        ).rows[0]?.t,
-    );
+    const successBefore = await lastSuccess();
     await pass(12);
-    const successAfter = await q(
-      async (db) =>
-        (
-          await sql<{
-            t: Date | null;
-          }>`select last_success_at as t from platform.unite_connection where id = ${connectionId}`.execute(
-            db,
-          )
-        ).rows[0]?.t,
-    );
-    expect(new Date(successAfter as Date).getTime()).toBeGreaterThan(
+    expect(fake.calls.length).toBeGreaterThan(asked);
+    expect(new Date((await lastSuccess()) as Date).getTime()).toBeGreaterThan(
       new Date(successBefore as Date).getTime(),
     );
-    const stillAlerting = await count('platform.unite_window_state', sql`success_alert_at is not null`);
-    expect(stillAlerting).toBe(0); // snapshots are back: no absence alert is left standing
+    expect(await connectionHealth()).toBe('healthy');
+  });
+
+  it('5b. a network outage (every call times out): the polls back off, ONE absence alert per Location rises after 30 minutes and clears when Unite is back', async () => {
+    const raised = () => alerts.filter((a) => a.kind === 'absence_of_success').length;
+    const cleared = () => alerts.filter((a) => a.kind === 'absence_cleared').length;
+    const raisedBefore = raised();
+    const clearedBefore = cleared();
+    sim.setOutage(true);
+    await pass(45);
+    expect(await connectionHealth()).toBe('healthy'); // a timeout is not a refused credential
+    expect(alerts.some((a) => a.kind === 'window_failed')).toBe(true);
+    expect(raised() - raisedBefore).toBe(2); // one per Location, not one per poll
+    await pass(20); // more silence: no second alert
+    expect(raised() - raisedBefore).toBe(2);
+    expect(await count('platform.unite_window_state', sql`success_alert_at is not null`)).toBe(2);
+    // Unite is back: the backed-off polls resume within their cap (an hour) and the alerts clear
+    sim.setOutage(false);
+    await pass(75);
+    expect(cleared() - clearedBefore).toBe(2);
+    expect(await count('platform.unite_window_state', sql`success_alert_at is not null`)).toBe(0);
+    // nothing was lost or doubled by the outage: the same bookings, no duplicates
+    expect(await count('platform.booking')).toBe(await count('platform.booking_external_link'));
   });
 
   it('6. a conflict goes to the staff queue: the front desk edits the appointment while the CRM wants to move it', async () => {
@@ -563,8 +577,8 @@ describe('a simulated clinic day (the M3 exit)', () => {
       )
     ).rows[0].t as string;
     expect(text.length).toBeGreaterThan(1000);
-    expect(text).not.toMatch(/Patient C[12]-|P-C[12]-/);
-    expect(JSON.stringify(alerts)).not.toMatch(/Patient C[12]-|P-C[12]-|app_key|Bearer/);
+    expect(text).not.toMatch(/Patient C[12]-|P-C[12]-|\+97150\d{6}/);
+    expect(JSON.stringify(alerts)).not.toMatch(/Patient C[12]-|P-C[12]-|\+97150\d{6}|app_key|Bearer/);
     // no unexpected alert: no mass absence, no contract failure
     expect(alerts.filter((a) => ['mass_absence', 'contract_failed'].includes(a.kind))).toEqual([]);
   });

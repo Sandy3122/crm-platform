@@ -5,7 +5,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addExternalRef, type ContactCtx, createContact } from '../src/modules/contact/index.ts';
 import { openAttention } from '../src/modules/integration/attention.ts';
 import { patientOf } from '../src/modules/integration/unite-patient.ts';
-import { createUniteSyncApplier, UNITE_PIN_KIND } from '../src/modules/integration/unite-sync.ts';
+import {
+  createUniteSyncApplier,
+  mirrorAppliedWrite,
+  UNITE_PIN_KIND,
+} from '../src/modules/integration/unite-sync.ts';
 import { createExternalBooking } from '../src/platform/booking/external.ts';
 import { type Clock, TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
@@ -184,6 +188,7 @@ beforeAll(async () => {
   t = await createTestDb();
   registry = new WorkRegistry();
   registry.register(feedSequencerKind(clock, () => registry));
+  writeDeps.mirror = mirrorAppliedWrite({ clock, registry, bus: new EventBus(registry, clock) });
   registry.register(uniteWriteKind(writeDeps));
 });
 afterAll(async () => {
@@ -625,5 +630,258 @@ describe('what the sync state shows', () => {
     await request(two.bookingId, 'V-2', 'cancel');
     await runDue();
     expect(await stateOf(two.bookingId)).toBe('needs_attention');
+  });
+});
+
+describe('what a confirmed write does to the CRM booking (review: the two calendars must agree)', () => {
+  const bookingOf = (id: string) =>
+    q(
+      async (db) =>
+        (
+          await sql<{
+            starts_at: Date;
+            status: string;
+            version: number;
+          }>`select starts_at, status, version from platform.booking where id = ${id}`.execute(db)
+        ).rows[0],
+    );
+  const eventsOf = (type: string) =>
+    q(async (db) =>
+      Number(
+        (
+          await sql<{
+            n: number;
+          }>`select count(*)::int as n from platform.business_event where type = ${type}`.execute(db)
+        ).rows[0]?.n,
+      ),
+    );
+
+  it('a reschedule that Unite confirmed moves the CRM booking too, once (one event), and the poll then sees no change', async () => {
+    const { bookingId } = await existing(appt('M-1', '2026-06-03 09:00'));
+    const before = await bookingOf(bookingId);
+    const { operationId } = await request(bookingId, 'M-1', 'reschedule', {
+      start: '2026-06-03T07:00:00.000Z',
+      end: '2026-06-03T07:30:00.000Z',
+    });
+    await runDue();
+    expect((await opRow(operationId))?.state).toBe('applied_in_external');
+    const after = await bookingOf(bookingId);
+    expect(new Date(after?.starts_at as Date).toISOString()).toBe('2026-06-03T07:00:00.000Z');
+    expect(after?.version).toBe((before?.version as number) + 1);
+    expect(await eventsOf('booking.rescheduled')).toBe(1);
+  });
+
+  it('a cancel that Unite confirmed cancels the CRM booking (one event)', async () => {
+    const { bookingId } = await existing(appt('M-2', '2026-06-03 09:00'));
+    await request(bookingId, 'M-2', 'cancel');
+    await runDue();
+    expect((await bookingOf(bookingId))?.status).toBe('cancelled');
+    expect(await eventsOf('booking.cancelled')).toBe(1);
+  });
+
+  it('a write that needs a person leaves the CRM booking exactly as it was', async () => {
+    const { bookingId } = await existing(appt('M-3', '2026-06-03 09:00'));
+    const before = await bookingOf(bookingId);
+    sim.editAppointment('M-3', { DoctorId: 'D-OTHER' }); // a front-desk edit: the write is a conflict
+    await request(bookingId, 'M-3', 'reschedule', {
+      start: '2026-06-03T07:00:00.000Z',
+      end: '2026-06-03T07:30:00.000Z',
+    });
+    await runDue();
+    expect(await bookingOf(bookingId)).toEqual(before);
+  });
+});
+
+describe('review fixes: reschedule across days, acknowledged creates, stuck writes', () => {
+  it('a move of more than a day lands on the new day and is still judged applied (also after a lost answer)', async () => {
+    for (const lost of [false, true]) {
+      const id = `MD-${lost ? 2 : 1}`;
+      const { bookingId } = await existing(appt(id, '2026-06-03 09:00'));
+      if (lost) sim.injectWriteFault('timeout_after_apply');
+      const { operationId } = await request(bookingId, id, 'reschedule', {
+        start: '2026-06-10T07:00:00.000Z', // a week later
+        end: '2026-06-10T07:30:00.000Z',
+      });
+      await runDue();
+      expect((await opRow(operationId))?.state, `lost=${lost}`).toBe('applied_in_external');
+      expect(sim.getAppointment(id)?.StartTime).toBe('2026-06-10 11:00');
+    }
+  });
+
+  async function crmBookingFor(pin: string): Promise<{ bookingId: string; contactId: string }> {
+    return t.db.withTenant(A.tenantId, async (tx) => {
+      const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
+      await addExternalRef(cctx(tx), contact.id, {
+        connectionId: s.connection,
+        kind: UNITE_PIN_KIND,
+        scope: 'C-1',
+        value: pin,
+      });
+      const resource = (
+        await sql<{
+          id: string;
+        }>`insert into platform.bookable_resource (name) values (${`Doctor ${pin}`}) returning id`.execute(
+          tx.db,
+        )
+      ).rows[0]?.id as string;
+      const made = await createExternalBooking(
+        tx,
+        { clock },
+        {
+          locationId: s.loc,
+          serviceId: s.service,
+          resourceId: resource,
+          startsAt: new Date('2026-06-04T06:00:00Z'),
+          endsAt: new Date('2026-06-04T06:30:00Z'),
+          bookingStatus: 'booked',
+          attendeeStatus: 'booked',
+        },
+        contact.id,
+      );
+      return { bookingId: made.bookingId, contactId: contact.id };
+    });
+  }
+  const createChange = (contactId: string) => ({
+    contact_id: contactId,
+    doctor_id: 'D-1',
+    visit_type: 'Check-up',
+    start: '2026-06-04T06:00:00.000Z',
+    end: '2026-06-04T06:30:00.000Z',
+  });
+  const created = () => sim.writes.filter((w) => w.startsWith('create:'));
+
+  it('Unite ACCEPTED the create but the read-back misses it: the id is kept, the create is reconciled by it and is NEVER sent again', async () => {
+    const { bookingId, contactId } = await crmBookingFor('PIN-ACK');
+    const inner = simulatedUniteApi(sim);
+    let hide = 2; // the list leaves the new appointment out of the first two reads (a slow list)
+    const slowList = (): UniteApi => ({
+      ...inner,
+      getAllAppointments: async (...a) => {
+        const rows = await inner.getAllAppointments(...a);
+        if (hide > 0) {
+          hide--;
+          return rows.filter((r) => r.PatientPIN !== 'PIN-ACK');
+        }
+        return rows;
+      },
+    });
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = slowList;
+    try {
+      const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+      await runDue();
+      let op = await opRow(operationId);
+      expect(op?.state).toBe('outcome_unknown');
+      expect(op?.change.appointment_id).toMatch(/^U-/); // kept at once
+      for (let i = 0; i < 4 && op?.state !== 'applied_in_external'; i++) {
+        clock.advance(6 * 60_000);
+        await runDue();
+        op = await opRow(operationId);
+      }
+      expect(op?.state).toBe('applied_in_external');
+      expect(created()).toHaveLength(1);
+    } finally {
+      writeDeps.apiFor = original;
+    }
+  });
+
+  it('acknowledged but never visible: a person decides after two searches, and still only ONE create was sent', async () => {
+    const { bookingId, contactId } = await crmBookingFor('PIN-NEVER');
+    const inner = simulatedUniteApi(sim);
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = () => ({
+      ...inner,
+      getAllAppointments: async (...a) =>
+        (await inner.getAllAppointments(...a)).filter((r) => r.PatientPIN !== 'PIN-NEVER'),
+    });
+    try {
+      const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+      for (let i = 0; i < 5; i++) {
+        await runDue();
+        clock.advance(6 * 60_000);
+      }
+      await runDue();
+      expect(await opRow(operationId)).toMatchObject({
+        state: 'needs_attention',
+        error_code: 'outcome_unknown',
+      });
+      expect(created()).toHaveLength(1);
+    } finally {
+      writeDeps.apiFor = original;
+    }
+  });
+
+  it('a lost answer whose list leaves out or reformats the mobile and name is still found by the PIN: no second create', async () => {
+    const { bookingId, contactId } = await crmBookingFor('PIN-LOOSE');
+    const inner = simulatedUniteApi(sim);
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = () => ({
+      ...inner,
+      getAllAppointments: async (...a) =>
+        (await inner.getAllAppointments(...a)).map((r) => ({
+          ...r,
+          PatientMobile: '',
+          PatientName: r.PatientName.toUpperCase(),
+        })),
+    });
+    try {
+      sim.injectWriteFault('timeout_after_apply');
+      const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+      await runDue();
+      clock.advance(6 * 60_000);
+      await runDue();
+      expect((await opRow(operationId))?.state).toBe('applied_in_external');
+      expect(created()).toHaveLength(1);
+    } finally {
+      writeDeps.apiFor = original;
+    }
+  });
+
+  it('a write that keeps failing unexpectedly ends as needs attention on the last attempt: the poll is released, a person is told', async () => {
+    const { bookingId } = await existing(appt('DL-1', '2026-06-03 09:00'));
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = () => {
+      throw new Error('something nobody expected');
+    };
+    try {
+      const { operationId } = await request(bookingId, 'DL-1', 'cancel');
+      for (let i = 0; i < 12; i++) {
+        await runDue();
+        clock.advance(6 * 60_000);
+      }
+      expect(await opRow(operationId)).toMatchObject({
+        state: 'needs_attention',
+        error_code: 'unexpected_error',
+      });
+      expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(false);
+      expect(attentionKinds).toContain('operation_unknown');
+    } finally {
+      writeDeps.apiFor = original;
+    }
+  });
+
+  it("the poll yields only to writes at its OWN Location: one clinic's write does not stall the other clinics", async () => {
+    const other = await q(
+      async (db) =>
+        (
+          await sql<{
+            id: string;
+          }>`insert into platform.location (name, country_code, time_zone, phone_country)
+          values ('Other clinic', 'AE', 'Asia/Dubai', 'AE') returning id`.execute(db)
+        ).rows[0]?.id as string,
+    );
+    const { bookingId } = await existing(appt('SC-1', '2026-06-03 09:00'));
+    await request(bookingId, 'SC-1', 'cancel');
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, s.loc))).toBe(true);
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, other))).toBe(false);
+    expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(true);
+  });
+});
+
+describe('one active operation per booking (review)', () => {
+  it('a write keyed by the real appointment id is refused while a create of the same booking is still open', async () => {
+    const { bookingId } = await existing(appt('OB-1', '2026-06-03 09:00'));
+    await request(bookingId, `new:${bookingId}`, 'create', { contact_id: uuidv7(), doctor_id: 'D-1' });
+    await expect(request(bookingId, 'OB-1', 'cancel')).rejects.toBeInstanceOf(OperationInFlight);
   });
 });
