@@ -6,15 +6,35 @@ export {
   type AvailabilityResult,
   computeAvailability,
 } from './availability/compute.ts';
+export { loadAvailability } from './availability/load.ts';
+export { recordBookingWrite } from './bookings.ts';
 export {
+  addBreak,
+  addClosure,
+  addEligibility,
+  addOpeningHours,
+  addWorkingHours,
+  createResource,
+  createResourceType,
+  createService,
   DEFAULT_BOOKING_RULES,
   getBookingRules,
+  getResource,
   getService,
   listResources,
   listServices,
+  lockLocation,
+  lockService,
   type ResourceRecord,
   type SchedulingCtx,
   type ServiceRecord,
+  setBookingRules,
 } from './config.ts';
-export { registerSchedulingPermissions, SCHEDULING_MANAGE, SCHEDULING_VIEW } from './permissions.ts';
+export {
+  BOOKINGS_MANAGE,
+  BOOKINGS_VIEW,
+  registerSchedulingPermissions,
+  SCHEDULING_MANAGE,
+  SCHEDULING_VIEW,
+} from './permissions.ts';
 export { registerSchedulingRoutes } from './routes.ts';
