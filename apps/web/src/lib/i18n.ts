@@ -18,7 +18,12 @@ export async function loadCatalog(locale: SupportedLocale): Promise<void> {
 }
 
 export function getDefaultLocale(): SupportedLocale {
-  const stored = localStorage.getItem('crm-locale');
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem('crm-locale');
+  } catch {
+    // storage blocked or unavailable: fall back to the browser language
+  }
   if (stored && SUPPORTED_LOCALES.includes(stored as SupportedLocale)) {
     return stored as SupportedLocale;
   }
