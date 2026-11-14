@@ -87,6 +87,7 @@ export {
   releaseContactHold,
 } from './retention.ts';
 export { registerContactRoutes } from './routes.ts';
+export { registerContactSearchRoutes, type SearchRouteDeps } from './search-routes.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';

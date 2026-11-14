@@ -109,6 +109,26 @@ export interface paths {
         patch: operations["updateContact"];
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search records by name, phone or external reference
+         * @description The search text travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves `entity_type: contact` for now; any other value is 400 `bad_request` (`errors[].code` `unsupported` on `entity_type`). Needs `contacts.view` (a Location grant, or the treating-doctor scope); without it the answer is 403 `forbidden`, as for the Contact list. Results are only the Contacts the caller may see: active ones, inside their Locations or treated by them; held, erased and merged Contacts never appear. At least one term: `name` (a prefix of each word, 2+ characters), `phone` (the trailing digits, 6+; spaces and `+` are ignored) or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the limit and still have a `next_cursor`.
+         */
+        post: operations["search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/break-glass": {
         parameters: {
             query?: never;
@@ -3019,6 +3039,31 @@ export interface components {
             data: components["schemas"]["Contact"][];
             next_cursor: string | null;
         };
+        SearchRequest: {
+            /** @description The kind of record to search; only `contact` is served so far (others are 400). */
+            entity_type: string;
+            /** @description A prefix of each name word, 2+ characters. */
+            name?: string;
+            /** @description The trailing digits of a phone, 6+ digits. */
+            phone?: string;
+            /** @description An exact External Reference value. */
+            external_ref?: string;
+            /** @default 50 */
+            limit: number;
+            /** @description Opaque cursor from a previous page. */
+            cursor?: string;
+        };
+        SearchResult: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            location_id: string | null;
+        };
+        SearchResultPage: {
+            data: components["schemas"]["SearchResult"][];
+            next_cursor: string | null;
+        };
         ContactCreate: {
             name: string;
             /** Format: date */
@@ -3703,6 +3748,39 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    search: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchRequest"];
+            };
+        };
+        responses: {
+            /** @description A page of matching records (references and display names only). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listBreakGlassGrants: {

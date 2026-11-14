@@ -53,6 +53,10 @@ tags:
       shown again, logged, audited or put in the change feed. Every read of that Contact through a grant is audited and
       raises an alert (at most one alert per grant every 10 minutes). The grant opens the Contact's own record only, not
       lists or search, and it ends at `expires_at` (at most 4 hours).
+  - name: Search
+    description: >
+      One search for the records a caller may see (PADR-040, 053). The text is in the request body, never in the URL
+      or in logs. Results are references with display names; read the record itself for its fields.
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
@@ -313,6 +317,41 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/search:
+    post:
+      operationId: search
+      tags: [Search]
+      summary: Search records by name, phone or external reference
+      description: >
+        The search text travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves
+        `entity_type: contact` for now; any other value is 400 `bad_request` (`errors[].code` `unsupported` on
+        `entity_type`). Needs `contacts.view` (a Location grant, or the treating-doctor scope); without it the answer
+        is 403 `forbidden`, as for the Contact list. Results are only the Contacts the caller may see: active ones,
+        inside their Locations or treated by them; held, erased and merged Contacts never appear. At least one term:
+        `name` (a prefix of each word, 2+ characters), `phone` (the trailing digits, 6+; spaces and `+` are ignored)
+        or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code
+        (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent.
+        At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the
+        limit and still have a `next_cursor`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: A page of matching records (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/break-glass:
     get:
       operationId: listBreakGlassGrants
@@ -6112,6 +6151,38 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/Contact' }
+        next_cursor: { type: [string, 'null'] }
+    SearchRequest:
+      type: object
+      required: [entity_type]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
+          description: The kind of record to search; only `contact` is served so far (others are 400).
+          minLength: 1
+          maxLength: 40
+        name: { type: string, maxLength: 200, description: 'A prefix of each name word, 2+ characters.' }
+        phone: { type: string, maxLength: 40, description: 'The trailing digits of a phone, 6+ digits.' }
+        external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+        cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
+    SearchResult:
+      type: object
+      required: [id, name, location_id]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        location_id: { type: [string, 'null'], format: uuid }
+    SearchResultPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/SearchResult' }
         next_cursor: { type: [string, 'null'] }
     ContactCreate:
       type: object
