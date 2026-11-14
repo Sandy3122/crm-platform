@@ -15,6 +15,11 @@ export interface Connector {
   /** the message id and English text of what it does, in words a clinic manager uses */
   summary: { id: string; message: string };
   milestone: 'M3' | 'M4' | 'M5' | 'M11' | 'M13' | null;
+  /**
+   * The Settings page that sets this connector up, when one exists. The card then links to it instead of saying
+   * "Not available yet". It says nothing about a connection: the page itself reads the server's state.
+   */
+  page?: string;
 }
 
 export const GROUP_ORDER: ConnectorGroup[] = [
@@ -37,6 +42,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Book and read visits, and bring payments into the record, from your clinic system.',
     },
     milestone: 'M3',
+    page: '/settings/integrations/unite',
   },
   {
     id: 'whatsapp',

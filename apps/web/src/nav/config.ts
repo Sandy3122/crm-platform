@@ -260,6 +260,7 @@ export const NAV: NavItem[] = [
             m('nav.integrationsOverview', 'Overview'),
             'integrations.manage',
           ),
+          page('integrations-unite', 'unite', m('nav.integrationsUnite', 'Unite'), 'integrations.view'),
         ],
       },
     ],

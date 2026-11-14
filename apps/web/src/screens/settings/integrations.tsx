@@ -2,8 +2,10 @@
 // of a connector hub (name, what it does, status, one action). No connector has a configuration API yet, so every
 // card says "Not available yet" and names the milestone that builds it; it offers no button that would do nothing
 // and never shows "Connected". When the server reports a state per connector, that state replaces the badge here.
-// Secrets will be write-only on the connector pages (shown as "Set", never returned): see LEADSAKA_ADAPTATION.md §6.
+// A connector that has a Settings page (Unite EMR, M3-12) links to it and reads its own state there; the hub itself
+// still never says "Connected". Secrets will be write-only on the connector pages (shown as "Set", never returned): see LEADSAKA_ADAPTATION.md §6.
 import { Plug } from 'lucide-react';
+import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import { t } from '@/records/t';
@@ -62,19 +64,30 @@ export function Component() {
                       <h3 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{c.name}</h3>
                     </div>
                     <Badge variant="secondary">
-                      {t('integrations.status.unavailable', 'Not available yet')}
+                      {c.page
+                        ? t('integrations.status.setUp', 'Set up in Settings')
+                        : t('integrations.status.unavailable', 'Not available yet')}
                     </Badge>
                   </div>
                   <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
                     {t(c.summary.id, c.summary.message)}
                   </p>
-                  <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
-                    {c.milestone
-                      ? t('integrations.planned', 'Planned: milestone {milestone}', {
-                          milestone: c.milestone,
-                        })
-                      : t('integrations.notScheduled', 'Not scheduled yet')}
-                  </p>
+                  {c.page ? (
+                    <Link
+                      to={c.page}
+                      className="w-fit rounded-[var(--radius-control)] text-[length:var(--text-sm)] font-medium text-[var(--color-accent)] underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+                    >
+                      {t('integrations.open', 'Open {name} settings', { name: c.name })}
+                    </Link>
+                  ) : (
+                    <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
+                      {c.milestone
+                        ? t('integrations.planned', 'Planned: milestone {milestone}', {
+                            milestone: c.milestone,
+                          })
+                        : t('integrations.notScheduled', 'Not scheduled yet')}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>
