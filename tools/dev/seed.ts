@@ -28,6 +28,13 @@ import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/pl
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { ensureTenantAdminRole } from '../../src/platform/policy/index.ts';
 import { provisionTenant } from '../../src/platform/tenancy/index.ts';
+import {
+  SCHEDULING_AE,
+  SCHEDULING_IN,
+  type SchedulingDemo,
+  type SchedulingSeedResult,
+  seedSchedulingDemo,
+} from './seed-scheduling.ts';
 
 /** One demo person: every market lists exactly eight, in the same order (the records below refer to them by place). */
 export interface DemoPerson {
@@ -56,6 +63,8 @@ export interface DemoMarket {
   /** amounts in minor units (fils or paise) for the three deals */
   dealAmounts: [number, number, number];
   people: [DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson, DemoPerson];
+  /** the Scheduling demo of the first Location (M2 exit) */
+  scheduling: SchedulingDemo;
 }
 
 export const SEED_TENANT_NAME = 'Demo Dental Group (synthetic)';
@@ -108,6 +117,7 @@ export const MARKET_AE: DemoMarket = {
     },
     { name: 'Hana Suleiman', location: 1, language: 'ar', phone: '050 123 4508' },
   ],
+  scheduling: SCHEDULING_AE,
 };
 
 /** The India tenant: Indian clinics, mobile numbers in the national form, INR, age of majority 18. */
@@ -152,13 +162,15 @@ export const MARKET_IN: DemoMarket = {
     },
     { name: 'Hana Suleiman', location: 1, language: 'hi', phone: '98765 43508' },
   ],
+  scheduling: SCHEDULING_IN,
 };
 
 export const DEMO_MARKETS = [MARKET_AE, MARKET_IN] as const;
 
 /**
- * What the seeded person may do: look at and change the five record types, and see Locations. Not roles, retention,
- * erasure or any other admin key (an admin needs the stronger sign-in of 05f 7.2, which does not exist yet).
+ * What the seeded person may do: look at and change the five record types, see Locations, use Scheduling (its
+ * configuration, bookings and overbooking) and read reports. Not roles, retention, erasure or any other admin key (an
+ * admin needs the stronger sign-in of 05f 7.2, which does not exist yet).
  */
 export const SEED_PERMISSIONS = [
   'locations.view',
@@ -172,6 +184,11 @@ export const SEED_PERMISSIONS = [
   'deals.manage',
   'tasks.view',
   'tasks.manage',
+  'scheduling.view',
+  'bookings.view',
+  'bookings.manage',
+  'scheduling.overbook',
+  'reports.view',
 ] as const;
 
 export interface SeedResult {
@@ -190,15 +207,128 @@ function yearsAndHalfAgo(now: Date, years: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Both demo tenants, UAE first. Each is skipped when it is already there. */
+export type DemoResult = SeedResult & {
+  market: DemoMarket['key'];
+  /** permissions added to the two seeded people's roles in this run (a tenant seeded before they existed) */
+  permissionsAdded: number;
+  /** false: the seed's front-desk role is gone or renamed, so its permissions were not topped up */
+  staffRoleFound: boolean;
+  scheduling: SchedulingSeedResult;
+};
+
+/**
+ * Both demo tenants, UAE first. A tenant that is already there keeps its records; what later milestones added (the
+ * seeded people's new permissions, the Scheduling demo) is topped up, once: a second run changes nothing.
+ */
 export async function seedAllDemos(deps: {
   db: Database;
   clock: Clock;
   keys: IdentityKeys;
-}): Promise<(SeedResult & { market: DemoMarket['key'] })[]> {
-  const out: (SeedResult & { market: DemoMarket['key'] })[] = [];
-  for (const market of DEMO_MARKETS) out.push({ ...(await seedDemo(deps, market)), market: market.key });
+}): Promise<DemoResult[]> {
+  const out: DemoResult[] = [];
+  for (const market of DEMO_MARKETS) {
+    const base = await seedDemo(deps, market);
+    const top = await topUpDemo(deps, market, base.tenantId);
+    out.push({ ...base, market: market.key, ...top });
+  }
   return out;
+}
+
+/** The name of the seeded front-desk role (dev data only). */
+export const SEED_STAFF_ROLE = 'Front desk (dev seed)';
+
+/**
+ * The parts of the demo that came after the tenant: permissions of the seeded people and the Scheduling demo. It
+ * never throws over what a person changed on the demo since (a renamed Location, an extra role): those parts are left.
+ */
+async function topUpDemo(
+  deps: { db: Database; clock: Clock; keys: IdentityKeys },
+  market: DemoMarket,
+  tenantId: string,
+): Promise<{ permissionsAdded: number; staffRoleFound: boolean; scheduling: SchedulingSeedResult }> {
+  const { db, clock, keys } = deps;
+  // both calls find the existing Membership (joinTenant answers "existing"); nothing new is created
+  const staff = await addStaffMember(db, keys, { tenantId, email: market.staffEmail });
+  const admin = await addStaffMember(db, keys, { tenantId, email: market.adminEmail });
+  const ensured = await ensureTenantAdminRole(db, {
+    tenantId,
+    membershipId: admin.membershipId,
+    catalogue: buildPermissionCatalogue(),
+  });
+  // the seed's own front-desk role, reached through the seeded person's assignment (another role they were given in
+  // Settings is never touched); when it is gone or renamed, nothing is added
+  const staffAdded = await db.withTenant(tenantId, async ({ db: tx }) => {
+    const role = await tx
+      .selectFrom('iam.role_assignment as a')
+      .innerJoin('iam.role as r', 'r.id', 'a.role_id')
+      .select('r.id')
+      .where('a.membership_id', '=', staff.membershipId)
+      .where('r.is_system', '=', false)
+      .where('r.name', '=', SEED_STAFF_ROLE)
+      .executeTakeFirst();
+    if (!role) return null;
+    const held = new Set(
+      (
+        await tx
+          .selectFrom('iam.role_permission')
+          .select('permission')
+          .where('role_id', '=', role.id)
+          .execute()
+      ).map((r) => r.permission),
+    );
+    const missing = SEED_PERMISSIONS.filter((p) => !held.has(p));
+    if (missing.length > 0)
+      await tx
+        .insertInto('iam.role_permission')
+        .values(missing.map((permission) => ({ role_id: role.id, permission })))
+        .execute();
+    return missing.length;
+  });
+
+  // the marker first, tenant-wide: any resource means the Scheduling demo is there (Locations are not looked up by
+  // name then, so a Location renamed in Settings changes nothing)
+  const done = await db.withTenant(tenantId, async ({ db: tx }) => ({
+    resource: await tx
+      .selectFrom('platform.bookable_resource')
+      .select('location_id')
+      .where('location_id', 'is not', null)
+      .orderBy('id')
+      .limit(1)
+      .executeTakeFirst(),
+    connection: await tx
+      .selectFrom('platform.location_booking_connection')
+      .select('location_id')
+      .where('state', '=', 'active')
+      .orderBy('id')
+      .limit(1)
+      .executeTakeFirst(),
+    locations: await tx.selectFrom('platform.location').select(['id', 'name']).execute(),
+  }));
+  const permissionsAdded = (staffAdded ?? 0) + ensured.added;
+  const staffRoleFound = staffAdded !== null;
+  if (done.resource?.location_id)
+    return {
+      permissionsAdded,
+      staffRoleFound,
+      scheduling: {
+        seeded: false,
+        counts: {},
+        locationId: done.resource.location_id,
+        externalLocationId: done.connection?.location_id ?? null,
+        closureDay: null,
+      },
+    };
+  // a first run: the demo's three Locations in the market's order (ids made in one millisecond do not sort by creation)
+  const locationIds = market.locations.map((name) => {
+    const found = done.locations.find((l) => l.name === name);
+    if (!found) throw new Error('seed: a demo Location is missing or renamed; reset the dev database');
+    return found.id;
+  });
+  const scheduling = await seedSchedulingDemo(
+    { db, clock },
+    { tenantId, locationIds, membershipId: staff.membershipId, demo: market.scheduling },
+  );
+  return { permissionsAdded, staffRoleFound, scheduling };
 }
 
 export async function seedDemo(
@@ -233,7 +363,7 @@ export async function seedDemo(
   await db.withTenant(tenantId, async ({ db: tx }) => {
     const role = await tx
       .insertInto('iam.role')
-      .values({ name: 'Front desk (dev seed)' })
+      .values({ name: SEED_STAFF_ROLE })
       .returning('id')
       .executeTakeFirstOrThrow();
     await tx

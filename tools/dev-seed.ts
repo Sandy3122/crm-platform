@@ -4,7 +4,7 @@
 import { systemClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { Database } from '../src/platform/db/index.ts';
-import { DEMO_MARKETS, SEED_PERMISSIONS, seedAllDemos } from './dev/seed.ts';
+import { DEMO_MARKETS, SEED_PERMISSIONS, SEED_STAFF_ROLE, seedAllDemos } from './dev/seed.ts';
 
 if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
   console.error(
@@ -25,11 +25,21 @@ try {
     if (!market) continue;
     if (!result.seeded) {
       console.log(
-        `The ${market.countryCode} demo tenant is already there; nothing was changed. (If an earlier run stopped half-way, reset the dev database and run it again.)`,
+        `The ${market.countryCode} demo tenant is already there; its records were left alone. (If an earlier run stopped half-way, reset the dev database and run it again.)`,
       );
     } else {
       console.log(`Seeded the ${market.countryCode} synthetic tenant "${market.tenantName}":`);
       for (const [name, n] of Object.entries(result.counts)) console.log(`  ${n} ${name}`);
+    }
+    if (!result.staffRoleFound)
+      console.log(`  The role "${SEED_STAFF_ROLE}" is gone or renamed; its permissions were not topped up.`);
+    if (result.permissionsAdded > 0)
+      console.log(`  ${result.permissionsAdded} permissions added to the seeded people's roles`);
+    const added = Object.entries(result.scheduling.counts);
+    if (added.length === 0) console.log('  Scheduling demo: already there; nothing changed.');
+    else {
+      console.log('  Scheduling demo added:');
+      for (const [name, n] of added) console.log(`    ${n} ${name}`);
     }
   }
   console.log(`
@@ -38,7 +48,8 @@ ${DEMO_MARKETS.map((m) => `  ${m.countryCode}: ${m.staffEmail}`).join('\n')}
   1. npm run dev:api   (the API; set CRM_HTTP_PORT if port 3000 is taken, and CRM_API_ORIGIN for the web app)
   2. npm run dev -w apps/web
   3. Ask for a code on the sign-in page; it is written to ${config.devMailFile ?? '(set CRM_DEV_MAIL_FILE)'} (never e-mailed).
-Each person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, and view Locations.`);
+The front-desk person holds ${SEED_PERMISSIONS.length} permissions: view and manage for the five record types, view Locations,
+Scheduling (settings, bookings, overbooking) and reports. The admin person holds the Tenant admin role.`);
 } finally {
   await db.close();
 }
