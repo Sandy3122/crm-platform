@@ -421,6 +421,15 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Tests: `tests/calendar-people.spec.ts` (state-aware buttons, one POST per action with no body and a key, double press, focus, refusals, picker search (debounce, hint, phone, stale answers, empty, error and retry, Show more), duplicate, full session and overbook with a new key, 403, read-only cancelled booking, Unite 422, Show all, keyboard only with and without reduced motion, axe in light, dark and right-to-left for the sheet, picker, overbook prompt and cancel form); `src/screens/calendar/attendee-rules.test.ts`
 - Used in: `src/screens/calendar/booking-sheet.tsx`
 
+### Needs attention queue, sync badge, confirm for attended and no-show (M3-13)
+- Source: project code on the existing primitives (React Aria `Tabs`, `SegmentedControl`, `Select`, the registered `Button`, `Badge`, `Icon`, `ConfirmDialog`, `RecordList`, `LoadMoreFooter`, `SettingsPage`); no new package and no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above)
+- Dependencies added: none · Bundle cost (gzip): see the M3-13 report (the page is its own lazy chunk, `attention-*.js`; the sync badge and the two confirm dialogs sit in the calendar chunk)
+- `src/screens/settings/`: `attention.tsx` (the page: open and resolved, tabs with counts, Location filter, a row per item with only the actions that fit its kind, "Open in calendar", the confirm of "It is gone in Unite", focus after a resolve, the already-resolved note), `attention-rules.ts` (pure: tab of a kind, which resolutions fit which kind, due and overdue; unit tested), `attention-data.ts` (the list by cursor under a key of state and a Location id; the resolve with one Idempotency-Key per row; one booking read for the calendar day), `attention-words.ts` (what happened per kind, buttons, resolved words, the confirm text; record words as placeholders)
+- `src/screens/calendar/`: `sync-state.ts` (pure: which of the four states shows, the words and help; unit tested), `sync-badge.tsx` (the badge of the sheet and the icon of a block); `people.tsx` now asks first for Mark attended and Mark no-show through the shared `ConfirmDialog`
+- Nav: `Settings > Integrations > Needs attention` (`/settings/integrations/attention`, permission `integrations.view`)
+- Tests: `tests/attention-queue.spec.ts` (both tenants: tabs and counts, actions per kind, each resolution's body, the confirm, 404 already done, refused, 403, error with retry, loading, empty, Open in calendar on the Location's own day, ids only in requests, cursor paging, keyboard, 390 px, axe in four schemes), `tests/support/attention.ts`; `tests/calendar.spec.ts` (sync badge on blocks and in the sheet, axe in four schemes); `tests/calendar-people.spec.ts` (the two confirms); unit tests `attention-rules.test.ts`, `sync-state.test.ts`
+- Used in: `src/screens/settings/routes.ts`, `src/nav/config.ts`, `src/screens/calendar/booking-block.tsx`, `src/screens/calendar/booking-sheet.tsx`, `src/screens/calendar/screen.tsx`
+
 ---
 
 ## Libraries (not components)
