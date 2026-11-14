@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (89 KB, 781 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (110 KB, 1013 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1021,6 +1021,48 @@
     - 766: Future Migration Path
     - 771: Sources (read 2026-11-12)
     - 776: Classification
+  - 782: 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, PROPOSED, awaiting t
+    - 786: Exact text that changes
+    - 795: Decision
+    - 803: Problem/Context
+    - 807: Alternatives (strongest case for each)
+    - 813: Reason
+    - 817: Trade-offs
+    - 824: Risks
+    - 832: Operational Impact
+    - 838: Security/Scalability Impact
+    - 844: Future Migration Path
+    - 848: Sources (read 2026-11-14)
+    - 852: Classification
+    - 858: Follow-ups (not done here)
+  - 863: 11. PADR-077 — Break-glass is a per-Contact, time-limited grant on the existing Membership (AMENDMENT, PROPOSED, awaiting the owner)
+    - 867: Exact text that changes
+    - 873: Decision
+    - 880: Problem/Context
+    - 884: Alternatives (strongest case for each)
+    - 890: Reason
+    - 894: Trade-offs
+    - 900: Risks
+    - 908: Operational Impact
+    - 913: Security/Scalability Impact
+    - 920: Future Migration Path
+    - 927: Sources (read 2026-11-14)
+    - 931: Classification
+    - 937: Follow-ups (not done here)
+  - 943: 12. PADR-078 — Reservation hold default and the quick-booking entry points (REFINEMENT AND AMENDMENT, PROPOSED, awaiting the owner)
+    - 947: Exact text that changes
+    - 953: Decision
+    - 961: Problem/Context
+    - 965: Alternatives (strongest case for each)
+    - 971: Reason
+    - 975: Trade-offs
+    - 980: Risks
+    - 985: Operational Impact
+    - 989: Security/Scalability Impact
+    - 993: Future Migration Path
+    - 998: Sources (read 2026-11-14)
+    - 1002: Classification
+    - 1008: Follow-ups (not done here)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
