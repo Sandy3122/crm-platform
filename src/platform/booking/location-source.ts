@@ -66,3 +66,11 @@ export async function countLiveBookings(
     );
   return Number((await q.executeTakeFirstOrThrow()).n);
 }
+
+/** True when the booking holds a slot in Scheduling's own calendar: such a booking is never changed by the external sync. */
+export async function bookingHoldsSchedulingSlot(tx: TenantTx, bookingId: string): Promise<boolean> {
+  const r = await sql`select 1 from platform.resource_occupancy o
+      join platform.booking_resource r on r.id = o.booking_resource_id
+     where r.booking_id = ${bookingId} limit 1`.execute(tx.db);
+  return r.rows.length > 0;
+}

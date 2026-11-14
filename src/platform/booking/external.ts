@@ -15,6 +15,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import { refreshServiceRelationships } from '../relationship/index.ts';
 import type { BookingEvents } from './commands.ts';
+import { bookingHoldsSchedulingSlot } from './location-source.ts';
 
 export type ExternalAttendeeStatus = 'booked' | 'confirmed' | 'attended' | 'no_show' | 'cancelled';
 export type ExternalBookingStatus = 'booked' | 'cancelled';
@@ -140,6 +141,10 @@ export async function updateExternalBooking(
          from platform.booking b where b.id = ${bookingId} for update`.execute(tx.db)
   ).rows[0];
   if (!cur) throw new ProblemError('not_found');
+  // The sync entry changes only bookings that came from an external system, and those have no occupancy rows. A booking
+  // that has some belongs to Scheduling: syncing it would move its times without moving its slot.
+  if (await bookingHoldsSchedulingSlot(tx, bookingId))
+    throw new Error('external_update_on_scheduled_booking'); // an invariant, not a user error
   const now = deps.clock.now();
   const flags: ExternalFlag[] = [];
 
