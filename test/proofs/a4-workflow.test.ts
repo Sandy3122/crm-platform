@@ -623,15 +623,18 @@ describe('A4.2b — a booking that may be gone in Unite holds its message steps 
     expect(deliveredFor(b)).toHaveLength(1);
   });
 
-  it('needs attention holds too; an item of another kind (an unknown status) does not', async () => {
+  it('needs attention and an unknown write outcome hold too; an item of another kind (an unknown status) does not', async () => {
     const fx = await fixture('held-kinds');
     await publish(fx, 'remind-now', 'booking.created', sendNow);
     const held = await book(fx, at(49), 'sync');
     await openItem(fx, held, 'needs_attention');
+    const unknownWrite = await book(fx, at(53), 'sync');
+    await openItem(fx, unknownWrite, 'operation_unknown');
     const free = await book(fx, at(50), 'sync');
     await openItem(fx, free, 'unknown_status');
     await drain();
     expect(deliveredFor(held)).toHaveLength(0);
+    expect(deliveredFor(unknownWrite)).toHaveLength(0);
     expect(deliveredFor(free)).toHaveLength(1);
   });
 

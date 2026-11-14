@@ -27,6 +27,8 @@ import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './regist
 export const MAX_CHAIN_DEPTH = 3;
 /** How soon a message step held by an open attention item looks again. */
 const HELD_RECHECK_MS = 5 * 60_000;
+/** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
+export const ATTENTION_HOLD_KINDS = ['missing', 'needs_attention', 'operation_unknown'] as const;
 
 /** The minimum wait before an automation reacts to a cancellation that came from an external system (PADR-046). */
 export const SYNC_CANCEL_GRACE_MS = 10 * 60_000;
@@ -546,7 +548,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           if (run.entity_type === 'booking' && step.type === 'action' && step.action.startsWith('send_')) {
             const held = await sql`
               select 1 from platform.sync_attention_item
-               where booking_id = ${run.entity_id} and state = 'open' and kind in ('missing', 'needs_attention')
+               where booking_id = ${run.entity_id} and state = 'open' and kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])
                limit 1`.execute(tx.db);
             if (held.rows.length > 0)
               return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };

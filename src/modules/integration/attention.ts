@@ -2,6 +2,7 @@
 // kind): a poll that sees the same thing again adds nothing. Items carry ids and codes only (no name, no PIN).
 // Every change writes a change-feed entry and an audit row; a resolution names who resolved it.
 import { audit } from '../../platform/audit/index.ts';
+import { ATTENTION_HOLD_KINDS } from '../../platform/automation/engine.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Selectable, TenantTx } from '../../platform/db/index.ts';
 import type { SyncAttentionItemTable } from '../../platform/db/schema.ts';
@@ -257,7 +258,7 @@ export async function isHeldByAttention(tx: TenantTx, bookingId: string): Promis
     .selectFrom('platform.sync_attention_item')
     .select('id')
     .where('booking_id', '=', bookingId)
-    .where('kind', 'in', ['missing', 'needs_attention'])
+    .where('kind', 'in', [...ATTENTION_HOLD_KINDS])
     .where('state', '=', 'open')
     .limit(1)
     .executeTakeFirst();
