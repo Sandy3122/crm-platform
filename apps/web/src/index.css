@@ -63,6 +63,22 @@
   --row-height: 44px;
 }
 
+/*
+ * Calendar: one stripe colour per service (screens/calendar). The block fill is a light tint of it over the surface
+ * and the text stays ink, so text contrast never depends on these. Not red: red means danger. Plain :root, not
+ * @theme: no utility class names these, and Tailwind leaves unused theme variables out of the build.
+ */
+:root {
+  --color-svc-1: #0f766e;
+  --color-svc-2: #2563eb;
+  --color-svc-3: #7c3aed;
+  --color-svc-4: #c026d3;
+  --color-svc-5: #4d7c0f;
+  --color-svc-6: #b45309;
+  --color-svc-7: #0e7490;
+  --color-svc-8: #475569;
+}
+
 /* Dark theme */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -81,6 +97,14 @@
     --color-danger: #f87171;
     --color-on-danger: #000000;
     --color-info: #60a5fa;
+    --color-svc-1: #2dd4bf;
+    --color-svc-2: #60a5fa;
+    --color-svc-3: #a78bfa;
+    --color-svc-4: #e879f9;
+    --color-svc-5: #a3e635;
+    --color-svc-6: #fbbf24;
+    --color-svc-7: #22d3ee;
+    --color-svc-8: #94a3b8;
     --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.6), 0 1px 4px rgba(0, 0, 0, 0.4);
     --shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.3);
     --shadow-gloss: inset 0 1px 0 rgba(255, 255, 255, 0.04);
@@ -103,6 +127,14 @@
   --color-danger: #f87171;
   --color-on-danger: #000000;
   --color-info: #60a5fa;
+  --color-svc-1: #2dd4bf;
+  --color-svc-2: #60a5fa;
+  --color-svc-3: #a78bfa;
+  --color-svc-4: #e879f9;
+  --color-svc-5: #a3e635;
+  --color-svc-6: #fbbf24;
+  --color-svc-7: #22d3ee;
+  --color-svc-8: #94a3b8;
   --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.6), 0 1px 4px rgba(0, 0, 0, 0.4);
   --shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.3);
   --shadow-gloss: inset 0 1px 0 rgba(255, 255, 255, 0.04);

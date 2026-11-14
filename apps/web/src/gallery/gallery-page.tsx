@@ -67,6 +67,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { Radio, RadioGroup } from '@/components/ui/radio-group';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { SegmentedControl, SegmentedItem } from '@/components/ui/segmented-control';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import {
@@ -191,6 +192,7 @@ export function Component() {
         <CheckboxGallery />
         <RadioGroupGallery />
         <SwitchGallery />
+        <SegmentedGallery />
         <LabelFieldGallery />
         <DialogGallery />
         <SheetGallery />
@@ -350,6 +352,26 @@ function SwitchGallery() {
           <Switch defaultSelected>Dark mode</Switch>
           <Switch isDisabled>Disabled</Switch>
         </div>
+      </GalleryItem>
+    </GallerySection>
+  );
+}
+
+function SegmentedGallery() {
+  return (
+    <GallerySection title="Segmented control">
+      <GalleryItem label="One choice of a few (Day | Week)">
+        <SegmentedControl aria-label="View" defaultSelectedKeys={['day']}>
+          <SegmentedItem id="day">Day</SegmentedItem>
+          <SegmentedItem id="week">Week</SegmentedItem>
+        </SegmentedControl>
+      </GalleryItem>
+      <GalleryItem label="Three choices">
+        <SegmentedControl aria-label="Range" defaultSelectedKeys={['month']}>
+          <SegmentedItem id="week">Week</SegmentedItem>
+          <SegmentedItem id="month">Month</SegmentedItem>
+          <SegmentedItem id="year">Year</SegmentedItem>
+        </SegmentedControl>
       </GalleryItem>
     </GallerySection>
   );
