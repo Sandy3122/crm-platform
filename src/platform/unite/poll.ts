@@ -83,6 +83,7 @@ export interface SyncApplier {
 export interface UniteAlerts {
   /** the guard fired: a snapshot that lost too many appointments at once was not diffed */
   massAbsence(i: {
+    tenantId: string;
     connectionId: string;
     locationId: string;
     window: WindowKind;
@@ -91,6 +92,7 @@ export interface UniteAlerts {
   }): void;
   /** a window could not be read (timeout, partial, shape, auth ...) */
   windowFailed(i: {
+    tenantId: string;
     connectionId: string;
     locationId: string;
     window: WindowKind;
@@ -450,6 +452,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
                      where id = ${conn.id}`.execute(tx.db);
         });
         deps.alerts?.windowFailed({
+          tenantId: ctx.item.tenantId,
           connectionId: conn.id,
           locationId: c.window.locationId,
           window: c.window.kind,
@@ -506,6 +509,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
                        set last_attempt_at = ${at}, consecutive_failures = consecutive_failures + 1
                      where id = ${windowId}`.execute(tx.db);
           deps.alerts?.massAbsence({
+            tenantId: ctx.item.tenantId,
             connectionId: conn.id,
             locationId: c.window.locationId,
             window: c.window.kind,

@@ -93,6 +93,16 @@ export type {
   UnitePatient,
   UniteSlot,
 } from './types.ts';
+export type { WatchAlerts, WatchDeps } from './watch.ts';
+export {
+  ABSENCE_AFTER_MS,
+  CONTRACT_CHECK_EVERY_MS,
+  createUniteAlerts,
+  enqueueWatch,
+  UNITE_WATCH_KIND,
+  uniteWatchKind,
+  WATCH_EVERY_MS,
+} from './watch.ts';
 export type { WindowKind } from './windows.ts';
 export {
   firstDueAt,
