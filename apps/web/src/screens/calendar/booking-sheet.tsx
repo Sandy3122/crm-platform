@@ -114,6 +114,7 @@ export function BookingSheet({
   place,
   zoneNote,
   onClose,
+  onMove,
 }: {
   open: boolean;
   /** the booking as the grid has it (kept while the sheet slides out, so it never empties before it is gone) */
@@ -125,12 +126,19 @@ export function BookingSheet({
   /** "Times are on Gulf Standard Time" when the Location's clock is not the viewer's, else null */
   zoneNote: string | null;
   onClose: () => void;
+  /** the Move button (a booked booking only): opens "Move..." (move-dialog.tsx), the keyboard way to reschedule */
+  onMove?: () => void;
 }) {
   const detail = useBookingDetail(booking?.id ?? null);
   const cancelled = booking?.status === 'cancelled';
-  const when = booking
-    ? `${dateText(localDateOf(booking.starts_at, safeZone(place.timeZone)), place, { weekday: 'long', year: true })}, ${timeRangeText(booking.starts_at, booking.ends_at, place)}`
+  // the day and the time range each on their own, so a right-to-left date beside a left-to-right range keeps its order
+  const day = booking
+    ? dateText(localDateOf(booking.starts_at, safeZone(place.timeZone)), place, {
+        weekday: 'long',
+        year: true,
+      })
     : '';
+  const range = booking ? timeRangeText(booking.starts_at, booking.ends_at, place) : '';
 
   const fields = (() => {
     if (!detail.data) return [];
@@ -205,7 +213,7 @@ export function BookingSheet({
         </p>
         <SheetTitle className="text-[length:var(--text-xl)] font-semibold">{serviceName}</SheetTitle>
         <SheetDescription className="text-[length:var(--text-sm)] text-[color:var(--color-ink)]">
-          <bdi>{when}</bdi>
+          <bdi>{day}</bdi>, <bdi>{range}</bdi>
         </SheetDescription>
       </SheetHeader>
       <div className="flex-1 p-6">
@@ -224,6 +232,9 @@ export function BookingSheet({
         <Button variant="outline" onPress={onClose}>
           {t('calendar.sheet.close', 'Close')}
         </Button>
+        {onMove && booking?.status === 'booked' ? (
+          <Button onPress={onMove}>{t('calendar.sheet.move', 'Move')}</Button>
+        ) : null}
       </SheetFooter>
     </SheetContent>
   );

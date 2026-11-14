@@ -9,9 +9,10 @@
 // Unite guard answers 422 on writes, which arrive with M2-11).
 
 import { CalendarDays, CalendarX2, ChevronLeft, ChevronRight, Clock, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
 import { ApiError } from '@/api/errors';
+import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { RecordPage } from '@/components/patterns/record-page';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -56,10 +57,14 @@ import {
   useOpeningHours,
   useResources,
   useServices,
+  useSlotStep,
 } from './data';
+import { useBlockDrag } from './drag';
 import { CalendarGrid, CalendarSkeleton, type GridColumn } from './grid';
+import { MoveDialog, type MovedTo } from './move-dialog';
+import { noSuchTimeWord, useReschedule } from './reschedule';
 import { clockText, clockTextOf, dateText, rangeTitle, timeRangeText } from './time-text';
-import { closedLabel, emptyDayWord, emptyWeekWord, unknownServiceWord } from './words';
+import { bookingWord, closedLabel, emptyDayWord, emptyWeekWord, unknownServiceWord } from './words';
 
 type View = 'day' | 'week';
 
@@ -223,6 +228,9 @@ function buildModel(input: {
         height: pos.size,
         lane: p.lane,
         lanes: p.lanes,
+        startMin: p.startMin,
+        endMin: p.endMin,
+        draggable: !cancelled && !p.clippedStart && !p.clippedEnd && !spec.other,
       };
     });
     const isToday = spec.date === input.today;
@@ -273,6 +281,20 @@ export function Component() {
   const opener = useRef<HTMLElement | null>(null);
   const now = useNow();
   const oneResource = useMediaQuery('(max-width: 1023px)');
+  // touch and other coarse pointers scroll the grid and do not drag: they use the Move dialog (M2-11)
+  const coarse = useMediaQuery('(pointer: coarse)');
+  const [moveOpen, setMoveOpen] = useState(false);
+  const moveRef = useRef<Booking | null>(null);
+  // after a move: what a screen reader hears, which block takes focus, and a refusal that came from this screen
+  const [announcement, setAnnouncement] = useState('');
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const [noticeTick, setNoticeTick] = useState(0);
+  // which move the alert is about (drag only): the alert says what was not moved and where to
+  const [failedMove, setFailedMove] = useState<{ service: string; when: string } | null>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const lastMoved = useRef<string | null>(null);
+  const reschedule = useReschedule();
 
   const locations = locationsQ.data ?? [];
   const location = locations.find((l) => l.id === chosenLocation) ?? locations[0] ?? null;
@@ -325,6 +347,7 @@ export function Component() {
   const showOther =
     view === 'day' && !oneResource && bookings.some((b) => !b.resource_ids.some((id) => known.has(id)));
 
+  const slotStep = useSlotStep(locationId);
   const nowLocal = instantToZonedInput(nowIso, zone);
   const model =
     loaded && resources.length > 0
@@ -347,6 +370,80 @@ export function Component() {
         })
       : null;
 
+  const movedWords = (date: LocalDate, startMin: number): string =>
+    t('calendar.moved', 'Moved to {when}', {
+      when: `${dateText(date, place, { weekday: 'long', year: true })}, ${clockText(startMin, place)}`,
+    });
+
+  /** The drag's move: ask the server, announce the result. A refusal shows as the banner above the grid. */
+  const drag = useBlockDrag({
+    view,
+    firstDay: first,
+    zone,
+    place,
+    axis: model?.axis ?? FALLBACK_AXIS,
+    step: slotStep,
+    regionRef,
+    enabled: !coarse && !!model && !reschedule.pending && !sheetOpen && !moveOpen,
+    commit: async ({ bookingId, date, startMin, startsAt }) => {
+      lastMoved.current = bookingId;
+      setLocalNotice(null);
+      const moved = bookings.find((b) => b.id === bookingId);
+      setFailedMove({
+        service: (moved && services.get(moved.service_id)?.name) || bookingWord(),
+        when:
+          view === 'week'
+            ? `${dateText(date, place, { weekday: 'short' })}, ${clockText(startMin, place)}`
+            : clockText(startMin, place),
+      });
+      if (!startsAt) {
+        setLocalNotice(noSuchTimeWord());
+        setNoticeTick((n) => n + 1);
+        return false;
+      }
+      setAnnouncement(t('calendar.moving', 'Moving…'));
+      const written = await reschedule.submit({ id: bookingId, starts_at: startsAt });
+      if (!written) {
+        setAnnouncement('');
+        return false;
+      }
+      setFailedMove(null);
+      setAnnouncement(movedWords(date, startMin));
+      setFocusId(bookingId);
+      return true;
+    },
+  });
+
+  // another day, week, view or Location: the alert about the last drag no longer belongs to what is on screen
+  const resetWrite = useRef(reschedule.reset);
+  resetWrite.current = reschedule.reset;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these three values are the trigger; the body reads none of them
+  useEffect(() => {
+    resetWrite.current();
+    setLocalNotice(null);
+    setFailedMove(null);
+  }, [date, view, locationId]);
+
+  // a refusal (from the server or from this screen) takes focus, so it is read and found, never only a toast
+  useEffect(() => {
+    if (reschedule.failures > 0 || noticeTick > 0) bannerRef.current?.focus();
+  }, [reschedule.failures, noticeTick]);
+
+  // after a move: focus goes to the moved block once the grid has been drawn again; a booking that left the days on
+  // screen (moved to another day from the dialog) leaves it on the grid
+  useEffect(() => {
+    if (!focusId || sheetOpen || moveOpen) return;
+    const region = regionRef.current;
+    const block = region?.querySelector<HTMLElement>(`[data-booking-id="${CSS.escape(focusId)}"]`);
+    if (block) {
+      block.focus();
+      setFocusId(null);
+    } else if (region && !bookingsQ.isFetching) {
+      region.focus();
+      setFocusId(null);
+    }
+  });
+
   const retry = () => {
     for (const q of [...essential, ...detail]) if (q.isError) void q.refetch();
   };
@@ -356,9 +453,15 @@ export function Component() {
     setPickedResource(null);
     setSelectedId(null);
     setSheetOpen(false);
+    setMoveOpen(false);
   };
 
   const step = (n: number) => setPickedDate(addDays(date, n * (view === 'week' ? 7 : 1)));
+  const refusal = reschedule.message ?? localNotice;
+  const bannerMessage =
+    refusal && failedMove
+      ? `${t('calendar.move.notMoved', '{service} was not moved to {when}.', failedMove)} ${refusal}`
+      : refusal;
   const selected = bookings.find((b) => b.id === selectedId) ?? null;
   const selectedRef = useRef<Booking | null>(null);
   if (selected) selectedRef.current = selected;
@@ -477,7 +580,28 @@ export function Component() {
                   })}
           </span>
         </div>
+        {bannerMessage ? (
+          <FormErrorSummary
+            ref={bannerRef}
+            message={bannerMessage}
+            action={
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => {
+                  reschedule.reset();
+                  setLocalNotice(null);
+                  setFailedMove(null);
+                  setFocusId(lastMoved.current);
+                }}
+              >
+                {t('calendar.move.dismiss', 'Dismiss')}
+              </Button>
+            }
+          />
+        ) : null}
         <CalendarGrid
+          drag={drag}
           regionRef={regionRef}
           columns={model.columns}
           axis={model.axis}
@@ -610,6 +734,12 @@ export function Component() {
         locationName={location?.name}
         place={place}
         zoneNote={zoneNote}
+        onMove={() => {
+          // the sheet gives way to the dialog; Cancel or a finished move puts focus back on the block
+          moveRef.current = sheetBooking;
+          setSheetOpen(false);
+          setMoveOpen(true);
+        }}
         onClose={() => {
           setSheetOpen(false);
           const el = opener.current;
@@ -620,6 +750,33 @@ export function Component() {
           }, 0);
         }}
       />
+      <MoveDialog
+        open={moveOpen}
+        booking={moveRef.current}
+        serviceName={
+          moveRef.current ? (services.get(moveRef.current.service_id)?.name ?? unknownServiceWord()) : ''
+        }
+        zone={zone}
+        place={place}
+        step={slotStep}
+        axis={model?.axis ?? FALLBACK_AXIS}
+        zoneNote={zoneNote}
+        locationId={locationId}
+        fallbackFocus={() => regionRef.current}
+        onClose={() => {
+          setMoveOpen(false);
+          setFocusId(moveRef.current?.id ?? null);
+        }}
+        onMoved={(moved: MovedTo) => {
+          setMoveOpen(false);
+          setAnnouncement(movedWords(moved.date, moved.startMin));
+          setFocusId(moved.bookingId);
+        }}
+      />
+      {/* what a screen reader hears after a move; always on the page so the first announcement is read */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
     </RecordPage>
   );
 }

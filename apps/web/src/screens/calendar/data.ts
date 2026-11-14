@@ -5,6 +5,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/schema.gen';
+import { commonStarts, DEFAULT_STEP, type LocalDate } from './calendar-math';
 
 type S = components['schemas'];
 export type Service = S['BookingService'];
@@ -13,6 +14,7 @@ export type OpeningHoursRow = S['LocationOpeningHours'];
 export type Closure = S['LocationClosure'];
 export type Booking = S['Booking'];
 export type BookingDetail = S['BookingDetail'];
+export type AvailableSlot = S['AvailableSlot'];
 
 const PAGE = 200;
 /** Safety cap on pages followed per list (a Location has a handful of resources; a week a few hundred bookings). */
@@ -167,5 +169,75 @@ export function useBookingDetail(id: string | null) {
     enabled: !!id,
     staleTime: 15_000,
     queryFn: async () => unwrap(await api().GET('/v1/bookings/{id}', { params: { path: { id: id ?? '' } } })),
+  });
+}
+
+/**
+ * The slot step (minutes) of a Location: GET /v1/scheduling/locations/{id}/booking-rules. The moves (drag, Move
+ * dialog) snap to it. Not needed to draw the grid, so a failure is not shown: the platform default (15) is used.
+ */
+export function useSlotStep(locationId: string | null): number {
+  const rules = useQuery({
+    queryKey: ['scheduling', 'booking-rules', locationId],
+    enabled: !!locationId,
+    staleTime: 5 * 60_000,
+    queryFn: async () =>
+      unwrap(
+        await api().GET('/v1/scheduling/locations/{id}/booking-rules', {
+          params: { path: { id: locationId ?? '' } },
+        }),
+      ),
+  });
+  const step = rules.data?.slot_granularity_min;
+  return typeof step === 'number' && step >= 1 ? step : DEFAULT_STEP;
+}
+
+/**
+ * The start times (local "HH:MM") at which a booking's service is free on one local day, for the Move dialog. The
+ * availability call takes ONE resource, so a booking with several resources asks once per resource and keeps only the
+ * starts free for all of them. The slots count the booking's own place as taken, so a move that overlaps itself is
+ * not listed: the dialog also takes any time on the slot step, and the reschedule call decides.
+ */
+export function useFreeStarts(opts: {
+  enabled: boolean;
+  locationId: string | null;
+  serviceId: string | null;
+  resourceIds: readonly string[];
+  date: LocalDate | null;
+  zone: string;
+}) {
+  const { enabled, locationId, serviceId, resourceIds, date, zone } = opts;
+  return useQuery({
+    queryKey: ['scheduling', 'availability', locationId, serviceId, [...resourceIds].sort(), date, zone],
+    enabled: enabled && !!locationId && !!serviceId && !!date,
+    staleTime: 15_000,
+    retry: false,
+    queryFn: async () => {
+      const ask = async (resourceId: string | null) =>
+        unwrap(
+          await api().GET('/v1/scheduling/availability', {
+            params: {
+              query: {
+                location_id: locationId ?? '',
+                service_id: serviceId ?? '',
+                from: date ?? '',
+                to: date ?? '',
+                limit: 500,
+                ...(resourceId ? { resource_id: resourceId } : {}),
+              },
+            },
+          }),
+        );
+      const answers = await Promise.all(resourceIds.length > 0 ? resourceIds.map(ask) : [ask(null)]);
+      return {
+        starts: commonStarts(
+          answers.flatMap((a) => a.data),
+          resourceIds,
+          date ?? '',
+          zone,
+        ),
+        truncated: answers.some((a) => a.truncated),
+      };
+    },
   });
 }
