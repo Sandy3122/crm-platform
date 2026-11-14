@@ -1,6 +1,7 @@
 // M3-06 (pure part): the polling windows, jitter and splitting (PADR-046, PADR-022). No database.
 import { describe, expect, it } from 'vitest';
 import {
+  FIRST_RUN_JITTER_CAP_MS,
   firstDueAt,
   jitterMs,
   localParts,
@@ -81,8 +82,16 @@ describe('jitter', () => {
   it('the next poll is one interval plus the jitter after the last; the first poll of the sweep waits half a day', () => {
     const t = new Date('2026-06-02T08:00:00Z');
     expect(nextDueAt('near', t, LOC_A).getTime()).toBe(t.getTime() + 300_000 + jitterMs(LOC_A, 'near'));
-    expect(firstDueAt('sweep', t, LOC_A).getTime()).toBe(t.getTime() + 43_200_000 + jitterMs(LOC_A, 'sweep'));
-    expect(firstDueAt('nightly', t, LOC_A).getTime()).toBe(t.getTime() + jitterMs(LOC_A, 'nightly'));
+    expect(firstDueAt('sweep', t, LOC_A).getTime()).toBe(
+      t.getTime() + 43_200_000 + Math.min(jitterMs(LOC_A, 'sweep'), FIRST_RUN_JITTER_CAP_MS),
+    );
+    // a first run never waits hours: the jitter is capped, and the nightly window (the longest range) runs first
+    for (const loc of [LOC_A, LOC_B]) {
+      const nightly = firstDueAt('nightly', t, loc).getTime() - t.getTime();
+      expect(nightly).toBeLessThanOrEqual(FIRST_RUN_JITTER_CAP_MS);
+      for (const kind of ['near', 'recent', 'far'] as const)
+        expect(firstDueAt(kind, t, loc).getTime() - t.getTime()).toBeGreaterThanOrEqual(60_000);
+    }
   });
 });
 

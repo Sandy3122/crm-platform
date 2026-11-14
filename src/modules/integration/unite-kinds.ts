@@ -29,6 +29,8 @@ export interface UniteKindOptions {
   hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
   /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
+  /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
+  pacerGapMs?: number | undefined;
   /** tests give a local fake; production leaves it out (the global fetch) */
   fetch?: typeof fetch | undefined;
   onAttention?:
@@ -64,6 +66,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       clock: o.clock,
       apiFor,
       ...(o.alerts ? { alerts: o.alerts } : {}),
+      ...(o.pacerGapMs !== undefined ? { pacerGapMs: o.pacerGapMs } : {}),
       // writes outrank polls: a poll yields while the connection has a write open (PADR-047)
       hasPendingWrite: hasOpenWrite,
       applier: createUniteSyncApplier({
@@ -79,10 +82,18 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       clock: o.clock,
       apiFor,
       patientOf,
+      ...(o.pacerGapMs !== undefined ? { pacerGapMs: o.pacerGapMs } : {}),
       openAttention: async (tx, item) => {
         await openAttention(tx, { clock: o.clock, registry }, item);
       },
     }),
   );
-  registry.register(uniteWatchKind({ clock: o.clock, apiFor, ...(o.alerts ? { alerts: o.alerts } : {}) }));
+  registry.register(
+    uniteWatchKind({
+      clock: o.clock,
+      apiFor,
+      ...(o.pacerGapMs !== undefined ? { pacerGapMs: o.pacerGapMs } : {}),
+      ...(o.alerts ? { alerts: o.alerts } : {}),
+    }),
+  );
 }

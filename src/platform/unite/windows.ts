@@ -23,14 +23,14 @@ export interface WindowSpec {
   /** days from today where the window ends; it ends at 23:59 of that day */
   toDays: number;
   everyMs: number;
-  /** the first run is this long after the connection is bound (the sweep waits half a day) */
+  /** the first run is this long after the connection is bound (the nightly window first, the sweep half a day on) */
   firstAfterMs: number;
 }
 
 export const WINDOWS: Record<WindowKind, WindowSpec> = {
-  near: { fromDays: 0, toDays: 14, everyMs: 5 * MIN, firstAfterMs: 0 },
-  recent: { fromDays: -7, toDays: 0, everyMs: 30 * MIN, firstAfterMs: 0 },
-  far: { fromDays: 15, toDays: 180, everyMs: 60 * MIN, firstAfterMs: 0 },
+  near: { fromDays: 0, toDays: 14, everyMs: 5 * MIN, firstAfterMs: MIN },
+  recent: { fromDays: -7, toDays: 0, everyMs: 30 * MIN, firstAfterMs: MIN },
+  far: { fromDays: 15, toDays: 180, everyMs: 60 * MIN, firstAfterMs: MIN },
   // the nightly window is the first to run after a bind: the longest range is loaded before the near ones (PADR-079)
   nightly: { fromDays: -30, toDays: 365, everyMs: DAY, firstAfterMs: 0 },
   sweep: { fromDays: -30, toDays: 365, everyMs: DAY, firstAfterMs: DAY / 2 },
@@ -51,9 +51,17 @@ export function nextDueAt(kind: WindowKind, finishedAt: Date, locationId: string
   return new Date(finishedAt.getTime() + WINDOWS[kind].everyMs + jitterMs(locationId, kind));
 }
 
-/** When the first poll of a freshly bound window is due. */
+/** A first run is spread over at most this long: a freshly bound Location must not wait hours for its first load. */
+export const FIRST_RUN_JITTER_CAP_MS = 5 * MIN;
+
+/**
+ * When the first poll of a freshly bound window is due: the nightly window (the longest range) first, the others a
+ * minute behind it (PADR-079: the longest range is loaded first), the sweep half a day on; a small jitter so several
+ * Locations bound together do not all start in the same second.
+ */
 export function firstDueAt(kind: WindowKind, boundAt: Date, locationId: string): Date {
-  return new Date(boundAt.getTime() + WINDOWS[kind].firstAfterMs + jitterMs(locationId, kind));
+  const jitter = Math.min(jitterMs(locationId, kind), FIRST_RUN_JITTER_CAP_MS);
+  return new Date(boundAt.getTime() + WINDOWS[kind].firstAfterMs + jitter);
 }
 
 const fmt = new Map<string, Intl.DateTimeFormat>();
