@@ -1,7 +1,9 @@
 // M2 exit demo: the dev seed's Scheduling part, on real PostgreSQL through the API composition. A dev database seeded in
 // M1 (seedDemo only) is topped up by seedAllDemos: the seeded front-desk person gains the Scheduling permissions, the
-// first Location gets hours, a made-up holiday, rules, resources, services and ten bookings, and the UAE tenant's second
-// Location keeps its bookings in Unite. A second run changes nothing. Synthetic data only.
+// Location the API lists first gets hours, a made-up holiday, rules, resources, services and ten bookings, the UAE
+// tenant's second Location keeps its bookings in Unite (one chair, two imported bookings, every write 422), and a doctor
+// persona sees only the patients they treat plus one audited break-glass read. A second run changes nothing.
+// Synthetic data only.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,8 @@ import {
   type DemoResult,
   MARKET_AE,
   MARKET_IN,
+  SEED_DOCTOR_EMAIL,
+  SEED_DOCTOR_EMAIL_IN,
   SEED_STAFF_EMAIL,
   SEED_STAFF_EMAIL_IN,
   seedAllDemos,
@@ -36,6 +40,7 @@ let base: string;
 let dir: string;
 let mailFile: string;
 let keys: IdentityKeys;
+const BREAK_GLASS_NOTE = 'Synthetic: covering a colleague';
 const clock = new TestClock('2026-11-12T09:00:00Z'); // a Thursday
 const logged: string[] = [];
 
@@ -98,7 +103,10 @@ const TABLES = [
   'platform.booking_resource',
   'platform.booking_attendee',
   'platform.resource_occupancy',
+  'iam.role',
   'iam.role_permission',
+  'iam.role_assignment',
+  'iam.service_relationship',
   'platform.change_entry',
   'platform.audit_log',
   'contact.contact',
@@ -186,6 +194,8 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
     expect(first.map((r) => r.permissionsAdded)).toEqual([5, 5]);
     expect(ae().scheduling.counts).toEqual({
       'external booking connections': 1,
+      'external resources': 1,
+      'imported bookings': 2,
       'opening hours': 6,
       closures: 1,
       resources: 3,
@@ -206,6 +216,13 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
       'cancelled bookings': 1,
     });
     expect(inn().scheduling.externalLocationId).toBeNull();
+    for (const r of first)
+      expect(r.doctor.counts, r.market).toEqual({
+        roles: 2,
+        'role assignments': 2,
+        'resource links': 1,
+        'attended visits': 1,
+      });
 
     const before = [await snapshot(ae().tenantId), await snapshot(inn().tenantId)];
     const again = await seedAllDemos({ db: t.db, clock, keys });
@@ -214,6 +231,7 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
       [false, false, 0],
     ]);
     expect(again.map((r) => r.scheduling.counts)).toEqual([{}, {}]);
+    expect(again.map((r) => r.doctor.counts)).toEqual([{}, {}]);
     expect([await snapshot(ae().tenantId), await snapshot(inn().tenantId)]).toEqual(before);
     expect(before[0]?.['platform.location_booking_connection']).toBe(1);
     expect(before[1]?.['platform.location_booking_connection']).toBe(0);
@@ -222,9 +240,12 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
   it('the bookings have the states the demo needs, every one with a feed entry and an audit row', async () => {
     for (const r of first) {
       const s = await t.db.withTenant(r.tenantId, async ({ db }) => {
+        // the ten demo bookings: the Scheduling Location, from now on (the doctor's attended visit is in the past)
         const bookings = await db
           .selectFrom('platform.booking')
           .select(['id', 'status', 'cancel_reason'])
+          .where('location_id', '=', r.scheduling.locationId)
+          .where('starts_at', '>', clock.now())
           .execute();
         const attendees = await db
           .selectFrom('platform.booking_attendee')
@@ -256,18 +277,38 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
     }
   });
 
-  it('every booking is inside the next seven local days of the Location', async () => {
+  it('every demo booking is from today on, inside the next seven local days of the Location', async () => {
     for (const r of first) {
       const zone = r.market === 'ae' ? 'Asia/Dubai' : 'Asia/Kolkata';
       const today = localDay(zone, clock.now());
       const starts = await t.db.withTenant(r.tenantId, async ({ db }) =>
-        db.selectFrom('platform.booking').select('starts_at').execute(),
+        db
+          .selectFrom('platform.booking')
+          .select('starts_at')
+          .where('location_id', '=', r.scheduling.locationId)
+          .where('starts_at', '>', clock.now())
+          .execute(),
       );
+      expect(starts).toHaveLength(10);
       for (const b of starts) {
         const day = localDay(zone, new Date(b.starts_at));
-        expect(day > today && day <= addDays(today, 7), day).toBe(true);
+        expect(day >= today && day <= addDays(today, 7), day).toBe(true);
       }
     }
+  });
+
+  it('the Scheduling demo is on the Location the API lists first (the one the calendar opens)', async () => {
+    cookieAe = await signIn(SEED_STAFF_EMAIL);
+    cookieIn = await signIn(SEED_STAFF_EMAIL_IN);
+    for (const [r, cookie] of [
+      [ae(), cookieAe],
+      [inn(), cookieIn],
+    ] as const) {
+      expect(r.scheduling.firstListed, r.market).toBe(true);
+      const list = (await get(cookie, '/v1/locations')).body.data as { id: string }[];
+      expect(list[0]?.id, r.market).toBe(r.scheduling.locationId);
+    }
+    expect(ae().scheduling.externalLocationId).not.toBe(ae().scheduling.locationId);
   });
 
   it('no two active bookings overlap on a resource (the occupancy rows, buffers included)', async () => {
@@ -285,13 +326,13 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
         );
         return { overlaps: q.rows[0]?.n, live: live.rows[0]?.n };
       });
-      expect(n).toEqual({ overlaps: 0, live: 9 }); // ten bookings, one cancelled (its slot is free again)
+      // ten demo bookings, one cancelled (its slot is free again), the doctor's past visit, and in the UAE tenant the two
+      // imported bookings of the Unite Location
+      expect(n, r.market).toEqual({ overlaps: 0, live: r.market === 'ae' ? 12 : 10 });
     }
   });
 
   it('the seeded front-desk person gets slots for the next weekday at each tenant’s Location', async () => {
-    cookieAe = await signIn(SEED_STAFF_EMAIL);
-    cookieIn = await signIn(SEED_STAFF_EMAIL_IN);
     for (const [r, cookie, zone] of [
       [ae(), cookieAe, 'Asia/Dubai'],
       [inn(), cookieIn, 'Asia/Kolkata'],
@@ -366,6 +407,117 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
     });
   });
 
+  it('the UAE Location kept in Unite has a chair and two imported bookings, and its writes still answer 422', async () => {
+    const r = ae();
+    const ext = r.scheduling.externalLocationId as string;
+    const s = await t.db.withTenant(r.tenantId, async ({ db }) => ({
+      resources: await db
+        .selectFrom('platform.bookable_resource')
+        .select(['id', 'name'])
+        .where('location_id', '=', ext)
+        .execute(),
+      bookings: await db
+        .selectFrom('platform.booking')
+        .select(['id', 'starts_at'])
+        .where('location_id', '=', ext)
+        .execute(),
+    }));
+    expect(s.resources).toHaveLength(1);
+    expect(s.resources[0]?.name).toMatch(/^Chair 1 \(.+\)$/);
+    expect(s.bookings).toHaveLength(2);
+    const svc = await serviceId(r.tenantId, 'Check-up');
+    const refused = { status: 422, code: 'field_owned_by_external_system' };
+    const made = await write(cookieAe, '/v1/bookings', {
+      location_id: ext,
+      service_id: svc,
+      starts_at: '2026-11-16T07:00:00Z',
+      resource_ids: [s.resources[0]?.id],
+    });
+    expect({ status: made.status, code: made.body.code }).toEqual(refused);
+    const cancel = await write(cookieAe, `/v1/bookings/${s.bookings[0]?.id}/cancel`, {
+      reason: 'Synthetic: test',
+    });
+    expect({ status: cancel.status, code: cancel.body.code }).toEqual(refused);
+    // the calendar can show them
+    const from = clock.now().toISOString();
+    const to = new Date(clock.now().getTime() + 14 * 86_400_000).toISOString();
+    const listed = await get(cookieAe, `/v1/bookings?location_id=${ext}&from=${from}&to=${to}`);
+    expect(listed.status).toBe(200);
+    expect((listed.body.data as unknown[]).length).toBe(2);
+  });
+
+  it('the doctor sees only the Contacts they treat; another answers 404 until an audited break-glass grant opens it', async () => {
+    for (const [r, email] of [
+      [ae(), SEED_DOCTOR_EMAIL],
+      [inn(), SEED_DOCTOR_EMAIL_IN],
+    ] as const) {
+      const { treated, all, doctor } = await t.db.withTenant(r.tenantId, async ({ db }) => {
+        const doctor = await db
+          .selectFrom('platform.bookable_resource')
+          .select(['membership_id', 'location_id', 'name'])
+          .where('id', '=', r.doctor.resourceId as string)
+          .executeTakeFirstOrThrow();
+        const rows = await db
+          .selectFrom('iam.service_relationship as s')
+          .innerJoin('platform.bookable_resource as res', 'res.id', 's.resource_id')
+          .select('s.contact_id')
+          .where('res.membership_id', '=', doctor.membership_id as string)
+          .where('s.valid_until', '>', clock.now())
+          .execute();
+        const all = await db.selectFrom('contact.contact').select('id').execute();
+        return { treated: new Set(rows.map((x) => x.contact_id)), all: all.map((x) => x.id), doctor };
+      });
+      expect(doctor).toMatchObject({ location_id: r.scheduling.locationId, name: 'Chair 1' });
+      // one attended visit: a relationship that outlives the future bookings
+      const attended = await t.db.withTenant(r.tenantId, ({ db }) =>
+        db
+          .selectFrom('platform.booking_attendee as a')
+          .innerJoin('platform.booking_resource as br', 'br.booking_id', 'a.booking_id')
+          .select('a.contact_id')
+          .where('br.resource_id', '=', r.doctor.resourceId as string)
+          .where('a.status', '=', 'attended')
+          .execute(),
+      );
+      expect(attended).toHaveLength(1);
+      expect(treated.has(attended[0]?.contact_id as string)).toBe(true);
+      expect(treated.size).toBeGreaterThan(0);
+      const other = all.find((id) => !treated.has(id)) as string;
+      expect(other, r.market).toBeTruthy();
+
+      const cookie = await signIn(email);
+      // pinned: the doctor holds no locations.view (not asked for); the web shell's Location lookups get 403
+      expect((await get(cookie, '/v1/locations')).status).toBe(403);
+      const list = await get(cookie, '/v1/contacts');
+      expect(list.status, r.market).toBe(200);
+      expect(new Set((list.body.data as { id: string }[]).map((c) => c.id))).toEqual(treated);
+      const one = [...treated][0] as string;
+      expect((await get(cookie, `/v1/contacts/${one}`)).status).toBe(200);
+      expect((await get(cookie, `/v1/contacts/${other}`)).status).toBe(404);
+
+      const opened = await write(cookie, '/v1/break-glass', {
+        contact_id: other,
+        reason_code: 'covering_colleague',
+        note: BREAK_GLASS_NOTE,
+      });
+      expect(opened.status, r.market).toBe(201);
+      const read = await get(cookie, `/v1/contacts/${other}`);
+      expect(read.status, r.market).toBe(200);
+      expect(read.body.id).toBe(other);
+      const audits = await t.db.withTenant(r.tenantId, ({ db }) =>
+        db
+          .selectFrom('platform.audit_log')
+          .select('action')
+          .where('entity_id', '=', other)
+          .where('action', 'in', ['break_glass.granted', 'contact.break_glass_read'])
+          .execute(),
+      );
+      expect(audits.map((a) => a.action).sort()).toEqual(['break_glass.granted', 'contact.break_glass_read']);
+      // still not in the list: a grant opens the one record only
+      const after = (await get(cookie, '/v1/contacts')).body.data as { id: string }[];
+      expect(after.some((c) => c.id === other)).toBe(false);
+    }
+  });
+
   it('a later run on a demo someone changed (renamed Location, an extra role) changes nothing and does not stop', async () => {
     const r = ae();
     await t.db.withTenant(r.tenantId, async ({ db }) => {
@@ -415,5 +567,6 @@ describe('the Scheduling demo of the dev seed (M2 exit)', () => {
     expect(all).not.toContain('example.invalid');
     expect(all).not.toContain(DEMO_CANCEL_REASON);
     expect(all).not.toContain('Chair 1');
+    expect(all).not.toContain(BREAK_GLASS_NOTE);
   });
 });
