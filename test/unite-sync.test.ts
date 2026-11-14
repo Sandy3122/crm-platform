@@ -14,6 +14,12 @@ import {
   proposeMerge,
 } from '../src/modules/contact/index.ts';
 import {
+  createInquiry,
+  ensureInquirySetup,
+  type InquiryCtx,
+  linkAttendee,
+} from '../src/modules/inquiry/index.ts';
+import {
   type AttentionItem,
   createUniteSyncApplier,
   UNITE_PIN_KIND,
@@ -748,5 +754,332 @@ describe('the sync entry has one door', () => {
         )
       )?.resource_id,
     ).toBe(r2);
+  });
+});
+
+// ---- M3-08: absence, restoration and rebook linking --------------------------------------------------------------
+
+const ictx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]): InquiryCtx => ({
+  tx,
+  clock,
+  registry,
+  actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+  origin: 'user',
+});
+const syncStateOf = (bookingId: string) =>
+  q(
+    'A',
+    async (db) =>
+      (
+        await sql<{
+          sync_state: string;
+        }>`select sync_state from platform.booking_sync_state where booking_id = ${bookingId}`.execute(db)
+      ).rows[0]?.sync_state,
+  );
+const items = (kind?: string) =>
+  q(
+    'A',
+    async (db) =>
+      (
+        await sql<{
+          kind: string;
+          state: string;
+          resolution: string | null;
+          appointment_id: string;
+          booking_id: string | null;
+          related_booking_id: string | null;
+          due_at: Date | null;
+        }>`
+        select kind, state, resolution, appointment_id, booking_id, related_booking_id, due_at
+          from platform.sync_attention_item ${kind ? sql`where kind = ${kind}` : sql``} order by created_at, kind`.execute(
+          db,
+        )
+      ).rows,
+  );
+
+describe('absence (PADR-046): never inferred as a cancellation', () => {
+  it('missing: the link is marked, the booking stays booked, a "missing" item holds its reminders, due an hour before the visit', async () => {
+    const a = appt('Ab-1', '2026-06-03 15:00');
+    await apply('A', { added: [a] }, { firstLoad: true });
+    const l = await link('A', 'Ab-1');
+    await apply('A', { missing: [l] });
+    expect((await link('A', 'Ab-1')).syncState).toBe('missing_in_external');
+    expect(await syncStateOf(l.bookingId)).toBe('missing_in_external');
+    expect(await count('A', 'platform.booking', sql`status = 'booked'`)).toBe(1);
+    expect(await count('A', 'platform.booking', sql`status = 'cancelled'`)).toBe(0);
+    const open = await items('missing');
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ state: 'open', appointment_id: 'Ab-1', booking_id: l.bookingId });
+    // 15:00 in Dubai is 11:00Z; the item is due at 10:00Z
+    expect(new Date(open[0]?.due_at as Date).toISOString()).toBe('2026-06-03T10:00:00.000Z');
+    const { isHeldByAttention } = await import('../src/modules/integration/attention.ts');
+    expect(await t.db.withTenant(A.tenantId, (tx) => isHeldByAttention(tx, l.bookingId))).toBe(true);
+    // the same absence seen again adds nothing (one open item per appointment and kind)
+    await apply('A', { missing: [await link('A', 'Ab-1')] });
+    expect(await items('missing')).toHaveLength(1);
+    expect(await events('A', 'booking.cancelled')).toBe(0);
+  });
+
+  it('a visit that is already over is due at once', async () => {
+    await apply('A', { added: [appt('Ab-2', '2026-06-02 09:00')] }, { firstLoad: true }); // 05:00Z, before now (08:00Z)
+    await apply('A', { missing: [await link('A', 'Ab-2')] });
+    expect(new Date(((await items('missing'))[0] as { due_at: Date }).due_at).getTime()).toBe(
+      clock.now().getTime(),
+    );
+  });
+
+  it('confirmed by a WIDE window: nightly or sweep move it to needs-attention; a narrow window does not', async () => {
+    await apply('A', { added: [appt('Ab-3', '2026-06-03 15:00')] }, { firstLoad: true });
+    await apply('A', { missing: [await link('A', 'Ab-3')] });
+    await apply('A', { missing: [await link('A', 'Ab-3')] }, { window: 'near' });
+    expect((await link('A', 'Ab-3')).syncState).toBe('missing_in_external');
+    expect(await items('needs_attention')).toHaveLength(0);
+    await apply('A', { missing: [await link('A', 'Ab-3')] }, { window: 'sweep' });
+    const l = await link('A', 'Ab-3');
+    expect(l.syncState).toBe('needs_attention');
+    expect(await syncStateOf(l.bookingId)).toBe('needs_attention');
+    expect(await items('needs_attention')).toHaveLength(1);
+    // still not cancelled, however long it stays gone
+    await apply('A', { missing: [l] }, { window: 'nightly' });
+    expect(await count('A', 'platform.booking', sql`status = 'booked'`)).toBe(1);
+  });
+
+  it('it comes back: the link is in sync again and its open items end by themselves', async () => {
+    const a = appt('Ab-4', '2026-06-03 15:00');
+    await apply('A', { added: [a] }, { firstLoad: true });
+    await apply('A', { missing: [await link('A', 'Ab-4')] });
+    await apply('A', { missing: [await link('A', 'Ab-4')] }, { window: 'nightly' });
+    const gone = await link('A', 'Ab-4');
+    await apply('A', { unchanged: [{ link: gone, current: a }] });
+    expect((await link('A', 'Ab-4')).syncState).toBe('in_sync');
+    expect(await syncStateOf(gone.bookingId)).toBe('in_sync');
+    expect((await items()).map((i) => [i.kind, i.state, i.resolution]).sort()).toEqual([
+      ['missing', 'resolved', 'restored'],
+      ['needs_attention', 'resolved', 'restored'],
+    ]);
+  });
+
+  it('a person resolves an item; another tenant cannot, and the id of a resolved item answers null', async () => {
+    await apply('A', { added: [appt('Ab-5', '2026-06-03 15:00')] }, { firstLoad: true });
+    await apply('A', { missing: [await link('A', 'Ab-5')] });
+    const id = (
+      await q(
+        'A',
+        async (db) =>
+          (
+            await sql<{ id: string }>`select id from platform.sync_attention_item`.execute(db)
+          ).rows[0],
+      )
+    )?.id as string;
+    const { resolveAttentionItem } = await import('../src/modules/integration/attention.ts');
+    const by = { membershipId: uuidv7(), correlationId: uuidv7() };
+    expect(
+      await t.db.withTenant(B.tenantId, (tx) =>
+        resolveAttentionItem(tx, { clock, registry }, id, by, 'dismissed'),
+      ),
+    ).toBeNull();
+    const done = await t.db.withTenant(A.tenantId, (tx) =>
+      resolveAttentionItem(tx, { clock, registry }, id, by, 'confirmed_gone'),
+    );
+    expect(done).toMatchObject({ state: 'resolved', resolution: 'confirmed_gone', version: 2 });
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) =>
+        resolveAttentionItem(tx, { clock, registry }, id, by, 'dismissed'),
+      ),
+    ).toBeNull();
+    expect(
+      await t.db.withTenant(
+        B.tenantId,
+        async ({ db }) => (await sql`select 1 from platform.sync_attention_item`.execute(db)).rows.length,
+      ),
+    ).toBe(0);
+  });
+});
+
+describe('cancel and recreate (PADR-046 rebook linking)', () => {
+  async function withInquiries(
+    a: UniteAppointment,
+    n: number,
+    linkFirst = true,
+  ): Promise<{ attendeeId: string; contactId: string; inquiries: string[] }> {
+    await apply('A', { added: [a] }, { firstLoad: true });
+    const l = await link('A', a.AppointmentId);
+    const row = (await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            id: string;
+            contact_id: string;
+          }>`select id, contact_id from platform.booking_attendee where booking_id = ${l.bookingId}`.execute(
+            db,
+          )
+        ).rows[0],
+    )) as { id: string; contact_id: string };
+    const inquiries: string[] = [];
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await ensureInquirySetup(ictx(tx));
+      for (let i = 0; i < n; i++) {
+        const inq = await createInquiry(ictx(tx), { contactId: row.contact_id, locationId: seeds.A.loc1 });
+        inquiries.push(inq.id);
+      }
+    });
+    // only the first inquiry can be linked to this attendee (one link per attendee); that is the "exactly one linked" case
+    if (n > 0 && linkFirst)
+      await t.db.withTenant(A.tenantId, (tx) =>
+        linkAttendee(ictx(tx), inquiries[0] as string, { bookingAttendeeId: row.id, method: 'exact' }),
+      );
+    return { attendeeId: row.id, contactId: row.contact_id, inquiries };
+  }
+  const cancelAndRecreate = async (
+    a: UniteAppointment,
+    b: UniteAppointment,
+    over: Partial<ApplyInput> = {},
+  ) => {
+    const l = await link('A', a.AppointmentId);
+    await apply('A', { changed: [{ link: l, current: { ...a, StatusCode: 'CVI' } }], added: [b] }, over);
+  };
+  const rowOf = (appointmentId: string) =>
+    q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            booking_id: string;
+            rebooked_booking_id: string | null;
+            cancel_reason: string | null;
+            status: string;
+          }>`
+          select b.id as booking_id, b.rebooked_booking_id, b.cancel_reason, b.status from platform.booking b
+            join platform.booking_external_link l on l.booking_id = b.id where l.appointment_id = ${appointmentId}`.execute(
+            db,
+          )
+        ).rows[0],
+    );
+
+  it('one candidate, same Location and clinic, exactly one open Inquiry: linked, marked rebooked, the Inquiry follows', async () => {
+    const a = appt('Rb-1', '2026-06-03 09:00', { PatientPIN: 'P-RB' });
+    const w = await withInquiries(a, 1);
+    const b = appt('Rb-2', '2026-06-03 11:00', { PatientPIN: 'P-RB' });
+    await cancelAndRecreate(a, b);
+    const old = await rowOf('Rb-1');
+    const neu = await rowOf('Rb-2');
+    expect(old).toMatchObject({
+      status: 'cancelled',
+      cancel_reason: 'rebooked',
+      rebooked_booking_id: neu?.booking_id,
+    });
+    expect(await events('A', 'booking.rebooked')).toBe(1);
+    const linked = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{ inquiry_id: string }>`select r.inquiry_id from platform.rv_inquiry_attendee r
+          join platform.booking_attendee at on at.id = r.booking_attendee_id where at.booking_id = ${neu?.booking_id}`.execute(
+            db,
+          )
+        ).rows,
+    );
+    expect(linked.map((r) => r.inquiry_id)).toEqual([w.inquiries[0]]);
+    expect(await items('possible_rebooking')).toHaveLength(0);
+  });
+
+  it('the cancellation event of the old booking carries origin sync (the engine holds it: see A4)', async () => {
+    const a = appt('Rb-3', '2026-06-03 09:00', { PatientPIN: 'P-RB3' });
+    await withInquiries(a, 1);
+    await cancelAndRecreate(a, appt('Rb-4', '2026-06-03 11:00', { PatientPIN: 'P-RB3' }));
+    const ev = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            origin: string;
+          }>`select origin from platform.business_event where type = 'booking.cancelled'`.execute(db)
+        ).rows,
+    );
+    expect(ev).toEqual([{ origin: 'sync' }]);
+  });
+
+  it('no open Inquiry: a possible rebooking for staff, nothing linked', async () => {
+    const a = appt('Rb-5', '2026-06-03 09:00', { PatientPIN: 'P-RB5' });
+    await withInquiries(a, 0);
+    await cancelAndRecreate(a, appt('Rb-6', '2026-06-03 11:00', { PatientPIN: 'P-RB5' }));
+    expect((await rowOf('Rb-5'))?.rebooked_booking_id).toBeNull();
+    const pr = await items('possible_rebooking');
+    expect(pr).toHaveLength(1);
+    expect(pr[0]).toMatchObject({
+      appointment_id: 'Rb-6',
+      booking_id: (await rowOf('Rb-6'))?.booking_id,
+      related_booking_id: (await rowOf('Rb-5'))?.booking_id,
+    });
+  });
+
+  it('two open Inquiries for the person, one linked to the cancelled booking: the linked one follows, the other is untouched', async () => {
+    const a = appt('Rb-7', '2026-06-03 09:00', { PatientPIN: 'P-RB7' });
+    const w = await withInquiries(a, 2);
+    await cancelAndRecreate(a, appt('Rb-8', '2026-06-03 11:00', { PatientPIN: 'P-RB7' }));
+    const neu = await rowOf('Rb-8');
+    expect((await rowOf('Rb-7'))?.rebooked_booking_id).toBe(neu?.booking_id);
+    const linked = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{ inquiry_id: string }>`select r.inquiry_id from platform.rv_inquiry_attendee r
+          join platform.booking_attendee at on at.id = r.booking_attendee_id where at.booking_id = ${neu?.booking_id}`.execute(
+            db,
+          )
+        ).rows,
+    );
+    expect(linked.map((r) => r.inquiry_id)).toEqual([w.inquiries[0]]);
+  });
+
+  it('open Inquiries exist but none is linked to the cancelled booking: a possible rebooking, not a guess', async () => {
+    const a = appt('Rb-7b', '2026-06-03 09:00', { PatientPIN: 'P-RB7B' });
+    await withInquiries(a, 2, false);
+    await cancelAndRecreate(a, appt('Rb-8b', '2026-06-03 11:00', { PatientPIN: 'P-RB7B' }));
+    expect((await rowOf('Rb-7b'))?.rebooked_booking_id).toBeNull();
+    expect(await items('possible_rebooking')).toHaveLength(1);
+  });
+
+  it('a new appointment 31 minutes after the cancellation was detected is not a rebooking; 29 minutes is', async () => {
+    const a1 = appt('Rb-9', '2026-06-03 09:00', { PatientPIN: 'P-RB9' });
+    await withInquiries(a1, 1);
+    await apply('A', { changed: [{ link: await link('A', 'Rb-9'), current: { ...a1, StatusCode: 'CVI' } }] });
+    clock.advance(31 * 60_000);
+    await apply('A', { added: [appt('Rb-10', '2026-06-03 11:00', { PatientPIN: 'P-RB9' })] });
+    expect((await rowOf('Rb-9'))?.rebooked_booking_id).toBeNull();
+    expect(await items('possible_rebooking')).toHaveLength(0);
+    // and within the window, in a LATER snapshot than the cancellation, it links
+    const a2 = appt('Rb-11', '2026-06-04 09:00', { PatientPIN: 'P-RB11' });
+    await withInquiries(a2, 1);
+    await apply('A', {
+      changed: [{ link: await link('A', 'Rb-11'), current: { ...a2, StatusCode: 'CVI' } }],
+    });
+    clock.advance(29 * 60_000);
+    await apply('A', { added: [appt('Rb-12', '2026-06-04 11:00', { PatientPIN: 'P-RB11' })] });
+    expect((await rowOf('Rb-11'))?.rebooked_booking_id).toBe((await rowOf('Rb-12'))?.booking_id);
+  });
+
+  it('the same PIN at another clinic is another person: only a possible rebooking, never a link', async () => {
+    const a = appt('Rb-13', '2026-06-03 09:00', { PatientPIN: 'P-RB13' });
+    await withInquiries(a, 1);
+    const l = await link('A', 'Rb-13');
+    await apply('A', { changed: [{ link: l, current: { ...a, StatusCode: 'CVI' } }] });
+    await apply(
+      'A',
+      { added: [appt('Rb-14', '2026-06-03 11:00', { PatientPIN: 'P-RB13', ClinicId: 'C-2' })] },
+      { locationId: seeds.A.loc2, clinicId: 'C-2' },
+    );
+    expect((await rowOf('Rb-13'))?.rebooked_booking_id).toBeNull();
+    expect(await items('possible_rebooking')).toHaveLength(1);
+  });
+
+  it('a first load never links: appointments that already existed are not a move', async () => {
+    const a = appt('Rb-15', '2026-06-03 09:00', { PatientPIN: 'P-RB15', StatusCode: 'CVI' });
+    const b = appt('Rb-16', '2026-06-03 11:00', { PatientPIN: 'P-RB15' });
+    await apply('A', { added: [a, b] }, { firstLoad: true });
+    expect((await rowOf('Rb-15'))?.rebooked_booking_id).toBeNull();
+    expect(await items('possible_rebooking')).toHaveLength(0);
+    expect(await events('A', 'booking.rebooked')).toBe(0);
   });
 });
