@@ -52,6 +52,16 @@ export class NestedTransactionError extends Error {
   }
 }
 
+/**
+ * A deadlock (40P01) or serialization failure (40001): PostgreSQL rolled the whole transaction back, so the same
+ * request may simply run again. The HTTP error handler answers these 503 with Retry-After instead of 500.
+ */
+export function isRetryableConflict(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const code = (e as { code?: unknown }).code;
+  return code === '40P01' || code === '40001';
+}
+
 const openTransaction = new AsyncLocalStorage<true>();
 
 function makePool(cfg: Config['db'], role: DbRoleConfig, name: string): Kysely<DB> {
