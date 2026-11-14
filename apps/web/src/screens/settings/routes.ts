@@ -18,4 +18,5 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/integrations/overview': () => import('./integrations.tsx'),
   '/settings/integrations/unite': () => import('./unite.tsx'),
+  '/settings/integrations/attention': () => import('./attention.tsx'),
 };

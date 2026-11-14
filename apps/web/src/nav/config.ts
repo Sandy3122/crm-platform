@@ -261,6 +261,12 @@ export const NAV: NavItem[] = [
             'integrations.manage',
           ),
           page('integrations-unite', 'unite', m('nav.integrationsUnite', 'Unite'), 'integrations.view'),
+          page(
+            'integrations-attention',
+            'attention',
+            m('nav.integrationsAttention', 'Needs attention'),
+            'integrations.view',
+          ),
         ],
       },
     ],
