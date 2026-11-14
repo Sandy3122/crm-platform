@@ -616,6 +616,48 @@ test.describe('the sync badge on bookings', () => {
     });
   }
 
+  for (const state of ['needs_attention', 'missing_in_external'] as const) {
+    test(`the sheet of a "${state}" booking links to the queue for a person who can open it`, async ({ browser }) => {
+      const page = await open(browser);
+      await mockCalendar(page, SYNC_DATA, {
+        ...syncAnswers,
+        '/v1/integrations/unite/attention': page1c([]),
+      });
+      await goto(page);
+      await sync(page, state).click();
+      const sheet = page.getByRole('dialog');
+      const link = sheet.getByRole('link', { name: 'Open Needs attention' });
+      await expect(link).toHaveAttribute('href', '/settings/integrations/attention');
+      await expect(sheet).not.toContainText('Ask a manager');
+      await expect(sheet).not.toContainText('Settings, Integrations');
+    });
+
+    test(`the sheet of a "${state}" booking says to ask a manager when the person cannot open the queue (403)`, async ({ browser }) => {
+      const page = await open(browser);
+      await mockCalendar(page, SYNC_DATA, { ...syncAnswers, '/v1/integrations/unite/attention': forbidden });
+      await goto(page);
+      await sync(page, state).click();
+      const sheet = page.getByRole('dialog');
+      await expect(sheet).toContainText('Ask a manager to check it under Needs attention.');
+      await expect(sheet.getByRole('link', { name: 'Open Needs attention' })).toHaveCount(0);
+    });
+  }
+
+  test('a booking that is only waiting for Unite names no place to decide and asks nothing of the queue', async ({ browser }) => {
+    const page = await open(browser);
+    const asked: string[] = [];
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname.includes('/integrations/')) asked.push(r.url());
+    });
+    await mockCalendar(page, SYNC_DATA, syncAnswers);
+    await goto(page);
+    await sync(page, 'waiting_for_unite').click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.locator('[data-sync="waiting_for_unite"]')).toBeVisible();
+    await expect(sheet).not.toContainText('Needs attention');
+    expect(asked).toEqual([]);
+  });
+
   test('the sheet of a booking in step with Unite, or with no link, has no sync line', async ({ browser }) => {
     const page = await open(browser);
     await mockCalendar(page, SYNC_DATA, syncAnswers);

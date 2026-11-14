@@ -22,7 +22,7 @@ import { localDateOf } from './calendar-math';
 import { CancelBookingDialog } from './cancel-booking-dialog';
 import { type Booking, useBookingDetail } from './data';
 import { People } from './people';
-import { SyncBadge } from './sync-badge';
+import { SyncBadge, SyncDestination } from './sync-badge';
 import { syncHelp, syncKind } from './sync-state';
 import { dateText, timeRangeText } from './time-text';
 import { ATTENDEE_ORDER, attendeeStatusWord, bookingWord, cancelledWord } from './words';
@@ -119,6 +119,7 @@ export function BookingSheet({
                 <span className="text-[length:var(--text-sm)] font-normal text-[color:var(--color-muted)]">
                   {syncHelp(syncKind(sync) ?? 'needs_attention', lower(bookingWord()))}
                 </span>
+                <SyncDestination state={sync} />
               </span>
             ),
           }

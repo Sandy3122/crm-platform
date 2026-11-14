@@ -248,10 +248,10 @@ test.describe('an action on a person', () => {
     const attended = sheet.getByRole('button', { name: 'Mark attended, Test Contact 1' });
     await attended.click();
     await expect(ask(page)).toContainText('Mark Test Contact 1 as attended?');
-    await expect(ask(page)).toContainText('moves the person’s lead on in the funnel and cannot be undone here');
+    await expect(ask(page)).toContainText('If the person has an open lead, it moves to the next stage. This cannot be undone here.');
     // the safe button has the focus, so Enter on opening never confirms
-    await expect(ask(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
-    await ask(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask(page).getByRole('button', { name: 'Not now' })).toBeFocused();
+    await ask(page).getByRole('button', { name: 'Not now' }).click();
     await expect(ask(page)).toHaveCount(0);
     await expect(attended).toBeFocused();
     const noShow = sheet.getByRole('button', { name: 'Mark no-show, Test Contact 2' });
@@ -284,7 +284,7 @@ test.describe('an action on a person', () => {
     await expect(attended).toBeFocused();
     await attended.press('Enter');
     expect(server.calls, 'Enter on the row button only asks').toHaveLength(0);
-    await expect(ask(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(ask(page).getByRole('button', { name: 'Not now' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(ask(page).getByRole('button', { name: 'Mark attended', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
@@ -321,7 +321,7 @@ test.describe('refusals of an action', () => {
     await expect(alert).toContainText('This Location’s bookings are kept in another system, so they cannot be changed here. Change them there.');
     await expect(alert).toBeFocused();
     await expect(alert).not.toContainText(/unite/i);
-    await ask(page).getByRole('button', { name: 'Cancel' }).click();
+    await ask(page).getByRole('button', { name: 'Not now' }).click();
     await expect(row(sheet, 1)).toContainText('Booked');
     expect(server.calls).toHaveLength(1);
   });

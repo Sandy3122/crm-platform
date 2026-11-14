@@ -319,12 +319,13 @@ export function People({
             ? t('calendar.people.confirmNoShow.description', 'This cannot be undone here.')
             : t(
                 'calendar.people.confirmAttended.description',
-                'This moves the person’s {lead} on in the funnel and cannot be undone here.',
+                'If the person has an open {lead}, it moves to the next stage. This cannot be undone here.',
                 { lead: lower(entityLabel('inquiry', 'one')) },
               )
         }
         confirmLabel={ask ? actionLabel(ask.action) : ''}
         pendingLabel={t('calendar.people.saving', 'Saving…')}
+        cancelLabel={t('calendar.people.notNow', 'Not now')}
         write={{ ...write, message: refusalText(write, refusal) }}
         fallbackFocus={() =>
           (lastAsked.current ? (rows.current.get(lastAsked.current) ?? null) : null) ?? addRef.current

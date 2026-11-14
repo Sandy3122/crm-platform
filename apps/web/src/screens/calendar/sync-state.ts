@@ -37,14 +37,19 @@ export function syncHelp(kind: SyncKind, booking: string): string {
     case 'needs_attention':
       return t(
         'calendar.sync.needsAttention.help',
-        'Unite and the CRM disagree about this {booking}. Decide what to do under Settings, Integrations, Needs attention.',
+        'Unite and the CRM disagree about this {booking}. Check it and decide what to do.',
         { booking },
       );
     case 'missing_in_external':
       return t(
         'calendar.sync.missing.help',
-        'Unite did not list this {booking} the last time it was read. Check it in Unite, then decide under Settings, Integrations, Needs attention.',
+        'Unite did not list this {booking} the last time it was read. Check it in Unite, then decide what to do.',
         { booking },
       );
   }
 }
+
+/** Where to decide, for the two states that need a person: said in words when the person cannot open the queue. */
+export const askManagerWords = (): string =>
+  t('calendar.sync.askManager', 'Ask a manager to check it under Needs attention.');
+export const openQueueWords = (): string => t('calendar.sync.openQueue', 'Open Needs attention');
