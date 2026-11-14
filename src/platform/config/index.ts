@@ -17,6 +17,17 @@ export interface Config {
    * Accepted only when NODE_ENV is `development` or `test`; every other value (unset, production, staging) refuses it.
    */
   devMailFile: string | undefined;
+  /**
+   * DEVELOPMENT ONLY: the git-ignored folder of the local-file secret store (PADR-079 decision 10), from
+   * CRM_DEV_SECRETS_DIR. Accepted only when NODE_ENV is `development` or `test`. Absent = no secret store: adding a Unite
+   * connection answers 503 until the real secret manager exists (a go-live item).
+   */
+  devSecrets?: { dir: string; nodeEnv: 'development' | 'test' } | undefined;
+  /**
+   * The Unite API hosts (UNITE_SANDBOX_URL, UNITE_PRODUCTION_URL). No default: a host is named on purpose, and
+   * without one the polls hold quietly (the sandbox host is in the research notes; production is given at go-live).
+   */
+  unite?: { sandboxUrl: string | undefined; productionUrl: string | undefined };
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -92,11 +103,26 @@ function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
   return file;
 }
 
+function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
+  const dir = env.CRM_DEV_SECRETS_DIR;
+  if (dir === undefined || dir === '') return undefined;
+  if (env.NODE_ENV !== 'development' && env.NODE_ENV !== 'test')
+    throw new Error(
+      'CRM_DEV_SECRETS_DIR is a development setting and is refused unless NODE_ENV is development or test',
+    );
+  return { dir, nodeEnv: env.NODE_ENV };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
     identity: identityKeys(env),
     devMailFile: devMailFile(env),
+    devSecrets: devSecrets(env),
+    unite: {
+      sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
+      productionUrl: env.UNITE_PRODUCTION_URL || undefined,
+    },
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
