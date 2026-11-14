@@ -385,6 +385,18 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Used in: `src/screens/{lead,deal,activity,contact}/*`
 - Named gaps (API): no referrer pick on a new lead (its own route; the list of referrers has no name to show), no staff list (no assignee), no custom-field definitions, no list of activity types (`type_code` is left at its default `manual`), no deal lost-reason list of its own (the tenant's lost reasons are offered, by their key), no search (a company is picked from the paged list)
 
+### SegmentedControl and the Calendar (M2-10)
+- Source: project (React Aria base: `ToggleButtonGroup` and `ToggleButton` of react-aria-components 1.22.1, already a dependency; nothing new imported, no calendar library: PADR-070 item 10, FullCalendar's resource views are paid)
+- Licence: project code (MIT base)
+- Dependencies added: none (no new package) · Bundle cost: the calendar is one lazy chunk of 11.0 kB gzip (`screens/calendar/routes.ts`), loaded only when the Calendar opens; all JavaScript 361.1 to 372.7 kB of 380, entry 167.9 to 168.3 of 170
+- `src/components/ui/segmented-control.tsx`: `SegmentedControl`, `SegmentedItem` (one choice of a few, always one selected, radio-group keyboard use: Day | Week); height follows `--row-height`
+- The date field is the native `<input type="date">` through the registered `Input` (as the record forms do), NOT the React Aria `DatePicker`: the React Aria date picker and calendar add about 50 kB gzip, which breaks the 380 kB budget (measured: 417.7 kB with it, 372.7 kB without). The browser's own picker is keyboard and screen-reader accessible and follows the page language
+- Words and state: the booking record word is in the core catalogue (`src/nav/entities.ts`, key `booking`; read through `labels.ts`; the tenant words page does not offer it yet). The Location a person chose is one in-memory store, `src/records/location-choice.ts` (cleared with the rest of the client state); the top-bar Location button stays information only
+- `src/index.css` (changed): eight service colours `--color-svc-1..8` (light in `:root`, dark in both dark blocks). Colours are assigned by the position of the service id in the sorted list modulo 8, so up to eight services never share one. A block is a tint of the colour with ink text and the service name always written: colour never carries the meaning alone
+- `src/screens/calendar/`: `calendar-math.ts` (pure: local days and weeks on the Location's clock, lanes for overlaps, the time axis, colour index; unit tested incl. a clock-change day in Europe/London and Asia/Dubai, Asia/Kolkata), `grid.tsx` (time axis, columns, closed days, now line, skeleton), `booking-block.tsx` (a real button; takes `ref` and passes extra props through so M2-11 can add React Aria drag hooks without changing it), `booking-sheet.tsx` (read-only detail), `data.ts` (queries), `screen.tsx`, `words.ts`, `time-text.ts`, `clock.ts` (the one source of "now")
+- Gallery: `/_gallery` (Segmented control) · Tests: `src/screens/calendar/calendar-math.test.ts`; `tests/calendar.spec.ts` (day, week, states, keyboard, sheet, privacy and network, axe in light, dark and right-to-left)
+- Used in: `src/screens/calendar/*`
+
 ---
 
 ## Libraries (not components)
