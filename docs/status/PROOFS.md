@@ -118,7 +118,7 @@ suite (`test/proofs/a9-unite-simulator.test.ts`, 108) stays as the decision-logi
 | # | Criterion | Product-code test |
 |---|---|---|
 | 1 | A failed or partial snapshot is never diffed | `unite-poll`: "an unknown window is never diffed" (timeout, partial, shape), the retry is the first load |
-| 2 | A disappearing appointment is `missing_in_external`, its reminders are held, a staff item is opened, it is never auto-cancelled | `unite-sync`: "absence (PADR-046)" (marked, held, due an hour before the visit, booking stays booked); `unite-clinic-day` step 8 |
+| 2 | A disappearing appointment is `missing_in_external`, its reminders are held, a staff item is opened, it is never auto-cancelled | `unite-sync`: "absence (PADR-046)" (marked, item due an hour before the visit, booking stays booked); **the hold itself is proven through the workflow engine**: `a4-workflow` "A4.2b" (a message step for a booking with an open missing or needs-attention item does not send, sends once the item is resolved; mutation: guard removed fails 3 tests; added after the independent review found the engine did not read the item); `unite-clinic-day` step 8 |
 | 3 | Mass disappearance: not diffed, alert | `unite-poll`: "six of ten vanishing at once" (mutation: guard disabled) |
 | 4 | Reschedule outside the window: missing in the narrow window, found in the wider one | `unite-clinic-day` step 9 (near window misses it, the far window finds it, the booking follows, nothing cancelled) |
 | 5 | Cancel-and-recreate: strong match links (`rebooked`), weak is queued, nothing is sent in the grace hold | `unite-sync`: "cancel and recreate" (7 cases); `a4-workflow`: the 10-minute minimum hold (mutation) |
@@ -132,8 +132,8 @@ suite (`test/proofs/a9-unite-simulator.test.ts`, 108) stays as the decision-logi
 | 13 | Zone conversion per Location | `unite-windows` (Dubai and Los Angeles days), `unite-sync` (09:00 in Dubai is 05:00Z) |
 | 14 | An oversized response is split | `unite-poll`: "read in halves", "stays oversized down to one minute stays unknown" |
 | 15 | The same PIN at two clinics is two patients | `unite-sync`: "the PIN is the only way to a Contact"; `unite-query` (PatientSearch inside one clinic) |
-| 16 | Both versions of the contradicted vendor behaviours | `unite-poll`: "the two contradicted vendor behaviours" (CVI is a change, vanishing is missing); `unite-write` R-6 (the full triple survives "full update") |
-| 17 | `missing_in_external` handling | as 2, plus restoration (`unite-sync`, `unite-clinic-day` step 8) |
+| 16 | Both versions of the contradicted vendor behaviours | `unite-poll`: "the two contradicted vendor behaviours" (the diff: CVI is a change, vanishing is missing; what happens to a missing appointment is criterion 2); `unite-write` R-6 (the full triple survives "full update") |
+| 17 | `missing_in_external` handling | as 2 (including the engine hold), plus restoration (`unite-sync`, `unite-clinic-day` step 8) |
 | 18 | One operation at a time per appointment | `unite-write`: "one operation at a time" (code check and the partial unique index) |
 | 19 | Request splitting | as 14 |
 
@@ -141,3 +141,5 @@ Also proven here, beyond the 19: first load emits no business events and writes 
 (200 appointments); the sync entry has one importer; the poll's apply re-checks the binding under a row lock; writes
 outrank polls; no personal data in any queue, work item, operation row, audit row, event or change entry
 (`unite-clinic-day`, last test).
+
+**Added after the independent milestone review (2026-11-14):** an acknowledged create is never resent (kept id, reconciled by id); a reschedule of more than a day is judged on both days; a stuck write ends as needs attention (the poll yields per Location, not per connection); a poll snapshot that may predate a write is not applied; a write Unite confirmed updates the CRM booking (one event). Each has a test with a mutation check in `unite-write` or `unite-poll`; the clinic day now includes a persistent network outage (one absence alert per Location, cleared on recovery) and a refused credential in which NOTHING is asked of Unite while held (the fake's request log is asserted).
