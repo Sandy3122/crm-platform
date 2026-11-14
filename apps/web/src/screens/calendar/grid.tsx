@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
 import { type BlockView, BookingBlock } from './booking-block';
 import { closedBands, type MinuteRange, toPercent } from './calendar-math';
+import type { DragApi } from './drag';
 import { clockText } from './time-text';
 
 export interface GridColumn {
@@ -64,6 +65,7 @@ export function CalendarGrid({
   regionLabel,
   onOpen,
   regionRef,
+  drag,
 }: {
   columns: GridColumn[];
   axis: MinuteRange;
@@ -74,7 +76,10 @@ export function CalendarGrid({
   regionLabel: string;
   onOpen: (bookingId: string, element: HTMLButtonElement) => void;
   regionRef?: Ref<HTMLElement>;
+  /** dragging a block to move it (M2-11); absent: no dragging */
+  drag?: DragApi;
 }) {
+  const dragging = drag?.view ?? null;
   const hours = Array.from({ length: (axis.to - axis.from) / 60 }, (_, i) => axis.from + i * 60);
   return (
     // a scrolling region must be reachable by keyboard so it can be scrolled without a pointer
@@ -83,7 +88,9 @@ export function CalendarGrid({
       aria-label={regionLabel}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region has to take focus so the arrow keys can scroll it
       tabIndex={0}
-      className="max-h-[min(74dvh,60rem)] scroll-pt-16 scroll-ps-20 overflow-auto rounded-[var(--radius-panel)] border border-[color:var(--color-line)] bg-[var(--color-surface)]"
+      // while a block is dragged: the cursor says whether the pointer is over a place it can go
+      data-drag={dragging && !dragging.pending ? (dragging.target ? 'ok' : 'blocked') : undefined}
+      className="data-[drag=blocked]:cursor-not-allowed data-[drag=blocked]:[&_*]:cursor-not-allowed data-[drag=ok]:cursor-grabbing data-[drag=ok]:[&_*]:cursor-grabbing max-h-[min(74dvh,60rem)] scroll-pt-16 scroll-ps-20 overflow-auto rounded-[var(--radius-panel)] border border-[color:var(--color-line)] bg-[var(--color-surface)]"
     >
       <div className="grid min-w-full" style={gridStyle(columns.length, columnWidth)}>
         <div className={cn('sticky start-0 top-0 z-30 border-b border-e bg-[var(--color-surface)]', CELL)} />
@@ -126,6 +133,7 @@ export function CalendarGrid({
             key={`b-${c.key}`}
             role="group"
             aria-label={c.label}
+            data-column-key={c.key}
             className={cn('relative border-e last:border-e-0', CELL)}
             style={{ ...bodyHeight(axis), backgroundImage: HOUR_LINES }}
           >
@@ -174,13 +182,60 @@ export function CalendarGrid({
               <BookingBlock
                 key={b.key}
                 block={b}
-                onPress={(e) => onOpen(b.bookingId, e.target as HTMLButtonElement)}
+                {...(drag ? { drag, columnKey: c.key } : {})}
+                {...(dragging?.sourceId === b.bookingId
+                  ? { moving: dragging.pending ? 'pending' : 'drag' }
+                  : {})}
+                onPress={(e) => {
+                  if (drag?.consumePress(e.pointerType)) return; // the end of a drag opens nothing
+                  onOpen(b.bookingId, e.target as HTMLButtonElement);
+                }}
               />
             ))}
+            {dragging?.target && dragging.target.columnKey === c.key ? (
+              <DropOutline
+                axis={axis}
+                startMin={dragging.target.startMin}
+                endMin={dragging.target.endMin}
+                label={dragging.target.label}
+                pending={dragging.pending}
+              />
+            ) : null}
           </div>
         ))}
       </div>
     </section>
+  );
+}
+
+/** Where a dragged booking would land: a dashed outline with the time written in it (never colour alone). It takes no pointer, so hit-testing sees the column. */
+function DropOutline({
+  axis,
+  startMin,
+  endMin,
+  label,
+  pending,
+}: {
+  axis: MinuteRange;
+  startMin: number;
+  endMin: number;
+  label: string;
+  pending: boolean;
+}) {
+  const p = toPercent(startMin, endMin, axis);
+  return (
+    <div
+      aria-hidden
+      data-drop-outline=""
+      data-pending={pending ? '' : undefined}
+      className="pointer-events-none absolute inset-x-1 z-20 flex items-start gap-1.5 overflow-hidden rounded-[var(--radius-control)] border-2 border-dashed border-[color:var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_12%,var(--color-surface))] px-2 py-1 text-[length:var(--text-xs)] font-semibold leading-tight text-[color:var(--color-ink)]"
+      style={{ insetBlockStart: `${p.start}%`, blockSize: `${p.size}%` }}
+    >
+      <bdi className="tabular-nums">{label}</bdi>
+      {pending ? (
+        <span className="font-normal text-[color:var(--color-muted)]">{t('calendar.moving', 'Moving…')}</span>
+      ) : null}
+    </div>
   );
 }
 

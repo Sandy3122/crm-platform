@@ -6,7 +6,9 @@
 // Colour is the service's (a stripe and a light tint) and is never the only signal: the service name is always
 // written in the block. A cancelled booking is neutral, dashed and says "Cancelled".
 import { ChevronsDown, ChevronsUp } from 'lucide-react';
-import type { CSSProperties, Ref } from 'react';
+import type { CSSProperties, PointerEvent, Ref } from 'react';
+import type { MoveEndEvent, MoveMoveEvent } from 'react-aria';
+import { useMove } from 'react-aria/useMove';
 import { Button, type ButtonProps } from 'react-aria-components';
 import { Icon } from '@/components/ui/icon';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
@@ -38,14 +40,44 @@ export interface BlockView {
   height: number;
   lane: number;
   lanes: number;
+  /** minutes since the day's local midnight, as placed (the same numbers `top` and `height` are made from) */
+  startMin: number;
+  endMin: number;
+  /** the pointer may drag it: booked, whole inside the day, and in a column of a resource or a day */
+  draggable: boolean;
+}
+
+/** What a block needs of the grid's drag (drag.ts gives it): ask to press, then follow the pointer. */
+export interface BlockDrag {
+  press: (block: BlockView, columnKey: string, e: PointerEvent<HTMLElement>) => boolean;
+  move: (e: MoveMoveEvent) => void;
+  end: (e: MoveEndEvent) => void;
 }
 
 interface BlockProps extends Omit<ButtonProps, 'className' | 'style' | 'children' | 'ref'> {
   ref?: Ref<HTMLButtonElement>;
   block: BlockView;
+  /** the drag of the grid and this block's column, when dragging is available */
+  drag?: BlockDrag;
+  columnKey?: string;
+  /** being dragged: shown faint (and busy while the move is sent) */
+  moving?: 'drag' | 'pending';
 }
 
-export function BookingBlock({ block, ref, ...rest }: BlockProps) {
+export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: BlockProps) {
+  const { moveProps } = useMove({
+    onMove: (e) => drag?.move(e),
+    onMoveEnd: (e) => drag?.end(e),
+  });
+  const dragProps =
+    drag && columnKey && block.draggable
+      ? {
+          onPointerDown: (e: PointerEvent<HTMLElement>) => {
+            // the grid decides (mouse or pen, not busy); if so useMove follows the pointer from here
+            if (drag.press(block, columnKey, e)) moveProps.onPointerDown?.(e as never);
+          },
+        }
+      : {};
   const style = {
     insetBlockStart: `${block.top}%`,
     blockSize: `${block.height}%`,
@@ -58,16 +90,18 @@ export function BookingBlock({ block, ref, ...rest }: BlockProps) {
     <TooltipTrigger>
       <Button
         {...rest}
+        {...dragProps}
         ref={ref}
         aria-label={block.accessibleName}
         aria-haspopup="dialog"
         data-booking-id={block.bookingId}
         data-cancelled={block.cancelled ? '' : undefined}
+        data-moving={moving}
         style={style}
         className={cn(
           // absolutely placed inside its column; the lane decides the inline position, the times the block position.
           // It is its own container, so a narrow block can show the start time only (`@[5.5rem]` below).
-          '@container group absolute box-border flex min-h-6 flex-col items-start gap-0 overflow-hidden rounded-[var(--radius-control)] border px-2 py-1 text-start text-[length:var(--text-xs)] leading-tight outline-none transition-colors duration-[var(--duration-fast)] data-[focus-visible]:z-10 data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-1 data-[focus-visible]:outline-[color:var(--color-focus)]',
+          '@container group absolute data-[moving]:opacity-50 box-border flex min-h-6 flex-col items-start gap-0 overflow-hidden rounded-[var(--radius-control)] border px-2 py-1 text-start text-[length:var(--text-xs)] leading-tight outline-none transition-colors duration-[var(--duration-fast)] data-[focus-visible]:z-10 data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-1 data-[focus-visible]:outline-[color:var(--color-focus)]',
           block.cancelled
             ? 'border-dashed border-[color:var(--color-control-border)] bg-[var(--color-surface)] text-[color:var(--color-muted)] data-[hovered]:bg-[var(--color-canvas)]'
             : block.colour === null
