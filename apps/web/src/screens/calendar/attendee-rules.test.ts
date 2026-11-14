@@ -7,6 +7,7 @@ import {
   actionDone,
   actionLabel,
   actionsFor,
+  attendanceLine,
   attendeeRefusal,
   isCapacityFull,
   isLastAttendee,
@@ -88,5 +89,35 @@ describe('refusals', () => {
     ]) {
       expect(attendeeRefusal(e, ctx), e.code).toBeNull();
     }
+  });
+});
+
+describe('attendanceLine', () => {
+  const ORDER = ['booked', 'confirmed', 'attended', 'no_show', 'cancelled'];
+  const word = (s: string) =>
+    ({
+      booked: 'Booked',
+      confirmed: 'Confirmed',
+      attended: 'Attended',
+      no_show: 'No-show',
+      cancelled: 'Removed',
+    })[s] ?? s;
+  const line = (statuses: string[]) => attendanceLine(statuses, ORDER, word, false);
+
+  it('everyone marked attended reads "Attended 3 of 3"', () => {
+    expect(line(['attended', 'attended', 'attended'])).toBe('Attended 3 of 3');
+  });
+  it('a person taken off is counted on their own and not in the "of"', () => {
+    expect(line(['attended', 'attended', 'cancelled'])).toBe('Attended 2 of 2 · Removed 1');
+  });
+  it('a mixed booking keeps the plain counts', () => {
+    expect(line(['attended', 'attended', 'booked'])).toBe('Booked 1 · Attended 2');
+    expect(line(['booked', 'confirmed', 'attended', 'no_show', 'cancelled'])).toBe(
+      'Booked 1 · Confirmed 1 · Attended 1 · No-show 1 · Removed 1',
+    );
+  });
+  it('one person keeps the short form, and nobody gives an empty line', () => {
+    expect(line(['confirmed'])).toBe('Confirmed 1');
+    expect(line([])).toBe('');
   });
 });

@@ -108,3 +108,35 @@ export function attendeeRefusal(error: ApiError, ctx: { overbook: boolean; booki
   }
   return null;
 }
+
+/** The word for a status as a count line ("Attended 2"); the same words as a person's row (words.ts). */
+type StatusWord = (status: string, bookingCancelled: boolean) => string;
+
+/**
+ * The Attendance line of the booking sheet. Each status is counted ("Booked 1 · Attended 2"). When everyone still on the
+ * booking has the same status and there is more than one of them, the count says so plainly ("Attended 3 of 3"), so a
+ * booking whose people are all marked attended reads as such even though the booking's own status stays "Booked".
+ * People taken off the booking (status cancelled) are counted on their own and never in the "of".
+ */
+export function attendanceLine(
+  statuses: readonly string[],
+  order: readonly string[],
+  wordOf: StatusWord,
+  bookingCancelled: boolean,
+): string {
+  const active = statuses.filter((s) => s !== 'cancelled').length;
+  return order
+    .map((s) => ({ s, n: statuses.filter((x) => x === s).length }))
+    .filter((c) => c.n > 0)
+    .map((c) => {
+      const word = wordOf(c.s, bookingCancelled);
+      return c.s !== 'cancelled' && c.n > 1 && c.n === active
+        ? t('calendar.sheet.attendance.all', '{status} {count} of {total}', {
+            status: word,
+            count: c.n,
+            total: active,
+          })
+        : `${word} ${c.n}`;
+    })
+    .join(' · ');
+}

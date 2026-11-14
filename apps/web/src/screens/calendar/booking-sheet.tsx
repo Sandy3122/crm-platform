@@ -17,6 +17,7 @@ import { type Place, safeZone } from '@/lib/format';
 import { FieldList } from '@/records/display';
 import { RecordProblem } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { attendanceLine } from './attendee-rules';
 import { localDateOf } from './calendar-math';
 import { CancelBookingDialog } from './cancel-booking-dialog';
 import { type Booking, useBookingDetail } from './data';
@@ -88,10 +89,12 @@ export function BookingSheet({
   const fields = (() => {
     if (!detail.data) return [];
     const d = detail.data;
-    const counts = ATTENDEE_ORDER.map((s) => ({
-      s,
-      n: d.attendees.filter((a) => a.status === s).length,
-    })).filter((c) => c.n > 0);
+    const attendance = attendanceLine(
+      d.attendees.map((a) => a.status),
+      ATTENDEE_ORDER,
+      attendeeStatusWord,
+      cancelled,
+    );
     const overbooked = d.attendees.filter((a) => a.overbooked).length;
     return [
       {
@@ -127,11 +130,11 @@ export function BookingSheet({
             String(d.attendee_count)
           ),
       },
-      counts.length > 0
+      attendance !== ''
         ? {
             key: 'attendeeStatus',
             label: t('calendar.sheet.attendeeStatus', 'Attendance'),
-            value: counts.map((c) => `${attendeeStatusWord(c.s, cancelled)} ${c.n}`).join(' · '),
+            value: attendance,
           }
         : null,
       overbooked > 0
