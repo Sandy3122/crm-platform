@@ -518,3 +518,19 @@ describe('telling two people of the same name apart', () => {
     expect(JSON.stringify(json)).not.toContain('+971');
   });
 });
+
+describe('searching by an External Reference (a Unite PIN)', () => {
+  it('only a viewer whose Location covers the Contact finds it by the reference', async () => {
+    const inLoc1 = await memberWith(['contacts.view'], A.locationIds[0] as string);
+    const inLoc2 = await memberWith(['contacts.view'], loc2);
+    const found = async (cookie: string) =>
+      (
+        await (await search(cookie, { entity_type: 'contact', external_ref: 'UNITE-PIN-90417' })).json()
+      ).data.map((c: { id: string }) => c.id);
+    expect(await found(inLoc1)).toEqual([ids.ref]);
+    expect(await found(inLoc2)).toEqual([]);
+    expect(await found(cookieA)).toEqual([ids.ref]);
+    // the other tenant never finds it, with the same reference text
+    expect(await found(cookieB)).toEqual([]);
+  });
+});

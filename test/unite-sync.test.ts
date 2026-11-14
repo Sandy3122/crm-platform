@@ -10,7 +10,9 @@ import {
   type ContactCtx,
   confirmMerge,
   contactErasureKind,
+  type ErasureHook,
   eraseContact,
+  getContact,
   proposeMerge,
 } from '../src/modules/contact/index.ts';
 import {
@@ -24,10 +26,16 @@ import {
   createUniteSyncApplier,
   UNITE_PIN_KIND,
 } from '../src/modules/integration/unite-sync.ts';
+import {
+  assertSchedulingOwns,
+  rescheduleBooking,
+  scrubBookingTextOfContacts,
+} from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { ProblemError } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
@@ -39,6 +47,7 @@ import {
 } from '../src/platform/unite/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { testEvents } from './support/events.ts';
 
 const clock = new TestClock('2026-06-02T08:00:00Z');
 let t: TestDb;
@@ -1081,5 +1090,148 @@ describe('cancel and recreate (PADR-046 rebook linking)', () => {
     expect((await rowOf('Rb-15'))?.rebooked_booking_id).toBeNull();
     expect(await items('possible_rebooking')).toHaveLength(0);
     expect(await events('A', 'booking.rebooked')).toBe(0);
+  });
+});
+
+describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
+  const cctx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]): ContactCtx => ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+    origin: 'user',
+  });
+  const grants = new Grants(
+    [
+      'locations.view',
+      'contacts.view',
+      'retention_hold.view',
+      'retention.manage',
+      'health_data.view',
+      'sensitive_data.view',
+    ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+  );
+
+  it('M3: a booking that came from Unite cannot be moved by the Scheduling reschedule command (no occupancy rows)', async () => {
+    await apply('A', { added: [appt('Au-1', '2026-06-03 09:00')] }, { firstLoad: true });
+    const l = await link('A', 'Au-1');
+    const err = await t.db
+      .withTenant(A.tenantId, (tx) =>
+        rescheduleBooking(
+          tx,
+          { clock, events: testEvents('user') },
+          { bookingId: l.bookingId, startsAt: new Date('2026-06-04T09:00:00Z') },
+        ),
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProblemError);
+    expect((err as ProblemError).code).toBe('bad_request');
+    expect(JSON.stringify((err as { extensions?: unknown }).extensions ?? err)).toContain(
+      'external_booking_cannot_move',
+    );
+    // untouched
+    const b = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            starts_at: Date;
+          }>`select starts_at from platform.booking where id = ${l.bookingId}`.execute(db)
+        ).rows[0],
+    );
+    expect(new Date(b?.starts_at as Date).toISOString()).toBe('2026-06-03T05:00:00.000Z');
+  });
+
+  it('M2: a booking command that has passed the ownership check holds the Location, so a bind waits for it (nowait fails)', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    let signalLocked!: () => void;
+    const locked = new Promise<void>((r) => {
+      signalLocked = r;
+    });
+    const first = t.db.withTenant(A.tenantId, async (tx) => {
+      await assertSchedulingOwns(tx, seeds.A.loc1);
+      signalLocked();
+      await hold;
+    });
+    await locked;
+    let second: string | undefined;
+    try {
+      second = await t.db
+        .withTenant(A.tenantId, (tx) =>
+          sql`select id from platform.location where id = ${seeds.A.loc1} for update nowait`.execute(tx.db),
+        )
+        .then(
+          () => 'got the lock',
+          (e: { code?: string }) => e.code,
+        );
+    } finally {
+      release();
+      await first;
+    }
+    expect(second).toBe('55P03'); // lock not available: the bind (FOR UPDATE) must wait for the booking
+    // once the booking transaction is over, the bind's lock is free again
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`select id from platform.location where id = ${seeds.A.loc1} for update nowait`.execute(tx.db),
+    );
+  });
+
+  it("M4: an erasure overwrites the link's PIN-derived fingerprint and raw visit type, and the poll leaves it so", async () => {
+    const a = appt('Au-2', '2026-06-03 09:00', { PatientPIN: 'P-AU2', VisitType: 'Wisdom tooth' });
+    await apply('A', { added: [a] });
+    const l = await link('A', 'Au-2');
+    const contactId = (
+      await q(
+        'A',
+        async (db) =>
+          (
+            await sql<{
+              id: string;
+            }>`select contact_id as id from platform.booking_attendee where booking_id = ${l.bookingId}`.execute(
+              db,
+            )
+          ).rows[0],
+      )
+    )?.id as string;
+    // the composition root's booking erasure hook (src/app/compose.ts), as the running API wires it
+    const bookingHook: ErasureHook = async (c, e) =>
+      scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
+        const erased = new Set<string>();
+        for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
+        return erased;
+      });
+    await t.db.withTenant(A.tenantId, (tx) =>
+      eraseContact(cctx(tx), contactId, { keys, grants, hooks: [bookingHook] }),
+    );
+    const after = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            fingerprint: string;
+            visit_type_raw: string | null;
+          }>`select fingerprint, visit_type_raw from platform.booking_external_link where appointment_id = 'Au-2'`.execute(
+            db,
+          )
+        ).rows[0],
+    );
+    expect(after).toEqual({ fingerprint: 'erased', visit_type_raw: null });
+    // the next poll sees "changed" (the fingerprint differs), skips it (the person is erased) and writes nothing back
+    await apply('A', { changed: [{ link: await link('A', 'Au-2'), current: a }] });
+    const still = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{
+            fingerprint: string;
+            visit_type_raw: string | null;
+          }>`select fingerprint, visit_type_raw from platform.booking_external_link where appointment_id = 'Au-2'`.execute(
+            db,
+          )
+        ).rows[0],
+    );
+    expect(still).toEqual({ fingerprint: 'erased', visit_type_raw: null });
   });
 });

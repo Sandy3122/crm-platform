@@ -1,6 +1,6 @@
 // The Unite sync applier (PADR-046, 027, 037, 079; M3-07): turns what a complete snapshot changed into Scheduling
 // writes, in the poll's own transaction. It is the ONLY importer of `src/platform/booking/external.ts` (the sync entry
-// that skips the 422 rule and the occupancy rows; test/unite-sync-boundary.test.ts scans for any other).
+// that skips the 422 rule and the occupancy rows; the scan in test/unite-sync.test.ts, "the sync entry has one door", fails on any other).
 //
 //   added      a new Unite appointment becomes a Booking with one attendee and one resource, linked to a Contact by
 //              the PIN (never created from a phone match), with its External Reference and link row;
@@ -270,7 +270,7 @@ class Applier {
       .where('name', '=', base)
       .where('location_id', 'is', null)
       .executeTakeFirst();
-    const name = taken ? `${base} (${this.#in.connection.id.slice(0, 8)})` : base;
+    const name = taken ? `${base} (${this.#in.connection.id.slice(-8)})` : base;
     const resource = await createResource(sctx, { name });
     await this.#tx.db
       .insertInto('platform.unite_doctor_map')

@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Clock, TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
 import {
   type ApplyInput,
   diffAgainstLinks,
@@ -22,7 +23,7 @@ import {
   type WindowKind,
 } from '../src/platform/unite/index.ts';
 import { nextDueAt } from '../src/platform/unite/windows.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const START = '2026-06-02T08:00:00Z'; // 12:00 on 2 June in Dubai
@@ -595,5 +596,91 @@ describe('holds, the pacer and who is polled', () => {
     await enqueueNow('near');
     await enqueueNow('near');
     expect(await queuedFor('near')).toHaveLength(1);
+  });
+});
+
+describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
+  it('M1: an unbind that commits while Unite is being asked: the apply writes nothing and the poll is dropped', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const inner = simulatedUniteApi(sim);
+    const original = pollDeps.apiFor;
+    // the admin unbinds the Location in the middle of the call (no transaction of the poll is open then)
+    pollDeps.apiFor = () =>
+      ({
+        ...inner,
+        getAllAppointments: async (...a: Parameters<UniteApi['getAllAppointments']>) => {
+          const rows = await inner.getAllAppointments(...a);
+          await dbq((db) =>
+            sql`update platform.location_booking_connection set state = 'disabled'
+                   where unite_connection_id = ${seeds.connectionId}`.execute(db),
+          );
+          return rows;
+        },
+      }) as UniteApi;
+    try {
+      await enqueueNow('near');
+      await runDue();
+    } finally {
+      pollDeps.apiFor = original;
+    }
+    expect(applied).toHaveLength(0);
+    expect(await queuedFor('near')).toHaveLength(0); // dropped, not rescheduled
+    expect((await windowRow('near'))?.first_load_completed_at).toBeNull();
+  });
+
+  it('M1: a connection paused during the call: the apply waits (rescheduled), nothing is written', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const inner = simulatedUniteApi(sim);
+    const original = pollDeps.apiFor;
+    pollDeps.apiFor = () =>
+      ({
+        ...inner,
+        getAllAppointments: async (...a: Parameters<UniteApi['getAllAppointments']>) => {
+          const rows = await inner.getAllAppointments(...a);
+          await dbq((db) =>
+            sql`update platform.unite_connection set health = 'paused' where id = ${seeds.connectionId}`.execute(
+              db,
+            ),
+          );
+          return rows;
+        },
+      }) as UniteApi;
+    try {
+      await enqueueNow('near');
+      await runDue();
+    } finally {
+      pollDeps.apiFor = original;
+    }
+    expect(applied).toHaveLength(0);
+    const q = await queuedFor('near');
+    expect(q).toHaveLength(1);
+  });
+
+  it("M6: a poll item that names another tenant's window is a dead item (window_not_found), never a read of that tenant", async () => {
+    const other = await makeTenant(t.db, 'Poll other', 'AE');
+    const itemId = await t.db.withTenant(other.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: UNITE_POLL_KIND,
+        orderingKey: 'unite:poll:foreign',
+        refType: 'unite_window_state',
+        refId: seeds.windows.near as string, // tenant A's window id, in tenant B's queue
+        correlationId: uuidv7(),
+      }),
+    );
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await runDue();
+    expect(apiCalls).toEqual([]);
+    expect(applied).toHaveLength(0);
+    const state = await t.db.withTenant(
+      other.tenantId,
+      async ({ db }) =>
+        (
+          await sql<{
+            state: string;
+            last_error_code: string | null;
+          }>`select state, last_error_code from platform.work_item where id = ${itemId}`.execute(db)
+        ).rows[0],
+    );
+    expect(state?.state).toBe('dead');
   });
 });
