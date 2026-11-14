@@ -43,6 +43,7 @@ import {
   type ApplyInput,
   fingerprint,
   type StoredLink,
+  UNASSIGNED_DOCTOR,
   type UniteAppointment,
 } from '../src/platform/unite/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
@@ -311,15 +312,23 @@ describe('the PADR-027 status map', () => {
 
   it('each code lands on its attendee and booking status; the raw code is kept', async () => {
     const codes = ['AAC', 'YTC', 'CNR', 'ACF', 'APH', 'NSW', 'CVI'];
+    // a cancelled appointment we never knew is not tracked (see the test below); CVI is a CHANGE of a known appointment
+    const at = (c: string, i: number) => `2026-06-03 ${String(8 + i).padStart(2, '0')}:00`;
     await apply(
       'A',
       {
-        added: codes.map((c, i) =>
-          appt(`S-${c}`, `2026-06-03 ${String(8 + i).padStart(2, '0')}:00`, { StatusCode: c }),
-        ),
+        added: codes.map((c, i) => appt(`S-${c}`, at(c, i), { StatusCode: c === 'CVI' ? 'AAC' : c })),
       },
       { firstLoad: true },
     );
+    await apply('A', {
+      changed: [
+        {
+          link: await link('A', 'S-CVI'),
+          current: appt('S-CVI', at('CVI', codes.indexOf('CVI')), { StatusCode: 'CVI' }),
+        },
+      ],
+    });
     const want: Record<string, [string, string]> = {
       AAC: ['booked', 'booked'],
       YTC: ['booked', 'booked'],
@@ -337,6 +346,49 @@ describe('the PADR-027 status map', () => {
       expect((await link('A', `S-${c}`)).rawStatus).toBe(c);
     }
     expect(attention).toEqual([]);
+  });
+
+  it('a cancelled appointment we never knew is not tracked: no Contact, no booking, no link, no event, in a first load or a later poll', async () => {
+    const countOf = (table: string) => count('A', table);
+    const before = {
+      contacts: await countOf('contact.contact'),
+      bookings: await countOf('platform.booking'),
+      links: await countOf('platform.booking_external_link'),
+    };
+    const cancelled = Array.from({ length: 30 }, (_, i) =>
+      appt(`X-${i}`, '2026-06-03 09:00', { PatientPIN: `P-X${i}`, StatusCode: 'CVI' }),
+    );
+    const live = appt('X-live', '2026-06-03 10:00', { PatientPIN: 'P-XL' });
+    await apply('A', { added: [...cancelled, live] }, { firstLoad: true });
+    await apply('A', { added: cancelled }); // the next window's poll sees the same cancelled rows again
+    expect(await countOf('contact.contact')).toBe(before.contacts + 1);
+    expect(await countOf('platform.booking')).toBe(before.bookings + 1);
+    expect(await countOf('platform.booking_external_link')).toBe(before.links + 1);
+    expect(await events('A', 'booking.cancelled')).toBe(0);
+    expect(attention).toEqual([]);
+  });
+
+  it('an appointment with no doctor sits on ONE resource named "Doctor not assigned"; a second such appointment reuses it', async () => {
+    await apply(
+      'A',
+      {
+        added: [
+          appt('N-1', '2026-06-03 09:00', { DoctorId: UNASSIGNED_DOCTOR }),
+          appt('N-2', '2026-06-03 10:00', { DoctorId: UNASSIGNED_DOCTOR }),
+        ],
+      },
+      { firstLoad: true },
+    );
+    const names = await q(
+      'A',
+      async (db) =>
+        (
+          await sql<{ name: string }>`select r.name from platform.unite_doctor_map m
+              join platform.bookable_resource r on r.id = m.resource_id
+             where m.doctor_id = ${UNASSIGNED_DOCTOR}`.execute(db)
+        ).rows,
+    );
+    expect(names.map((n) => n.name)).toEqual(['Doctor not assigned']);
   });
 
   it('a later status change moves the booking and fires the right events', async () => {
@@ -375,8 +427,10 @@ describe('the PADR-027 status map', () => {
   });
 
   it('a cancelled visit that Unite shows again (reopened) is accepted and flagged', async () => {
-    const a = appt('R-1', '2026-06-03 09:00', { StatusCode: 'CVI' });
+    const a = appt('R-1', '2026-06-03 09:00');
     await apply('A', { added: [a] }, { firstLoad: true });
+    await apply('A', { changed: [{ link: await link('A', 'R-1'), current: { ...a, StatusCode: 'CVI' } }] });
+    attention.length = 0;
     const l = await link('A', 'R-1');
     await apply('A', { changed: [{ link: l, current: { ...a, StatusCode: 'AAC' } }] });
     expect((await rowOf('A', 'R-1'))?.b_status).toBe('booked');
@@ -1084,7 +1138,7 @@ describe('cancel and recreate (PADR-046 rebook linking)', () => {
   });
 
   it('a first load never links: appointments that already existed are not a move', async () => {
-    const a = appt('Rb-15', '2026-06-03 09:00', { PatientPIN: 'P-RB15', StatusCode: 'CVI' });
+    const a = appt('Rb-15', '2026-06-03 09:00', { PatientPIN: 'P-RB15' });
     const b = appt('Rb-16', '2026-06-03 11:00', { PatientPIN: 'P-RB15' });
     await apply('A', { added: [a, b] }, { firstLoad: true });
     expect((await rowOf('Rb-15'))?.rebooked_booking_id).toBeNull();

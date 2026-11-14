@@ -51,6 +51,8 @@ import { openAttention, resolveAttentionFor } from './attention.ts';
 import { openInquiryOfAttendee } from './rebook.ts';
 
 export const UNITE_PIN_KIND = 'unite_pin';
+/** The status code of a cancelled appointment (PADR-027); the vendor's cancelled list holds only these. */
+const CANCELLED_CODE = 'CVI';
 /** A new appointment this soon after a cancellation we detected may be the same visit moved (PADR-046). */
 export const REBOOK_WINDOW_MS = 30 * 60_000;
 
@@ -399,6 +401,12 @@ class Applier {
   // ---- the three kinds of change -------------------------------------------------------------------------------
 
   async #add(a: UniteAppointment): Promise<void> {
+    // An appointment we never knew that ARRIVES already cancelled is not tracked: no Contact, no booking, no link (the
+    // sandbox window held 103 cancelled appointments against 40 live ones; each would have made a Contact and a booking
+    // that nobody needs). A cancellation of an appointment we DO know is a change, handled in #change. The rule holds in
+    // every poll, not only in a first load: the windows overlap, and a skipped appointment must not appear as "new" in
+    // the next window's poll. The cost: a visit booked and cancelled between two polls leaves no trace here.
+    if (a.StatusCode === CANCELLED_CODE) return;
     const t = this.#times(a);
     if (!t) return this.#attention('bad_time', a);
     if (a.PatientPIN.trim().length === 0) return this.#attention('no_pin', a);
