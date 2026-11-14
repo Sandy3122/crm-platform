@@ -1055,7 +1055,7 @@ describe('A8.6 — attendance actions and who owns the fields', () => {
         .executeTakeFirstOrThrow(),
     );
 
-  it('on a Scheduling Location: confirm, then attended moves the funnel marker; no_show does not', async () => {
+  it('on a Scheduling Location: confirm, then attended sets the attended_at marker (the funnel is proved in funnel-attended-e2e.test.ts); no_show does not', async () => {
     const source = bookingSourceFor([]);
     const x = await bookingWithAttendee();
     const act = (action: 'confirm' | 'attended' | 'no_show') =>
