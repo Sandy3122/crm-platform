@@ -5,19 +5,27 @@ import {
   addDays,
   assignLanes,
   axisRange,
+  clockValue,
   closedBands,
   closureOn,
+  commonStarts,
+  DEFAULT_STEP,
+  edgeScroll,
   FALLBACK_AXIS,
   isLocalDate,
   isoWeekday,
   localDateOf,
+  movedStart,
   openRanges,
   parseClock,
   placeOnDay,
   rangeInstants,
+  resolveTarget,
   SERVICE_COLOURS,
   sameZone,
   serviceColours,
+  snapTo,
+  startInstant,
   startOfLocalDay,
   toPercent,
   weekDays,
@@ -400,5 +408,128 @@ describe('zones', () => {
     expect(sameZone('Asia/Calcutta', 'Asia/Kolkata')).toBe(true);
     expect(sameZone('Asia/Dubai', 'Asia/Kolkata')).toBe(false);
     expect(sameZone('Asia/Dubai', 'Not/AZone')).toBe(false);
+  });
+});
+
+describe('moving a booking: snapping and clock values (M2-11)', () => {
+  it('snaps to the slot step, half way rounds up', () => {
+    expect(snapTo(547, 15)).toBe(540);
+    expect(snapTo(548, 15)).toBe(555);
+    expect(snapTo(7, 5)).toBe(5);
+    expect(snapTo(547, 0)).toBe(547); // a step that makes no sense changes nothing
+    expect(DEFAULT_STEP).toBe(15);
+  });
+  it('writes minutes as the HH:MM a time field uses', () => {
+    expect(clockValue(0)).toBe('00:00');
+    expect(clockValue(545)).toBe('09:05');
+    expect(clockValue(1439)).toBe('23:59');
+  });
+  it('turns a local day and time into the instant, on the Location clock, and says no to a skipped hour', () => {
+    expect(startInstant('2030-03-11', 9 * 60, DUBAI)).toBe('2030-03-11T05:00:00.000Z');
+    expect(startInstant('2030-03-11', 9 * 60 + 30, KOLKATA)).toBe('2030-03-11T04:00:00.000Z');
+    expect(startInstant('2030-03-31', 60 + 30, LONDON)).toBeNull(); // 01:30 does not exist on 31 March 2030 in London
+    expect(startInstant('2030-03-31', 2 * 60, LONDON)).toBe('2030-03-31T01:00:00.000Z');
+  });
+});
+
+describe('movedStart: the pointer and the column to a snapped start', () => {
+  // an axis of 09:00 to 18:00 (540 minutes) drawn 540 px tall from y 100: one pixel is one minute
+  const base = {
+    columnTop: 100,
+    columnHeight: 540,
+    grabMin: 0,
+    durationMin: 30,
+    axis: { from: 540, to: 1080 },
+    step: 15,
+  };
+  it('maps the pointer to the minute and snaps it to the step', () => {
+    expect(movedStart({ ...base, pointerY: 100 })).toBe(540);
+    expect(movedStart({ ...base, pointerY: 100 + 62 })).toBe(600); // 10:02 -> 10:00
+    expect(movedStart({ ...base, pointerY: 100 + 68 })).toBe(615); // 10:08 -> 10:15
+  });
+  it('keeps the grab point: grabbing the block 20 minutes down puts its top 20 minutes higher', () => {
+    expect(movedStart({ ...base, grabMin: 20, pointerY: 100 + 80 })).toBe(600);
+  });
+  it('keeps the whole block on the grid, above and below', () => {
+    expect(movedStart({ ...base, pointerY: 100 - 300 })).toBe(540);
+    expect(movedStart({ ...base, pointerY: 100 + 900 })).toBe(1050); // 17:30, so a 30-minute block ends at 18:00
+    expect(movedStart({ ...base, pointerY: 100 + 900, durationMin: 40 })).toBe(1035); // the last on-step start that fits
+  });
+  it('follows the column box, so a scrolled grid or a taller row changes nothing else', () => {
+    // the same moment of the day, with the column drawn twice as tall and scrolled up by 300 px
+    expect(movedStart({ ...base, columnTop: -200, columnHeight: 1080, pointerY: -200 + 2 * 60 })).toBe(600);
+  });
+  it('a column with no height or no axis answers the start of the axis', () => {
+    expect(movedStart({ ...base, columnHeight: 0, pointerY: 300 })).toBe(540);
+  });
+});
+
+describe('resolveTarget: where a drop lands (hit-test keys, no x-maths, so right-to-left is the same)', () => {
+  const p = { sourceKey: 'res-1', sourceDate: '2030-03-11', startMin: 600, durationMin: 30 };
+  it('day view: only the booking own column; another resource or nothing is no target', () => {
+    expect(resolveTarget({ ...p, view: 'day', hitKey: 'res-1' })).toEqual({
+      columnKey: 'res-1',
+      date: '2030-03-11',
+      startMin: 600,
+      endMin: 630,
+    });
+    expect(resolveTarget({ ...p, view: 'day', hitKey: 'res-2' })).toBeNull();
+    expect(resolveTarget({ ...p, view: 'day', hitKey: 'other' })).toBeNull();
+    expect(resolveTarget({ ...p, view: 'day', hitKey: null })).toBeNull();
+  });
+  it('week view: any day of the week, taken from the column key', () => {
+    expect(resolveTarget({ ...p, sourceKey: '2030-03-11', view: 'week', hitKey: '2030-03-14' })?.date).toBe(
+      '2030-03-14',
+    );
+    expect(resolveTarget({ ...p, sourceKey: '2030-03-11', view: 'week', hitKey: 'res-2' })).toBeNull();
+    expect(resolveTarget({ ...p, sourceKey: '2030-03-11', view: 'week', hitKey: null })).toBeNull();
+  });
+});
+
+describe('edgeScroll: auto-scroll near the edges of the grid', () => {
+  const rect = { left: 0, right: 1000, top: 100, bottom: 600 };
+  const o = { edge: 40, max: 20, topInset: 44 };
+  it('is still in the middle', () => {
+    expect(edgeScroll({ x: 500, y: 350 }, rect, o)).toEqual({ dx: 0, dy: 0 });
+  });
+  it('scrolls down faster the nearer the bottom edge, up at the top (below the sticky header)', () => {
+    expect(edgeScroll({ x: 500, y: 580 }, rect, o).dy).toBe(10);
+    expect(edgeScroll({ x: 500, y: 640 }, rect, o).dy).toBe(20);
+    expect(edgeScroll({ x: 500, y: 150 }, rect, o).dy).toBeLessThan(0);
+    expect(edgeScroll({ x: 500, y: 200 }, rect, o).dy).toBe(0);
+  });
+  it('scrolls sideways at the left and right edges', () => {
+    expect(edgeScroll({ x: 5, y: 350 }, rect, o).dx).toBeLessThan(0);
+    expect(edgeScroll({ x: 995, y: 350 }, rect, o).dx).toBeGreaterThan(0);
+  });
+});
+
+describe('commonStarts: the free starts for the Move dialog', () => {
+  const at = (resource_id: string, hhmm: string) => ({
+    resource_id,
+    starts_at: `2030-03-11T${hhmm}:00.000Z`,
+  });
+  // Dubai is UTC+4: 05:00Z is 09:00
+  const slots = [
+    at('a', '05:00'),
+    at('a', '05:15'),
+    at('a', '05:30'),
+    at('b', '05:15'),
+    at('b', '05:30'),
+    at('b', '05:45'),
+  ];
+  it('one resource: its own starts, on the Location clock, sorted', () => {
+    expect(commonStarts(slots, ['a'], '2030-03-11', DUBAI)).toEqual(['09:00', '09:15', '09:30']);
+  });
+  it('several resources: only the starts free for all of them', () => {
+    expect(commonStarts(slots, ['a', 'b'], '2030-03-11', DUBAI)).toEqual(['09:15', '09:30']);
+    expect(commonStarts(slots, ['a', 'c'], '2030-03-11', DUBAI)).toEqual([]);
+  });
+  it('only the chosen local day (a slot after local midnight is another day)', () => {
+    expect(commonStarts([at('a', '21:00')], ['a'], '2030-03-11', DUBAI)).toEqual([]); // 01:00 on the 12th
+    expect(commonStarts([at('a', '21:00')], ['a'], '2030-03-12', DUBAI)).toEqual(['01:00']);
+  });
+  it('no resource named: every start of any resource, once', () => {
+    expect(commonStarts(slots, [], '2030-03-11', DUBAI)).toEqual(['09:00', '09:15', '09:30', '09:45']);
   });
 });

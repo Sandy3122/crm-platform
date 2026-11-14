@@ -316,3 +316,135 @@ export function sameZone(a: string, b: string): boolean {
     return false;
   }
 }
+
+/* ---- moving a booking (M2-11): drag maths and the free starts of the Move dialog ---- */
+
+/** The platform's default slot step (minutes) while a Location's own booking rules are not known. */
+export const DEFAULT_STEP = 15;
+
+/**
+ * `min` snapped to the nearest multiple of `step` (a step below 1 changes nothing). The grid is counted in minutes
+ * since local midnight, so it matches the Location's slots only when its opening time falls on the step: an opening
+ * time off the step (09:10 with a 15-minute step) is not known here, and the API (its slot check) decides.
+ */
+export const snapTo = (min: number, step: number): number =>
+  step >= 1 ? Math.round(min / step) * step : min;
+
+/** Minutes since midnight as the "HH:MM" a time field and `zonedInputToInstant` use (0 to 1439). */
+export const clockValue = (min: number): string =>
+  `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+
+/**
+ * Where a dragged booking starts, in minutes since local midnight: the pointer's position down the column it is
+ * over (the column's own box, so scrolling and the density setting are already in it), less the minutes between
+ * the block's top and where it was grabbed, snapped to the Location's slot step, and kept inside the axis so the
+ * whole block stays on the grid.
+ */
+export function movedStart(i: {
+  pointerY: number;
+  columnTop: number;
+  columnHeight: number;
+  /** minutes between the top of the block and the point where it was grabbed */
+  grabMin: number;
+  durationMin: number;
+  axis: MinuteRange;
+  step: number;
+}): number {
+  const span = i.axis.to - i.axis.from;
+  if (!(i.columnHeight > 0) || span <= 0) return i.axis.from;
+  const pointerMin = i.axis.from + ((i.pointerY - i.columnTop) / i.columnHeight) * span;
+  const step = Math.max(1, i.step);
+  // the last start that keeps the whole block on the grid, on the slot step
+  const latest = Math.max(i.axis.from, Math.floor((i.axis.to - i.durationMin) / step) * step);
+  return Math.min(Math.max(snapTo(pointerMin - i.grabMin, step), i.axis.from), latest);
+}
+
+export interface DropTarget {
+  columnKey: string;
+  date: LocalDate;
+  startMin: number;
+  endMin: number;
+}
+
+/**
+ * Which column a drop lands in, from the column the pointer is over (found by hit-testing the element under the
+ * pointer, never by x-maths, so right-to-left needs nothing). Day view: only the booking's own column (a
+ * reschedule cannot change the resource). Week view: any day of the week, same resource. Null: no drop here.
+ */
+export function resolveTarget(p: {
+  view: 'day' | 'week';
+  sourceKey: string;
+  sourceDate: LocalDate;
+  /** the `data-column-key` of the column under the pointer, null over anything else */
+  hitKey: string | null;
+  startMin: number;
+  durationMin: number;
+}): DropTarget | null {
+  if (!p.hitKey) return null;
+  let date: LocalDate;
+  if (p.view === 'day') {
+    if (p.hitKey !== p.sourceKey) return null;
+    date = p.sourceDate;
+  } else {
+    if (!isLocalDate(p.hitKey)) return null;
+    date = p.hitKey;
+  }
+  return { columnKey: p.hitKey, date, startMin: p.startMin, endMin: p.startMin + p.durationMin };
+}
+
+/** The instant a booking would start when dropped on `date` at `startMin` of the Location's clock; null for a time that does not exist. */
+export const startInstant = (date: LocalDate, startMin: number, zone: string): string | null =>
+  zonedInputToInstant(`${date}T${clockValue(startMin)}`, zone);
+
+/**
+ * How fast to scroll while a block is dragged near the edge of the scrolling grid: nothing in the middle, faster the
+ * closer the pointer is to the edge (and beyond it). `topInset` keeps the sticky header out of the zone.
+ */
+export function edgeScroll(
+  point: { x: number; y: number },
+  rect: { left: number; right: number; top: number; bottom: number },
+  o: { edge: number; max: number; topInset: number },
+): { dx: number; dy: number } {
+  const speed = (depth: number) => Math.round((Math.min(Math.max(depth, 0), o.edge) / o.edge) * o.max);
+  const topLine = rect.top + o.topInset + o.edge;
+  const dy =
+    point.y < topLine
+      ? -speed(topLine - point.y)
+      : point.y > rect.bottom - o.edge
+        ? speed(point.y - (rect.bottom - o.edge))
+        : 0;
+  const dx =
+    point.x < rect.left + o.edge
+      ? -speed(rect.left + o.edge - point.x)
+      : point.x > rect.right - o.edge
+        ? speed(point.x - (rect.right - o.edge))
+        : 0;
+  return { dx, dy };
+}
+
+/**
+ * The start times (local "HH:MM") on one local date at which EVERY listed resource is free, from the availability
+ * slots (each slot is one resource at one start). With no resource listed, any resource's slot counts. Sorted.
+ */
+export function commonStarts(
+  slots: readonly { resource_id: string; starts_at: string }[],
+  resourceIds: readonly string[],
+  date: LocalDate,
+  zone: string,
+): string[] {
+  const byResource = new Map<string, Set<string>>();
+  for (const s of slots) {
+    const local = instantToZonedInput(s.starts_at, zone);
+    if (!local || local.slice(0, 10) !== date) continue;
+    const set = byResource.get(s.resource_id) ?? new Set<string>();
+    set.add(local.slice(11));
+    byResource.set(s.resource_id, set);
+  }
+  const pool =
+    resourceIds.length > 0
+      ? resourceIds.map((id) => byResource.get(id) ?? new Set<string>())
+      : [new Set([...byResource.values()].flatMap((set) => [...set]))];
+  const [first, ...rest] = pool;
+  if (!first) return [];
+  return [...first].filter((v) => rest.every((s) => s.has(v))).sort();
+}
