@@ -1,5 +1,6 @@
-// The side sheet that opens from a block (M2-10): the booking, read only. The header comes from the booking the grid
-// already holds, so it is there at once; the attendees come from GET /v1/bookings/{id}.
+// The side sheet that opens from a block (M2-10): the booking. The header comes from the booking the grid already holds,
+// so it is there at once; the attendees come from GET /v1/bookings/{id}. Cancelled bookings are read only. On a booked
+// one the People section (people.tsx, M2-12) confirms, marks attended or no-show, removes and adds people.
 //
 // Who the booking is for: that answer carries only contact ids (null when the caller may not see the Contact).
 // Each id is resolved through the Contact read the record screens already use (records/contact-name.ts: the
@@ -7,27 +8,21 @@
 // names exist only inside this page: never in the address, the document title, browser storage or logs. At most
 // ten are listed, then "and n more". A person the caller cannot see (null id, or a refused or failed read) reads
 // "Person you can't see", with their status. The sheet shows no cancel reason: it is staff-entered text.
-import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { type Place, safeZone } from '@/lib/format';
-import { recordPath } from '@/nav/paths';
-import { useContactNameQuery } from '@/records/contact-name';
 import { FieldList } from '@/records/display';
 import { RecordProblem } from '@/records/record-states';
-import { num, t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import { localDateOf } from './calendar-math';
-import { type Booking, type BookingDetail, useBookingDetail } from './data';
+import { CancelBookingDialog } from './cancel-booking-dialog';
+import { type Booking, useBookingDetail } from './data';
+import { People } from './people';
 import { dateText, timeRangeText } from './time-text';
 import { ATTENDEE_ORDER, attendeeStatusWord, bookingWord, cancelledWord } from './words';
-
-/** How many people are named; the rest are counted. */
-export const MAX_NAMED = 10;
-
-type Attendee = BookingDetail['attendees'][number];
 
 function SheetSkeleton() {
   return (
@@ -46,62 +41,6 @@ function SheetSkeleton() {
         </div>
       ))}
     </div>
-  );
-}
-
-const hidden = () => t('calendar.attendee.hidden', "Person you can't see");
-
-/** One person on the booking: the Contact's name as a link, or the neutral words, and their status. */
-function AttendeeRow({ attendee }: { attendee: Attendee }) {
-  const contactId = attendee.contact_id;
-  const read = useContactNameQuery(contactId);
-  let who: ReactNode;
-  if (!contactId) {
-    who = <span className="text-[color:var(--color-muted)]">{hidden()}</span>;
-  } else if (read.isPending) {
-    who = <Skeleton className="inline-block h-4 w-32 align-middle" />;
-  } else if (read.data) {
-    who = (
-      <Link
-        to={recordPath('contact', contactId)}
-        className="rounded-[var(--radius-control)] text-[color:var(--color-accent)] underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
-      >
-        {read.data}
-      </Link>
-    );
-  } else {
-    who = <span className="text-[color:var(--color-muted)]">{hidden()}</span>;
-  }
-  return (
-    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
-      <span className="min-w-0 break-words">{who}</span>
-      <span className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
-        {attendeeStatusWord(attendee.status)}
-      </span>
-    </li>
-  );
-}
-
-function Attendees({ attendees }: { attendees: Attendee[] }) {
-  if (attendees.length === 0) return null;
-  const named = attendees.slice(0, MAX_NAMED);
-  const more = attendees.length - named.length;
-  return (
-    <section aria-labelledby="calendar-people" className="mt-6 flex flex-col gap-1">
-      <h3 id="calendar-people" className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
-        {t('calendar.sheet.people', 'People')}
-      </h3>
-      <ul className="flex flex-col divide-y divide-[var(--color-line)] text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)]">
-        {named.map((a) => (
-          <AttendeeRow key={a.id} attendee={a} />
-        ))}
-      </ul>
-      {more > 0 ? (
-        <p className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-          {t('calendar.sheet.more', 'and {count} more', { count: num(more) })}
-        </p>
-      ) : null}
-    </section>
   );
 }
 
@@ -130,7 +69,13 @@ export function BookingSheet({
   onMove?: () => void;
 }) {
   const detail = useBookingDetail(booking?.id ?? null);
-  const cancelled = booking?.status === 'cancelled';
+  // cancelling is one way, so either copy saying "cancelled" settles it: the detail is the newer one (after a cancel from
+  // this sheet the grid's copy is still "booked" until its list is read again), the grid's the one already on screen
+  const cancelled = detail.data?.status === 'cancelled' || booking?.status === 'cancelled';
+  const [announcement, setAnnouncement] = useState({ text: '', n: 0 });
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const announce = (text: string) => setAnnouncement((a) => ({ text, n: a.n + 1 }));
   // the day and the time range each on their own, so a right-to-left date beside a left-to-right range keeps its order
   const day = booking
     ? dateText(localDateOf(booking.starts_at, safeZone(place.timeZone)), place, {
@@ -186,7 +131,7 @@ export function BookingSheet({
         ? {
             key: 'attendeeStatus',
             label: t('calendar.sheet.attendeeStatus', 'Attendance'),
-            value: counts.map((c) => `${attendeeStatusWord(c.s)} ${c.n}`).join(' · '),
+            value: counts.map((c) => `${attendeeStatusWord(c.s, cancelled)} ${c.n}`).join(' · '),
           }
         : null,
       overbooked > 0
@@ -217,6 +162,11 @@ export function BookingSheet({
         </SheetDescription>
       </SheetHeader>
       <div className="flex-1 p-6">
+        {/* inside the sheet: the page behind it is hidden from screen readers while it is open */}
+        <p role="status" aria-live="polite" className="sr-only">
+          {announcement.text}
+          {announcement.n % 2 === 1 ? '\u00a0' : ''}
+        </p>
         {detail.isPending ? (
           <SheetSkeleton />
         ) : detail.isError ? (
@@ -224,18 +174,43 @@ export function BookingSheet({
         ) : (
           <>
             <FieldList fields={fields} className="sm:grid-cols-1" />
-            <Attendees attendees={detail.data.attendees} />
+            <People
+              key={detail.data.id}
+              bookingId={detail.data.id}
+              attendees={detail.data.attendees}
+              capacity={detail.data.capacity}
+              editable={!cancelled}
+              place={place}
+              announce={announce}
+              onCancelBooking={() => setCancelOpen(true)}
+            />
           </>
         )}
       </div>
       <SheetFooter>
-        <Button variant="outline" onPress={onClose}>
+        <Button ref={closeRef} variant="outline" onPress={onClose}>
           {t('calendar.sheet.close', 'Close')}
         </Button>
-        {onMove && booking?.status === 'booked' ? (
-          <Button onPress={onMove}>{t('calendar.sheet.move', 'Move')}</Button>
+        {detail.data && !cancelled ? (
+          <Button variant="outline" onPress={() => setCancelOpen(true)}>
+            {t('calendar.sheet.cancel', 'Cancel {booking}', { booking: lower(bookingWord()) })}
+          </Button>
         ) : null}
+        {onMove && !cancelled ? <Button onPress={onMove}>{t('calendar.sheet.move', 'Move')}</Button> : null}
       </SheetFooter>
+      {detail.data ? (
+        <CancelBookingDialog
+          open={cancelOpen}
+          bookingId={detail.data.id}
+          fallbackFocus={() => closeRef.current}
+          onClose={() => setCancelOpen(false)}
+          onCancelled={() => {
+            setCancelOpen(false);
+            announce(t('calendar.people.cancelledDone', '{booking} cancelled', { booking: bookingWord() }));
+            closeRef.current?.focus();
+          }}
+        />
+      ) : null}
     </SheetContent>
   );
 }

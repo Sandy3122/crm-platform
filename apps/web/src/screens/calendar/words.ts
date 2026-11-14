@@ -36,8 +36,11 @@ export function closedLabel(closure: { category: string } | undefined): string {
   return t('calendar.closed.reason', 'Closed: {reason}', { reason: closureWord(closure.category) });
 }
 
-/** The status of a person on a booking (the API's enum) in words. */
-export function attendeeStatusWord(status: string): string {
+/**
+ * The status of a person on a booking (the API's enum) in words. A person taken off a booking that is still booked is
+ * "Removed" (what the Remove button did); "Cancelled" is the word once the booking itself is cancelled.
+ */
+export function attendeeStatusWord(status: string, bookingCancelled = false): string {
   switch (status) {
     case 'booked':
       return t('calendar.attendee.booked', 'Booked');
@@ -48,7 +51,9 @@ export function attendeeStatusWord(status: string): string {
     case 'no_show':
       return t('calendar.attendee.noShow', 'No-show');
     case 'cancelled':
-      return t('calendar.attendee.cancelled', 'Cancelled');
+      return bookingCancelled
+        ? t('calendar.attendee.cancelled', 'Cancelled')
+        : t('calendar.attendee.removed', 'Removed');
     default:
       return status;
   }
