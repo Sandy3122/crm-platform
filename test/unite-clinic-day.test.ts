@@ -557,7 +557,7 @@ describe('a simulated clinic day (the M3 exit)', () => {
     // the sequencer numbers entries only when no older transaction is open anywhere in the cluster: under a loaded run
     // that takes a moment, so wait for it (as the other feed tests do)
     let unnumbered = -1;
-    for (let i = 0; i < 40 && unnumbered !== 0; i++) {
+    for (let i = 0; i < 120 && unnumbered !== 0; i++) {
       await settle();
       unnumbered = await count('platform.change_entry', sql`seq is null`);
       if (unnumbered !== 0) await new Promise((resolve) => setTimeout(resolve, 250));
