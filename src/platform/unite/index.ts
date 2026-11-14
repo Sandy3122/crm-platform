@@ -7,13 +7,13 @@ export {
   GRACE_HOLD_MS,
   graceHoldElapsed,
   handleAuthRefresh,
-  isKnownStatusCode,
   massAbsenceGuard,
   matchRebook,
   parseZonedTime,
   reconcileCreate,
   splitOversized,
 } from './adapter.ts';
+export type { UniteApi } from './api.ts';
 export type { OperationRecord, WriteApi } from './operations.ts';
 export { OperationRunner } from './operations.ts';
 export type {
@@ -29,6 +29,7 @@ export {
   isAutomationAllowed,
   runSyncCycle,
 } from './pipeline.ts';
+export { simulatedUniteApi } from './simulated-api.ts';
 export {
   fingerprint,
   UniteAuthError,
@@ -39,15 +40,27 @@ export {
   UniteSimulator,
   UniteTimeoutError,
 } from './simulator.ts';
-
+export type {
+  AttendeeStatus,
+  BookingStatus,
+  MappedStatus,
+  StatusMapping,
+  UniteStatusCode,
+} from './status.ts';
+export { isKnownStatusCode, mapUniteStatus, UNITE_STATUS_CODES } from './status.ts';
 export type {
   AppointmentFingerprint,
   AuthToken,
   ConnectionHealth,
   FaultKind,
   OperationState,
+  PatientQuery,
   RebookMatch,
   SimulatorMode,
   SnapshotDiff,
   UniteAppointment,
+  UniteClinic,
+  UniteDoctor,
+  UnitePatient,
+  UniteSlot,
 } from './types.ts';

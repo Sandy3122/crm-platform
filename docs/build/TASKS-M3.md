@@ -56,7 +56,7 @@ Facts the owner must supply: none for M3 (simulator data is invented). The live 
 ---
 
 ## M3-01 Search route `POST /v1/search` (Contacts first) and 40P01 mapping (M2 gaps 3 and 12)
-Status: todo · Depends on: M2 merged · Migration: no · Decisions: PADR-040 search layer, M2-CLOSE §6 row 5
+Status: in progress (Claude Code) · Depends on: M2 merged · Migration: no · Decisions: PADR-040 search layer, M2-CLOSE §6 row 5
 Steps: (1) `POST /v1/search` as the accepted PADR-013 Stage 11 note fixes it (05a:393: text in the JSON body, read-only, exempt from Idempotency-Key, 50 per page, cursor, no totals, display names under field visibility); the plan's first name `/v1/contacts/search` was wrong and is dropped. This task serves `entity_type: contact` only (other entity types answer 400 until their presenters exist); through the one search layer (`findCandidates`); (2) the add-person picker uses it; (3) map 40P01 to a retryable Problem (or one retry inside `withTenant`), reusing an existing code.
 - [ ] `test/contact-search-api.test.ts`: name, phone and external-ref hits; paging; another tenant gets empty results; erased Contacts absent.
 - [ ] A forced-deadlock test answers retryable instead of 500.
@@ -64,10 +64,12 @@ Steps: (1) `POST /v1/search` as the accepted PADR-013 Stage 11 note fixes it (05
 Isolation: cross-tenant search returns nothing; an injected `tenant_id` in the body is ignored. Reviewers: isolation-auditor, ui-reviewer (picker), independent-reviewer.
 
 ## M3-02 PADR-079 draft and adapter clean-up
-Status: todo · Depends on: M3-01 · Migration: no · Decisions: rows 1-7, PADR-027, 046
+Status: done 2026-11-14 (Claude Code, branch `m3-unite-adapter`) · Depends on: M3-01 · Migration: no · Decisions: rows 1-7, PADR-027, 046
 Steps: (1) PADR-079 (PROPOSED) in `docs/decisions/05f_*.md`: first load, sync entry, occupancy skip, status mapping, unmapped fallbacks, PIN matching; (2) fix `isKnownStatusCode` and the types comment to the PADR-027 set; add `mapStatus(code)`; (3) merge the two `OperationRecord` types; (4) extract the `UniteApi` interface from the simulator.
-- [ ] A9 suite stays green (107+); every PADR-027 code mapped; unknown code returns keep-last; mutation check: removing ACF from the map fails a test.
-- [ ] PADR-079 on the owner-decision list; AGENTS.md next number PADR-080.
+- [x] A9 suite green (108 tests; one test changed on purpose: `known codes are recognised` asserted CNF and DNA, which are not Unite codes; it now asserts PADR-027's seven and a new test shows CNF, DNA, ARR, lower-case and empty are unknown). `test/unite-status-and-api.test.ts` 8 tests: every code mapped, only CVI cancels the booking, only CNR opens a confirmation attempt, unknown codes (incl. `__proto__`, `constructor`) keep-last and need a person. Mutation check run: deleting the ACF row fails 3 tests; restored.
+- [x] PADR-079 written in `docs/decisions/05f_*.md` §13 (PROPOSED, owner list); AGENTS.md next number is PADR-080; `node tools/knowledge/build-index.ts` run (DOC_MAP current).
+- [x] One `OperationRecord` type (the copy in `pipeline.ts` is gone). The async `UniteApi` interface (`src/platform/unite/api.ts`: authenticate, getClinics, getDoctors, getAllAppointments, getAvailableSlots, patientSearch, create, reschedule, updateStatus; no consume-once money endpoint and no get-by-id, which the vendor does not have) and `simulatedUniteApi` (`simulated-api.ts`) exist; the simulator gained clinics, doctors, slots and PatientSearch (one clinic only; same PIN at two clinics is two patients). The in-memory pipeline and `OperationRunner` stay synchronous (they are the A9 decision logic); M3-06 and M3-09 write the database-backed versions against `UniteApi`.
+- [x] lint, typecheck, boundaries, check:repo, knowledge index: green.
 Isolation: none (pure). Reviewers: independent-reviewer.
 
 ## M3-03 Secret store seam and migration 000034

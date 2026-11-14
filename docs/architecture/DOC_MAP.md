@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (110 KB, 1013 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (119 KB, 1089 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1063,6 +1063,20 @@
     - 998: Sources (read 2026-11-14)
     - 1002: Classification
     - 1008: Follow-ups (not done here)
+  - 1014: 13. PADR-079 — Unite first load, the sync entry into Scheduling, and the mapping rules of the adapter (NEW, PROPOSED, awaiting the owner)
+    - 1018: Exact text that changes
+    - 1022: Decision
+    - 1035: Problem/Context
+    - 1039: Alternatives (strongest case for each)
+    - 1047: Reason
+    - 1051: Trade-offs
+    - 1057: Risks
+    - 1063: Operational Impact
+    - 1067: Security/Scalability Impact
+    - 1071: Future Migration Path
+    - 1075: Sources (read 2026-11-14)
+    - 1079: Classification
+    - 1085: Follow-ups (not done here)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

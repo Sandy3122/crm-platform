@@ -10,7 +10,7 @@ import {
   matchRebook,
   splitOversized,
 } from './adapter.ts';
-import type { OperationState, RebookMatch, SnapshotDiff, UniteAppointment } from './types.ts';
+import type { RebookMatch, SnapshotDiff, UniteAppointment } from './types.ts';
 
 /** Booking status set on a missing appointment (PADR-046:320). */
 export type MissingAction =
@@ -32,18 +32,6 @@ export interface HeldReminder {
   reason: 'missing_in_external';
   staffTaskDue: Date;
   reminderTime: Date;
-}
-
-/** Operation record for a single external write (PADR-047:350). */
-export interface OperationRecord {
-  id: string;
-  appointmentId: string;
-  type: 'create' | 'reschedule' | 'cancel' | 'status_update';
-  state: OperationState;
-  attempts: number;
-  createdAt: Date;
-  lastAttemptAt: Date | null;
-  error: string | null;
 }
 
 /** Grace-hold entry: automation triggers are blocked during this period. */

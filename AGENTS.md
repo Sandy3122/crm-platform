@@ -20,7 +20,7 @@ React web client. Team: 1–2 developers working with AI agents.
 - Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
   required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
   Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
-  **PADR-079**.
+  **PADR-080**.
 - Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
   patient safety, data loss and silent-failure risks.
 - Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never

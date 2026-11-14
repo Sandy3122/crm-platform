@@ -1010,3 +1010,79 @@ No outside facts used. Repository only: 05e lines 167-207 (PADR-061); `src/platf
 - Add "quick booking from a Conversation" to the M4 task file.
 - A parameter task in M9.
 - At `/sync-knowledge`: 05e lines 181, 185 and 207, index row 061/078.
+
+## 13. PADR-079 — Unite first load, the sync entry into Scheduling, and the mapping rules of the adapter (NEW, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-14, M3-02). Closes gap 1 of claude/14 §9.2 ("Unite first load, before M3 exit"). Builds on PADR-046, 047, 006, 027, 037, 015 and 061 (all ACCEPTED); changes none of their text. The agents built M3 under this draft, as the owner instructed on 2026-11-14 ("take the recommended option"), so it is in force for the build and not yet an accepted decision.
+
+### Exact text that changes
+
+None. Every rule below is a gap fill: no accepted text says how a Location is first loaded, how a sync write enters Scheduling, how Unite statuses meet the attendee statuses that exist, or what happens to an unmapped doctor or VisitType.
+
+### Decision
+
+1. **First load.** A newly bound Location has no snapshot yet. Each polling window (PADR-046 windows) starts in a first-load pass: its first complete snapshot is applied through the sync entry with the **feed origin `import` and no business events**, so the change feed records the bookings and no "Booking scheduled" trigger fires (PADR-016 Stage 08: only restore, migration, import and parameter_change emit no events). The pass ends when that window has one complete snapshot applied: `first_load_completed_at` on the window state. The nightly window (−30 to +365 days) runs first. Every later snapshot is origin `sync` and emits events.
+2. **No bulk patient import.** PatientSearch needs a PIN or a search string and cannot list patients (Q-008). Contacts are created only from appointments inside the polled windows. Older patients come later through the import of PADR-032.
+3. **First-loaded appointments send nothing.** No confirmation or reminder for an appointment that already existed when the Location was bound: the clinic's current process covers them. A later, opt-in "catch-up reminders" can go through the reminder workflow's own schedule; it is not part of M3.
+4. **The sync entry.** Unite changes reach Scheduling through one entry, `applyExternalAppointment` (create, update, cancel, attendance), in the Scheduling module. It acts as the system actor without an `Access` check, because the 422 `field_owned_by_external_system` rule (PADR-006, 061) exists to stop staff routes and must not stop the adapter. Only work kinds named `unite.*` may import it; a repository rule (test) enforces that. Staff routes keep the 422.
+5. **No occupancy rows on Unite Locations.** The external system owns that calendar and availability comes from the adapter's available-slots call (PADR-061). Unite can hold overlapping appointments for one doctor, which the exclusion constraint on `resource_occupancy` would reject (23P01). The A8 scan still holds: only `src/platform/booking/occupancy.ts` writes the table.
+6. **Status mapping (PADR-027) onto the statuses that exist.** `AAC`, `YTC` and `CNR` → attendee `booked` (`CNR` also opens a confirmation-attempt record); `ACF` → `confirmed`; `APH` → `attended` (the booking is held); `NSW` → `no_show`; `CVI` → `cancelled`, and the booking is cancelled with it. The raw code is stored beside the mapped status. An unknown code keeps the last status, opens a needs-attention item and raises an operations alert; it is never guessed (`src/platform/unite/status.ts`). No new status value is added. The seven codes are the list in PADR-027; the vendor has not said it is complete (Q-015 item 8).
+7. **Unmapped doctor and VisitType never block** (PADR-037). Each connection gets one auto-created "Unmapped visit type" service; the mapping keys on the raw value. Doctors are created as bookable resources from `getdoctors` when the connection is bound; an unknown DoctorId seen later is created the same way. The key is (connection, DoctorId), so a reconnect never duplicates a resource. The tenant can rename them.
+8. **Contact matching from the PIN.** Match on the external reference (connection, `unite_pin`, PIN) only. With no match, create a Contact (origin `sync`; `import` during first load) and the reference. A phone match only feeds the existing duplicate suggestions and never merges (PADR-014 staff-confirmed merge). The same PIN at two clinics is two patients (PADR-015, Stage 11 note).
+9. **Layers.** Core platform capability: the sync entry, the window state, the operation records, the pacer. Tenant configuration: the connection, the Location binding, the VisitType map. Domain logic: the status map and the diff rules (platform-owned, PADR-027). Reusable platform capability: the secret-store seam (decision 10). Vertical module: none.
+10. **Secret-store seam.** `src/platform/secrets/`: `put`, `get`, `rotate`, `remove`; the database holds only a reference. Only the Unite HTTP client calls `get`; values are never logged. M3 ships an in-memory implementation (tests) and a local-file one (development). The AWS Secrets Manager implementation is deferred and is a go-live item.
+
+### Problem/Context
+
+PADR-032 covers importing Unite patients as a model. PADR-046 covers polling windows and diffs. Neither says what the first poll of a Location does with the appointments that already exist, and without a rule the first poll would create hundreds of Bookings with origin `sync` and fire confirmations and reminders for appointments made long ago. In the code, `createBooking` needs a service, a resource, an `Access` and an occupancy row that Unite appointments do not fit, and PADR-027's `pending` is not a status of the attendee enum.
+
+### Alternatives (strongest case for each)
+
+- **Suppress events by a flag on every sync write instead of the `import` origin.** Strongest case: one origin value. Cost: a second way to say "no events", next to the one the events module already has; rejected.
+- **A bulk patient import before the first poll.** Strongest case: Contacts exist before bookings arrive. Cost: PatientSearch cannot list patients, so it cannot be built without an export from the vendor.
+- **Let the adapter call the staff booking commands.** Strongest case: no new entry. Cost: it must carry an Access it does not have, and the overlap and the missing service would fail every real clinic day.
+- **Add a `pending` attendee status.** Strongest case: a literal PADR-027. Cost: a new enum value touches every screen, report and the funnel for no new meaning; `booked` already means "not confirmed".
+- Chosen: as in the decision.
+
+### Reason
+
+The first load must look like what it is: existing data arriving, not new events. The `import` origin is the project's own way to say that, already in the event rules. The sync entry keeps the staff 422 intact and gives the adapter exactly one door that a test can watch. Skipping occupancy follows from who owns the calendar.
+
+### Trade-offs
+
+- Appointments loaded at connection time get no reminders from the CRM; a clinic that wants them needs the later catch-up opt-in.
+- A Unite Location has no occupancy rows, so the overbooking report does not cover it (it is a Scheduling report).
+- Contacts of patients with no appointment inside the windows do not exist until PADR-032 import.
+
+### Risks
+
+- A wrong first-load marker would send years of reminders to real patients: the A9 product-code tests and the exit day assert zero events during first load.
+- The sync entry could become a back door: the repository rule and the system-actor audit entries.
+- The vendor behaviours that contradict each other (CVI against vanishing, partial against full update) stay guesses until the live proofs of Q-046 B, which are the owner's action before go-live.
+
+### Operational Impact
+
+First load makes a burst of reads (one complete snapshot per window, paced: one request at a time, two per second per connection, PADR-022) and of writes; the nightly window runs first so the longest range is done before the near windows. An operations view of "first load in progress" is the window state.
+
+### Security/Scalability Impact
+
+Credentials are in the secret store, never in the database, logs, work items or URLs. Every table is tenant-owned with the standard row-level policy. Tokens live in memory only. The PIN is a personal identifier: it is kept in the external reference, never in logs, metrics, the feed or work items.
+
+### Future Migration Path
+
+The catch-up reminders opt-in; PatientSearch-based enrichment; the AWS secret implementation (and the region question of PADR-041, which says "UAE region" while the deployment is in Mumbai: an amendment for the owner, not decided here); the Finance read after Q-055.
+
+### Sources (read 2026-11-14)
+
+No outside facts used. Repository only: claude/14 §4 M3 and §9.2 gap 1; 05c lines 313-373 (PADR-046, 047); 05a lines 188-234, 433-458, 496-501; 05b lines 240-275; 05e lines 63-70, 95-116, 167-210, 348-358; `07_CRM_RESEARCH.md` R-001; `src/platform/unite/`; `src/platform/booking/`; `src/platform/events/index.ts`.
+
+### Classification
+
+- Build for launch: first load, the sync entry, the status map, unmapped fallbacks, PIN matching, the secret-store seam (in-memory and local).
+- Design the seam now: the AWS secret implementation; the catch-up reminders opt-in.
+- Not needed until measurements justify: a bulk patient export reader; a per-window first-load progress screen.
+
+### Follow-ups (not done here)
+
+- Owner: accept or change PADR-079; decide the PADR-041 region wording; the live proofs of Q-046 B.
+- At `/sync-knowledge`: add rows 076 to 079 to the decisions index and the locator (rebuilt by `node tools/knowledge/build-index.ts`).
