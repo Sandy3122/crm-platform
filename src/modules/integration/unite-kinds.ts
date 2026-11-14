@@ -31,6 +31,11 @@ export interface UniteKindOptions {
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
   pacerGapMs?: number | undefined;
+  /**
+   * The live-write switch (default OFF). No write is sent to Unite until the owner has agreed a live write test with
+   * Unite; while off, a requested write goes to a person at once and nothing is called. Tests of the write path turn it on.
+   */
+  writesEnabled?: boolean | undefined;
   /** tests give a local fake; production leaves it out (the global fetch) */
   fetch?: typeof fetch | undefined;
   onAttention?:
@@ -58,7 +63,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         clock: o.clock,
         // the token must name the environment the connection claims (a sandbox connection only ever gets a TEST token)
         expectEnvironment: conn.environment,
-        // one list read is two calls (live and cancelled): keep the pacer's gap between them
+        // an update reads the patient first and then writes: keep the pacer's gap between the two calls
         interCallGapMs: o.pacerGapMs ?? 500,
       });
       clients.set(key, api);
@@ -86,6 +91,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       clock: o.clock,
       apiFor,
       patientOf,
+      writesEnabled: o.writesEnabled === true,
       mirror: mirrorAppliedWrite({ clock: o.clock, registry, bus: o.bus }),
       ...(o.pacerGapMs !== undefined ? { pacerGapMs: o.pacerGapMs } : {}),
       openAttention: async (tx, item) => {

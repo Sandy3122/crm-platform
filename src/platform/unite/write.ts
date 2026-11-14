@@ -17,7 +17,7 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import type { UniteApi } from './api.ts';
+import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { type Pace, PacerBusy, paced, type UniteConnectionRef, UniteNotConfigured } from './poll.ts';
 import {
@@ -106,6 +106,12 @@ export interface WriteDeps {
     },
   ) => Promise<void>;
   pacerGapMs?: number;
+  /**
+   * The live-write switch. FALSE until the owner has agreed a live write test with Unite (a create can make a duplicate
+   * patient in the EMR, and no write has ever been sent to the sandbox). While false, a write that reaches the worker is
+   * never sent: the operation goes to a person at once (`writes_not_enabled`) and the poll is not held up by it.
+   */
+  writesEnabled: boolean;
 }
 
 export const writeOrderingKey = (connectionId: string, appointmentKey: string): string =>
@@ -378,6 +384,9 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
         );
         return { status: 'dropped', reason: 'unbound_or_disabled' };
       }
+      // The switch is checked before any client is built: nothing is called, whatever the connection is.
+      if (!deps.writesEnabled)
+        return new Runner(ctx, deps, c, undefined as never).refuse('writes_not_enabled');
       const now = deps.clock.now();
       // writes pause with the connection; the pending operation is held, not lost (PADR-046 auth bullet)
       if (c.conn.health !== 'healthy')
@@ -542,6 +551,11 @@ class Runner {
   }
 
   /** The queue's last attempt failed unexpectedly: the operation needs a person, and the poll is released. */
+  /** A write that must not be sent (the live-write switch is off): a person sees it, nothing reaches Unite. */
+  refuse(code: string): Promise<Outcome> {
+    return this.#needsAttention(code, 'operation_conflict');
+  }
+
   giveUp(code: string): Promise<Outcome> {
     return this.#needsAttention(code, 'operation_unknown');
   }
@@ -563,8 +577,13 @@ class Runner {
 
   async #read(aroundLocal: string): Promise<UniteAppointment[]> {
     const day = aroundLocal.slice(0, 10);
-    return paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
-      this.#api.getAllAppointments(this.#clinic, `${addDays(day, -1)} 00:00`, `${addDays(day, 1)} 23:59`),
+    // both lists: an appointment cancelled meanwhile is in the cancelled list only, and "gone" must mean gone from both
+    return readBothLists(
+      this.#api,
+      this.#clinic,
+      `${addDays(day, -1)} 00:00`,
+      `${addDays(day, 1)} 23:59`,
+      (read) => paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, read),
     );
   }
 
