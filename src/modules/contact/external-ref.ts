@@ -76,3 +76,20 @@ export async function deleteExternalRefs(tx: TenantTx, contactIds: string[]): Pr
     .executeTakeFirst();
   return Number(r.numDeletedRows);
 }
+
+/** The value of a Contact's reference of a kind and scope (the PIN at a clinic), or undefined. */
+export async function externalRefValueOf(
+  tx: TenantTx,
+  contactId: string,
+  key: { connectionId: string; kind: string; scope: string },
+): Promise<string | undefined> {
+  const r = await tx.db
+    .selectFrom('contact.external_ref')
+    .select('value')
+    .where('contact_id', '=', contactId)
+    .where('connection_id', '=', key.connectionId)
+    .where('kind', '=', key.kind)
+    .where('scope', '=', key.scope)
+    .executeTakeFirst();
+  return r?.value;
+}

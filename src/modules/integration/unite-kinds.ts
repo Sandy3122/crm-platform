@@ -6,12 +6,16 @@ import type { EventBus } from '../../platform/events/index.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import {
   createUniteHttpApi,
+  hasOpenWrite,
   type UniteApi,
   type UniteConnectionRef,
   UniteNotConfigured,
   unitePollKind,
+  uniteWriteKind,
 } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { openAttention } from './attention.ts';
+import { patientOf } from './unite-patient.ts';
 import { type AttentionItem, createUniteSyncApplier } from './unite-sync.ts';
 
 export interface UniteKindOptions {
@@ -54,12 +58,24 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
     unitePollKind({
       clock: o.clock,
       apiFor,
+      // writes outrank polls: a poll yields while the connection has a write open (PADR-047)
+      hasPendingWrite: hasOpenWrite,
       applier: createUniteSyncApplier({
         clock: o.clock,
         registry,
         bus: o.bus,
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
       }),
+    }),
+  );
+  registry.register(
+    uniteWriteKind({
+      clock: o.clock,
+      apiFor,
+      patientOf,
+      openAttention: async (tx, item) => {
+        await openAttention(tx, { clock: o.clock, registry }, item);
+      },
     }),
   );
 }

@@ -167,8 +167,16 @@ export class UniteSimulator {
 
   /** Create an appointment. Returns the new ID, or throws on timeout fault. */
   createAppointment(clinicId: string, appt: Omit<UniteAppointment, 'AppointmentId'>): string {
-    const fault = this.#consumeFault();
-    if (fault === 'timeout') throw new UniteTimeoutError();
+    this.writes.push(`create:${clinicId}`);
+    const fault = this.#consumeFault(true);
+    if (fault === 'auth_failure') {
+      this.#tokenValid = false;
+      throw new UniteAuthError(401);
+    }
+    if (fault === 'timeout') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
+    }
     const id = `U-${randomUUID().slice(0, 8)}`;
     const full: UniteAppointment = { ...appt, AppointmentId: id, ClinicId: clinicId };
     let store = this.#clinics.get(clinicId);
@@ -177,16 +185,33 @@ export class UniteSimulator {
       this.#clinics.set(clinicId, store);
     }
     store.set(id, full);
+    // the vendor applied the create, then the answer was lost: the caller sees the same timeout (PADR-047)
+    if (fault === 'timeout_after_apply') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
+    }
     return id;
   }
 
   /** Update an appointment's status (PADR-047:358). */
   updateAppointmentStatus(appointmentId: string, statusCode: string): void {
-    const fault = this.#consumeFault();
-    if (fault === 'timeout') throw new UniteTimeoutError();
+    this.writes.push(`status:${appointmentId}:${statusCode}`);
+    const fault = this.#consumeFault(true);
+    if (fault === 'auth_failure') {
+      this.#tokenValid = false;
+      throw new UniteAuthError(401);
+    }
+    if (fault === 'timeout') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
+    }
     const appt = this.#findById(appointmentId);
     if (!appt) throw new UniteNotFoundError(appointmentId);
     appt.StatusCode = statusCode;
+    if (fault === 'timeout_after_apply') {
+      this.#fireEffect();
+      throw new UniteTimeoutError();
+    }
   }
 
   /** Reschedule: change fields on an existing appointment (PADR-047:353-357). */
@@ -196,6 +221,10 @@ export class UniteSimulator {
   ): UniteAppointment {
     this.writes.push(`reschedule:${appointmentId}`);
     const fault = this.#consumeFault(true);
+    if (fault === 'auth_failure') {
+      this.#tokenValid = false;
+      throw new UniteAuthError(401);
+    }
     if (fault === 'timeout') {
       this.#fireEffect();
       throw new UniteTimeoutError();

@@ -50,6 +50,7 @@ export {
   deleteExternalRefs,
   type ExternalRefKey,
   type ExternalRefMatch,
+  externalRefValueOf,
   findContactByExternalRef,
   moveExternalRefs,
 } from './external-ref.ts';
