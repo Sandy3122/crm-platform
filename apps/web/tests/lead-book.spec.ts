@@ -135,6 +135,9 @@ async function openSheet(page: Page, s: ReturnType<typeof scene>) {
   return sheet;
 }
 
+/** The warning after the booking exists (it is the box that takes focus). */
+const notice = (sheet: ReturnType<Page['locator']>) =>
+  sheet.locator('div[tabindex="-1"]:has([data-state="booked-not-linked"])');
 const chip = (sheet: ReturnType<Page['locator']>, time = '14:00') => sheet.getByRole('button', { name: time, exact: true });
 const book = (sheet: ReturnType<Page['locator']>, name = 'Book appointment') => sheet.getByRole('button', { name });
 
@@ -264,14 +267,14 @@ test.describe('the happy path', () => {
 test.describe('the booking exists, the link does not', () => {
   test('a failed link keeps the sheet open with the line, takes focus, and Retry repeats ONLY the link', async ({ browser }) => {
     const page = await openContext(browser);
-    const s = scene({ link: [refuse(403, 'forbidden', 'Forbidden')] });
+    const s = scene({ link: [refuse(502, 'bad_gateway', 'Bad gateway')] });
     const calls = track(page);
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    const alert = sheet.getByRole('alert');
+    const alert = notice(sheet);
     await expect(alert).toContainText('Booked, but not linked to this lead yet.');
-    await expect(alert).toContainText('You do not have permission to do this.');
+    await expect(alert).toContainText('Something went wrong on our side');
     await expect(alert).toBeFocused();
     // the booking is not cancelled and cannot be made twice: the form is gone, a Retry takes the primary place
     await expect(sheet.getByRole('button', { name: 'Book appointment' })).toHaveCount(0);
@@ -299,7 +302,7 @@ test.describe('the booking exists, the link does not', () => {
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    await expect(sheet.getByRole('alert')).toContainText('Booked, but not linked to this lead yet.');
+    await expect(notice(sheet)).toContainText('Booked, but not linked to this lead yet.');
     await sheet.getByRole('button', { name: 'Retry linking' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.link.sent[1]?.headers['idempotency-key']).toBe(s.link.sent[0]?.headers['idempotency-key']);
@@ -315,8 +318,8 @@ test.describe('the booking exists, the link does not', () => {
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    await expect(sheet.getByRole('alert')).toContainText('Booked, but not linked to this lead yet.');
-    await expect(sheet.getByRole('alert')).toContainText('Something went wrong on our side');
+    await expect(notice(sheet)).toContainText('Booked, but not linked to this lead yet.');
+    await expect(notice(sheet)).toContainText('Something went wrong on our side');
     expect(s.link.sent).toHaveLength(0);
     broken = false;
     await sheet.getByRole('button', { name: 'Retry linking' }).click();
@@ -331,7 +334,7 @@ test.describe('the booking exists, the link does not', () => {
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    await expect(sheet.getByRole('alert')).toContainText('This person is not listed on the appointment yet.');
+    await expect(notice(sheet)).toContainText('This person is not listed on the appointment yet.');
     expect(s.link.sent).toHaveLength(0);
   });
 
@@ -342,8 +345,8 @@ test.describe('the booking exists, the link does not', () => {
     await chip(sheet).click();
     const before = s.leadReads();
     await book(sheet).click();
-    const alert = sheet.getByRole('alert');
-    await expect(alert).toContainText('The appointment is booked, but it was not linked');
+    const alert = notice(sheet);
+    await expect(alert).toContainText('Booked, but not linked: this is not the person on this lead.');
     await expect(alert).toBeFocused();
     await expect(sheet.getByRole('button', { name: 'Retry linking' })).toHaveCount(0);
     await expect.poll(() => s.leadReads()).toBeGreaterThan(before);
@@ -353,13 +356,27 @@ test.describe('the booking exists, the link does not', () => {
     await expect(page).toHaveURL(/\/calendar$/);
   });
 
+  test('403 on the link is its own outcome: the booking was made, the words say so, no Retry; Open in calendar and Close', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ link: [refuse(403, 'forbidden', 'Forbidden')] });
+    const sheet = await openSheet(page, s);
+    await chip(sheet).click();
+    await book(sheet).click();
+    await expect(notice(sheet)).toContainText('You are not allowed to link bookings to this lead. The booking was made.');
+    await expect(notice(sheet)).toBeFocused();
+    await expect(sheet.getByRole('button', { name: 'Retry linking' })).toHaveCount(0);
+    await expect(sheet.getByRole('button', { name: 'Open in calendar' })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Close' })).toBeVisible();
+    expect(s.link.sent).toHaveLength(1);
+  });
+
   test('409 attendee_already_linked: the booking stands and says so', async ({ browser }) => {
     const page = await openContext(browser);
     const s = scene({ link: [refuse(409, 'attendee_already_linked', 'Conflict')] });
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    await expect(sheet.getByRole('alert')).toContainText('already linked to another lead');
+    await expect(notice(sheet)).toContainText('Booked, but not linked: already linked to another lead.');
     await expect(sheet.getByRole('button', { name: 'Open in calendar' }).first()).toBeVisible();
     await sheet.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -461,7 +478,7 @@ test.describe('the person cannot be booked', () => {
     await chip(sheet2).click();
     await book(sheet2).click();
     await expect(sheet2.getByRole('alert')).toContainText('Nothing was booked.');
-    await expect(sheet2.getByRole('alert')).toContainText('cannot see them');
+    await expect(sheet2.getByRole('alert')).toContainText('Something here could not be found');
   });
 
   test('a time that is not free any more (400) is cleared and the free times are read again', async ({ browser }) => {
@@ -492,7 +509,7 @@ test.describe('a Location kept in Unite', () => {
     const s = scene({ availability: refuse(422, 'field_owned_by_external_system', 'Unprocessable') });
     const sheet = await openSheet(page, s);
     const alert = sheet.getByRole('alert');
-    await expect(alert).toContainText('kept in another system');
+    await expect(alert).toContainText('Bookings for this Location are made in another system. Book there.');
     await expect(alert).toBeFocused();
     await expect(sheet.getByRole('button', { name: 'Book appointment' })).toHaveCount(0);
     await expect(sheet.locator('[aria-pressed]')).toHaveCount(0);
@@ -507,7 +524,7 @@ test.describe('a Location kept in Unite', () => {
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
-    await expect(sheet.getByRole('alert')).toContainText('kept in another system');
+    await expect(sheet.getByRole('alert')).toContainText('Bookings for this Location are made in another system. Book there.');
     expect(s.link.sent).toHaveLength(0);
   });
 });
@@ -519,7 +536,7 @@ test.describe('what the sheet depends on', () => {
     s.handlers['/v1/scheduling/services'] = refuse(403, 'forbidden', 'Forbidden');
     const sheet = await openSheet(page, s).catch(() => null);
     expect(sheet).not.toBeNull();
-    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Services could not be loaded');
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Services or resources could not be loaded');
     expect(s.create.sent).toHaveLength(0);
   });
 
@@ -530,6 +547,132 @@ test.describe('what the sheet depends on', () => {
     await page.goto(LEAD_PATH);
     await page.getByRole('main').getByRole('button', { name: 'Book appointment' }).click();
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText('has no Location');
+  });
+});
+
+const DAY_SLOTS: Answer = (route) => {
+  const q = new URL(route.request().url()).searchParams;
+  const day = q.get('from') ?? '';
+  return json({
+    data: [{ resource_id: q.get('resource_id') ?? '', starts_at: `${day}T09:00:00.000Z`, ends_at: `${day}T09:30:00.000Z` }],
+    truncated: false,
+  })(route);
+};
+const opener = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Book appointment' });
+
+test.describe('a booking is not forgotten, and not made twice', () => {
+  test('Close after "not linked" and open again: the sheet opens on the same notice, a fresh form is never offered, and Retry links the same booking', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ link: [refuse(502, 'bad_gateway', 'Bad gateway')] });
+    const sheet = await openSheet(page, s);
+    await chip(sheet).click();
+    await book(sheet).click();
+    await expect(notice(sheet)).toContainText('Booked, but not linked to this lead yet.');
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await opener(page).click();
+    const again = page.getByRole('dialog', { name: 'Book appointment' });
+    await expect(notice(again)).toContainText('Booked, but not linked to this lead yet.');
+    await expect(notice(again)).toBeFocused();
+    await expect(again.getByRole('button', { name: 'Book appointment' })).toHaveCount(0);
+    await expect(again.getByRole('heading', { name: 'Free times' })).toHaveCount(0);
+    expect(s.create.sent).toHaveLength(1);
+    await again.getByRole('button', { name: 'Retry linking' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(s.create.sent).toHaveLength(1); // the same booking was linked
+    expect(s.link.sent).toHaveLength(2);
+    expect(s.link.sent[1]?.body).toEqual({ booking_attendee_id: ATTENDEE_ID, method: 'exact' });
+    // linked: the next one is a deliberate new booking, on a fresh form
+    await opener(page).click();
+    await expect(chip(page.getByRole('dialog'), '14:00')).toBeVisible();
+  });
+
+  test('a booking that stands (not allowed to link) is not offered again either way: the next press is a fresh form', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ link: [refuse(403, 'forbidden', 'Forbidden')] });
+    const sheet = await openSheet(page, s);
+    await chip(sheet).click();
+    await book(sheet).click();
+    await expect(notice(sheet)).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await opener(page).click();
+    await expect(chip(page.getByRole('dialog'), '14:00')).toBeVisible();
+  });
+
+  test('after an outcome nobody knows the choices are read-only; Book again sends the SAME create under the SAME key', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ create: [refuse(500, 'internal', 'Internal error')] });
+    const sheet = await openSheet(page, s);
+    await chip(sheet).click();
+    await book(sheet).click();
+    await expect(sheet.getByRole('alert')).toContainText('It may have been booked. Press Book again, or check the calendar first.');
+    await expect(sheet.getByRole('alert')).toBeFocused();
+    await expect(chip(sheet, '14:30')).toBeDisabled();
+    await expect(sheet.getByRole('button', { name: /Service$/ })).toBeDisabled();
+    await expect(sheet.getByRole('button', { name: /Resource$/ })).toBeDisabled();
+    await expect(sheet.getByLabel('Date')).toBeDisabled();
+    await expect(sheet.getByRole('button', { name: 'Open in calendar' })).toBeVisible();
+    await book(sheet).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(s.create.sent).toHaveLength(2);
+    expect(s.create.sent[1]?.body).toEqual(s.create.sent[0]?.body);
+    expect(s.create.sent[1]?.headers['idempotency-key']).toBe(s.create.sent[0]?.headers['idempotency-key']);
+    expect(s.link.sent).toHaveLength(1);
+  });
+
+  test('after a refusal that is known (an erased contact) the fields stay read-only and a time cannot be pressed', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ create: [refuse(410, 'record_erased', 'Gone')] });
+    const sheet = await openSheet(page, s);
+    await chip(sheet).click();
+    await book(sheet).click();
+    await expect(sheet.getByRole('alert')).toContainText('was erased');
+    await expect(chip(sheet, '14:30')).toBeDisabled();
+    await chip(sheet, '14:30').click({ force: true }).catch(() => undefined);
+    await expect(sheet.getByRole('alert')).toContainText('was erased');
+    await expect(sheet.getByRole('button', { name: 'Book appointment' })).toHaveCount(0);
+  });
+});
+
+test.describe('the date and the calendar', () => {
+  test('the date is also written in words in the Location’s format, and follows the field', async ({ browser }) => {
+    const page = await openContext(browser);
+    const sheet = await openSheet(page, scene());
+    await expect(sheet.getByText('Monday, Mar 11, 2030')).toBeVisible();
+    await sheet.getByLabel('Date').fill('2030-03-12');
+    await expect(sheet.getByText('Tuesday, Mar 12, 2030')).toBeVisible();
+  });
+
+  test('"Open in calendar" opens the Calendar on the booked day, with no date in the address (from the confirmation)', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ availability: DAY_SLOTS });
+    const sheet = await openSheet(page, s);
+    await sheet.getByLabel('Date').fill('2030-03-12');
+    await chip(sheet, '13:00').click();
+    await book(sheet).click();
+    await page.getByRole('button', { name: 'Open in calendar' }).click();
+    await expect(page).toHaveURL(/\/calendar$/);
+    expect(page.url()).not.toContain('2030');
+    await expect(page.getByRole('region', { name: /Calendar grid, Tuesday, Mar 12, 2030/ })).toBeVisible();
+  });
+
+  test('and from the notice in the sheet', async ({ browser }) => {
+    const page = await openContext(browser);
+    const s = scene({ availability: DAY_SLOTS, link: [refuse(502, 'bad_gateway', 'Bad gateway')] });
+    const sheet = await openSheet(page, s);
+    await sheet.getByLabel('Date').fill('2030-03-12');
+    await chip(sheet, '13:00').click();
+    await book(sheet).click();
+    await sheet.getByRole('button', { name: 'Open in calendar' }).click();
+    await expect(page.getByRole('region', { name: /Calendar grid, Tuesday, Mar 12, 2030/ })).toBeVisible();
+  });
+
+  test('the Calendar opened from the side bar still opens on today', async ({ browser }) => {
+    const page = await openContext(browser);
+    await mockCalendar(page, { services: [CLEAN], resources: [DR] });
+    await page.goto('/calendar');
+    await expect(page.getByRole('region', { name: /Calendar grid, Monday, Mar 11, 2030/ })).toBeVisible();
   });
 });
 
@@ -590,7 +733,7 @@ test.describe('the Location’s time zone', () => {
 
   test('the booked summary repeats the note when the link failed', async ({ browser }) => {
     const page = await openContext(browser, { timezone: 'Asia/Kolkata' });
-    const s = scene({ link: [refuse(403, 'forbidden', 'Forbidden')] });
+    const s = scene({ link: [refuse(502, 'bad_gateway', 'Bad gateway')] });
     const sheet = await openSheet(page, s);
     await chip(sheet, '14:00').click();
     await book(sheet).click();
@@ -607,14 +750,14 @@ test.describe('the Location’s time zone', () => {
 test.describe('closing while sending', () => {
   test('Escape and Cancel do nothing while the booking and its link are being sent; a failed link still shows the line', async ({ browser }) => {
     const page = await openContext(browser);
-    const s = scene({ create: [slow(800, json(CREATED, 201))], link: [refuse(403, 'forbidden', 'Forbidden')] });
+    const s = scene({ create: [slow(800, json(CREATED, 201))], link: [refuse(502, 'bad_gateway', 'Bad gateway')] });
     const sheet = await openSheet(page, s);
     await chip(sheet).click();
     await book(sheet).click();
     await page.keyboard.press('Escape');
     await sheet.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(sheet.getByRole('alert')).toContainText('Booked, but not linked to this lead yet.');
+    await expect(notice(sheet)).toContainText('Booked, but not linked to this lead yet.');
     expect(s.create.sent).toHaveLength(1);
     // after that it can be closed again
     await sheet.getByRole('button', { name: 'Close' }).click();
@@ -624,12 +767,14 @@ test.describe('closing while sending', () => {
 
 /* ---- every state, light, dark and right-to-left: axe and a look ---- */
 
-type StateName = 'form' | 'unlinked' | 'stands' | 'overbook' | 'unite' | 'error';
+type StateName = 'form' | 'unlinked' | 'stands' | 'forbidden' | 'maybe' | 'overbook' | 'unite' | 'error';
 
 async function reach(page: Page, state: StateName) {
   const over: Record<StateName, Scene> = {
     form: {},
-    unlinked: { link: [refuse(403, 'forbidden', 'Forbidden')] },
+    unlinked: { link: [refuse(502, 'bad_gateway', 'Bad gateway')] },
+    forbidden: { link: [refuse(403, 'forbidden', 'Forbidden')] },
+    maybe: { create: [refuse(500, 'internal', 'Internal error')] },
     stands: { link: [refuse(409, 'attendee_already_linked', 'Conflict')] },
     overbook: { create: [refuse(409, 'slot_conflict', 'Conflict')] },
     unite: { availability: refuse(422, 'field_owned_by_external_system', 'Unprocessable') },
@@ -640,7 +785,7 @@ async function reach(page: Page, state: StateName) {
   if (state === 'form' || state === 'unite') return sheet;
   await chip(sheet).click();
   await book(sheet).click();
-  await expect(sheet.getByRole('alert')).toBeVisible();
+  await expect(sheet.locator('[role="alert"], [data-state="booked-not-linked"]')).toBeVisible();
   if (state === 'overbook') await expect(sheet.getByLabel('Reason for overbooking')).toBeVisible();
   return sheet;
 }
@@ -651,7 +796,7 @@ const THEMES = [
   { name: 'light-rtl', opts: { rtl: true } },
   { name: 'dark-rtl', opts: { scheme: 'dark' as const, rtl: true } },
 ];
-const STATES: StateName[] = ['form', 'unlinked', 'stands', 'overbook', 'unite', 'error'];
+const STATES: StateName[] = ['form', 'unlinked', 'stands', 'forbidden', 'maybe', 'overbook', 'unite', 'error'];
 
 for (const theme of THEMES) {
   test.describe(`accessibility and look: ${theme.name}`, () => {
