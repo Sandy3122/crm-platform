@@ -188,6 +188,7 @@ export async function createBooking(
   return { id: booking.id };
 }
 
+type LockedBooking = Awaited<ReturnType<typeof lockBooking>>;
 async function lockBooking(tx: TenantTx, bookingId: string) {
   // The row lock serialises capacity checks and state changes on one Booking.
   const r = await sql<{
@@ -358,10 +359,15 @@ export async function linkRebooking(
 ): Promise<void> {
   if (input.cancelledBookingId === input.newBookingId)
     throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'invalid' }] });
-  const old = await lockBooking(tx, input.cancelledBookingId);
+  // both Bookings are locked in id order (two links of the same pair the other way round cannot deadlock); each must
+  // exist in this tenant (else 404), then the checks run in the order they always did
+  const [first, second] = [input.cancelledBookingId, input.newBookingId].sort();
+  const locked = new Map<string, LockedBooking>();
+  for (const id of [first, second] as string[]) locked.set(id, await lockBooking(tx, id));
+  const old = locked.get(input.cancelledBookingId) as LockedBooking;
   if (old.status !== 'cancelled')
     throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'not_cancelled' }] });
-  const next = await lockBooking(tx, input.newBookingId); // must exist in this tenant (else 404)
+  const next = locked.get(input.newBookingId) as LockedBooking;
   if (next.status !== 'booked')
     throw new ProblemError('bad_request', { errors: [{ field: 'new_booking_id', code: 'not_booked' }] });
   await tx.db
