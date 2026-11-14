@@ -19,3 +19,45 @@ export async function bookingSourceOfLocation(tx: TenantTx, locationId: string):
 export async function assertSchedulingOwns(tx: TenantTx, locationId: string): Promise<void> {
   assertFieldWritable(await bookingSourceOfLocation(tx, locationId), true);
 }
+
+/**
+ * Live bookings of a Location at `now` (PADR-061: a switch of booking system is a planned cutover, never while live
+ * bookings exist in the system being left): status booked and ending after `now`. `linkedTo` counts only the bookings
+ * that came from that external connection (the ones the external system owns); without it, the Scheduling ones (no
+ * external link).
+ */
+export async function countLiveBookings(
+  tx: TenantTx,
+  locationId: string,
+  now: Date,
+  linkedTo?: string,
+): Promise<number> {
+  let q = tx.db
+    .selectFrom('platform.booking as b')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('b.location_id', '=', locationId)
+    .where('b.status', '=', 'booked')
+    .where('b.ends_at', '>', now);
+  if (linkedTo)
+    q = q.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('platform.booking_external_link as l')
+          .select('l.id')
+          .whereRef('l.booking_id', '=', 'b.id')
+          .where('l.unite_connection_id', '=', linkedTo),
+      ),
+    );
+  else
+    q = q.where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('platform.booking_external_link as l')
+            .select('l.id')
+            .whereRef('l.booking_id', '=', 'b.id'),
+        ),
+      ),
+    );
+  return Number((await q.executeTakeFirstOrThrow()).n);
+}

@@ -1,0 +1,20 @@
+// Integration module: the public interface (PADR-013, 079). Connections to external booking systems (Unite EMR
+// first): the admin routes that add a connection, bind Locations to its clinics and keep its visit-type map. The
+// adapter itself (HTTP client, diff, operations) lives in src/platform/unite; the poll and sync work kinds come in
+// M3-06 and M3-07 (registered through `registerUniteKinds`). Other modules use these exports, never the tables.
+export {
+  activeBindingsOf,
+  type ConnectionRecord,
+  fallbackServiceName,
+  getConnection,
+} from './connections.ts';
+export { INTEGRATIONS_MANAGE, INTEGRATIONS_VIEW, registerIntegrationPermissions } from './permissions.ts';
+export { registerIntegrationRoutes } from './routes.ts';
+
+export { registerUniteKinds, type UniteKindOptions } from './unite-kinds.ts';
+export {
+  type AttentionItem,
+  createUniteSyncApplier,
+  UNITE_PIN_KIND,
+  type UniteSyncDeps,
+} from './unite-sync.ts';
