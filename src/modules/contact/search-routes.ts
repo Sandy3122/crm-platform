@@ -10,6 +10,7 @@ import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
 import { findCandidates, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
 import { getContacts } from './commands.ts';
 
@@ -137,6 +138,8 @@ export function registerContactSearchRoutes(
         const ids = candidates.map((c) => c.recordId);
         const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));
         const treated = new Set(own ? await treatedAmong(p.tx, own.membershipId, ids, now) : []);
+        // like the list (`notHeld`): a held Contact is never returned, whatever the index row says
+        const held = await heldAmong(p.tx, 'contact', ids);
         const inScope = (locationId: string | null) =>
           scope === 'all' ||
           (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
@@ -144,7 +147,7 @@ export function registerContactSearchRoutes(
         for (const id of ids) {
           const r = records.get(id);
           // re-checked against the Contact itself: a stale row never shows an inactive or out-of-reach Contact
-          if (r?.status !== 'active') continue;
+          if (r?.status !== 'active' || held.has(r.id)) continue;
           if (!inScope(r.locationId) && !treated.has(r.id)) continue;
           data.push({ id: r.id, name: r.name, location_id: r.locationId });
         }

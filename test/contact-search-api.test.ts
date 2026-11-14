@@ -9,10 +9,13 @@ import addFormatsModule from 'ajv-formats';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  placeContactHold,
   rebuildContactSearch,
   registerContactPermissions,
   registerContactRoutes,
   registerContactSearchRoutes,
+  releaseContactHold,
+  updateContact,
 } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
@@ -384,5 +387,87 @@ describe('the index follows the Contact (found without any rebuild)', () => {
         .executeTakeFirstOrThrow(),
     );
     expect(reach.location_ids).toEqual([A.locationIds[0]]);
+  });
+});
+
+describe('holds and moves: the route has the reach of GET /v1/contacts', () => {
+  const holdCtx = (tx: Parameters<Parameters<typeof t.db.withTenant>[1]>[0]) => ({
+    tx,
+    clock: api.clock,
+    registry,
+    actor: {
+      actorType: 'membership' as const,
+      actorId: A.adminMembershipId as string,
+      correlationId: uuidv7(),
+    },
+    origin: 'user' as const,
+  });
+  const found = async (cookie: string, name: string) =>
+    names(await (await search(cookie, { entity_type: 'contact', name })).json());
+
+  it('a held Contact is not returned, an edit while held keeps it hidden, and a release brings it back', async () => {
+    const id = await createContact(cookieA, { name: 'Holdwick Ardent', location_id: A.locationIds[0] });
+    expect(await found(cookieA, 'holdwick')).toEqual(['Holdwick Ardent']);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      placeContactHold(holdCtx(tx), id, { reason: 'other', reviewOn: '2027-01-01' }),
+    );
+    expect(await found(cookieA, 'holdwick')).toEqual([]);
+    await t.db.withTenant(A.tenantId, (tx) => updateContact(holdCtx(tx), id, { name: 'Holdwick Renamed' })); // a system path writes the row again; the hold is the truth
+    expect(await found(cookieA, 'holdwick')).toEqual([]);
+    await t.db.withTenant(A.tenantId, (tx) => releaseContactHold(holdCtx(tx), id, 'resolved'));
+    expect(await found(cookieA, 'holdwick')).toEqual(['Holdwick Renamed']);
+  });
+
+  it('a Contact held while it had no search row stays hidden after an edit (the index never un-holds)', async () => {
+    const id = await createContact(cookieA, { name: 'Norow Ardent', location_id: A.locationIds[0] });
+    await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db.deleteFrom('platform.search_entry').where('record_id', '=', id).execute(),
+    ); // a Contact made before indexing existed
+    await t.db.withTenant(A.tenantId, (tx) =>
+      placeContactHold(holdCtx(tx), id, { reason: 'other', reviewOn: '2027-01-01' }),
+    ); // setHeld finds no row to mark
+    await t.db.withTenant(A.tenantId, (tx) => updateContact(holdCtx(tx), id, { name: 'Norow Edited' })); // this write indexes the Contact for the first time
+    expect(await found(cookieA, 'norow')).toEqual([]);
+    const row = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.search_entry')
+        .select('held')
+        .where('record_id', '=', id)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(row.held).toBe(true);
+  });
+
+  it('a stale index row of a held Contact is filtered by the route itself', async () => {
+    const id = await createContact(cookieA, { name: 'Stalehold Ardent', location_id: A.locationIds[0] });
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await placeContactHold(holdCtx(tx), id, { reason: 'other', reviewOn: '2027-01-01' });
+      // the row says "not held" (a missed update)
+      await tx.db
+        .updateTable('platform.search_entry')
+        .set({ held: false })
+        .where('record_id', '=', id)
+        .execute();
+    });
+    expect(await found(cookieA, 'stalehold')).toEqual([]);
+  });
+
+  it('a PATCH of location_id moves who can find the Contact, in the same transaction', async () => {
+    const cookie = await memberWith(['contacts.view'], A.locationIds[0] as string);
+    const id = await createContact(cookieA, { name: 'Roamwick Ardent', location_id: A.locationIds[0] });
+    expect(await found(cookie, 'roamwick')).toEqual(['Roamwick Ardent']);
+    const etag = (await fetch(url(`/v1/contacts/${id}`), withSession(cookieA))).headers.get('etag') as string;
+    const res = await fetch(url(`/v1/contacts/${id}`), {
+      method: 'PATCH',
+      ...withSession(cookieA, {
+        'content-type': 'application/json',
+        'idempotency-key': uuidv7(),
+        'if-match': etag,
+      }),
+      body: JSON.stringify({ location_id: loc2 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await found(cookie, 'roamwick')).toEqual([]);
+    expect(await found(cookieA, 'roamwick')).toEqual(['Roamwick Ardent']);
   });
 });
