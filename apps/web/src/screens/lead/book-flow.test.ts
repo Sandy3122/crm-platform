@@ -6,12 +6,15 @@ import {
   type BookWords,
   bookingBody,
   bookRefusal,
+  externalCreateWord,
+  isUnknownCreate,
   linkBody,
   linkOutcome,
   notLinkedWord,
   offersOverbook,
   REASON_MAX,
   reasonProblem,
+  slotGone,
 } from './book-flow';
 
 i18n.loadAndActivate({ locale: 'en', messages: {} });
@@ -19,7 +22,6 @@ i18n.loadAndActivate({ locale: 'en', messages: {} });
 const words: BookWords = {
   booking: 'Booking',
   bookings: 'Bookings',
-  appointment: 'Appointment',
   contact: 'Contact',
   lead: 'Lead',
 };
@@ -117,18 +119,24 @@ describe('bookRefusal', () => {
     expect(bookRefusal(refused(403, 'forbidden'), words, true)).toBe('You are not allowed to overbook.');
     expect(bookRefusal(refused(403, 'forbidden'), words, false)).toBeNull();
   });
-  it('an invisible, merged or erased contact says that nothing was booked and takes the tenant word', () => {
+  it('a Location kept in another system says bookings are made there, with the tenant word and no vendor', () => {
+    const text = bookRefusal(
+      refused(422, 'field_owned_by_external_system'),
+      { ...words, bookings: 'Visits' },
+      false,
+    );
+    expect(text).toBe('Visits for this Location are made in another system. Book there.');
+    expect(externalCreateWord(words)).not.toMatch(/unite/i);
+  });
+  it('an erased or merged contact says that nothing was booked and takes the tenant word', () => {
     const person = { ...words, contact: 'Patient' };
-    for (const [status, code] of [
-      [404, 'not_found'],
-      [409, 'record_merged'],
-      [410, 'record_erased'],
-    ] as const) {
-      const text = bookRefusal(refused(status, code), person, false);
-      expect(text, code).toMatch(/^Nothing was booked\./);
-    }
-    expect(bookRefusal(refused(410, 'record_erased'), person, false)).toContain('patient');
-    expect(bookRefusal(refused(409, 'record_merged'), person, false)).toContain('merged');
+    expect(bookRefusal(refused(410, 'record_erased'), person, false)).toBe(
+      'Nothing was booked. This patient was erased.',
+    );
+    expect(bookRefusal(refused(409, 'record_merged'), person, false)).toMatch(
+      /^Nothing was booked\. This patient was merged/,
+    );
+    expect(bookRefusal(refused(404, 'not_found'), person, false)).toMatch(/^Nothing was booked\./);
   });
   it('other refusals are left to the default words', () => {
     expect(bookRefusal(refused(500, 'internal'), words, false)).toBeNull();
@@ -136,14 +144,50 @@ describe('bookRefusal', () => {
   });
 });
 
+describe('isUnknownCreate', () => {
+  it('no answer, a server failure and "still running" are unknown; a definite refusal is not', () => {
+    expect(isUnknownCreate(null)).toBe(true);
+    expect(isUnknownCreate(refused(500, 'internal'))).toBe(true);
+    expect(isUnknownCreate(refused(503, 'x'))).toBe(true);
+    expect(isUnknownCreate(refused(409, 'request_in_progress'))).toBe(true);
+    for (const r of [
+      refused(409, 'slot_conflict'),
+      refused(400, 'bad_request'),
+      refused(403, 'forbidden'),
+      refused(422, 'x'),
+    ]) {
+      expect(isUnknownCreate(r), r.code).toBe(false);
+    }
+  });
+});
+
+describe('slotGone', () => {
+  it('only a 400 with the slot_not_available field code', () => {
+    expect(slotGone({ status: 400, code: 'bad_request', fields: ['slot_not_available'] })).toBe(true);
+    expect(slotGone({ status: 400, code: 'bad_request', fields: ['required'] })).toBe(false);
+    expect(slotGone({ status: 400, code: 'bad_request' })).toBe(false);
+    expect(slotGone({ status: 409, code: 'slot_conflict', fields: ['slot_not_available'] })).toBe(false);
+  });
+});
+
 describe('linkOutcome', () => {
-  it('a mismatch and an already linked appointment stand: the booking stays, nothing to repeat', () => {
-    const mismatch = linkOutcome(refused(422, 'attendee_contact_mismatch'), words);
-    expect(mismatch.kind).toBe('stands');
-    expect(mismatch.kind === 'stands' && mismatch.message).toMatch(/^The appointment is booked/);
-    const linked = linkOutcome(refused(409, 'attendee_already_linked'), words);
-    expect(linked.kind).toBe('stands');
-    expect(linked.kind === 'stands' && linked.message).toMatch(/already linked to another lead/);
+  const stands = (r: ReturnType<typeof refused>) => linkOutcome(r, words);
+  it('no permission stands: the booking was made, no Retry, nothing to repeat', () => {
+    const out = stands(refused(403, 'forbidden'));
+    expect(out.kind).toBe('stands');
+    expect(out.kind === 'stands' && out.message).toBe(
+      'You are not allowed to link bookings to this lead. The booking was made.',
+    );
+  });
+  it('a mismatch and an already linked booking stand, each in one short clause', () => {
+    const mismatch = stands(refused(422, 'attendee_contact_mismatch'));
+    expect(mismatch.kind === 'stands' && mismatch.message).toBe(
+      'Booked, but not linked: this is not the person on this lead.',
+    );
+    const linked = stands(refused(409, 'attendee_already_linked'));
+    expect(linked.kind === 'stands' && linked.message).toBe(
+      'Booked, but not linked: already linked to another lead.',
+    );
   });
   it('a Lead that is gone stands too', () => {
     for (const [status, code] of [
@@ -151,17 +195,17 @@ describe('linkOutcome', () => {
       [410, 'record_erased'],
       [409, 'record_merged'],
     ] as const) {
-      expect(linkOutcome(refused(status, code), words).kind, code).toBe('stands');
+      expect(stands(refused(status, code)).kind, code).toBe('stands');
     }
   });
-  it('a refusal of permission, a server failure and a busy server can be retried', () => {
+  it('a server failure and a busy server can be retried', () => {
     for (const [status, code] of [
-      [403, 'forbidden'],
       [500, 'internal'],
+      [502, 'bad_gateway'],
       [409, 'request_in_progress'],
       [429, 'rate_limited'],
     ] as const) {
-      expect(linkOutcome(refused(status, code), words).kind, code).toBe('retry');
+      expect(stands(refused(status, code)).kind, code).toBe('retry');
     }
   });
   it('the half-state line names the tenant’s Lead word', () => {

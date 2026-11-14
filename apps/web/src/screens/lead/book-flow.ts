@@ -7,7 +7,6 @@
 // create would then answer slot_conflict.
 import type { components } from '../../api/schema.gen';
 import { lower, t } from '../../records/t';
-import { moveRefusal } from '../calendar/refusal';
 
 type S = components['schemas'];
 
@@ -15,6 +14,8 @@ type S = components['schemas'];
 export interface Refusal {
   status: number;
   code: string;
+  /** the codes of the field errors (`slot_not_available`...), when the answer had any */
+  fields?: readonly string[];
 }
 
 /** The longest overbook reason the API takes (BookingCreate.overbook.reason). */
@@ -73,18 +74,31 @@ export interface BookWords {
   /** the tenant's words, as written in the catalogue ("Booking", "Contact", "Lead") */
   booking: string;
   bookings: string;
-  appointment: string;
   contact: string;
   lead: string;
 }
 
 /**
- * Words for a refused create that need a record word. null: the default words of api/errors.ts. `overbooking` is
- * true when the request that was refused carried an overbook reason.
+ * The words when the Location's bookings are kept in another system (the availability call and the create both answer
+ * 422 `field_owned_by_external_system`). No vendor is named: the API does not say which system it is.
  */
+export const externalCreateWord = (w: BookWords): string =>
+  t('leads.book.external', '{bookings} for this Location are made in another system. Book there.', {
+    bookings: w.bookings,
+  });
+
+/** The one refusal whose outcome is unknown: no answer at all, a server failure, or "still running". */
+export function isUnknownCreate(r: Refusal | null): boolean {
+  return r === null || r.status >= 500 || (r.status === 409 && r.code === 'request_in_progress');
+}
+
+/** The time is not free any more: the one 400 after which the chosen time is dropped. */
+export const slotGone = (r: Refusal): boolean =>
+  r.status === 400 && !!r.fields?.includes('slot_not_available');
+
+/** Words for a refused create that need a record word. null: the default words of api/errors.ts. */
 export function bookRefusal(error: Refusal, w: BookWords, overbooking: boolean): string | null {
-  const external = moveRefusal(error as Parameters<typeof moveRefusal>[0], w);
-  if (external) return external;
+  if (error.code === 'field_owned_by_external_system') return externalCreateWord(w);
   if (error.status === 403 && overbooking) {
     return t('leads.book.overbookForbidden', 'You are not allowed to overbook.');
   }
@@ -96,8 +110,7 @@ export function bookRefusal(error: Refusal, w: BookWords, overbooking: boolean):
   if (error.status === 404) {
     return t(
       'leads.book.notFound',
-      'Nothing was booked. The {contact}, the resource or the Location could not be found, or you cannot see them. Reload and check.',
-      { contact: lower(w.contact) },
+      'Nothing was booked. Something here could not be found. Reload and check.',
     );
   }
   if (error.status === 409 && error.code === 'record_merged') {
@@ -123,41 +136,42 @@ export type LinkOutcome = { kind: 'stands'; message: string } | { kind: 'retry' 
 
 /**
  * A refused link. The booking stands in every case and is never cancelled. `stands`: repeating the call cannot help
- * (the person does not match, the visit already belongs to another Lead, the Lead is gone); the words say so.
- * `retry`: anything else (a refusal of permission, the server, the network): the person can send the link again, and
- * linking again answers 200 and changes nothing.
+ * (no permission, the person does not match, the visit belongs to another Lead, the Lead is gone); the words say so
+ * and the sheet offers the calendar, not a Retry. `retry`: anything else (the server, the network): the person can
+ * send the link again, and linking again answers 200 and changes nothing.
  */
 export function linkOutcome(r: Refusal, w: BookWords): LinkOutcome {
-  const appointment = lower(w.appointment);
-  if (r.status === 422 && r.code === 'attendee_contact_mismatch') {
-    return {
-      kind: 'stands',
-      message: t(
-        'leads.book.mismatch',
-        'The {appointment} is booked, but it was not linked: it does not match the person on this {lead}. Check it in the calendar.',
-        { appointment, lead: lower(w.lead) },
+  const lead = lower(w.lead);
+  const stands = (message: string): LinkOutcome => ({ kind: 'stands', message });
+  if (r.status === 403) {
+    return stands(
+      t(
+        'leads.book.linkForbidden',
+        'You are not allowed to link {bookings} to this {lead}. The {booking} was made.',
+        {
+          bookings: lower(w.bookings),
+          booking: lower(w.booking),
+          lead,
+        },
       ),
-    };
+    );
+  }
+  if (r.status === 422 && r.code === 'attendee_contact_mismatch') {
+    return stands(
+      t('leads.book.mismatch', 'Booked, but not linked: this is not the person on this {lead}.', { lead }),
+    );
   }
   if (r.status === 409 && r.code === 'attendee_already_linked') {
-    return {
-      kind: 'stands',
-      message: t(
-        'leads.book.alreadyLinked',
-        'The {appointment} is booked, but it is already linked to another {lead}, so it was not linked to this one.',
-        { appointment, lead: lower(w.lead) },
-      ),
-    };
+    return stands(
+      t('leads.book.alreadyLinked', 'Booked, but not linked: already linked to another {lead}.', { lead }),
+    );
   }
   if (r.status === 404 || r.status === 410 || (r.status === 409 && r.code === 'record_merged')) {
-    return {
-      kind: 'stands',
-      message: t(
-        'leads.book.leadGone',
-        'The {appointment} is booked, but this {lead} was erased, merged or cannot be seen, so it was not linked.',
-        { appointment, lead: lower(w.lead) },
-      ),
-    };
+    return stands(
+      t('leads.book.leadGone', 'Booked, but not linked: this {lead} was erased, merged or cannot be seen.', {
+        lead,
+      }),
+    );
   }
   return { kind: 'retry' };
 }
