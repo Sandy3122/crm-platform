@@ -22,6 +22,8 @@ import { localDateOf } from './calendar-math';
 import { CancelBookingDialog } from './cancel-booking-dialog';
 import { type Booking, useBookingDetail } from './data';
 import { People } from './people';
+import { SyncBadge } from './sync-badge';
+import { syncHelp, syncKind } from './sync-state';
 import { dateText, timeRangeText } from './time-text';
 import { ATTENDEE_ORDER, attendeeStatusWord, bookingWord, cancelledWord } from './words';
 
@@ -95,6 +97,7 @@ export function BookingSheet({
       attendeeStatusWord,
       cancelled,
     );
+    const sync = d.sync_state ?? booking?.sync_state;
     const overbooked = d.attendees.filter((a) => a.overbooked).length;
     return [
       {
@@ -106,6 +109,20 @@ export function BookingSheet({
           </Badge>
         ),
       },
+      syncKind(sync)
+        ? {
+            key: 'sync',
+            label: t('calendar.sheet.sync', 'Unite'),
+            value: (
+              <span className="flex flex-col items-start gap-1">
+                <SyncBadge state={sync} />
+                <span className="text-[length:var(--text-sm)] font-normal text-[color:var(--color-muted)]">
+                  {syncHelp(syncKind(sync) ?? 'needs_attention', lower(bookingWord()))}
+                </span>
+              </span>
+            ),
+          }
+        : null,
       zoneNote ? { key: 'zone', label: t('calendar.sheet.zone', 'Time zone'), value: zoneNote } : null,
       locationName
         ? { key: 'location', label: t('calendar.sheet.location', 'Location'), value: locationName }

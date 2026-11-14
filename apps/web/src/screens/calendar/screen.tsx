@@ -64,6 +64,7 @@ import { useBlockDrag } from './drag';
 import { CalendarGrid, CalendarSkeleton, type GridColumn } from './grid';
 import { MoveDialog, type MovedTo } from './move-dialog';
 import { noSuchTimeWord, useReschedule } from './reschedule';
+import { syncKind, syncLabel } from './sync-state';
 import { clockText, clockTextOf, dateText, rangeTitle, timeRangeText } from './time-text';
 import { bookingWord, closedLabel, emptyDayWord, emptyWeekWord, unknownServiceWord } from './words';
 
@@ -193,12 +194,15 @@ function buildModel(input: {
           : null;
       const names = b.resource_ids.map((id) => resourceName.get(id)).filter((n): n is string => !!n);
       const pos = toPercent(p.startMin, p.endMin, axis);
+      const kind = syncKind(b.sync_state);
+      const sync = kind ? { kind, label: syncLabel(kind) } : null;
       const name = [
         serviceName,
         timeRange,
         names.join(', ') || null,
         group,
         cancelled ? t('calendar.cancelled', 'Cancelled') : null,
+        sync?.label ?? null,
         p.clippedStart ? t('calendar.block.continuesFrom', 'continues from the day before') : null,
         p.clippedEnd ? t('calendar.block.continuesOn', 'continues the next day') : null,
       ]
@@ -216,11 +220,13 @@ function buildModel(input: {
           names.join(', '),
           group,
           cancelled ? t('calendar.cancelled', 'Cancelled') : null,
+          sync?.label ?? null,
         ]
           .filter(Boolean)
           .join(' · '),
         group,
         cancelled,
+        sync,
         colour,
         accessibleName: name,
         clippedStart: p.clippedStart,
