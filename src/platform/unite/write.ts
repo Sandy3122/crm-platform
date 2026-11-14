@@ -53,6 +53,8 @@ export interface WriteChange {
   appointment_id?: string;
   reconcile_misses?: number;
   retried?: boolean;
+  /** unexpected failures counted by the operation itself (the queue's attempt number also counts reclaimed leases) */
+  errors?: number;
 }
 
 export class OperationInFlight extends Error {
@@ -385,9 +387,9 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
       } catch (e) {
         if (e instanceof UniteNotConfigured)
           return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
-        // building the client failed unexpectedly: the same last-attempt rule as for a failed call
-        if (ctx.item.attempt >= WRITE_MAX_ATTEMPTS)
-          return new Runner(ctx, deps, c, undefined as never).giveUp('unexpected_error');
+        // building the client failed unexpectedly: the same give-up rule as for a failed call
+        const early = new Runner(ctx, deps, c, undefined as never);
+        if (await early.countError()) return early.giveUp('unexpected_error');
         throw e;
       }
       const run = new Runner(ctx, deps, c, api);
@@ -401,7 +403,7 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
         if (kind === null) {
           // The queue retries an unexpected failure, and would dead-letter the item at the limit while the operation
           // stayed open (blocking the poll for ever, unseen). On the LAST attempt the operation goes to a person instead.
-          if (ctx.item.attempt >= WRITE_MAX_ATTEMPTS) return run.giveUp('unexpected_error');
+          if (await run.countError()) return run.giveUp('unexpected_error');
           throw e;
         }
         return run.failed(kind);
@@ -427,9 +429,10 @@ async function setOp(
     fresh_fingerprint?: string | null;
     bumpAttempts?: boolean;
   },
-): Promise<void> {
+): Promise<boolean> {
   const now = clock.now();
-  await tx.db
+  // A finished operation (applied, handed to a person, abandoned) is never overwritten by a late runner.
+  const r = await tx.db
     .updateTable('platform.external_operation')
     .set({
       ...(patch.state ? { state: patch.state } : {}),
@@ -444,7 +447,9 @@ async function setOp(
       ...(patch.bumpAttempts ? { attempts: eb('attempts', '+', 1) } : {}),
     }))
     .where('id', '=', opId)
-    .execute();
+    .where('state', 'in', ['pending', 'submitting', 'outcome_unknown'])
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows) > 0;
 }
 
 class Runner {
@@ -453,6 +458,8 @@ class Runner {
   readonly #c: OpContext;
   readonly #api: UniteApi;
   readonly #pace: Pace = { nextAt: 0 };
+  /** a write call returned or timed out: from then on it may have landed */
+  #writeDone = false;
 
   constructor(ctx: HandlerCtx, deps: WriteDeps, c: OpContext, api: UniteApi) {
     this.#ctx = ctx;
@@ -467,17 +474,41 @@ class Runner {
   get #clock(): Clock {
     return this.#deps.clock;
   }
+  /** Every transaction of the runner is fenced by the claim: a runner that lost it (timeout, reclaimed lease) stops. */
   #in<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
-    return this.#ctx.inTenant(fn);
+    if (this.#ctx.signal.aborted) throw new FencedOut(this.#ctx.item.id, this.#ctx.item.attempt);
+    return this.#ctx.inTenant(async (tx) => {
+      if (!(await this.#ctx.stillClaimedIn(tx)))
+        throw new FencedOut(this.#ctx.item.id, this.#ctx.item.attempt);
+      return fn(tx);
+    });
+  }
+
+  /** A paced WRITE call: remembers that it may have landed (success or timeout), so a later auth failure is not "nothing sent". */
+  async #send<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      const r = await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, call);
+      this.#writeDone = true;
+      return r;
+    } catch (e) {
+      if (typedFailure(e) === 'timeout') this.#writeDone = true;
+      throw e;
+    }
   }
 
   /** A typed failure that reached the top: before any send the operation is retried; an unknown outcome reconciles. */
   async failed(kind: 'timeout' | 'auth' | 'rejected'): Promise<Outcome> {
     const now = this.#clock.now();
     if (kind === 'auth') {
-      // the call was refused for credentials: nothing was applied; the connection becomes unhealthy, the write waits
+      // The connection becomes unhealthy and the write waits. Only a refused FIRST attempt is "nothing was applied": if
+      // a write was sent (or the operation was already past `pending`) the outcome is unknown and is reconciled, so an
+      // acknowledged create is never sent a second time.
+      const sent = this.#writeDone || this.#c.op.state !== 'pending';
       await this.#in(async (tx) => {
-        await setOp(tx, this.#clock, this.#c.op.id, { state: 'pending', error_code: 'auth' });
+        await setOp(tx, this.#clock, this.#c.op.id, {
+          state: sent ? 'outcome_unknown' : 'pending',
+          error_code: 'auth',
+        });
         await sql`update platform.unite_connection set health = 'unhealthy', consecutive_failures = consecutive_failures + 1,
                     last_failure_at = ${now}, version = version + 1, updated_at = ${now} where id = ${this.#c.conn.id}`.execute(
           tx.db,
@@ -493,6 +524,22 @@ class Runner {
     return { status: 'reschedule', notBefore: new Date(now.getTime() + RECONCILE_EVERY_MS) };
   }
 
+  /**
+   * Counts one unexpected failure on the operation itself (a reclaimed lease also raises the queue's attempt number, an
+   * error count does not). True when the operation should now go to a person: the count or the queue's attempt is at its limit.
+   */
+  async countError(): Promise<boolean> {
+    const n = await this.#in(async (tx) => {
+      const r = await sql<{ n: number }>`update platform.external_operation
+          set change = change || jsonb_build_object('errors', coalesce((change->>'errors')::int, 0) + 1),
+              updated_at = ${this.#clock.now()}, version = version + 1
+        where id = ${this.#c.op.id} and state in ('pending', 'submitting', 'outcome_unknown')
+        returning (change->>'errors')::int as n`.execute(tx.db);
+      return r.rows[0]?.n ?? WRITE_MAX_ATTEMPTS;
+    });
+    return n >= WRITE_MAX_ATTEMPTS - 1 || this.#ctx.item.attempt >= WRITE_MAX_ATTEMPTS;
+  }
+
   /** The queue's last attempt failed unexpectedly: the operation needs a person, and the poll is released. */
   giveUp(code: string): Promise<Outcome> {
     return this.#needsAttention(code, 'operation_unknown');
@@ -500,7 +547,8 @@ class Runner {
 
   async #needsAttention(code: string, kind: 'operation_conflict' | 'operation_unknown'): Promise<Outcome> {
     await this.#in(async (tx) => {
-      await setOp(tx, this.#clock, this.#c.op.id, { state: 'needs_attention', error_code: code });
+      if (!(await setOp(tx, this.#clock, this.#c.op.id, { state: 'needs_attention', error_code: code })))
+        return;
       await this.#deps.openAttention?.(tx, {
         connectionId: this.#c.conn.id,
         locationId: (this.#c.binding as { locationId: string }).locationId,
@@ -597,7 +645,9 @@ class Runner {
       // fenced by the claim: a lost claim rolls this back and the operation is read again by whoever holds it now
       if (!(await this.#ctx.stillClaimedIn(tx)))
         throw new FencedOut(this.#ctx.item.id, this.#ctx.item.attempt);
-      await setOp(tx, this.#clock, this.#c.op.id, { state: 'applied_in_external', error_code: null });
+      // a finished operation is not applied again (and the mirror above rolls back with it)
+      if (!(await setOp(tx, this.#clock, this.#c.op.id, { state: 'applied_in_external', error_code: null })))
+        throw new FencedOut(this.#ctx.item.id, this.#ctx.item.attempt);
     });
     return { status: 'done' };
   }
@@ -665,7 +715,7 @@ class Runner {
     if (!marked) return { status: 'done' };
     let id: string;
     try {
-      id = await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
+      id = await this.#send(() =>
         this.#api.createAppointment(this.#clinic, {
           ClinicId: this.#clinic,
           DoctorId: ch.doctor_id as string,
@@ -747,15 +797,17 @@ class Runner {
     if (fingerprint(before) !== link.fingerprint)
       return this.#needsAttention('concurrent_edit', 'operation_conflict');
     if (wanted(before)) return this.#applied(before);
-    await this.#in((tx) =>
+    // an operation that finished meanwhile (a person decided, another runner applied it) is never written
+    const marked = await this.#in((tx) =>
       setOp(tx, this.#clock, op.id, {
         state: 'submitting',
         bumpAttempts: true,
         fresh_fingerprint: fingerprint(before),
       }),
     );
+    if (!marked) return { status: 'done' };
     try {
-      await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
+      await this.#send(() =>
         // the full triple, so the vendor's partial and full update behaviours (they contradict each other) both work
         this.#api.rescheduleAppointment(link.appointmentId, {
           StartTime: startLocal,
@@ -786,17 +838,17 @@ class Runner {
     const landed = (a: UniteAppointment) => a.StatusCode === target;
     if (op.state === 'outcome_unknown' || op.state === 'submitting')
       return this.#judge(link.appointmentId, aroundLocal, before, landed, true);
-    await this.#in((tx) =>
+    // an operation that finished meanwhile (a person decided, another runner applied it) is never written
+    const marked = await this.#in((tx) =>
       setOp(tx, this.#clock, op.id, {
         state: 'submitting',
         bumpAttempts: true,
         fresh_fingerprint: fingerprint(before),
       }),
     );
+    if (!marked) return { status: 'done' };
     try {
-      await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
-        this.#api.updateAppointmentStatus(link.appointmentId, target),
-      );
+      await this.#send(() => this.#api.updateAppointmentStatus(link.appointmentId, target));
     } catch (e) {
       if (typedFailure(e) !== 'timeout') throw e;
       return this.#judge(link.appointmentId, aroundLocal, before, landed, true);

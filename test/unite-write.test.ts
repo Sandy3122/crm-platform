@@ -24,6 +24,7 @@ import {
   UNITE_WRITE_KIND,
   type UniteApi,
   type UniteAppointment,
+  UniteAuthError,
   UniteSimulator,
   uniteWriteKind,
   type WriteDeps,
@@ -875,6 +876,165 @@ describe('review fixes: reschedule across days, acknowledged creates, stuck writ
     expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, s.loc))).toBe(true);
     expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, other))).toBe(false);
     expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection))).toBe(true);
+  });
+});
+
+describe('audit fixes: auth after a sent write, finished operations, error counting', () => {
+  async function crmBookingFor(pin: string): Promise<{ bookingId: string; contactId: string }> {
+    return t.db.withTenant(A.tenantId, async (tx) => {
+      const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
+      await addExternalRef(cctx(tx), contact.id, {
+        connectionId: s.connection,
+        kind: UNITE_PIN_KIND,
+        scope: 'C-1',
+        value: pin,
+      });
+      const resource = (
+        await sql<{
+          id: string;
+        }>`insert into platform.bookable_resource (name) values ('Doctor D-1') returning id`.execute(tx.db)
+      ).rows[0]?.id as string;
+      const made = await createExternalBooking(
+        tx,
+        { clock },
+        {
+          locationId: s.loc,
+          serviceId: s.service,
+          resourceId: resource,
+          startsAt: new Date('2026-06-04T06:00:00Z'),
+          endsAt: new Date('2026-06-04T06:30:00Z'),
+          bookingStatus: 'booked',
+          attendeeStatus: 'booked',
+        },
+        contact.id,
+      );
+      return { bookingId: made.bookingId, contactId: contact.id };
+    });
+  }
+  const createChange = (contactId: string) => ({
+    contact_id: contactId,
+    doctor_id: 'D-1',
+    visit_type: 'Check-up',
+    start: '2026-06-04T06:00:00.000Z',
+    end: '2026-06-04T06:30:00.000Z',
+  });
+  const healthy = () =>
+    q((db) =>
+      sql`update platform.unite_connection set health = 'healthy' where id = ${s.connection}`.execute(db),
+    );
+
+  it('a credential refused on the READ-BACK of an acknowledged create: the operation is an unknown outcome, never pending, and the create is never sent again', async () => {
+    const { bookingId, contactId } = await crmBookingFor('PIN-AUTH-ACK');
+    const inner = simulatedUniteApi(sim);
+    let created = false;
+    let refuse = true;
+    const flaky = (): UniteApi => ({
+      ...inner,
+      createAppointment: async (...a) => {
+        const id = await inner.createAppointment(...a);
+        created = true;
+        return id;
+      },
+      getAllAppointments: async (...a) => {
+        if (created && refuse) {
+          refuse = false;
+          throw new UniteAuthError(401);
+        }
+        return inner.getAllAppointments(...a);
+      },
+    });
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = flaky;
+    try {
+      const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', createChange(contactId));
+      await runDue();
+      const op = await opRow(operationId);
+      expect(op?.state).toBe('outcome_unknown');
+      expect(op?.change.appointment_id).toMatch(/^U-/);
+      await healthy();
+      for (let i = 0; i < 4 && (await opRow(operationId))?.state !== 'applied_in_external'; i++) {
+        clock.advance(6 * 60_000);
+        await runDue();
+      }
+      expect((await opRow(operationId))?.state).toBe('applied_in_external');
+      expect(sim.writes.filter((w) => w.startsWith('create:'))).toHaveLength(1);
+    } finally {
+      writeDeps.apiFor = original;
+    }
+  });
+
+  it('an operation a person already took over is not written again: nothing is sent and its state stays', async () => {
+    const { bookingId } = await existing(appt('FIN-1', '2026-06-03 09:00'));
+    const { operationId } = await request(bookingId, 'FIN-1', 'cancel');
+    const inner = simulatedUniteApi(sim);
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = () => ({
+      ...inner,
+      getAllAppointments: async (...a) => {
+        // while the runner reads, the operation is finished by someone else
+        await q((db) =>
+          sql`update platform.external_operation set state = 'needs_attention', error_code = 'by_person' where id = ${operationId}`.execute(
+            db,
+          ),
+        );
+        return inner.getAllAppointments(...a);
+      },
+    });
+    try {
+      await runDue();
+    } finally {
+      writeDeps.apiFor = original;
+    }
+    expect(sim.writes).toEqual([]);
+    expect(await opRow(operationId)).toMatchObject({ state: 'needs_attention', error_code: 'by_person' });
+  });
+
+  it('a finished operation is never overwritten: a late "applied" from a stale runner changes nothing', async () => {
+    const { bookingId } = await existing(appt('FIN-2', '2026-06-03 09:00'));
+    const { operationId } = await request(bookingId, 'FIN-2', 'cancel');
+    const inner = simulatedUniteApi(sim);
+    const original = writeDeps.apiFor;
+    let once = true;
+    writeDeps.apiFor = () => ({
+      ...inner,
+      updateAppointmentStatus: async (...a) => {
+        await inner.updateAppointmentStatus(...a);
+        if (once) {
+          once = false;
+          // the write landed, but a person closed the operation before the runner could record it
+          await q((db) =>
+            sql`update platform.external_operation set state = 'needs_attention', error_code = 'by_person' where id = ${operationId}`.execute(
+              db,
+            ),
+          );
+        }
+      },
+    });
+    try {
+      await runDue();
+    } finally {
+      writeDeps.apiFor = original;
+    }
+    expect(await opRow(operationId)).toMatchObject({ state: 'needs_attention', error_code: 'by_person' });
+  });
+
+  it('unexpected failures are counted on the operation itself', async () => {
+    const { bookingId } = await existing(appt('CNT-1', '2026-06-03 09:00'));
+    const original = writeDeps.apiFor;
+    writeDeps.apiFor = () => {
+      throw new Error('something nobody expected');
+    };
+    try {
+      const { operationId } = await request(bookingId, 'CNT-1', 'cancel');
+      await runDue();
+      expect((await opRow(operationId))?.change.errors).toBe(1);
+      clock.advance(6 * 60_000);
+      await runDue();
+      expect((await opRow(operationId))?.change.errors).toBe(2);
+      expect((await opRow(operationId))?.state).toBe('pending');
+    } finally {
+      writeDeps.apiFor = original;
+    }
   });
 });
 
