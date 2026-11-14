@@ -9,6 +9,7 @@ import {
 } from '../modules/company/index.ts';
 import {
   type ErasureHook,
+  getContact,
   registerBreakGlassRoutes,
   registerContactGuards,
   registerContactKinds,
@@ -45,6 +46,7 @@ import {
   taskErasureHook,
   taskMergeMover,
 } from '../modules/task/index.ts';
+import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
@@ -100,11 +102,22 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
  * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
  */
-const serviceRelationshipErasureHook: ErasureHook = async (c, e) => ({
-  service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
-  // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
-  break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
-});
+const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
+  // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
+  // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
+  // below, so the two run in the same order (no deadlock).
+  const bookingText = await scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
+    const erased = new Set<string>();
+    for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
+    return erased;
+  });
+  return {
+    service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+    // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+    break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+    ...bookingText,
+  };
+};
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {

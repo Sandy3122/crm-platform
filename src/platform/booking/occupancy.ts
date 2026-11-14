@@ -133,6 +133,27 @@ export async function freeBooking(tx: TenantTx, bookingId: string): Promise<void
   );
 }
 
+/**
+ * Contact erasure (M2 audit F2): the overbook reason of these bookings' slots is replaced by `marker`. Only the text
+ * changes: the `overbooked` flag, the range and the active state stay, so nothing can clash. The caller holds the
+ * booking lock of every booking named (Booking before its rows, the order every booking command uses).
+ * Returns how many rows changed.
+ */
+export async function scrubOccupancyReasons(
+  tx: TenantTx,
+  bookingIds: string[],
+  marker: string,
+): Promise<number> {
+  if (bookingIds.length === 0) return 0;
+  const r = await sql`
+    update platform.resource_occupancy set overbook_reason = ${marker}
+    where overbook_reason is not null and overbook_reason <> ${marker}
+      and booking_resource_id in (select id from platform.booking_resource where booking_id = any(${bookingIds}::uuid[]))`.execute(
+    tx.db,
+  );
+  return Number(r.numAffectedRows ?? 0);
+}
+
 /** Free the slot of a reservation (released or expired). Only shrinks what is occupied: no lock needed. */
 export async function freeReservation(tx: TenantTx, reservationId: string): Promise<void> {
   await sql`update platform.resource_occupancy set active = false where reservation_id = ${reservationId}`.execute(
