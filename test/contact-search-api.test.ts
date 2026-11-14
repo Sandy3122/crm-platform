@@ -150,7 +150,15 @@ describe('hits', () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(validate('SearchResultPage', json)).toBe(true);
-    expect(json.data).toEqual([{ id: ids.zara, name: 'Zarafina Qorvex', location_id: A.locationIds[0] }]);
+    expect(json.data).toEqual([
+      {
+        id: ids.zara,
+        name: 'Zarafina Qorvex',
+        location_id: A.locationIds[0],
+        date_of_birth: null,
+        phone_last4: '4567',
+      },
+    ]);
     expect(Object.keys(json).sort()).toEqual(['data', 'next_cursor']); // no totals
   });
 
@@ -378,7 +386,15 @@ describe('the index follows the Contact (found without any rebuild)', () => {
   it('a Contact with no phone, never edited, is findable and carries its Location', async () => {
     const id = await createContact(cookieA, { name: 'Wanderer Plimsoll', location_id: A.locationIds[0] });
     const json = await (await search(cookieA, { entity_type: 'contact', name: 'wanderer' })).json();
-    expect(json.data).toEqual([{ id, name: 'Wanderer Plimsoll', location_id: A.locationIds[0] }]);
+    expect(json.data).toEqual([
+      {
+        id,
+        name: 'Wanderer Plimsoll',
+        location_id: A.locationIds[0],
+        date_of_birth: null,
+        phone_last4: null,
+      },
+    ]);
     const reach = await t.db.withTenant(A.tenantId, async (tx) =>
       tx.db
         .selectFrom('platform.search_entry')
@@ -469,5 +485,36 @@ describe('holds and moves: the route has the reach of GET /v1/contacts', () => {
     expect(res.status).toBe(200);
     expect(await found(cookie, 'roamwick')).toEqual([]);
     expect(await found(cookieA, 'roamwick')).toEqual(['Roamwick Ardent']);
+  });
+});
+
+describe('telling two people of the same name apart', () => {
+  it('two Contacts with one name show different dates of birth and phone endings, as the list does', async () => {
+    const loc = A.locationIds[0];
+    const first = await createContact(cookieA, {
+      name: 'Twinwick Marlow',
+      location_id: loc,
+      date_of_birth: '1985-03-09',
+      contact_points: [{ kind: 'phone', value: '050 111 2222', primary: true }],
+    });
+    const second = await createContact(cookieA, {
+      name: 'Twinwick Marlow',
+      location_id: loc,
+      date_of_birth: '2012-11-30',
+      contact_points: [
+        { kind: 'email', value: 'twin@example.invalid' },
+        { kind: 'phone', value: '050 333 9876', primary: true },
+      ],
+    });
+    const json = await (await search(cookieA, { entity_type: 'contact', name: 'twinwick' })).json();
+    expect(validate('SearchResultPage', json)).toBe(true);
+    const byId = new Map(json.data.map((c: { id: string }) => [c.id, c]));
+    expect(byId.get(first)).toMatchObject({ date_of_birth: '1985-03-09', phone_last4: '2222' });
+    expect(byId.get(second)).toMatchObject({ date_of_birth: '2012-11-30', phone_last4: '9876' });
+    // the same hints the list gives this caller for the same Contact; never the whole number
+    const list = await (await fetch(url(`/v1/contacts/${second}`), withSession(cookieA))).json();
+    expect(list.date_of_birth).toBe('2012-11-30');
+    expect(JSON.stringify(json)).not.toContain('3339876');
+    expect(JSON.stringify(json)).not.toContain('+971');
   });
 });

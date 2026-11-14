@@ -43,6 +43,8 @@ interface Hit {
   id: string;
   name: string;
   location_id: string | null;
+  date_of_birth: string | null;
+  phone_last4: string | null;
 }
 
 const clock = new TestClock('2026-11-14T08:00:00Z');
@@ -255,6 +257,8 @@ describe('a treating doctor finds the Contacts they treat, and only those', () =
       id: ids.one,
       name: 'Treatwick Alder',
       location_id: locA,
+      date_of_birth: null,
+      phone_last4: expect.stringMatching(/^[0-9]{4}$/),
     });
     // the exact name of the untreated Contact finds nothing for this doctor
     expect(await foundIds(doc, { name: 'treatwick bramble' })).toEqual([]);
@@ -308,12 +312,21 @@ describe('a treating doctor finds the Contacts they treat, and only those', () =
 });
 
 describe('the answer is the same slim reference for every tier of caller', () => {
-  it('a doctor with health_data.view and one without see the same {id, name, location_id} for a Contact both treat; the admin too', async () => {
+  it('a doctor with health_data.view and one without see the same {id, name, location_id, date_of_birth, phone_last4} for a Contact both treat; the admin too', async () => {
     const shape = (h: Hit | undefined) => ({ keys: Object.keys(h ?? {}).sort(), h });
-    const expected = { id: ids.shared, name: 'Treatwick Fernley', location_id: locA };
+    const expected = {
+      id: ids.shared,
+      name: 'Treatwick Fernley',
+      location_id: locA,
+      date_of_birth: null,
+      phone_last4: null,
+    };
     for (const cookie of [people.docHealth?.cookie as string, people.docPlain?.cookie as string, adminA]) {
       const h = (await hits(cookie, { name: 'fernley' })).find((x) => x.id === ids.shared);
-      expect(shape(h)).toEqual({ keys: ['id', 'location_id', 'name'], h: expected });
+      expect(shape(h)).toEqual({
+        keys: ['date_of_birth', 'id', 'location_id', 'name', 'phone_last4'],
+        h: expected,
+      });
     }
   });
 
