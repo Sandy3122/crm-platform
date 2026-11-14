@@ -335,7 +335,14 @@ export class UniteSimulator {
     }
   }
 
+  /** A persistent outage: every call times out until it is switched off (a network or vendor outage, not one lost call). */
+  setOutage(on: boolean): void {
+    this.#outage = on;
+  }
+  #outage = false;
+
   #consumeFault(isWrite = false): FaultKind | null {
+    if (this.#outage) return 'timeout';
     if (this.#faultOnWriteOnly && !isWrite) return null; // a read leaves a write-only fault for the write
     const f = this.#nextFault;
     this.#nextFault = null;
