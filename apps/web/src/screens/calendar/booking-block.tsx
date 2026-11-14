@@ -13,6 +13,8 @@ import { Button, type ButtonProps } from 'react-aria-components';
 import { Icon } from '@/components/ui/icon';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { syncIcon } from './sync-badge';
+import type { SyncKind } from './sync-state';
 import { cancelledWord } from './words';
 
 export interface BlockView {
@@ -29,6 +31,8 @@ export interface BlockView {
   /** "2 of 4" for a group, else null */
   group: string | null;
   cancelled: boolean;
+  /** not in step with Unite (never in_sync or no link): the state and its words; a block shows an icon, wider ones the words */
+  sync: { kind: SyncKind; label: string } | null;
   /** 0 to 7 palette index, or null for a service we cannot name or a cancelled booking (neutral) */
   colour: number | null;
   /** the full name a screen reader hears: service, time, resource, group, state */
@@ -62,6 +66,17 @@ interface BlockProps extends Omit<ButtonProps, 'className' | 'style' | 'children
   columnKey?: string;
   /** being dragged: shown faint (and busy while the move is sent) */
   moving?: 'drag' | 'pending';
+}
+
+/** The icon of a booking that is not in step with Unite, with its words where the block is wide enough. The words are also in the block's name and hover text. */
+function SyncMark({ sync }: { sync: { kind: SyncKind; label: string } }) {
+  const look = syncIcon(sync.kind);
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-[color:var(--color-ink)]">
+      <Icon icon={look.icon} name={look.name} className="size-3 shrink-0" />
+      <span className="hidden @[9rem]:inline">{sync.label}</span>
+    </span>
+  );
 }
 
 export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: BlockProps) {
@@ -105,6 +120,7 @@ export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: B
         aria-haspopup="dialog"
         data-booking-id={block.bookingId}
         data-cancelled={block.cancelled ? '' : undefined}
+        data-sync={block.sync?.kind}
         data-moving={moving}
         style={style}
         className={cn(
@@ -127,6 +143,7 @@ export function BookingBlock({ block, ref, drag, columnKey, moving, ...rest }: B
           <span className={cn('min-w-0 break-words font-semibold', block.cancelled && 'line-through')}>
             {block.serviceName}
           </span>
+          {block.sync ? <SyncMark sync={block.sync} /> : null}
         </span>
         {block.group || block.cancelled ? (
           <span className={cn('flex flex-wrap items-center gap-x-2', muted)}>
