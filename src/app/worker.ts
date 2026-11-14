@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { registerContactGuards, registerContactKinds } from '../modules/contact/index.ts';
 import { ensureInactivitySweep, registerInquiryKinds } from '../modules/inquiry/index.ts';
+import { registerUniteKinds } from '../modules/integration/index.ts';
 import { registerTaskAutomation } from '../modules/task/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
@@ -10,6 +11,7 @@ import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { createLogger } from '../platform/log/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
+import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { inactivity } from './inquiry-config.ts';
 
 const config = loadConfig();
@@ -25,6 +27,15 @@ registerContactGuards(runtime.automation);
 registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runtime.registry });
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
+// the Unite poll (the API registers the same kind to enqueue it); the credential store is the same one the API uses
+registerUniteKinds(runtime.registry, {
+  clock: systemClock,
+  bus: runtime.bus,
+  secrets: config.devSecrets
+    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+    : undefined,
+  hosts: config.unite,
+});
 // the same inactivity config the API uses (src/app/inquiry-config.ts)
 registerInquiryKinds(runtime.registry, {
   clock: systemClock,

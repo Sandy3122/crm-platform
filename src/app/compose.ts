@@ -39,6 +39,12 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
+import {
+  registerIntegrationPermissions,
+  registerIntegrationRoutes,
+  registerUniteKinds,
+  type UniteKindOptions,
+} from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
   registerTaskAutomation,
@@ -63,6 +69,7 @@ import {
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
+import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { inactivity } from './inquiry-config.ts';
 
@@ -122,12 +129,14 @@ const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
-  return registerSchedulingPermissions(
-    registerDealPermissions(
-      registerConversationPermissions(
-        registerTaskPermissions(
-          registerInquiryPermissions(
-            registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+  return registerIntegrationPermissions(
+    registerSchedulingPermissions(
+      registerDealPermissions(
+        registerConversationPermissions(
+          registerTaskPermissions(
+            registerInquiryPermissions(
+              registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+            ),
           ),
         ),
       ),
@@ -139,11 +148,17 @@ export function buildPermissionCatalogue(): PermissionCatalogue {
  * The work registry, event bus and automation the API runs with, with every module's work kinds, guards and actions
  * registered. The dev seed calls it too, so its commands enqueue and emit exactly as the API's do.
  */
-export function composeRuntime(db: Database, clock: Clock): Runtime {
+export function composeRuntime(
+  db: Database,
+  clock: Clock,
+  unite?: Pick<UniteKindOptions, 'secrets' | 'hosts' | 'fetch'>,
+): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
+  // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
+  registerUniteKinds(registry, { clock, bus, ...unite });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
@@ -169,9 +184,14 @@ export function composeApi(deps: {
   clock: Clock;
   /** person sign-in; the /v1/auth routes exist only when a provider is given */
   identity?: IdentityProvider;
+  /**
+   * where integration credentials are kept (PADR-079 decision 10); absent = adding a Unite connection or rotating its
+   * credential answers 503 (main.ts passes the development file store only outside production)
+   */
+  secrets?: SecretStore;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
-  const runtime = composeRuntime(db, clock);
+  const runtime = composeRuntime(db, clock, { secrets: deps.secrets, hosts: deps.config.unite });
   const { registry, bus, reporting } = runtime;
   const permissions = buildPermissionCatalogue();
   const server = buildServer({
@@ -213,6 +233,8 @@ export function composeApi(deps: {
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
   registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
+  // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
+  registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,

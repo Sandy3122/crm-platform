@@ -1,0 +1,65 @@
+// Registration of the Unite work kinds at the composition root (the API enqueues them, the worker runs them).
+// The poll needs the Unite client of a connection: the HTTP client with the secret store and the configured host. When
+// either is missing the polls hold quietly (`UniteNotConfigured`): nothing is counted as a failure, nothing is called.
+import type { Clock } from '../../platform/clock/index.ts';
+import type { EventBus } from '../../platform/events/index.ts';
+import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
+import {
+  createUniteHttpApi,
+  type UniteApi,
+  type UniteConnectionRef,
+  UniteNotConfigured,
+  unitePollKind,
+} from '../../platform/unite/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import { type AttentionItem, createUniteSyncApplier } from './unite-sync.ts';
+
+export interface UniteKindOptions {
+  clock: Clock;
+  bus: EventBus;
+  /** absent: no connection can be polled (no credential can be read) */
+  secrets?: SecretStore | undefined;
+  hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /** tests give a local fake; production leaves it out (the global fetch) */
+  fetch?: typeof fetch | undefined;
+  onAttention?:
+    | ((
+        tx: Parameters<NonNullable<Parameters<typeof createUniteSyncApplier>[0]['onAttention']>>[0],
+        item: AttentionItem,
+      ) => Promise<void>)
+    | undefined;
+}
+
+export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions): void {
+  // one client per connection and credential reference: it keeps its token between polls (a token lives 240 minutes)
+  const clients = new Map<string, UniteApi>();
+  const apiFor = (conn: UniteConnectionRef): UniteApi => {
+    const baseUrl = conn.environment === 'sandbox' ? o.hosts?.sandboxUrl : o.hosts?.productionUrl;
+    if (!o.secrets || !baseUrl) throw new UniteNotConfigured();
+    const key = `${conn.id}:${conn.credentialRef}:${baseUrl}`;
+    let api = clients.get(key);
+    if (!api) {
+      api = createUniteHttpApi({
+        baseUrl,
+        credentialRef: conn.credentialRef as SecretRef,
+        secrets: o.secrets,
+        fetch: o.fetch ?? fetch,
+        clock: o.clock,
+      });
+      clients.set(key, api);
+    }
+    return api;
+  };
+  registry.register(
+    unitePollKind({
+      clock: o.clock,
+      apiFor,
+      applier: createUniteSyncApplier({
+        clock: o.clock,
+        registry,
+        bus: o.bus,
+        ...(o.onAttention ? { onAttention: o.onAttention } : {}),
+      }),
+    }),
+  );
+}

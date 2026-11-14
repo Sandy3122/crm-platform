@@ -135,6 +135,14 @@ export function enqueueWindowPoll(
 
 class PacerBusy extends Error {}
 
+/** `apiFor` found no host or no secret store: the poll holds and looks again later; nothing is counted as a failure. */
+export class UniteNotConfigured extends Error {
+  constructor() {
+    super('unite is not configured for this connection');
+    this.name = 'UniteNotConfigured';
+  }
+}
+
 interface PollContext {
   window: {
     id: string;
@@ -422,6 +430,8 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           { nextAt: 0 },
         );
       } catch (e) {
+        if (e instanceof UniteNotConfigured)
+          return { status: 'reschedule', notBefore: new Date(clock.now().getTime() + HOLD_RETRY_MS) };
         if (e instanceof PacerBusy)
           return { status: 'reschedule', notBefore: new Date(clock.now().getTime() + BUSY_RETRY_MS) };
         const code = errorCode(e);

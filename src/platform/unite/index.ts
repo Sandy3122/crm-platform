@@ -55,6 +55,7 @@ export {
   enqueueWindowPoll,
   pollOrderingKey,
   UNITE_POLL_KIND,
+  UniteNotConfigured,
   unitePollKind,
 } from './poll.ts';
 export { simulatedUniteApi } from './simulated-api.ts';
