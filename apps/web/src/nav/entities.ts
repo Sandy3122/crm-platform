@@ -9,7 +9,7 @@ export interface Msg {
   message: string;
 }
 
-export type EntityKey = 'contact' | 'company' | 'inquiry' | 'deal' | 'task';
+export type EntityKey = 'contact' | 'company' | 'inquiry' | 'deal' | 'task' | 'booking';
 
 export interface EntityLabels {
   one: Msg;
@@ -36,5 +36,9 @@ export const ENTITY_DEFAULTS: Record<EntityKey, EntityLabels> = {
   task: {
     one: { id: 'entity.task.one', message: 'Activity' },
     many: { id: 'entity.task.many', message: 'Activities' },
+  },
+  booking: {
+    one: { id: 'entity.booking.one', message: 'Booking' },
+    many: { id: 'entity.booking.many', message: 'Bookings' },
   },
 };
