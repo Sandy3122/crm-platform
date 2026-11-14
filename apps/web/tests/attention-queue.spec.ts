@@ -65,13 +65,13 @@ for (const t of tenants) {
       await expect(rows(page)).toHaveCount(10);
       const missing = row(page, 1);
       await expect(missing).toContainText('Missing in Unite');
-      await expect(missing).toContainText('Unite no longer lists this appointment, but it is still booked here.');
+      await expect(missing).toContainText('Unite no longer lists this booking, but it is still here.');
       await expect(missing).toContainText('APT-1001');
       await expect(missing).toContainText(t.first.name);
       await expect(missing).toContainText(t.due);
       // only a missing item has a "check before" time
       await expect(page.getByText('Check before')).toHaveCount(1);
-      await expect(row(page, 2)).toContainText('Unite and the CRM disagree about this appointment');
+      await expect(row(page, 2)).toContainText('Unite and the CRM disagree about this booking');
       await expect(row(page, 5)).toContainText('It may be the same visit, moved.');
       await shot(page, `attention-list-${t.name}`);
     });
@@ -126,9 +126,10 @@ for (const t of tenants) {
       await expect(page.locator('[data-count="all"]')).toHaveText('9');
       await resolvedView(page);
       await expect(row(page, 1)).toContainText('Kept as it is');
-      await expect(row(page, 11)).toContainText('Marked as gone in Unite');
+      await expect(row(page, 11)).toContainText('Marked as gone in Unite. The booking is cancelled here if it was still booked.');
+      await expect(row(page, 2)).toHaveCount(0);
       await expect(row(page, 12)).toContainText('Marked as the same visit, moved');
-      await expect(row(page, 13)).toContainText('Restored automatically');
+      await expect(row(page, 13)).toContainText('Unite listed it again; closed automatically.');
       // a resolved item offers no action, but its booking can still be opened
       await expect(button(row(page, 1), /^Keep it/)).toHaveCount(0);
       await expect(button(row(page, 1), /Open in calendar/)).toHaveCount(1);
@@ -158,10 +159,24 @@ for (const t of tenants) {
       await opener.click();
       await dialog.getByRole('button', { name: 'Cancel booking' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByText('Marked as gone in Unite').first()).toBeVisible();
+      // the toast and the resolved row say what the CRM did, not only what was marked
+      await expect(page.getByText('Marked as gone in Unite. The booking is cancelled here if it was still booked.').first()).toBeVisible();
       expectWrite(w.sent[0], { method: 'POST', path: `/v1/integrations/unite/attention/${aid(2)}/resolve`, body: { resolution: 'confirmed_gone' } });
       expect(w.sent).toHaveLength(1);
       await expect(row(page, 2)).toHaveCount(0);
+    });
+
+    test('while one resolve is sending only the pressed button spins and the others in the row wait', async ({ page }) => {
+      const w = populated();
+      w.delayMs = 1200;
+      await open(page, w, t);
+      const keep = button(row(page, 1), /^Keep it/);
+      await keep.click();
+      await expect(button(row(page, 1), /^It is gone in Unite/)).toBeDisabled();
+      await expect(keep).toHaveAttribute('data-pending', /.*/);
+      await expect(button(row(page, 1), /^It is gone in Unite/)).not.toHaveAttribute('data-pending', /.*/);
+      await expect(row(page, 1)).toHaveCount(0);
+      expect(w.sent).toHaveLength(1);
     });
 
     test('Same visit, moved sends linked; Not the same visit and Mark as seen send dismissed (no dialog for them)', async ({ page }) => {

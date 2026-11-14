@@ -3,7 +3,7 @@
 // buttons show for everyone and a refusal is said in words, like the other Settings pages).
 //
 // Tabs group the ten kinds in plain words (Missing in Unite, Needs a decision, Possible rebooking, Unknown status,
-// Other); the open and resolved lists are one control. Each row says what happened, names the appointment by its Unite
+// Other); the open and resolved lists are one control. Each row says what happened, names the booking by its Unite
 // ID, links to the booking's day in the Calendar, and offers only the actions that fit its kind (attention-rules.ts):
 // "It is gone in Unite" cancels the booking in the CRM, so it asks first. Items carry ids and codes only, so no name and
 // no PIN is ever shown. After a resolve the row moves to Resolved and focus goes to the next row.
@@ -51,10 +51,10 @@ import {
 } from './attention-rules';
 import {
   actionLabel,
-  appointmentWord,
   bookingWord,
   goneConfirm,
   goneDescription,
+  goneDone,
   goneKeep,
   gonePending,
   goneTitle,
@@ -91,6 +91,8 @@ function Row({
   const target = useCalendarTarget();
   const { write, refusal } = useResolve(item);
   const [confirming, setConfirming] = useState(false);
+  /** the action being sent: only its button spins, the others in the row wait */
+  const [pressed, setPressed] = useState<Resolution | null>(null);
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const open = item.state === 'open';
@@ -98,6 +100,7 @@ function Row({
   const when = (iso: string) => formatDateTime(iso, place);
 
   const resolve = async (resolution: Resolution) => {
+    setPressed(resolution);
     const done = await write.submit({ resolution });
     if (done) {
       setConfirming(false);
@@ -126,9 +129,9 @@ function Row({
   };
 
   const named = (action: string) =>
-    t('attention.action.for', '{action}, {appointment} {id}', {
+    t('attention.action.for', '{action}, {booking} {id}', {
       action,
-      appointment: appointmentWord(),
+      booking: bookingWord(),
       id: item.appointment_id,
     });
 
@@ -193,7 +196,8 @@ function Row({
                 key={resolution}
                 size="sm"
                 variant="outline"
-                isPending={write.pending && !confirming}
+                isPending={write.pending && pressed === resolution && !confirming}
+                isDisabled={write.pending && pressed !== resolution}
                 aria-label={named(actionLabel(item.kind, resolution))}
                 onPress={() => (needsConfirm(resolution) ? setConfirming(true) : void resolve(resolution))}
               >
@@ -334,11 +338,7 @@ export function Component() {
     const next = rows[at + 1] ?? rows[at - 1];
     focusNext.current = next && next.id !== id ? next.id : 'heading';
     setNote(null);
-    toast(
-      resolution === 'confirmed_gone'
-        ? t('attention.done.gone', 'Marked as gone in Unite')
-        : t('attention.done.resolved', 'Item resolved'),
-    );
+    toast(resolution === 'confirmed_gone' ? goneDone() : t('attention.done.resolved', 'Item resolved'));
   };
 
   const locationOptions = [...lookup.byId.values()].map((l) => ({ id: l.id, name: l.name }));
@@ -358,7 +358,8 @@ export function Component() {
         open
           ? t(
               'attention.empty.open.description',
-              'Items appear here when Unite and the CRM do not match on a visit.',
+              'Items appear here when Unite and the CRM do not match on a {booking}.',
+              { booking: bookingWord() },
             )
           : t('attention.empty.resolved.description', 'Items you have dealt with appear here.')
       }

@@ -60,6 +60,8 @@ export interface World {
   pageSize: number;
   /** the booking detail answers, by booking id; a booking not here answers 404 */
   bookings: Record<string, S['BookingDetail']>;
+  /** how long a resolve takes to answer, in ms (to look at the sending state) */
+  delayMs: number;
   /** a hook run when a resolve arrives, before it is answered (to make another person get there first) */
   beforeResolve: ((w: World, id: string) => void) | null;
 }
@@ -72,6 +74,8 @@ export const emptyWorld = (): World => ({
   listAnswer: null,
   pageSize: 0,
   bookings: {},
+  delayMs: 0,
+  delayMs: 0,
   beforeResolve: null,
 });
 
@@ -100,7 +104,7 @@ function listAnswer(w: World): Answer {
 }
 
 function resolveAnswer(w: World): Answer {
-  return (route: Route) => {
+  return async (route: Route) => {
     const req = route.request();
     let body: unknown;
     try {
@@ -110,6 +114,7 @@ function resolveAnswer(w: World): Answer {
     }
     w.sent.push({ method: req.method(), path: new URL(req.url()).pathname, headers: req.headers(), body });
     const id = new URL(req.url()).pathname.split('/').at(-2) ?? '';
+    if (w.delayMs) await new Promise((r) => setTimeout(r, w.delayMs));
     w.beforeResolve?.(w, id);
     if (w.refuseResolve) return w.refuseResolve(route);
     const found = w.items.find((i) => i.id === id);

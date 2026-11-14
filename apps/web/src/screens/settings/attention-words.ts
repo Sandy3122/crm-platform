@@ -1,14 +1,11 @@
 // The words of the Unite "Needs attention" queue (M3-13): what happened for each kind, the buttons, and how a resolved
 // item reads. The record word ("booking") is a tenant's to rename, so no message spells it out: it comes in as a
 // {placeholder} (records/words.test.ts). Plain words, no names or PINs (the items carry ids and codes only).
-import { entityLabel, label } from '@/nav/labels';
+import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import type { Kind, Resolution, ResolutionShown, TabId } from './attention-rules';
 
 export const bookingWord = (): string => lower(entityLabel('booking', 'one'));
-/** The tenant's word for an appointment (the same message the Book appointment button uses), in lower case. */
-export const appointmentWord = (): string =>
-  lower(label({ id: 'entity.booking.appointment', message: 'Appointment' }));
 export const bookingsWord = (): string => lower(entityLabel('booking', 'many'));
 
 export function tabWord(tab: TabId): string {
@@ -34,7 +31,7 @@ export function kindTitle(kind: Kind): string {
     case 'missing':
       return t('attention.kind.missing', 'Missing in Unite');
     case 'needs_attention':
-      return t('attention.kind.needsAttention', 'Needs a decision');
+      return t('attention.kind.needsAttention', 'Needs attention');
     case 'operation_conflict':
       return t('attention.kind.operationConflict', 'Change clashed with Unite');
     case 'operation_unknown':
@@ -57,21 +54,16 @@ export function kindTitle(kind: Kind): string {
 /** What happened, in one sentence. The record words come in as placeholders: a tenant can rename them. */
 export function kindSays(kind: Kind): string {
   const booking = bookingWord();
-  const appointment = appointmentWord();
   switch (kind) {
     case 'missing':
-      return t(
-        'attention.says.missing',
-        'Unite no longer lists this {appointment}, but it is still booked here.',
-        {
-          appointment,
-        },
-      );
+      return t('attention.says.missing', 'Unite no longer lists this {booking}, but it is still here.', {
+        booking,
+      });
     case 'needs_attention':
       return t(
         'attention.says.needsAttention',
-        'Unite and the CRM disagree about this {appointment}. Check it and decide.',
-        { appointment },
+        'Unite and the CRM disagree about this {booking}. Check it and decide.',
+        { booking },
       );
     case 'operation_conflict':
       return t(
@@ -81,8 +73,8 @@ export function kindSays(kind: Kind): string {
     case 'operation_unknown':
       return t(
         'attention.says.operationUnknown',
-        'A change made here may not have reached Unite. Check the {appointment} in Unite.',
-        { appointment },
+        'A change made here may not have reached Unite. Check the {booking} in Unite.',
+        { booking },
       );
     case 'possible_rebooking':
       return t(
@@ -93,26 +85,24 @@ export function kindSays(kind: Kind): string {
     case 'unknown_status':
       return t('attention.says.unknownStatus', 'Unite sent a status this CRM does not know yet.');
     case 'bad_time':
-      return t('attention.says.badTime', 'Unite sent a time for this {appointment} that could not be read.', {
-        appointment,
+      return t('attention.says.badTime', 'Unite sent a time for this {booking} that could not be read.', {
+        booking,
       });
     case 'no_pin':
       return t(
         'attention.says.noPin',
-        'This {appointment} has no PIN in Unite, so it cannot be matched to a person.',
-        { appointment },
+        'This {booking} has no PIN in Unite, so it cannot be matched to a person.',
+        { booking },
       );
     case 'reopened':
-      return t(
-        'attention.says.reopened',
-        'This {appointment} was reopened in Unite after it was closed here.',
-        { appointment },
-      );
+      return t('attention.says.reopened', 'This {booking} was reopened in Unite after it was closed here.', {
+        booking,
+      });
     case 'attendance_reverted':
       return t(
         'attention.says.attendanceReverted',
-        'Attendance for this {appointment} was changed back in Unite.',
-        { appointment },
+        'Attendance for this {booking} was changed back in Unite.',
+        { booking },
       );
   }
 }
@@ -135,7 +125,7 @@ export function actionLabel(kind: Kind, resolution: Resolution): string {
 export function resolvedWord(kind: Kind, resolution: ResolutionShown | null): string {
   switch (resolution) {
     case 'confirmed_gone':
-      return t('attention.resolved.gone', 'Marked as gone in Unite');
+      return goneDone();
     case 'linked':
       return t('attention.resolved.linked', 'Marked as the same visit, moved');
     case 'dismissed':
@@ -145,9 +135,9 @@ export function resolvedWord(kind: Kind, resolution: ResolutionShown | null): st
         return t('attention.resolved.notSame', 'Marked as not the same visit');
       return t('attention.resolved.seen', 'Marked as seen');
     case 'restored':
-      return t('attention.resolved.restored', 'Restored automatically');
+      return t('attention.resolved.restored', 'Unite listed it again; closed automatically.');
     case 'retried':
-      return t('attention.resolved.retried', 'Sent again automatically');
+      return t('attention.resolved.retried', 'The change was sent to Unite again; closed automatically.');
     default:
       return t('attention.resolved.unknown', 'Resolved');
   }
@@ -166,3 +156,11 @@ export const goneConfirm = (): string =>
   t('attention.gone.confirm', 'Cancel {booking}', { booking: bookingWord() });
 export const gonePending = (): string => t('attention.gone.pending', 'Cancelling…');
 export const goneKeep = (): string => t('attention.gone.keep', 'Keep {booking}', { booking: bookingWord() });
+
+/** What the CRM did after "It is gone in Unite": the toast and the resolved row say the same. */
+export const goneDone = (): string =>
+  t(
+    'attention.done.gone',
+    'Marked as gone in Unite. The {booking} is cancelled here if it was still booked.',
+    { booking: bookingWord() },
+  );
