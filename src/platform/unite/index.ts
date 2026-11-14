@@ -53,11 +53,14 @@ export type {
 export {
   diffAgainstLinks,
   enqueueWindowPoll,
+  PacerBusy,
   pollOrderingKey,
   UNITE_POLL_KIND,
   UniteNotConfigured,
   unitePollKind,
 } from './poll.ts';
+export type { ExternalSlot, QueryDeps } from './query.ts';
+export { listExternalSlots, searchExternalPatients, withPacedCall } from './query.ts';
 export { simulatedUniteApi } from './simulated-api.ts';
 export {
   fingerprint,
