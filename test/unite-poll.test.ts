@@ -338,6 +338,30 @@ describe('an unknown window is never diffed', () => {
     });
   }
 
+  it('the live list reads fine but the CANCELLED list fails: the window is unknown, nothing is diffed (never a half snapshot)', async () => {
+    sim.seed('C-1', [
+      appt('A-1', '2026-06-02 15:00'),
+      appt('A-2', '2026-06-02 16:00', { StatusCode: 'CVI' }),
+    ]);
+    for (const fault of ['timeout', 'partial_response', 'shape_error', 'request_refused'] as const) {
+      sim.injectCancelledListFault(fault);
+      clock.advance(60 * 60_000);
+      await setWindowDue('near', clock.now());
+      await enqueueNow('near');
+      await runDue();
+      expect(applied, fault).toHaveLength(0);
+      expect((await windowRow('near'))?.first_load_completed_at, fault).toBeNull();
+    }
+    // both reads were made each time: the live list first, then the cancelled one
+    expect(apiCalls.filter((c) => c === 'getAllAppointments').length).toBeGreaterThanOrEqual(8);
+    // and when both lists answer, the window is complete and holds the live AND the cancelled appointment
+    clock.advance(60 * 60_000);
+    await setWindowDue('near', clock.now());
+    await runDue();
+    expect(applied).toHaveLength(1);
+    expect(applied[0]?.change.added.map((x) => x.AppointmentId).sort()).toEqual(['A-1', 'A-2']);
+  });
+
   it('an oversized answer is read in halves, never as a partial result; the boundary appointment counts once', async () => {
     sim.seed(
       'C-1',
@@ -447,6 +471,22 @@ describe('the mass-absence guard and the diff (PADR-046)', () => {
     expect(alerts.filter((a) => a.kind === 'mass_absence')).toHaveLength(0);
   });
 
+  it('ten live appointments all cancelled in Unite move to the cancelled list: ten CHANGES, not ten absences; the guard stays quiet', async () => {
+    await storeLinks(tenTomorrow);
+    sim.seed(
+      'C-1',
+      tenTomorrow.map((a) => ({ ...a, StatusCode: 'CVI' })),
+    );
+    await enqueueNow('near');
+    await runDue();
+    const c = applied[0]?.change;
+    expect(c?.changed).toHaveLength(10);
+    expect(c?.changed.every((x) => x.current.StatusCode === 'CVI')).toBe(true);
+    expect(c?.missing).toEqual([]);
+    expect(alerts.filter((a) => a.kind === 'mass_absence')).toHaveLength(0);
+    await storeLinks([]); // leave no live links behind: the next tests would see ten absences
+  });
+
   it('diffAgainstLinks: added, changed, unchanged and missing by fingerprint (pure)', () => {
     const a = appt('P-1', '2026-06-03 09:00');
     const link = (x: UniteAppointment, over: Partial<StoredLink> = {}): StoredLink => ({
@@ -546,11 +586,12 @@ describe('holds, the pacer and who is polled', () => {
     await enqueueNow('near');
     await enqueueNow('recent');
     await runDue();
-    // both windows ask on the same clock instant: one call goes, the other is sent back for 1 s
-    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(1);
+    // both windows ask on the same clock instant: one window goes (two reads: live, then cancelled), the other is sent
+    // back for 1 s
+    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(2);
     clock.advance(1_500);
     await runDue();
-    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(2);
+    expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(4);
   });
 
   it('a pending write for the connection makes the poll yield (writes outrank polls)', async () => {
@@ -685,7 +726,7 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
   });
 });
 
-describe('the two contradicted vendor behaviours reach the product path differently (A9 case 16)', () => {
+describe('the cancelled-appointment behaviour on the product path (A9 case 16; the sandbox settled it: a cancellation is a move to the cancelled list)', () => {
   async function storeOneCancelled(): Promise<void> {
     const root = await t.raw('postgres');
     await root.query('delete from platform.booking_external_link');
@@ -717,7 +758,7 @@ describe('the two contradicted vendor behaviours reach the product path differen
     expect(c?.missing).toEqual([]);
   });
 
-  it('vanish mode: the cancelled appointment simply disappears, so the diff sees it MISSING (held and queued, never cancelled by inference)', async () => {
+  it("vanish mode (a FAULT, no longer the vendor's behaviour): the cancelled appointment simply disappears, so the diff sees it MISSING (held and queued, never cancelled by inference)", async () => {
     await storeOneCancelled();
     sim.setMode({ cancelledBehaviour: 'vanish', updateBehaviour: 'partial' });
     sim.seed('C-1', [appt('V-1', '2026-06-03 09:00', { StatusCode: 'CVI' })]);

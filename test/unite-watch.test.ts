@@ -265,7 +265,8 @@ describe('the daily contract check', () => {
     await setNear(1);
     await watch();
     await runDue();
-    expect(calls).toEqual(['getClinics', 'getDoctors', 'getAllAppointments']);
+    // the one-day window is two reads: the live list and the cancelled list
+    expect(calls).toEqual(['getClinics', 'getDoctors', 'getAllAppointments', 'getAllAppointments']);
     expect(events.filter((e) => e.kind === 'contract')).toEqual([
       { kind: 'contract', info: { tenantId: A.tenantId, connectionId: s.connection, ok: true, code: null } },
     ]);
@@ -276,7 +277,8 @@ describe('the daily contract check', () => {
     expect(calls).toEqual([]);
     await setNear(1);
     await tick(CONTRACT_CHECK_EVERY_MS);
-    expect(calls).toEqual(['getClinics', 'getDoctors', 'getAllAppointments']);
+    // the one-day window is two reads: the live list and the cancelled list
+    expect(calls).toEqual(['getClinics', 'getDoctors', 'getAllAppointments', 'getAllAppointments']);
   });
 
   it('a changed shape is an alert and is recorded, but the connection stays healthy (the poll validates shapes itself)', async () => {

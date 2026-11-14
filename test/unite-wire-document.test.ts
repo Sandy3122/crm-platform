@@ -6,6 +6,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
 import {
   createUniteHttpApi,
+  readBothLists,
   type UniteApi,
   UniteAuthError,
   UniteRequestError,
@@ -175,7 +176,7 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
     modifieddatetime: 'NULL',
   };
 
-  it('the appointment list is TWO reads (live, then cancelled); the window goes as DATES; a null doctor is "unassigned"; no visit type', async () => {
+  it('the appointment list is TWO reads (live, then cancelled; one call each); the window goes as DATES; a null doctor is "unassigned"; no visit type', async () => {
     const { api, seen } = await setup({
       '/gateway/authorize': authorize(),
       // the sandbox's default list leaves cancelled appointments out; the flag returns ONLY the cancelled ones
@@ -184,7 +185,8 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
           ? ok([{ ...sampleRow, appointmentid: 7, status: 'CVI', doctor_id: null }])
           : ok([sampleRow]),
     });
-    const rows = await api.getAllAppointments('DHA-H-44JKWE', '2024-07-04 00:00', '2024-07-04 23:59');
+    // one call reads ONE list: the live list by default, the cancelled list on request; both make a snapshot
+    const rows = await readBothLists(api, 'DHA-H-44JKWE', '2024-07-04 00:00', '2024-07-04 23:59');
     expect(rows).toEqual([
       {
         AppointmentId: '991000000115806',
@@ -222,7 +224,20 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
           ? new Response('{"errors":{}}', { status: 400 })
           : ok([sampleRow]),
     });
-    await expect(api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59')).rejects.toThrow();
+    await expect(readBothLists(api, 'C', '2024-07-04 00:00', '2024-07-04 23:59')).rejects.toThrow();
+  });
+
+  it('one call reads one list: the live list by default, the cancelled list only on request', async () => {
+    const { api, seen } = await setup({
+      '/gateway/authorize': authorize(),
+      '/gateway/getallappointments': () => ok([sampleRow]),
+    });
+    await api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59');
+    await api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59', { cancelled: true });
+    const queries = seen.filter((x) => x.path === '/gateway/getallappointments').map((x) => x.query);
+    expect(queries[0]).not.toHaveProperty('include_cancelled_appointment');
+    expect(queries[1]).toHaveProperty('include_cancelled_appointment', 'true');
+    expect(queries).toHaveLength(2);
   });
 
   it('an id that does not fit a JSON number exactly is a shape error (JSON.parse would have rounded it)', async () => {
