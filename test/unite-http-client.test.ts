@@ -111,7 +111,15 @@ function contract(name: string, make: Make) {
         VisitType: 'Check-up',
       });
       await api.updateAppointmentStatus(id, 'ACF');
-      await api.rescheduleAppointment(id, { StartTime: '2026-06-02 12:00', EndTime: '2026-06-02 12:30' });
+      // the vendor's update is a full update: the record as freshly read is the base of the body
+      const current = (await api.getAllAppointments('C-1', '2026-06-01 00:00', '2026-06-03 00:00')).find(
+        (a) => a.AppointmentId === id,
+      );
+      await api.rescheduleAppointment(
+        id,
+        { StartTime: '2026-06-02 12:00', EndTime: '2026-06-02 12:30' },
+        current,
+      );
       const row = (await api.getAllAppointments('C-1', '2026-06-01 00:00', '2026-06-03 00:00')).find(
         (a) => a.AppointmentId === id,
       );
@@ -125,11 +133,10 @@ function contract(name: string, make: Make) {
     it('slots and PatientSearch: one clinic only, the same PIN at two clinics is two patients', async () => {
       const { api } = await make();
       const slots = await api.getAvailableSlots('C-1', 'D-1', '2026-06-02');
-      expect(slots[0]).toEqual({
-        DoctorId: 'D-1',
-        StartTime: '2026-06-02 11:00',
-        EndTime: '2026-06-02 12:00',
-      });
+      // the vendor answers start times only, so the client gives each slot 15 minutes (SLOT_MINUTES): the two
+      // implementations agree on the start and on there being an end after it, not on its length
+      expect(slots[0]).toMatchObject({ DoctorId: 'D-1', StartTime: '2026-06-02 11:00' });
+      expect((slots[0]?.EndTime ?? '') > (slots[0]?.StartTime ?? '')).toBe(true);
       expect(slots.map((s) => s.StartTime)).not.toContain('2026-06-02 09:00'); // taken by A-1
       expect((await api.patientSearch({ clinicId: 'C-1', pin: 'P-100' })).map((p) => p.Name)).toEqual([
         'Ada Test',
@@ -370,11 +377,11 @@ describe('limits and shape', () => {
     );
     const row = {
       appointmentid: 'A-1',
-      clinicid: 'C-1',
-      doctorid: 'D-1',
+      clinic_id: 'C-1',
+      doctor_id: 'D-1',
       patientpin: 'P-1',
-      starttime: '02-06-2026 09:00',
-      endtime: '02-06-2026 09:30',
+      appointmentstarttime: '02-06-2026 09:00',
+      appointmentendtime: '02-06-2026 09:30',
       status: 'AAC',
       somethingnew: 'x',
     };

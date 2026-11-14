@@ -18,6 +18,17 @@ const fromWire = (wire: string): string => {
   const m = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2})$/.exec(wire);
   return m ? `${m[3]}-${m[2]}-${m[1]} ${m[4]}:${m[5]}` : wire;
 };
+/** `04-07-2024` → `2024-07-04` (the list takes dates only) */
+const dateFromWire = (wire: string): string => {
+  const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(wire);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : wire;
+};
+const addMinutes = (local: string, minutes: number): string =>
+  new Date(Date.parse(`${local.replace(' ', 'T')}:00Z`) + minutes * 60_000)
+    .toISOString()
+    .slice(0, 16)
+    .replace('T', ' ');
+const vendorId = (id: string): string | number => (/^\d{1,15}$/.test(id) ? Number(id) : id);
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const ok = (data: unknown) => json({ Status: 'Success', Message: '', Data: data });
@@ -34,11 +45,11 @@ export interface FakeUnite {
 
 export function fakeUnite(
   sim: UniteSimulator,
-  opts: { appId?: string; appKey?: string; expiresIn?: number } = {},
+  opts: { appId?: string; appKey?: string; initialToken?: string; expiresIn?: number } = {},
 ): FakeUnite {
   const appId = opts.appId ?? 'test-app';
   const appKey = opts.appKey ?? 'test-key';
-  const expiresIn = opts.expiresIn ?? 240 * 60;
+  const expiresIn = opts.expiresIn ?? 240; // MINUTES, as in the vendor document
   let access = '';
   const calls: string[] = [];
   const reject = new Map<string, number>();
@@ -63,11 +74,14 @@ export function fakeUnite(
     const q = (k: string) => url.searchParams.get(k) ?? '';
     const headers = new Headers(init?.headers);
     const bearer = headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
-    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
 
     if (path === '/gateway/authorize') {
       if (q('app_id') !== appId || q('app_key') !== appKey)
         return json({ Status: 'Failed', Message: 'bad key' }, 401);
+      // the document's first token: when the fake is configured with one, authorize needs it as the bearer
+      if (opts.initialToken !== undefined && bearer !== opts.initialToken)
+        return json({ Status: 'Failed', Message: 'Invalid Token' }, 401);
       return issue();
     }
     if (path === '/gateway/refreshtoken') {
@@ -85,49 +99,60 @@ export function fakeUnite(
     try {
       switch (path) {
         case '/gateway/getclinics':
-          return ok(sim.getClinics().map((c) => ({ clinicid: c.ClinicId, clinicname: c.Name })));
-        case '/gateway/getdoctors':
-          return ok(
-            sim.getDoctors(q('clinic_id')).map((d) => ({ doctorid: d.DoctorId, doctorname: d.Name })),
-          );
+          return ok(sim.getClinics().map((c) => ({ clinic_id: c.ClinicId, name: c.Name })));
+        case '/gateway/getdoctors': {
+          // no clinic parameter: every doctor lists the clinics they work at
+          const byDoctor = new Map<string, { doctor_id: string; name: string; clinics: string[] }>();
+          for (const c of sim.getClinics())
+            for (const d of sim.getDoctors(c.ClinicId)) {
+              const row = byDoctor.get(d.DoctorId) ?? { doctor_id: d.DoctorId, name: d.Name, clinics: [] };
+              row.clinics.push(c.ClinicId);
+              byDoctor.set(d.DoctorId, row);
+            }
+          return ok([...byDoctor.values()]);
+        }
         case '/gateway/getallappointments': {
           const rows = sim.getAllAppointments(
             q('clinic_id'),
-            fromWire(q('from_date')),
-            fromWire(q('to_date')),
+            `${dateFromWire(q('from_date'))} 00:00`,
+            `${dateFromWire(q('to_date'))} 23:59`,
           );
           return ok(
             rows.map((a) => ({
-              appointmentid: a.AppointmentId,
-              clinicid: a.ClinicId,
-              doctorid: a.DoctorId,
-              patientpin: a.PatientPIN,
-              patientname: a.PatientName,
-              patientmobile: a.PatientMobile,
-              starttime: toWire(a.StartTime),
-              endtime: toWire(a.EndTime),
+              appointmentid: vendorId(a.AppointmentId),
               status: a.StatusCode,
-              visittype: a.VisitType,
+              statusdescription: 'described by the vendor',
+              appointmentstarttime: toWire(a.StartTime),
+              appointmentendtime: toWire(a.EndTime),
+              remarks: '',
+              clinicname: 'Unite Clinic',
+              clinic_id: a.ClinicId,
+              doctorname: 'Dr Fake',
+              doctor_id: a.DoctorId,
+              patientfullname: a.PatientName,
+              patientmobilephone: a.PatientMobile,
+              patientpin: /^\d{1,15}$/.test(a.PatientPIN) ? Number(a.PatientPIN) : a.PatientPIN,
+              nationality: 'Nowhere',
+              createdby: 'support',
               createddatetime: '01-01-2026 08:00',
-              modifieddatetime: 'NULL', // the vendor sometimes sends the string "NULL"
+              modifiedby: null,
+              modifieddatetime: 'NULL', // the vendor sends the string "NULL"
             })),
           );
         }
-        case '/gateway/getavailableslots':
-          return ok(
-            sim.getAvailableSlots(q('clinic_id'), q('doctor_id'), q('date')).map((s) => {
-              const t = (local: string) => {
-                const [day, hm] = local.split(' ') as [string, string];
-                const h = Number(hm.slice(0, 2));
-                const h12 = h % 12 === 0 ? 12 : h % 12;
-                return {
-                  day,
-                  time: `${String(h12).padStart(2, '0')}:${hm.slice(3)} ${h >= 12 ? 'PM' : 'AM'}`,
-                };
-              };
-              return { date: t(s.StartTime).day, starttime: t(s.StartTime).time, endtime: t(s.EndTime).time };
-            }),
-          );
+        case '/gateway/getavailableslots': {
+          // Data is { "YYYY-MM-DD": ["09:00 AM", ...] } for seven days, start times only
+          const byDay: Record<string, string[]> = {};
+          for (const s of sim.getAvailableSlots(q('clinic_id'), q('doctor_id'), dateFromWire(q('date')))) {
+            const [day, hm] = s.StartTime.split(' ') as [string, string];
+            const h = Number(hm.slice(0, 2));
+            const h12 = h % 12 === 0 ? 12 : h % 12;
+            const list = byDay[day] ?? [];
+            byDay[day] = list;
+            list.push(`${String(h12).padStart(2, '0')}:${hm.slice(3)} ${h >= 12 ? 'PM' : 'AM'}`);
+          }
+          return ok(byDay);
+        }
         case '/gateway/PatientSearch': {
           const query = q('pam_pin')
             ? { clinicId: q('clinic_id'), pin: q('pam_pin') }
@@ -142,30 +167,38 @@ export function fakeUnite(
           );
         }
         case '/gateway/createappointment': {
+          // the document's body: no PIN, no end time, no status. Unite finds the patient by mobile, or makes a new one.
+          const mobile = `+${String(body.mobileno).replace(/\D/g, '')}`;
+          const known = sim
+            .getAllAppointments(String(body.clinicid), '2000-01-01 00:00', '2100-01-01 00:00')
+            .find((a) => a.PatientMobile.replace(/\D/g, '') === mobile.replace(/\D/g, ''));
+          const start = fromWire(body.startdatetime as string);
           const id = sim.createAppointment(body.clinicid as string, {
             ClinicId: body.clinicid as string,
             DoctorId: body.doctorid as string,
-            PatientPIN: body.patientpin as string,
-            PatientName: body.patientname as string,
-            PatientMobile: body.patientmobile as string,
-            StartTime: fromWire(body.starttime as string),
-            EndTime: fromWire(body.endtime as string),
-            StatusCode: body.status as string,
-            VisitType: body.visittype as string,
+            PatientPIN: known?.PatientPIN ?? `NEW-${calls.length}`,
+            PatientName: `${body.firstname} ${body.lastname}`,
+            PatientMobile: mobile,
+            StartTime: start,
+            EndTime: addMinutes(start, Number(body.duration)),
+            StatusCode: 'AAC',
+            VisitType: '',
           });
-          return ok({ appointmentid: id, status: 'Success' }); // no PIN in the answer
+          return ok({ appointmentid: vendorId(id), appointmentstatus: 'AAC' }); // no PIN in the answer
         }
         case '/gateway/updateappointment': {
-          sim.rescheduleAppointment(body.appointmentid as string, {
-            ...(body.starttime ? { StartTime: fromWire(body.starttime) } : {}),
-            ...(body.endtime ? { EndTime: fromWire(body.endtime) } : {}),
-            ...(body.doctorid ? { DoctorId: body.doctorid } : {}),
+          // a FULL update: the patient, clinic, doctor, start and duration are all sent
+          const start = fromWire(body.startdatetime as string);
+          sim.rescheduleAppointment(String(body.appointmentid), {
+            StartTime: start,
+            EndTime: addMinutes(start, Number(body.duration)),
+            DoctorId: body.doctorid as string,
           });
-          return ok({ status: 'Success' }); // no record in the answer: the caller re-reads
+          return ok({ appointmentid: body.appointmentid, appointmentstatus: 'AAC' });
         }
         case '/gateway/updateappointmentstatus':
-          sim.updateAppointmentStatus(body.appointmentid as string, body.status as string);
-          return ok({ status: 'Success' });
+          sim.updateAppointmentStatus(String(body.appointmentid), body.appointmentstatus as string);
+          return ok({ appointmentid: body.appointmentid, appointmentstatus: body.appointmentstatus });
         default:
           return json({ Status: 'Failed', Message: 'no such endpoint' }, 404);
       }
