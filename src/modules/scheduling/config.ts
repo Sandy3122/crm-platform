@@ -340,6 +340,24 @@ export async function addEligibility(
   return { id: row.id, resourceTypeId: row.resource_type_id, resourceId: row.resource_id };
 }
 
+/**
+ * The eligibility row of this service: the resource it names (null for a type row), or undefined when the row is
+ * unknown (another tenant's is hidden by row level security). The route checks the 422 guard with it before removing.
+ */
+export async function eligibilityRow(
+  tx: TenantTx,
+  serviceId: string,
+  id: string,
+): Promise<{ resourceId: string | null } | undefined> {
+  const r = await tx.db
+    .selectFrom('platform.booking_service_eligibility')
+    .select('resource_id')
+    .where('id', '=', id)
+    .where('service_id', '=', serviceId)
+    .executeTakeFirst();
+  return r ? { resourceId: r.resource_id } : undefined;
+}
+
 export async function removeEligibility(c: SchedulingCtx, serviceId: string, id: string): Promise<boolean> {
   const gone = await c.tx.db
     .deleteFrom('platform.booking_service_eligibility')

@@ -38,6 +38,7 @@ import {
   createService,
   type DaysRow,
   type EligibilityRecord,
+  eligibilityRow,
   getBookingRules,
   getLocation,
   getResource,
@@ -591,7 +592,16 @@ export function registerSchedulingRoutes(
         await p.access.require(MANAGE);
         const svc = await lockService(p.tx, idOr404(req.params.id));
         if (!svc) return notFound();
-        if (!(await removeEligibility(ctxOf(req, p), svc.id, idOr404(req.params.rowId)))) return notFound();
+        const rowId = idOr404(req.params.rowId);
+        const row = await eligibilityRow(p.tx, svc.id, rowId);
+        if (!row) return notFound();
+        // the same rule as POST: a row naming a resource of an external Location changes what is offered there (422);
+        // a type row names no resource and is not checked
+        if (row.resourceId) {
+          const named = await getResource(p.tx, row.resourceId);
+          if (named) await assertResourceOwned(p, named);
+        }
+        if (!(await removeEligibility(ctxOf(req, p), svc.id, rowId))) return notFound();
         const now = (await getService(p.tx, svc.id)) as ServiceRecord;
         return { status: 200, body: { id: req.params.rowId, version: now.version } };
       });
@@ -820,16 +830,20 @@ export function registerSchedulingRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await anyManage(p);
-        const res = await getResource(p.tx, idOr404(req.params.id), true);
-        if (!res) return notFound();
+        // read first, lock after the checks (as POST does): a resource the caller cannot see is the same 404 as an
+        // unknown one, answered at once and without waiting for or taking its row lock
+        const probe = await getResource(p.tx, idOr404(req.params.id));
+        if (!probe) return notFound();
+        if (probe.locationId && !(await p.access.can(VIEW, probe.locationId))) return notFound();
         const rowId = idOr404(req.params.rowId);
-        const loc = await workingHoursLocation(p.tx, res.id, rowId);
+        const loc = await workingHoursLocation(p.tx, probe.id, rowId);
         if (!loc) return notFound();
         if (!(await p.access.can(MANAGE, loc))) {
           if (await p.access.can(VIEW, loc)) throw new ProblemError('forbidden');
           return notFound();
         }
         await assertSchedulingOwns(p.tx, loc);
+        const res = (await getResource(p.tx, probe.id, true)) ?? notFound();
         if (!(await removeWorkingHours(ctxOf(req, p), res.id, rowId))) return notFound();
         const now = (await getResource(p.tx, res.id)) as ResourceRecord;
         return { status: 200, body: { id: rowId, version: now.version } };

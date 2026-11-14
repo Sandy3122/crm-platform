@@ -840,6 +840,7 @@ export function registerBookingRoutes(
           }
           await assertSchedulingOwns(p.tx, row.location_id);
         }
+        // no fixed Location (a person): deliberately no Location check; the hold is short-lived and the right is held
         await releaseReservation(p.tx, row.id);
         await audit(p.tx, {
           ...actorOf(req, p),
