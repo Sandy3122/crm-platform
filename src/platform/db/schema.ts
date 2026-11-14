@@ -22,6 +22,8 @@ export interface LocationTable {
   country_code: string;
   time_zone: string;
   phone_country: string;
+  // moves when opening hours, closures or booking rules change (M2-03); the change feed entity 'location_schedule'
+  schedule_version: Generated<number>;
   created_at: Generated<Date>;
 }
 
@@ -39,6 +41,8 @@ export interface RoleTable {
   id: Generated<string>;
   name: string;
   created_at: Generated<Date>;
+  /** the tenant's bootstrap role (ensureTenantAdminRole); false for every role a person makes */
+  is_system: Generated<boolean>;
 }
 
 export interface RolePermissionTable {
@@ -53,7 +57,7 @@ export interface RoleAssignmentTable {
   membership_id: string | null;
   service_client_id: string | null;
   role_id: string;
-  scope_type: 'tenant' | 'location';
+  scope_type: 'tenant' | 'location' | 'treating_doctor';
   location_id: string | null;
   expires_at: Timestamp | null;
   created_at: Generated<Date>;
@@ -436,7 +440,122 @@ export interface BookableResourceTable {
   id: Generated<string>;
   location_id: string | null; // null: a person who can work at several Locations
   name: string;
+  resource_type_id: string | null;
+  /** the person's Membership (M2-08, PADR-033); null for a thing, or a person with no CRM user */
+  membership_id: string | null;
+  /** explicitly "this person has no CRM user": their patients are never found through a Membership */
+  no_crm_user: Generated<boolean>;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
   created_at: Generated<Date>;
+}
+
+/** Derived data (M2-08, PADR-033): "this Resource treats this Contact". Rebuilt on demand; no personal data. */
+export interface ServiceRelationshipTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  contact_id: string;
+  source: 'booking_derived' | 'staff_assigned';
+  valid_from: Timestamp;
+  valid_until: Timestamp | null;
+}
+
+/** Time-limited access to ONE Contact (M2-09, PADR-007). `note` is staff free text: never logged, audited or shown. */
+export interface BreakGlassGrantTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  membership_id: string;
+  contact_id: string;
+  reason_code: 'emergency' | 'covering_colleague' | 'referral' | 'other';
+  note: string;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  last_alerted_at: Timestamp | null;
+}
+
+// Scheduling configuration (M2-02, PADR-061). Times are local wall-clock 'HH:MM:SS' (no zone, no offset); the zone is
+// the Location's. Weekday is ISO 1 (Monday) to 7 (Sunday). Days are SQL `date` columns, first and last day included:
+// the driver returns a JavaScript Date for them (read them as `first_day::text` for 'YYYY-MM-DD'); writes take either.
+type DateColumn = ColumnType<Date, Date | string, Date | string>;
+export interface LocationOpeningHoursTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  weekday: number;
+  opens_at: string;
+  closes_at: string;
+}
+
+export interface LocationClosureTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  first_day: DateColumn;
+  last_day: DateColumn;
+  category: 'holiday' | 'maintenance' | 'training' | 'other';
+}
+
+export interface ResourceTypeTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+}
+
+export interface ResourceWorkingHoursTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  location_id: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface ResourceBreakTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  weekday: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface ResourceTimeOffTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  resource_id: string;
+  first_day: DateColumn;
+  last_day: DateColumn;
+  category: 'leave' | 'training' | 'unavailable' | 'other';
+}
+
+export interface BookingServiceEligibilityTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  service_id: string;
+  resource_type_id: string | null; // exactly one of the two is set
+  resource_id: string | null;
+}
+
+// M2-03: a Location whose booking system of record is an external connection (one active row at most, 05e:172).
+export interface LocationBookingConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  location_id: string;
+  provider: string;
+  state: Generated<'active' | 'disabled'>;
+  created_at: Generated<Date>;
+}
+
+export interface LocationBookingRuleTable {
+  tenant_id: TenantId;
+  location_id: string;
+  slot_granularity_min: number;
+  min_notice_min: number;
+  max_days_ahead: number;
+  updated_at: Timestamp;
 }
 
 export interface WorkflowTable {
@@ -573,6 +692,8 @@ export interface BookingServiceTable {
   buffer_before_min: Generated<number>;
   buffer_after_min: Generated<number>;
   group_capacity: Generated<number>;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
   created_at: Generated<Date>;
 }
 
@@ -1118,6 +1239,15 @@ export interface DB {
   'platform.location_locale': LocationLocaleTable;
   'platform.bookable_resource': BookableResourceTable;
   'platform.booking_service': BookingServiceTable;
+  'platform.location_opening_hours': LocationOpeningHoursTable;
+  'platform.location_closure': LocationClosureTable;
+  'platform.resource_type': ResourceTypeTable;
+  'platform.resource_working_hours': ResourceWorkingHoursTable;
+  'platform.resource_break': ResourceBreakTable;
+  'platform.resource_time_off': ResourceTimeOffTable;
+  'platform.booking_service_eligibility': BookingServiceEligibilityTable;
+  'platform.location_booking_rule': LocationBookingRuleTable;
+  'platform.location_booking_connection': LocationBookingConnectionTable;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;
@@ -1178,6 +1308,8 @@ export interface DB {
   'iam.role': RoleTable;
   'iam.role_permission': RolePermissionTable;
   'iam.role_assignment': RoleAssignmentTable;
+  'iam.service_relationship': ServiceRelationshipTable;
+  'iam.break_glass_grant': BreakGlassGrantTable;
   'iam.session': SessionTable;
   'iam.membership_invite': MembershipInviteTable;
   'iam.service_client': ServiceClientTable;

@@ -1,5 +1,7 @@
 // Contact module: the public interface (PADR-014, 028, 035). The person, their contact points (shared ones
 // included) and their consent. Other modules use these commands and read functions, never the tables.
+
+export { type BreakGlassRouteDeps, registerBreakGlassRoutes } from './break-glass-routes.ts';
 export {
   type Actor,
   type AddContactPointInput,

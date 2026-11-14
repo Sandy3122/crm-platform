@@ -38,3 +38,4 @@ POST /v1/memberships/invites removed the enum constraint from the `code` respons
 POST /v1/memberships/invites removed the enum constraint from the `code` response property for the response status `403`
 POST /v1/memberships/invites removed the enum constraint from the `code` response property for the response status `429`
 POST /v1/memberships/invites removed the enum constraint from the `code` response property for the response status `500`
+GET /v1/members added the new `treating_doctor` enum value to the `data/items/role_assignments/items/scope_type` response property for the response status `200`

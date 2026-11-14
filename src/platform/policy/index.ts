@@ -1,4 +1,23 @@
 export { type Access, createAccess } from './access.ts';
+export { type AdminRoleResult, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from './admin-role.ts';
+export {
+  activeBreakGlassGrant,
+  BREAK_GLASS_ALERT_INTERVAL_MS,
+  BREAK_GLASS_DEFAULT_MINUTES,
+  BREAK_GLASS_MAX_MINUTES,
+  BREAK_GLASS_NOTE_MAX,
+  BREAK_GLASS_REASONS,
+  type BreakGlassAlert,
+  type BreakGlassGrantRow,
+  type BreakGlassReason,
+  breakGlassAlert,
+  claimUseAlert,
+  createBreakGlassGrant,
+  getBreakGlassGrant,
+  listActiveBreakGlassGrants,
+  revokeBreakGlassGrant,
+  scrubBreakGlassGrantsOfContacts,
+} from './break-glass.ts';
 export {
   PermissionCatalogue,
   type PermissionDef,

@@ -12,6 +12,7 @@ import type { Origin } from '../db/schema.ts';
 import type { EventBus } from '../events/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access } from '../policy/index.ts';
+import { refreshServiceRelationships } from '../relationship/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { enqueueReservationExpiry } from './expiry.ts';
 import {
@@ -181,6 +182,8 @@ export async function createBooking(
       })
       .execute();
   }
+  // who treats whom (PADR-033): derived from the bookings, in the same transaction
+  await refreshServiceRelationships(tx, deps.clock, { bookingId: booking.id });
   await emitBooking(tx, deps.events, 'booking.created', booking.id, 1);
   return { id: booking.id };
 }
@@ -216,7 +219,7 @@ export async function addAttendee(
   const full = (taken.rows[0]?.n ?? 0) >= b.capacity;
   const beyond = input.overbook !== undefined && full; // overbooking a session with room is an ordinary join
   try {
-    return await tx.db
+    const added = await tx.db
       .insertInto('platform.booking_attendee')
       .values({
         booking_id: b.id,
@@ -227,6 +230,8 @@ export async function addAttendee(
       })
       .returning('id')
       .executeTakeFirstOrThrow();
+    await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
+    return added;
   } catch (e) {
     if ((e as { code?: string })?.code === '23505')
       throw new ProblemError('bad_request', { errors: [{ field: 'contact_id', code: 'duplicate' }] });
@@ -250,7 +255,16 @@ export async function rescheduleBooking(
     .select(['id', 'resource_id'])
     .where('booking_id', '=', b.id)
     .execute();
-  // a move keeps the overbooked flag the booking was made with
+  // An overbooked booking cannot be moved: the double-booking constraint ignores overbooked rows, so a move would
+  // land on a taken slot without the right or a reason, or keep the flag on a free slot where the next ordinary
+  // booking would then double-book it. Cancel it and book again (overbooking again needs the permission and a reason).
+  const flagged = await sql<{ n: number }>`
+    select count(*)::int as n from platform.resource_occupancy
+    where booking_resource_id = any(${links.map((l) => l.id)}::uuid[]) and overbooked and active`.execute(
+    tx.db,
+  );
+  if ((flagged.rows[0]?.n ?? 0) > 0)
+    throw new ProblemError('bad_request', { errors: [{ field: 'booking', code: 'overbooked_cannot_move' }] });
   const locked = await lockResources(
     tx,
     links.map((l) => l.resource_id),
@@ -274,6 +288,8 @@ export async function rescheduleBooking(
     .returning('version')
     .executeTakeFirstOrThrow()
     .then((r) => emitBooking(tx, deps.events, 'booking.rescheduled', b.id, r.version));
+  // the booking's end moved: so does the end of a relationship that rests on it
+  await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
 }
 
 export async function cancelBooking(
@@ -304,8 +320,12 @@ export async function cancelBooking(
     .updateTable('platform.booking_attendee')
     .set({ status: 'cancelled', updated_at: deps.clock.now() })
     .where('booking_id', '=', b.id)
-    .where('status', '<>', 'cancelled')
+    // an attendee who already attended (or did not come) keeps that: the visit happened, and the table's check ties
+    // `attended` to its time. Only attendees still waiting are cancelled.
+    .where('status', 'in', ['booked', 'confirmed'])
     .execute();
+  // a cancelled booking with no other history ends the relationship; an attended visit stays
+  await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
 }
 
 /**
@@ -384,6 +404,8 @@ export async function recordAttendance(
       errors: [{ field: 'action', code: 'not_allowed_now' }],
     });
   }
+  // attended starts the N months, no-show takes the attendee out of the relationship's history
+  await refreshServiceRelationships(tx, deps.clock, { bookingId: b.id });
   // the attendee has no version of its own; the event is a signal, reporting re-reads the state
   if (deps.events)
     await deps.events.bus.emit(tx, {
@@ -487,5 +509,7 @@ export async function reassignAttendees(
     select count(*)::int as n from platform.booking_attendee where contact_id = ${fromContactId}`.execute(
     tx.db,
   );
+  // the survivor inherits the loser's relationships (PADR-033); both are recomputed from the moved attendee rows
+  await refreshServiceRelationships(tx, clock, { contactIds: [fromContactId, toContactId] });
   return { moved: moved.rows.length, kept: kept.rows[0]?.n ?? 0 };
 }

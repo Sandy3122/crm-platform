@@ -8,6 +8,8 @@ import {
   registerCompanyRoutes,
 } from '../modules/company/index.ts';
 import {
+  type ErasureHook,
+  registerBreakGlassRoutes,
   registerContactGuards,
   registerContactKinds,
   registerContactPermissions,
@@ -35,6 +37,7 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
+import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
   registerTaskAutomation,
   registerTaskPermissions,
@@ -47,8 +50,14 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
-import type { BoundLogger } from '../platform/log/index.ts';
-import { type PermissionCatalogue, platformPermissions } from '../platform/policy/index.ts';
+import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import {
+  breakGlassAlert,
+  type PermissionCatalogue,
+  platformPermissions,
+  scrubBreakGlassGrantsOfContacts,
+} from '../platform/policy/index.ts';
+import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
@@ -87,13 +96,25 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   conversation: { viewPermission: 'conversations.view', keys: {} },
 };
 
+/**
+ * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
+ * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
+ */
+const serviceRelationshipErasureHook: ErasureHook = async (c, e) => ({
+  service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+  // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+  break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+});
+
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
-  return registerDealPermissions(
-    registerConversationPermissions(
-      registerTaskPermissions(
-        registerInquiryPermissions(
-          registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+  return registerSchedulingPermissions(
+    registerDealPermissions(
+      registerConversationPermissions(
+        registerTaskPermissions(
+          registerInquiryPermissions(
+            registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+          ),
         ),
       ),
     ),
@@ -129,6 +150,8 @@ export function composeApi(deps: {
   db: Database;
   config: Config;
   log: BoundLogger;
+  /** the root logger: break-glass alerts are written with the REQUEST's tenant and correlation id (default: stdout) */
+  logger?: Logger;
   clock: Clock;
   /** person sign-in; the /v1/auth routes exist only when a provider is given */
   identity?: IdentityProvider;
@@ -146,7 +169,15 @@ export function composeApi(deps: {
     permissions,
     ...(deps.identity ? { identity: deps.identity } : {}),
   });
-  registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // break-glass: the one alert (a log event and a counter, ids and codes only) is shared by its routes and the Contact read
+  const breakGlass = breakGlassAlert(deps.logger ?? createLogger({ clock }), new MetricsRegistry());
+  registerContactRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    permissions,
+    breakGlassAlert: breakGlass,
+  });
+  registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
@@ -164,6 +195,8 @@ export function composeApi(deps: {
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
+  registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
@@ -199,6 +232,7 @@ export function composeApi(deps: {
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
+      serviceRelationshipErasureHook,
     ],
   });
   return { server, runtime, permissions };

@@ -39,6 +39,7 @@ import {
   type ApiHarness,
   capture,
   grantPermissions,
+  grantTreatingPermissions,
   makeSession,
   stable,
   startApi,
@@ -821,6 +822,90 @@ describe('PATCH /v1/members/{id}: role assignments and the escalation rule', () 
     expect(await assignmentRows(A.tenantId, p.id)).toEqual([
       { role_id: roleOk, scope_type: 'location', location_id: A.locationIds[0] },
     ]);
+  });
+});
+
+describe('PATCH /v1/members/{id}: the treating-doctor scope (M2-08)', () => {
+  const at = (scope: Record<string, unknown>) => ({ role_assignments: [{ role_id: roleOk, ...scope }] });
+
+  it('assigns a role in the treating scope: stored without a Location, shown in the list, valid against the contract', async () => {
+    const p = await person(A.tenantId);
+    const res = await patchA(boss, p.id, at({ scope_type: 'treating_doctor' }));
+    expect(res.status).toBe(200);
+    validate('MemberWritten', await res.json());
+    const shown = await one(boss, p.id);
+    validate('Member', shown);
+    expect(shown.role_assignments).toEqual([
+      { role_id: roleOk, role_name: 'Front desk', scope_type: 'treating_doctor', location_id: null },
+    ]);
+    expect(await assignmentRows(A.tenantId, p.id)).toEqual([
+      { role_id: roleOk, scope_type: 'treating_doctor', location_id: null },
+    ]);
+    // the same role in tenant scope is a DIFFERENT assignment: both can be held, none collapses into the other
+    const both = await patchA(boss, p.id, {
+      role_assignments: [{ role_id: roleOk, scope_type: 'treating_doctor' }, tenantRole(roleOk)],
+    });
+    expect(both.status).toBe(200);
+    expect((await assignmentRows(A.tenantId, p.id)).map((r) => r.scope_type).sort()).toEqual([
+      'tenant',
+      'treating_doctor',
+    ]);
+  });
+
+  it('refuses what it refused before: a Location with the treating scope, break_glass, a made-up scope', async () => {
+    const p = await person(A.tenantId);
+    for (const scope of [
+      { scope_type: 'treating_doctor', location_id: A.locationIds[0] },
+      { scope_type: 'break_glass' },
+      { scope_type: 'guardian' },
+      { scope_type: 'treating' },
+    ])
+      await problem(await patchA(boss, p.id, at(scope)), 'bad_request');
+    expect(await assignmentRows(A.tenantId, p.id)).toEqual([]);
+  });
+
+  it('escalation: a caller who holds the permission only as a treating doctor may give treating scope, not tenant or Location scope', async () => {
+    const doc = await person(A.tenantId, 'treatingboss');
+    const cookie = await makeSession(t.db, A.tenantId, doc.id, api.clock.now(), [
+      'members.manage',
+      'roles.manage',
+      'locations.view',
+    ]);
+    await grantTreatingPermissions(t.db, A.tenantId, { kind: 'membership', id: doc.id }, ['reports.view']);
+    const p = await person(A.tenantId);
+    await problem(await patch(cookie, boss, p.id, at({ scope_type: 'tenant' })), 'forbidden');
+    await problem(
+      await patch(cookie, boss, p.id, at({ scope_type: 'location', location_id: A.locationIds[0] })),
+      'forbidden',
+    );
+    expect(await assignmentRows(A.tenantId, p.id)).toEqual([]);
+    expect((await patch(cookie, boss, p.id, at({ scope_type: 'treating_doctor' }))).status).toBe(200);
+  });
+
+  it('escalation: a caller who does not hold the permission at all cannot give it in treating scope', async () => {
+    const weak = await person(A.tenantId, 'weakboss');
+    const cookie = await makeSession(t.db, A.tenantId, weak.id, api.clock.now(), [
+      'members.manage',
+      'roles.manage',
+      'locations.view',
+    ]);
+    const p = await person(A.tenantId);
+    await problem(await patch(cookie, boss, p.id, at({ scope_type: 'treating_doctor' })), 'forbidden');
+    expect(await assignmentRows(A.tenantId, p.id)).toEqual([]);
+  });
+
+  it('taking a treating assignment away is checked against the same rule (the mirror)', async () => {
+    const p = await person(A.tenantId);
+    await patchA(boss, p.id, at({ scope_type: 'treating_doctor' }));
+    const weak = await person(A.tenantId, 'weakremover');
+    const cookie = await makeSession(t.db, A.tenantId, weak.id, api.clock.now(), [
+      'members.manage',
+      'roles.manage',
+      'locations.view',
+    ]);
+    await problem(await patch(cookie, boss, p.id, { role_assignments: [] }), 'forbidden');
+    expect(await assignmentRows(A.tenantId, p.id)).toHaveLength(1);
+    expect((await patchA(boss, p.id, { role_assignments: [] })).status).toBe(200);
   });
 });
 

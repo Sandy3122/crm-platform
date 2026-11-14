@@ -1,0 +1,501 @@
+// Service relationship projection (M2-08; PADR-033, 040): "this doctor (a Resource) treats this Contact", derived from
+// bookings inside the booking write's own transaction. The rule over time (a TestClock), merge, rebuild equals
+// incremental, erasure, and tenant isolation of the projection. Synthetic data only.
+// Dates: the clock reads 2026-11-02 08:00Z; bookings are placed with explicit instants. A booking's `created_at` is the
+// database's real time (never the clock), which is why access never compares valid_from.
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type ContactCtx,
+  confirmMerge,
+  contactErasureKind,
+  createContact,
+  eraseContact,
+  proposeMerge,
+} from '../src/modules/contact/index.ts';
+import {
+  addAttendee,
+  cancelBooking,
+  createBooking,
+  recordAttendance,
+  rescheduleBooking,
+} from '../src/platform/booking/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { addStaffMember } from '../src/platform/identity/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createAccess, Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import {
+  deleteServiceRelationshipsOfContacts,
+  RELATIONSHIP_MONTHS,
+  rebuildServiceRelationships,
+  refreshServiceRelationships,
+  treatedContactIds,
+  treats,
+} from '../src/platform/relationship/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { testEvents } from './support/events.ts';
+import { testKeys } from './support/identity.ts';
+
+type Tenant = Awaited<ReturnType<typeof makeTenant>>;
+const clock = new TestClock('2026-11-02T08:00:00Z');
+const registry = new WorkRegistry();
+registry.register(feedSequencerKind(clock, () => registry));
+const catalogue = platformPermissions();
+const idKeys = testKeys();
+const fpKeys = fingerprintKeys(randomBytes(32));
+const staffId = uuidv7();
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const ALL = new Grants(
+  ['locations.view', 'contacts.view', 'retention_hold.view', 'retention.manage'].map((permission) => ({
+    permission,
+    scope: { type: 'tenant' as const },
+  })),
+);
+
+let t: TestDb;
+let A: Tenant;
+let B: Tenant;
+let locA: string;
+let svcA: string;
+let svcB: string;
+let seq = 0;
+
+const ctx = (tx: TenantTx): ContactCtx => ({
+  tx,
+  clock,
+  registry,
+  actor: { actorType: 'membership', actorId: staffId, correlationId: uuidv7() },
+  origin: 'user',
+});
+const inTenant = <R>(tenant: Tenant, fn: (tx: TenantTx) => Promise<R>) =>
+  t.db.withTenant(tenant.tenantId, fn);
+const deps = (tx: TenantTx) => ({
+  clock,
+  access: createAccess({ tx, catalogue, actor: { kind: 'membership', id: staffId }, clock }),
+  events: testEvents(),
+});
+
+const person = (tenant: Tenant, name: string) =>
+  inTenant(tenant, (tx) =>
+    createContact(ctx(tx), { name, locationId: tenant.locationIds[0] as string }),
+  ).then((c) => c.id);
+
+async function doctor(tenant: Tenant, locationId: string, name: string, membershipId?: string) {
+  return inTenant(tenant, async ({ db }) => {
+    const r = await db
+      .insertInto('platform.bookable_resource')
+      .values({ location_id: locationId, name, ...(membershipId ? { membership_id: membershipId } : {}) })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return r.id;
+  });
+}
+async function member(tenant: Tenant): Promise<string> {
+  return (
+    await addStaffMember(t.db, idKeys, { tenantId: tenant.tenantId, email: `rel-${++seq}@example.invalid` })
+  ).membershipId;
+}
+
+const book = (tenant: Tenant, resourceId: string, contactIds: string[], startsAt: Date, service = svcA) =>
+  inTenant(tenant, (tx) =>
+    createBooking(tx, deps(tx), {
+      locationId: tenant.locationIds[0] as string,
+      serviceId: service,
+      startsAt,
+      resourceIds: [resourceId],
+      contactIds,
+    }),
+  ).then((b) => b.id);
+
+const attendeeOf = (tenant: Tenant, bookingId: string, contactId: string) =>
+  inTenant(tenant, async ({ db }) => {
+    const r = await db
+      .selectFrom('platform.booking_attendee')
+      .select('id')
+      .where('booking_id', '=', bookingId)
+      .where('contact_id', '=', contactId)
+      .executeTakeFirstOrThrow();
+    return r.id;
+  });
+const attend = async (
+  tenant: Tenant,
+  bookingId: string,
+  contactId: string,
+  action: 'confirm' | 'attended' | 'no_show',
+) => {
+  const attendeeId = await attendeeOf(tenant, bookingId, contactId);
+  await inTenant(tenant, (tx) =>
+    recordAttendance(
+      tx,
+      { clock, sourceOf: () => ({ kind: 'scheduling' }) as never, events: testEvents() },
+      { bookingId, attendeeId, action },
+    ),
+  );
+};
+const cancel = (tenant: Tenant, bookingId: string) =>
+  inTenant(tenant, (tx) => cancelBooking(tx, deps(tx), { bookingId, reason: 'patient asked' }));
+
+interface Row {
+  resource_id: string;
+  contact_id: string;
+  source: string;
+  valid_from: Date;
+  valid_until: Date | null;
+}
+const rowsOf = (tenant: Tenant, contactId?: string): Promise<Row[]> =>
+  inTenant(tenant, async ({ db }) => {
+    let q = db
+      .selectFrom('iam.service_relationship')
+      .select(['resource_id', 'contact_id', 'source', 'valid_from', 'valid_until'])
+      .orderBy('resource_id')
+      .orderBy('contact_id')
+      .orderBy('source');
+    if (contactId) q = q.where('contact_id', '=', contactId);
+    return (await q.execute()) as Row[];
+  });
+const untilOf = async (tenant: Tenant, contactId: string, resourceId: string) =>
+  (await rowsOf(tenant, contactId)).find((r) => r.resource_id === resourceId)?.valid_until ?? null;
+const addMonths = (d: Date, n: number) => {
+  const x = new Date(d);
+  x.setUTCMonth(x.getUTCMonth() + n);
+  return x;
+};
+const plain = (rows: Row[]) =>
+  rows.map((r) => ({
+    resource_id: r.resource_id,
+    contact_id: r.contact_id,
+    source: r.source,
+    valid_from: r.valid_from.toISOString(),
+    valid_until: r.valid_until?.toISOString() ?? null,
+  }));
+
+beforeAll(async () => {
+  t = await createTestDb();
+  registry.register(contactErasureKind(t.db));
+  A = await makeTenant(t.db, 'Rel A', 'AE');
+  B = await makeTenant(t.db, 'Rel B', 'IN');
+  locA = A.locationIds[0] as string;
+  const mk = (tenant: Tenant) =>
+    inTenant(tenant, async ({ db }) => {
+      const s = await db
+        .insertInto('platform.booking_service')
+        .values({ name: 'Checkup', duration_minutes: 30, group_capacity: 3 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return s.id;
+    });
+  svcA = await mk(A);
+  svcB = await mk(B);
+});
+afterAll(async () => t?.dispose());
+
+describe('the rule over time', () => {
+  it('a future booking makes a relationship that lasts until the booking ends', async () => {
+    const dr = await doctor(A, locA, 'Dr Future');
+    const c = await person(A, 'Future Patient');
+    const start = new Date('2027-01-10T09:00:00Z');
+    await book(A, dr, [c], start);
+    const rows = await rowsOf(A, c);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ resource_id: dr, source: 'booking_derived' });
+    expect(rows[0]?.valid_until?.toISOString()).toBe(new Date(start.getTime() + 30 * MIN).toISOString());
+    expect(rows[0]?.valid_from).toBeInstanceOf(Date);
+  });
+
+  it('moving the booking moves the end of the relationship', async () => {
+    const dr = await doctor(A, locA, 'Dr Move');
+    const c = await person(A, 'Move Patient');
+    const id = await book(A, dr, [c], new Date('2027-02-01T09:00:00Z'));
+    await inTenant(A, (tx) =>
+      rescheduleBooking(tx, deps(tx), { bookingId: id, startsAt: new Date('2027-02-03T10:00:00Z') }),
+    );
+    expect((await untilOf(A, c, dr))?.toISOString()).toBe('2027-02-03T10:30:00.000Z');
+  });
+
+  it('cancelling the only booking ends it: the row goes', async () => {
+    const dr = await doctor(A, locA, 'Dr Cancel');
+    const c = await person(A, 'Cancel Patient');
+    const id = await book(A, dr, [c], new Date('2027-01-12T09:00:00Z'));
+    expect(await rowsOf(A, c)).toHaveLength(1);
+    await cancel(A, id);
+    expect(await rowsOf(A, c)).toHaveLength(0);
+  });
+
+  it('a no-show with no other history ends it', async () => {
+    const dr = await doctor(A, locA, 'Dr NoShow');
+    const c = await person(A, 'NoShow Patient');
+    const id = await book(A, dr, [c], new Date('2026-11-03T09:00:00Z'));
+    await attend(A, id, c, 'no_show');
+    expect(await rowsOf(A, c)).toHaveLength(0);
+  });
+
+  it('attended: valid for N months after the visit; the boundary is compared at access time', async () => {
+    expect(RELATIONSHIP_MONTHS).toBe(12);
+    const m = await member(A);
+    const dr = await doctor(A, locA, 'Dr Attended', m);
+    const c = await person(A, 'Attended Patient');
+    const id = await book(A, dr, [c], new Date('2026-11-02T09:00:00Z'));
+    clock.advance(45 * MIN);
+    const visit = clock.now();
+    await attend(A, id, c, 'attended');
+    const until = await untilOf(A, c, dr);
+    expect(until?.toISOString()).toBe(addMonths(visit, 12).toISOString());
+    // access: one millisecond before the boundary yes, at the boundary no (valid_until > now)
+    const probe = (now: Date) => inTenant(A, (tx) => treats(tx, m, c, now));
+    expect(await probe(new Date((until as Date).getTime() - 1))).toBe(true);
+    expect(await probe(until as Date)).toBe(false);
+    expect(await probe(new Date((until as Date).getTime() + DAY))).toBe(false);
+  });
+
+  it('a later booking extends it past the attended window; a cancelled later booking does not shorten it', async () => {
+    const dr = await doctor(A, locA, 'Dr Later');
+    const c = await person(A, 'Later Patient');
+    const first = await book(A, dr, [c], new Date('2026-11-02T10:00:00Z'));
+    clock.advance(40 * MIN);
+    await attend(A, first, c, 'attended');
+    const attendedUntil = await untilOf(A, c, dr);
+    const far = new Date('2028-06-01T09:00:00Z'); // beyond attended + 12 months
+    const second = await book(A, dr, [c], far);
+    expect((await untilOf(A, c, dr))?.toISOString()).toBe(new Date(far.getTime() + 30 * MIN).toISOString());
+    await cancel(A, second);
+    expect((await untilOf(A, c, dr))?.toISOString()).toBe(attendedUntil?.toISOString());
+    // cancelling the booking that was attended leaves the visit: it happened
+    await cancel(A, first);
+    expect((await untilOf(A, c, dr))?.toISOString()).toBe(attendedUntil?.toISOString());
+  });
+
+  it('a no-show after an earlier attended visit keeps the attended relationship', async () => {
+    const dr = await doctor(A, locA, 'Dr Mixed');
+    const c = await person(A, 'Mixed Patient');
+    const first = await book(A, dr, [c], new Date('2026-11-02T11:00:00Z'));
+    clock.advance(40 * MIN);
+    const visit = clock.now();
+    await attend(A, first, c, 'attended');
+    const second = await book(A, dr, [c], new Date('2026-11-04T11:00:00Z'));
+    clock.advance(2 * DAY);
+    await attend(A, second, c, 'no_show');
+    expect((await untilOf(A, c, dr))?.toISOString()).toBe(addMonths(visit, 12).toISOString());
+  });
+
+  it('is per doctor: two doctors give two rows, and one doctor leaving history leaves the other', async () => {
+    const d1 = await doctor(A, locA, 'Dr One');
+    const d2 = await doctor(A, locA, 'Dr Two');
+    const c = await person(A, 'Two Doctors');
+    const b1 = await book(A, d1, [c], new Date('2027-03-01T09:00:00Z'));
+    await book(A, d2, [c], new Date('2027-03-02T09:00:00Z'));
+    expect((await rowsOf(A, c)).map((r) => r.resource_id).sort()).toEqual([d1, d2].sort());
+    await cancel(A, b1);
+    expect((await rowsOf(A, c)).map((r) => r.resource_id)).toEqual([d2]);
+  });
+
+  it('adding an attendee to a booking gives that Contact a relationship', async () => {
+    const dr = await doctor(A, locA, 'Dr Group');
+    const c1 = await person(A, 'Group One');
+    const c2 = await person(A, 'Group Two');
+    const b = await book(A, dr, [c1], new Date('2027-04-01T09:00:00Z'));
+    expect(await rowsOf(A, c2)).toHaveLength(0);
+    await inTenant(A, (tx) => addAttendee(tx, deps(tx), { bookingId: b, contactId: c2 }));
+    expect(await rowsOf(A, c2)).toHaveLength(1);
+  });
+
+  it('a confirmed attendee still counts (booked or confirmed, not cancelled)', async () => {
+    const dr = await doctor(A, locA, 'Dr Confirm');
+    const c = await person(A, 'Confirm Patient');
+    const b = await book(A, dr, [c], new Date('2027-05-01T09:00:00Z'));
+    await attend(A, b, c, 'confirm');
+    expect(await rowsOf(A, c)).toHaveLength(1);
+  });
+});
+
+describe('contact merge: the survivor inherits', () => {
+  it('moves the loser history to the survivor and the loser keeps no relationship', async () => {
+    const dr = await doctor(A, locA, 'Dr Merge');
+    const loser = await person(A, 'Merge Loser');
+    const survivor = await person(A, 'Merge Survivor');
+    await book(A, dr, [loser], new Date('2027-06-01T09:00:00Z'));
+    expect(await rowsOf(A, survivor)).toHaveLength(0);
+    const p = await inTenant(A, (tx) => proposeMerge(ctx(tx), { loserId: loser, survivorId: survivor }));
+    await inTenant(A, (tx) => confirmMerge(ctx(tx), p.id, {}));
+    expect(await rowsOf(A, loser)).toHaveLength(0);
+    const rows = await rowsOf(A, survivor);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.resource_id).toBe(dr);
+  });
+});
+
+describe('rebuild equals incremental', () => {
+  it('a full rebuild reproduces the incremental rows, repairs a lost row, drops a stray one, keeps staff_assigned', async () => {
+    const dr = await doctor(A, locA, 'Dr Rebuild');
+    const c1 = await person(A, 'Rebuild One');
+    const c2 = await person(A, 'Rebuild Two');
+    const c3 = await person(A, 'Rebuild Three');
+    await book(A, dr, [c1], new Date('2027-07-01T09:00:00Z'));
+    const b2 = await book(A, dr, [c2], new Date('2026-11-02T12:00:00Z'));
+    clock.advance(40 * MIN);
+    await attend(A, b2, c2, 'attended');
+    const b3 = await book(A, dr, [c3], new Date('2027-07-02T09:00:00Z'));
+    await cancel(A, b3);
+    // a staff-assigned row, written the way a later route would
+    await inTenant(A, async ({ db }) => {
+      await db
+        .insertInto('iam.service_relationship')
+        .values({
+          resource_id: dr,
+          contact_id: c3,
+          source: 'staff_assigned',
+          valid_from: new Date('2026-11-01T00:00:00Z'),
+          valid_until: null,
+        })
+        .execute();
+    });
+    const before = plain(await rowsOf(A));
+    const derivedBefore = before.filter((r) => r.source === 'booking_derived');
+    // damage: lose one derived row and add a stray one for a pair with no history
+    await inTenant(A, async ({ db }) => {
+      await db.deleteFrom('iam.service_relationship').where('contact_id', '=', c1).execute();
+      await db
+        .insertInto('iam.service_relationship')
+        .values({
+          resource_id: dr,
+          contact_id: uuidv7(),
+          source: 'booking_derived',
+          valid_from: new Date('2026-01-01T00:00:00Z'),
+          valid_until: new Date('2099-01-01T00:00:00Z'),
+        })
+        .execute();
+    });
+    await inTenant(A, (tx) => rebuildServiceRelationships(tx, clock));
+    const after = plain(await rowsOf(A));
+    expect(after).toEqual(before);
+    expect(after.filter((r) => r.source === 'booking_derived')).toEqual(derivedBefore);
+    expect(after.filter((r) => r.source === 'staff_assigned')).toHaveLength(1);
+  });
+
+  it('refreshing twice changes nothing (idempotent)', async () => {
+    const dr = await doctor(A, locA, 'Dr Idem');
+    const c = await person(A, 'Idem Patient');
+    const b = await book(A, dr, [c], new Date('2027-08-01T09:00:00Z'));
+    const once = plain(await rowsOf(A, c));
+    await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { bookingId: b }));
+    await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { contactIds: [c] }));
+    expect(plain(await rowsOf(A, c))).toEqual(once);
+  });
+
+  it('two bookings of one Contact written at once end with the later end (no lost update)', async () => {
+    const dr = await doctor(A, locA, 'Dr Race');
+    const c = await person(A, 'Race Patient');
+    const early = new Date('2027-09-01T09:00:00Z');
+    const late = new Date('2027-09-20T09:00:00Z');
+    for (let i = 0; i < 3; i++) {
+      const day = (n: number) => new Date(late.getTime() + (n + i * 3) * DAY);
+      await Promise.all([book(A, dr, [c], day(0)), book(A, dr, [c], new Date(early.getTime() + i * DAY))]);
+      const expectedEnd = new Date(day(0).getTime() + 30 * MIN);
+      expect((await untilOf(A, c, dr))?.getTime()).toBeGreaterThanOrEqual(expectedEnd.getTime());
+    }
+  });
+});
+
+describe('reading who a Membership treats', () => {
+  it('a Membership sees the Contacts of its linked Resources only; no link means nothing', async () => {
+    const m1 = await member(A);
+    const m2 = await member(A);
+    const mNone = await member(A);
+    const d1 = await doctor(A, locA, 'Dr Read One', m1);
+    const d2 = await doctor(A, locA, 'Dr Read Two', m2);
+    const c1 = await person(A, 'Read Patient One');
+    const c2 = await person(A, 'Read Patient Two');
+    await book(A, d1, [c1], new Date('2027-10-01T09:00:00Z'));
+    await book(A, d2, [c2], new Date('2027-10-01T10:00:00Z'));
+    const ids = (m: string) =>
+      inTenant(A, async (tx) =>
+        (await treatedContactIds(tx, m, clock.now()).execute()).map((r) => r.contact_id),
+      );
+    expect(await ids(m1)).toEqual([c1]);
+    expect(await ids(m2)).toEqual([c2]);
+    expect(await ids(mNone)).toEqual([]);
+    expect(await inTenant(A, (tx) => treats(tx, m1, c2, clock.now()))).toBe(false);
+  });
+
+  it('a Membership of another tenant, or a Resource of another tenant, gives nothing', async () => {
+    const mB = await member(B);
+    const dB = await doctor(B, B.locationIds[0] as string, 'Dr Other Tenant', mB);
+    const cB = await person(B, 'Other Tenant Patient');
+    await inTenant(B, (tx) =>
+      createBooking(tx, deps(tx), {
+        locationId: B.locationIds[0] as string,
+        serviceId: svcB,
+        startsAt: new Date('2027-10-05T09:00:00Z'),
+        resourceIds: [dB],
+        contactIds: [cB],
+      }),
+    );
+    expect(await rowsOf(B)).toHaveLength(1);
+    // tenant A cannot see tenant B's rows and a Membership id of B finds nothing in A
+    expect((await rowsOf(A)).some((r) => r.contact_id === cB)).toBe(false);
+    expect(await inTenant(A, (tx) => treats(tx, mB, cB, clock.now()))).toBe(false);
+    expect(await inTenant(B, (tx) => treats(tx, mB, cB, clock.now()))).toBe(true);
+  });
+});
+
+describe('erasure', () => {
+  it('the erasure hook removes the rows, and a later booking write does not bring them back', async () => {
+    const dr = await doctor(A, locA, 'Dr Erase');
+    const c = await person(A, 'Erase Patient');
+    const b = await book(A, dr, [c], new Date('2027-11-01T09:00:00Z'));
+    expect(await rowsOf(A, c)).toHaveLength(1);
+    const hook = async (cx: ContactCtx, e: { erasedIds: string[] }) => ({
+      service_relationships: await deleteServiceRelationshipsOfContacts(cx.tx, e.erasedIds),
+    });
+    await inTenant(A, (tx) => eraseContact(ctx(tx), c, { keys: fpKeys, grants: ALL, hooks: [hook] }));
+    expect(await rowsOf(A, c)).toHaveLength(0);
+    // the booking and its attendee row still exist; a write on that booking must not recreate the relationship
+    await inTenant(A, (tx) => refreshServiceRelationships(tx, clock, { bookingId: b }));
+    await inTenant(A, (tx) => rebuildServiceRelationships(tx, clock));
+    expect(await rowsOf(A, c)).toHaveLength(0);
+  });
+});
+
+describe('isolation of the projection', () => {
+  it('tenant B sees none of tenant A rows and a row cannot name another tenant Resource', async () => {
+    const dr = await doctor(A, locA, 'Dr Iso');
+    const c = await person(A, 'Iso Patient');
+    await book(A, dr, [c], new Date('2027-12-01T09:00:00Z'));
+    expect((await rowsOf(B)).some((r) => r.resource_id === dr)).toBe(false);
+    // a write naming A's Resource while working as B is refused by the composite foreign key
+    await expect(
+      inTenant(B, async ({ db }) => {
+        await db
+          .insertInto('iam.service_relationship')
+          .values({
+            resource_id: dr,
+            contact_id: uuidv7(),
+            source: 'booking_derived',
+            valid_from: new Date(),
+            valid_until: null,
+          })
+          .execute();
+      }),
+    ).rejects.toMatchObject({ code: '23503' });
+  });
+
+  it('the application role may change only the two instants of a row, not whom it names', async () => {
+    const dr = await doctor(A, locA, 'Dr Grant');
+    const c = await person(A, 'Grant Patient');
+    await book(A, dr, [c], new Date('2027-12-02T09:00:00Z'));
+    await expect(
+      inTenant(A, async ({ db }) => {
+        await db.updateTable('iam.service_relationship').set({ contact_id: uuidv7() }).execute();
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      inTenant(A, async ({ db }) => {
+        await db.updateTable('iam.service_relationship').set({ source: 'staff_assigned' }).execute();
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+});

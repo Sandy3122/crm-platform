@@ -11,7 +11,8 @@ import { composeApi } from './compose.ts';
 import { createDevFileMailer } from './dev-mail.ts';
 
 const config = loadConfig();
-const log = createLogger({ clock: systemClock }).with({ tenantId: 'platform', correlationId: 'api-process' });
+const logger = createLogger({ clock: systemClock });
+const log = logger.with({ tenantId: 'platform', correlationId: 'api-process' });
 const db = new Database(config.db);
 
 // Person sign-in (PADR-071) is served only when its keys are configured. Until the real mail sender exists (first
@@ -28,7 +29,14 @@ const identity = config.identity
   : undefined;
 if (config.devMailFile) log.warn('app.dev_mail_enabled'); // so it is visible in the log that this is a dev process
 
-const { server } = composeApi({ db, config, log, clock: systemClock, ...(identity ? { identity } : {}) });
+const { server } = composeApi({
+  db,
+  config,
+  log,
+  logger,
+  clock: systemClock,
+  ...(identity ? { identity } : {}),
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

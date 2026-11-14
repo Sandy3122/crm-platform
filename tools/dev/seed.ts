@@ -5,7 +5,7 @@
 // across countries: the person who is 19 years and 6 months old is a minor in the UAE (21) and an adult in India (18).
 // Safe to repeat: a tenant that is already there is left alone. Not atomic (provisioning, the person and the role
 // are separate transactions): if a run stops half-way, reset the dev database. Development databases only.
-import { composeRuntime } from '../../src/app/compose.ts';
+import { buildPermissionCatalogue, composeRuntime } from '../../src/app/compose.ts';
 import { inactivity } from '../../src/app/inquiry-config.ts';
 import { createCompany, linkContact } from '../../src/modules/company/index.ts';
 import { addContactPoint, type ContactCtx, createContact } from '../../src/modules/contact/index.ts';
@@ -26,6 +26,7 @@ import type { Clock } from '../../src/platform/clock/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
 import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { ensureTenantAdminRole } from '../../src/platform/policy/index.ts';
 import { provisionTenant } from '../../src/platform/tenancy/index.ts';
 
 /** One demo person: every market lists exactly eight, in the same order (the records below refer to them by place). */
@@ -46,6 +47,8 @@ export interface DemoMarket {
   tenantName: string;
   /** reserved test domain: no mail can ever reach it, and the dev mail file holds the code anyway */
   staffEmail: string;
+  /** the second seeded person: holds the "Tenant admin" role (every permission), for the Settings and Scheduling pages */
+  adminEmail: string;
   countryCode: 'AE' | 'IN';
   locations: [string, string, string];
   currency: 'AED' | 'INR';
@@ -59,12 +62,15 @@ export const SEED_TENANT_NAME = 'Demo Dental Group (synthetic)';
 /** reserved test domain: no mail can ever reach it, and the dev mail file holds the code anyway */
 export const SEED_STAFF_EMAIL = 'dev.staff@example.invalid';
 export const SEED_STAFF_EMAIL_IN = 'dev.staff.india@example.invalid';
+export const SEED_ADMIN_EMAIL = 'dev.admin@example.invalid';
+export const SEED_ADMIN_EMAIL_IN = 'dev.admin.india@example.invalid';
 
 /** The UAE tenant (the original M1-18d seed): Dubai clinics, 050 numbers, AED, age of majority 21. */
 export const MARKET_AE: DemoMarket = {
   key: 'ae',
   tenantName: SEED_TENANT_NAME,
   staffEmail: SEED_STAFF_EMAIL,
+  adminEmail: SEED_ADMIN_EMAIL,
   countryCode: 'AE',
   locations: ['Marina clinic', 'Downtown clinic', 'Jumeirah clinic'],
   currency: 'AED',
@@ -109,6 +115,7 @@ export const MARKET_IN: DemoMarket = {
   key: 'in',
   tenantName: 'Demo Dental Group India (synthetic)',
   staffEmail: SEED_STAFF_EMAIL_IN,
+  adminEmail: SEED_ADMIN_EMAIL_IN,
   countryCode: 'IN',
   locations: ['Bandra clinic', 'Banjara Hills clinic', 'Indiranagar clinic'],
   currency: 'INR',
@@ -242,6 +249,15 @@ export async function seedDemo(
         location_id: null,
       })
       .execute();
+  });
+
+  // The tenant admin (M2-03a): the first holder of `roles.manage` and every other permission, written through the one
+  // bootstrap path the real provisioning will use (the seeded front-desk person above stays non-administrative).
+  const admin = await addStaffMember(db, keys, { tenantId, email: market.adminEmail });
+  await ensureTenantAdminRole(db, {
+    tenantId,
+    membershipId: admin.membershipId,
+    catalogue: buildPermissionCatalogue(),
   });
 
   const runtime = composeRuntime(db, clock);

@@ -11,6 +11,7 @@
 // on each other's rows.
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { TENANT_ADMIN_ROLE } from './admin-role.ts';
 import type { PermissionCatalogue } from './catalogue.ts';
 import type { Actor, GrantScope, Grants } from './grants.ts';
 
@@ -24,8 +25,14 @@ export interface RoleCtx {
   correlationId: string;
 }
 
+// May the caller give this permission in this scope? Tenant-wide needs it tenant-wide; one Location needs it there (or
+// tenant-wide); treating scope needs it tenant-wide or as a treating doctor (it is narrower than tenant-wide).
 const covers = (g: Grants, permission: string, scope: GrantScope) =>
-  scope.type === 'tenant' ? g.has(permission) : g.has(permission, scope.locationId);
+  scope.type === 'tenant'
+    ? g.has(permission)
+    : scope.type === 'location'
+      ? g.has(permission, scope.locationId)
+      : g.has(permission) || g.hasTreating(permission);
 
 async function deny(
   c: RoleCtx,
@@ -63,6 +70,8 @@ export async function createRole(
 ): Promise<RoleDecision & { roleId?: string }> {
   for (const p of permissions) if (!c.catalogue.has(p)) throw new Error(`unknown permission "${p}"`);
   if (!c.actorGrants.has('roles.manage')) return deny(c, 'not_allowed', 'create_role', permissions);
+  // the name of the tenant's system role (src/platform/policy/admin-role.ts) is reserved
+  if (name === TENANT_ADMIN_ROLE) return deny(c, 'not_allowed', 'create_role_reserved_name', permissions);
   if (permissions.some((p) => !c.actorGrants.has(p)))
     return deny(c, 'escalation', 'create_role', permissions);
   const role = await c.tx.db
@@ -180,7 +189,7 @@ export async function replaceAssignments(
 }
 
 const scopeKey = (roleId: string, scope: GrantScope) =>
-  `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : '*'}`;
+  `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : scope.type === 'treating_doctor' ? 'treating' : '*'}`;
 
 /**
  * "You may only take away what you could give" (UI1-13, the mirror of PADR-040): the caller must be allowed to
@@ -208,7 +217,9 @@ export async function takeAwayDecision(
     const scope: GrantScope =
       r.scope_type === 'location' && r.location_id
         ? { type: 'location', locationId: r.location_id }
-        : { type: 'tenant' };
+        : r.scope_type === 'treating_doctor'
+          ? { type: 'treating_doctor' }
+          : { type: 'tenant' };
     if (kept.has(scopeKey(r.role_id, scope))) continue;
     const permissions = await permissionsOf(c.tx, r.role_id);
     const denial = await assignDenial(c, target, permissions, scope);

@@ -14,6 +14,7 @@ import { createEmailCodeProvider, type IdentityKeys } from '../src/platform/iden
 import { createLogger } from '../src/platform/log/index.ts';
 import {
   MARKET_IN,
+  SEED_ADMIN_EMAIL,
   SEED_PERMISSIONS,
   SEED_STAFF_EMAIL,
   SEED_STAFF_EMAIL_IN,
@@ -161,6 +162,15 @@ describe('seed and sign-in through the API composition', () => {
         'tasks.manage',
       ].sort(),
     );
+  });
+
+  it('the seeded admin holds the Tenant admin role (M2-03a); the seeded front-desk person still cannot read roles', async () => {
+    const adminCookie = await signIn(SEED_ADMIN_EMAIL);
+    const asAdmin = await get(adminCookie, '/v1/roles');
+    expect(asAdmin.status).toBe(200);
+    const names = (asAdmin.body.data as { name: string }[]).map((r) => r.name);
+    expect(names).toContain('Tenant admin');
+    expect((await get(cookie, '/v1/roles')).status).toBe(403);
   });
 
   it('another tenant sees none of it, and A’s record answers like an unknown one', async () => {

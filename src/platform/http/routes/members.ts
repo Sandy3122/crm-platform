@@ -113,6 +113,13 @@ const assignmentBody = {
       additionalProperties: NOTHING,
       properties: { role_id: UUID, scope_type: { const: 'location' }, location_id: UUID },
     },
+    {
+      // the patients the person's own Resources treat (M2-08): no Location
+      type: 'object',
+      required: ['role_id', 'scope_type'],
+      additionalProperties: NOTHING,
+      properties: { role_id: UUID, scope_type: { const: 'treating_doctor' }, location_id: { type: 'null' } },
+    },
   ],
 } as const;
 
@@ -336,7 +343,7 @@ export function registerMemberRoutes(
 
   interface PatchBody {
     status?: Status;
-    role_assignments?: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[];
+    role_assignments?: { role_id: string; scope_type: AssignmentScopeType; location_id?: string | null }[];
   }
   app.patch<{ Params: { id: string }; Body: PatchBody }>(
     '/v1/members/:id',
@@ -477,18 +484,23 @@ function stale(reply: FastifyReply, current: string) {
     .send(problemBody('precondition_failed'));
 }
 
+type AssignmentScopeType = 'tenant' | 'location' | 'treating_doctor';
+
 function dedupe(
-  items: { role_id: string; scope_type: 'tenant' | 'location'; location_id?: string | null }[],
+  items: { role_id: string; scope_type: AssignmentScopeType; location_id?: string | null }[],
 ): { roleId: string; scope: GrantScope }[] {
   const seen = new Set<string>();
   const out: { roleId: string; scope: GrantScope }[] = [];
   for (const a of items) {
     const roleId = a.role_id.toLowerCase();
+    // each scope type is named on purpose: an unknown or unenforced one must never fall back to tenant-wide
     const scope: GrantScope =
       a.scope_type === 'location' && a.location_id
         ? { type: 'location', locationId: a.location_id.toLowerCase() }
-        : { type: 'tenant' };
-    const key = `${roleId}@${scope.type === 'location' ? scope.locationId : '*'}`;
+        : a.scope_type === 'treating_doctor'
+          ? { type: 'treating_doctor' }
+          : { type: 'tenant' };
+    const key = `${roleId}@${scope.type === 'location' ? scope.locationId : scope.type === 'treating_doctor' ? 'treating' : '*'}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ roleId, scope });

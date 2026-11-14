@@ -24,7 +24,12 @@ export type FeedEntityType =
   | 'referrer'
   | 'task'
   | 'deal'
-  | 'conversation';
+  | 'conversation'
+  | 'booking'
+  | 'booking_service'
+  | 'bookable_resource'
+  | 'resource_type'
+  | 'location_schedule';
 
 export interface ChangeInput {
   entityType: FeedEntityType;
