@@ -34,6 +34,7 @@ import {
   type StoredLink,
   type SyncApplier,
   type UniteAppointment,
+  type WriteDeps,
 } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
@@ -87,6 +88,22 @@ const mapStatus = (
   return { attendee: m.mapped.attendee, booking: m.mapped.booking, known: true };
 };
 
+/** The hook `unite.write` calls inside the transaction that marks an operation applied (see `Applier.mirror`). */
+export function mirrorAppliedWrite(deps: UniteSyncDeps): NonNullable<WriteDeps['mirror']> {
+  return async (tx, i) => {
+    await new Applier(tx, deps, {
+      connection: i.connection,
+      locationId: i.locationId,
+      timeZone: i.timeZone,
+      clinicId: i.clinicId,
+      window: 'near',
+      firstLoad: false,
+      now: deps.clock.now(),
+      change: { added: [], changed: [], unchanged: [], missing: [] },
+    }).mirror(i.bookingId, i.record);
+  };
+}
+
 export function createUniteSyncApplier(deps: UniteSyncDeps): SyncApplier {
   return {
     async apply(tx, input) {
@@ -118,8 +135,8 @@ class Applier {
       : { bus: this.#deps.bus, origin: 'sync' as const, correlationId: this.#correlationId };
   }
 
-  async run(): Promise<void> {
-    const { change, connection } = this.#in;
+  async #loadMaps(): Promise<void> {
+    const { connection } = this.#in;
     const conn = await this.#tx.db
       .selectFrom('platform.unite_connection')
       .select('fallback_service_id')
@@ -140,6 +157,39 @@ class Applier {
       .where('unite_connection_id', '=', connection.id)
       .execute())
       this.#visitTypes.set(v.raw_value, v.service_id);
+  }
+
+  /**
+   * A write from the CRM that Unite has CONFIRMED (the re-read shows it): the CRM booking follows the record Unite
+   * now holds, through the same path a poll uses (one event, origin sync, no change when nothing differs). A write that
+   * needs a person never reaches this: the booking is left as it was until the person decides.
+   */
+  async mirror(bookingId: string, record: UniteAppointment): Promise<void> {
+    await this.#loadMaps();
+    const l = await this.#tx.db
+      .selectFrom('platform.booking_external_link')
+      .select(['id', 'booking_id', 'appointment_id', 'clinic_id', 'fingerprint', 'raw_status', 'sync_state'])
+      .where('booking_id', '=', bookingId)
+      .executeTakeFirst();
+    if (!l) return;
+    await this.#change(
+      {
+        linkId: l.id,
+        bookingId: l.booking_id,
+        appointmentId: l.appointment_id,
+        clinicId: l.clinic_id,
+        fingerprint: l.fingerprint,
+        rawStatus: l.raw_status,
+        syncState: l.sync_state,
+      },
+      record,
+    );
+  }
+
+  async run(): Promise<void> {
+    const { change } = this.#in;
+    const { connection } = this.#in;
+    await this.#loadMaps();
 
     // changes first: a cancellation seen in this snapshot is what a new appointment of the same person may be linked to
     for (const c of change.changed) await this.#change(c.link, c.current);

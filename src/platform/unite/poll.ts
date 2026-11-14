@@ -108,7 +108,7 @@ export interface UniteDeps {
   applier: SyncApplier;
   alerts?: UniteAlerts;
   /** M3-09: true while the connection has a write pending or submitting (writes outrank polls) */
-  hasPendingWrite?: (tx: TenantTx, connectionId: string) => Promise<boolean>;
+  hasPendingWrite?: (tx: TenantTx, connectionId: string, locationId: string) => Promise<boolean>;
   /** the gap between two calls of one connection (default 500 ms: two a second, PADR-022); tests may set 0 */
   pacerGapMs?: number;
 }
@@ -410,7 +410,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         return { status: 'reschedule', notBefore: new Date(now.getTime() + 60 * 60_000) };
       if (c.window.nextDueAt > now) return { status: 'reschedule', notBefore: c.window.nextDueAt };
       const pending = deps.hasPendingWrite;
-      if (pending && (await ctx.inTenant((tx) => pending(tx, c.conn.id))))
+      if (pending && (await ctx.inTenant((tx) => pending(tx, c.conn.id, c.window.locationId))))
         return { status: 'reschedule', notBefore: new Date(now.getTime() + WRITE_YIELD_MS) };
 
       const conn: UniteConnectionRef = {
@@ -418,6 +418,8 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         environment: c.conn.environment,
         credentialRef: c.conn.credentialRef,
       };
+      // A write that finishes while this snapshot is being read may not be in it: the apply checks for that.
+      const readStartedAt = clock.now();
       const range = windowRange(c.window.kind, now, c.timeZone);
       let snapshot: UniteAppointment[];
       try {
@@ -490,6 +492,16 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           return { status: 'dropped', reason: 'unbound_or_changed' };
         if (bound.health !== 'healthy')
           return { status: 'reschedule', notBefore: new Date(at.getTime() + HOLD_RETRY_MS) };
+        // A write at this Location that was open, or finished, after the read began: the snapshot may predate it, and
+        // applying it would put the old values back over the write's result. Read again shortly instead.
+        const raced = await sql`
+          select 1 from platform.external_operation o
+            join platform.booking b on b.id = o.booking_id
+           where o.unite_connection_id = ${conn.id} and b.location_id = ${c.window.locationId}
+             and (o.state in ('pending', 'submitting', 'outcome_unknown') or o.updated_at >= ${readStartedAt})
+           limit 1`.execute(tx.db);
+        if (raced.rows.length > 0)
+          return { status: 'reschedule', notBefore: new Date(at.getTime() + WRITE_YIELD_MS) };
         const links = await loadLinks(
           tx,
           conn.id,

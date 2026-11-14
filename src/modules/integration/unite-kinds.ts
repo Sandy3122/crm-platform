@@ -19,7 +19,7 @@ import {
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { openAttention } from './attention.ts';
 import { patientOf } from './unite-patient.ts';
-import { type AttentionItem, createUniteSyncApplier } from './unite-sync.ts';
+import { type AttentionItem, createUniteSyncApplier, mirrorAppliedWrite } from './unite-sync.ts';
 
 export interface UniteKindOptions {
   clock: Clock;
@@ -82,6 +82,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
       clock: o.clock,
       apiFor,
       patientOf,
+      mirror: mirrorAppliedWrite({ clock: o.clock, registry, bus: o.bus }),
       ...(o.pacerGapMs !== undefined ? { pacerGapMs: o.pacerGapMs } : {}),
       openAttention: async (tx, item) => {
         await openAttention(tx, { clock: o.clock, registry }, item);

@@ -17,7 +17,6 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import { reconcileCreate } from './adapter.ts';
 import type { UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { type Pace, PacerBusy, paced, type UniteConnectionRef, UniteNotConfigured } from './poll.ts';
@@ -39,6 +38,8 @@ const HOLD_RETRY_MS = 5 * 60_000;
 const RECONCILE_EVERY_MS = 5 * 60_000; // the near-window cadence (PADR-046)
 const RECONCILE_MISSES_BEFORE_RETRY = 2;
 const BUSY_RETRY_MS = 1_000;
+/** The queue gives up on a write after this many attempts (its `retry.maxAttempts`): the operation then needs a person. */
+const WRITE_MAX_ATTEMPTS = 8;
 
 /** What the CRM wants, as ids, ISO times and codes only. */
 export interface WriteChange {
@@ -48,6 +49,8 @@ export interface WriteChange {
   start?: string;
   end?: string;
   status_code?: string;
+  /** the id Unite returned for an ACKNOWLEDGED create: from then on the create is reconciled by this id and never resent */
+  appointment_id?: string;
   reconcile_misses?: number;
   retried?: boolean;
 }
@@ -85,6 +88,21 @@ export interface WriteDeps {
     connectionId: string,
   ): Promise<PatientRef | null>;
   openAttention?: (tx: TenantTx, item: WriteAttention) => Promise<void>;
+  /**
+   * Called inside the transaction that marks an operation applied: the CRM booking follows the record Unite now holds
+   * (the re-read), so the two calendars agree and the poll sees "unchanged". Never called for a write that needs a person.
+   */
+  mirror?: (
+    tx: TenantTx,
+    i: {
+      connection: UniteConnectionRef;
+      locationId: string;
+      clinicId: string;
+      timeZone: string;
+      bookingId: string;
+      record: UniteAppointment;
+    },
+  ) => Promise<void>;
   pacerGapMs?: number;
 }
 
@@ -112,7 +130,10 @@ export async function requestExternalWrite(
     .selectFrom('platform.external_operation')
     .select('id')
     .where('unite_connection_id', '=', input.connectionId)
-    .where('appointment_key', '=', input.appointmentKey)
+    // one active operation per appointment key AND per booking (a create keeps its `new:` key after it succeeds)
+    .where((eb) =>
+      eb.or([eb('appointment_key', '=', input.appointmentKey), eb('booking_id', '=', input.bookingId)]),
+    )
     .where('state', 'in', ['pending', 'submitting', 'outcome_unknown'])
     .executeTakeFirst();
   if (active) throw new OperationInFlight();
@@ -143,16 +164,23 @@ export async function requestExternalWrite(
   return { operationId: op.id };
 }
 
-/** True while the connection has a write that has not finished: the poll yields to it (PADR-047). */
-export async function hasOpenWrite(tx: TenantTx, connectionId: string): Promise<boolean> {
-  const r = await tx.db
-    .selectFrom('platform.external_operation')
-    .select('id')
-    .where('unite_connection_id', '=', connectionId)
-    .where('state', 'in', ['pending', 'submitting', 'outcome_unknown'])
-    .limit(1)
-    .executeTakeFirst();
-  return r !== undefined;
+/**
+ * True while the connection has a write that has not finished: the poll yields to it (PADR-047). With a Location, only
+ * the writes of bookings at THAT Location count, so one clinic's write never stalls the polling of the others.
+ */
+export async function hasOpenWrite(
+  tx: TenantTx,
+  connectionId: string,
+  locationId?: string,
+): Promise<boolean> {
+  let q = tx.db
+    .selectFrom('platform.external_operation as o')
+    .innerJoin('platform.booking as b', 'b.id', 'o.booking_id')
+    .select('o.id')
+    .where('o.unite_connection_id', '=', connectionId)
+    .where('o.state', 'in', ['pending', 'submitting', 'outcome_unknown']);
+  if (locationId) q = q.where('b.location_id', '=', locationId);
+  return (await q.limit(1).executeTakeFirst()) !== undefined;
 }
 
 // ---- the work kind ---------------------------------------------------------------------------------------------
@@ -265,6 +293,31 @@ const localOf = (iso: string | undefined, zone: string): string | null => {
   return `${p.date} ${p.time}`;
 };
 /** The vendor's `dd-MM-yyyy HH:mm` (or the platform's own form, when no raw string was kept) as `YYYY-MM-DD HH:mm`. */
+const digitsOf = (v: string): string => v.replace(/\D/g, '');
+/**
+ * Did Unite create the appointment we asked for? Clinic, doctor, start and the patient's PIN must match; a mobile is
+ * compared only when both sides have one (the list may leave it out or format it differently) and the name is not
+ * compared at all (it is typed by the front desk). The PIN is what ties it to the person.
+ */
+export function matchesCreated(
+  a: UniteAppointment,
+  clinicId: string,
+  doctorId: string,
+  startLocal: string,
+  patient: { pin: string; mobile: string },
+): boolean {
+  if (
+    a.ClinicId !== clinicId ||
+    a.DoctorId !== doctorId ||
+    a.StartTime !== startLocal ||
+    a.PatientPIN !== patient.pin
+  )
+    return false;
+  const theirs = digitsOf(a.PatientMobile);
+  const ours = digitsOf(patient.mobile);
+  return theirs === '' || ours === '' || theirs === ours;
+}
+
 const rawToLocal = (raw: string): string | null => {
   const m = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}:\d{2})$/.exec(raw);
   if (m) return `${m[3]}-${m[2]}-${m[1]} ${m[4]}`;
@@ -303,7 +356,7 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
     pause: { maintenance: 'hold', suspended: 'hold' },
     // a failure that is not one of the typed ones is retried by the queue, but never blindly: every attempt starts by
     // reading the operation's state and reconciling before a resend
-    retry: { maxAttempts: 8, baseDelayMs: 5_000, maxDelayMs: 5 * 60_000 },
+    retry: { maxAttempts: WRITE_MAX_ATTEMPTS, baseDelayMs: 5_000, maxDelayMs: 5 * 60_000 },
     leaseMs: 150_000,
     timeoutMs: 120_000,
     deadLetterOwner: 'clinic_needs_attention',
@@ -332,6 +385,9 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
       } catch (e) {
         if (e instanceof UniteNotConfigured)
           return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
+        // building the client failed unexpectedly: the same last-attempt rule as for a failed call
+        if (ctx.item.attempt >= WRITE_MAX_ATTEMPTS)
+          return new Runner(ctx, deps, c, undefined as never).giveUp('unexpected_error');
         throw e;
       }
       const run = new Runner(ctx, deps, c, api);
@@ -342,7 +398,12 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
           return { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + BUSY_RETRY_MS) };
         if (e instanceof FencedOut) throw e;
         const kind = typedFailure(e);
-        if (kind === null) throw e;
+        if (kind === null) {
+          // The queue retries an unexpected failure, and would dead-letter the item at the limit while the operation
+          // stayed open (blocking the poll for ever, unseen). On the LAST attempt the operation goes to a person instead.
+          if (ctx.item.attempt >= WRITE_MAX_ATTEMPTS) return run.giveUp('unexpected_error');
+          throw e;
+        }
         return run.failed(kind);
       }
     },
@@ -432,6 +493,11 @@ class Runner {
     return { status: 'reschedule', notBefore: new Date(now.getTime() + RECONCILE_EVERY_MS) };
   }
 
+  /** The queue's last attempt failed unexpectedly: the operation needs a person, and the poll is released. */
+  giveUp(code: string): Promise<Outcome> {
+    return this.#needsAttention(code, 'operation_unknown');
+  }
+
   async #needsAttention(code: string, kind: 'operation_conflict' | 'operation_unknown'): Promise<Outcome> {
     await this.#in(async (tx) => {
       await setOp(tx, this.#clock, this.#c.op.id, { state: 'needs_attention', error_code: code });
@@ -454,8 +520,14 @@ class Runner {
   }
 
   /** Fresh read of ONE appointment (there is no get-by-id: a window around its day). */
-  async #fresh(appointmentId: string, aroundLocal: string): Promise<UniteAppointment | undefined> {
-    return (await this.#read(aroundLocal)).find((a) => a.AppointmentId === appointmentId);
+  async #fresh(appointmentId: string, around: string | string[]): Promise<UniteAppointment | undefined> {
+    // a move of more than a day: the appointment may be on its old day or its new one, so both are read
+    const days = [...new Set((Array.isArray(around) ? around : [around]).map((a) => a.slice(0, 10)))];
+    for (const day of days) {
+      const found = (await this.#read(`${day} 00:00`)).find((a) => a.AppointmentId === appointmentId);
+      if (found) return found;
+    }
+    return undefined;
   }
 
   async execute(): Promise<Outcome> {
@@ -510,6 +582,18 @@ class Runner {
           })
           .execute();
       }
+      await this.#deps.mirror?.(tx, {
+        connection: {
+          id: this.#c.conn.id,
+          environment: this.#c.conn.environment,
+          credentialRef: this.#c.conn.credentialRef,
+        },
+        locationId: (this.#c.binding as { locationId: string }).locationId,
+        clinicId: this.#clinic,
+        timeZone: this.#c.timeZone,
+        bookingId: this.#c.op.bookingId,
+        record: rec,
+      });
       // fenced by the claim: a lost claim rolls this back and the operation is read again by whoever holds it now
       if (!(await this.#ctx.stillClaimedIn(tx)))
         throw new FencedOut(this.#ctx.item.id, this.#ctx.item.attempt);
@@ -535,15 +619,11 @@ class Runner {
 
     // a reclaimed `submitting` item, or an unknown outcome: reconcile BEFORE any resend (PADR-005, 047)
     if (op.state === 'submitting' || op.state === 'outcome_unknown') {
-      const found = reconcileCreate(
-        await this.#read(startLocal),
-        this.#clinic,
-        ch.doctor_id,
-        startLocal,
-        patient.pin,
-        patient.mobile,
-        patient.name,
-      );
+      const window = await this.#read(startLocal);
+      // an ACKNOWLEDGED create (Unite returned an id) is looked for by that id, and is never resent: it exists
+      const found = ch.appointment_id
+        ? window.find((a) => a.AppointmentId === ch.appointment_id)
+        : window.find((a) => matchesCreated(a, this.#clinic, ch.doctor_id as string, startLocal, patient));
       if (found) return this.#applied(found);
       const misses = (ch.reconcile_misses ?? 0) + 1;
       if (misses < RECONCILE_MISSES_BEFORE_RETRY) {
@@ -558,8 +638,10 @@ class Runner {
           notBefore: new Date(this.#clock.now().getTime() + RECONCILE_EVERY_MS),
         };
       }
-      if (ch.retried) return this.#needsAttention('outcome_unknown', 'operation_unknown');
-      // not found after two searches: ONE retry, and only one
+      // acknowledged but never visible, or already retried once: a person decides; NOTHING is sent again
+      if (ch.appointment_id || ch.retried)
+        return this.#needsAttention('outcome_unknown', 'operation_unknown');
+      // not acknowledged and not found after two searches: ONE retry, and only one
       await this.#in((tx) =>
         setOp(tx, this.#clock, op.id, {
           state: 'pending',
@@ -581,19 +663,29 @@ class Runner {
       return Number(r.numUpdatedRows) > 0;
     });
     if (!marked) return { status: 'done' };
-    const id = await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
-      this.#api.createAppointment(this.#clinic, {
-        ClinicId: this.#clinic,
-        DoctorId: ch.doctor_id as string,
-        PatientPIN: patient.pin,
-        PatientName: patient.name,
-        PatientMobile: patient.mobile,
-        StartTime: startLocal,
-        EndTime: endLocal,
-        StatusCode: 'AAC',
-        VisitType: ch.visit_type ?? '',
-      }),
-    );
+    let id: string;
+    try {
+      id = await paced(this.#ctx, this.#deps, this.#c.conn.id, this.#pace, () =>
+        this.#api.createAppointment(this.#clinic, {
+          ClinicId: this.#clinic,
+          DoctorId: ch.doctor_id as string,
+          PatientPIN: patient.pin,
+          PatientName: patient.name,
+          PatientMobile: patient.mobile,
+          StartTime: startLocal,
+          EndTime: endLocal,
+          StatusCode: 'AAC',
+          VisitType: ch.visit_type ?? '',
+        }),
+      );
+    } catch (e) {
+      // the pacer was busy: the call was never made, so this is not an unknown outcome; try again as a fresh attempt
+      if (e instanceof PacerBusy) await this.#in((tx) => setOp(tx, this.#clock, op.id, { state: 'pending' }));
+      throw e;
+    }
+    // Unite accepted it: keep the id AT ONCE. From here on a lost read-back can only mean "not visible yet", never
+    // "not created", so the create is reconciled by this id and is never sent again.
+    await this.#in((tx) => setOp(tx, this.#clock, op.id, { change: { ...ch, appointment_id: id } }));
     // the answer is not enough (it carries no PIN): the patient is told only when a re-read confirms it
     const rec = await this.#fresh(id, startLocal);
     if (!rec) {
@@ -610,7 +702,7 @@ class Runner {
   /** The three-outcome rule after a write (or a timeout): landed, not applied, or something else changed. */
   async #judge(
     id: string,
-    aroundLocal: string,
+    aroundLocal: string | string[],
     before: UniteAppointment,
     landed: (a: UniteAppointment) => boolean,
     afterTimeout: boolean,
@@ -642,7 +734,8 @@ class Runner {
     const startLocal = localOf(ch.start, this.#c.timeZone);
     const endLocal = localOf(ch.end, this.#c.timeZone);
     if (!startLocal || !endLocal) return this.#needsAttention('bad_change', 'operation_conflict');
-    const aroundLocal = rawToLocal(link.rawStart) ?? startLocal;
+    // the old day (where the CRM last saw it) and the new one: a move of more than a day lands on the new day
+    const aroundLocal = [rawToLocal(link.rawStart) ?? startLocal, startLocal];
     const before = await this.#fresh(link.appointmentId, aroundLocal);
     if (!before) return this.#needsAttention('gone', 'operation_conflict');
     const doctor = ch.doctor_id ?? before.DoctorId;
