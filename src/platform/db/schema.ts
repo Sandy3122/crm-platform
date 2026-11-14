@@ -546,7 +546,99 @@ export interface LocationBookingConnectionTable {
   location_id: string;
   provider: string;
   state: Generated<'active' | 'disabled'>;
+  // M3-03: which Unite connection and clinic this Location is bound to (null for other providers)
+  unite_connection_id: string | null;
+  external_clinic_id: string | null;
+  finance_clinic_id: string | null;
   created_at: Generated<Date>;
+}
+
+/** M3-03 (migration 000034): the Unite adapter's tables. See PADR-079. */
+export interface UniteConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  environment: Generated<'sandbox' | 'production'>;
+  /** an opaque reference into the secret store, never the credential */
+  credential_ref: string;
+  state: Generated<'active' | 'disabled'>;
+  health: Generated<'healthy' | 'unhealthy' | 'paused'>;
+  consecutive_failures: Generated<number>;
+  last_success_at: Date | null;
+  last_failure_at: Date | null;
+  last_contract_check_at: Date | null;
+  last_contract_check_ok: boolean | null;
+  fallback_service_id: string | null;
+  pacer_next_call_at: Date | null;
+  pacer_lease_until: Date | null;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface UniteDoctorMapTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  doctor_id: string;
+  external_name: string;
+  resource_id: string;
+  created_at: Generated<Date>;
+}
+
+export interface UniteVisitTypeMapTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  raw_value: string;
+  service_id: string | null;
+  first_seen_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface ContactExternalRefTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_id: string;
+  connection_id: string;
+  kind: string;
+  scope: Generated<string>;
+  value: string;
+  created_at: Generated<Date>;
+}
+
+export interface BookingExternalLinkTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  booking_id: string;
+  unite_connection_id: string;
+  clinic_id: string;
+  appointment_id: string;
+  doctor_id: string | null;
+  visit_type_raw: string | null;
+  raw_start: string;
+  raw_end: string;
+  raw_status: string;
+  fingerprint: string;
+  sync_state: Generated<'in_sync' | 'missing_in_external' | 'needs_attention'>;
+  first_seen_at: Generated<Date>;
+  last_seen_at: Generated<Date>;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
+}
+
+export interface UniteWindowStateTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  location_id: string;
+  window_kind: 'near' | 'recent' | 'far' | 'nightly' | 'sweep';
+  next_due_at: Date;
+  last_attempt_at: Date | null;
+  last_complete_at: Date | null;
+  first_load_completed_at: Date | null;
+  last_row_count: number | null;
+  consecutive_failures: Generated<number>;
 }
 
 export interface LocationBookingRuleTable {
@@ -1248,6 +1340,12 @@ export interface DB {
   'platform.booking_service_eligibility': BookingServiceEligibilityTable;
   'platform.location_booking_rule': LocationBookingRuleTable;
   'platform.location_booking_connection': LocationBookingConnectionTable;
+  'platform.unite_connection': UniteConnectionTable;
+  'platform.unite_doctor_map': UniteDoctorMapTable;
+  'platform.unite_visit_type_map': UniteVisitTypeMapTable;
+  'contact.external_ref': ContactExternalRefTable;
+  'platform.booking_external_link': BookingExternalLinkTable;
+  'platform.unite_window_state': UniteWindowStateTable;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;

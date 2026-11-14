@@ -1,0 +1,294 @@
+// Proof A1, M3 coverage (M3-03; claude/14 section 2a; PADR-003, 015, 019): every tenant table migration 000034 added
+// (the Unite adapter's tables) has row level security enabled and forced with exactly the standard policy, each
+// tenant holds rows in it, tenant B cannot see, change or remove tenant A's rows, and a row of tenant B cannot point
+// at tenant A's connection, doctor, service, Contact or booking (the composite foreign keys carry the tenant).
+// Synthetic data only.
+import { readdirSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from '../../src/platform/db/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
+
+type Side = { tenantId: string; locationId: string; ids: Record<string, string> };
+let t: TestDb;
+let A: Side;
+let B: Side;
+
+const EXPECTED = [
+  'platform.unite_connection',
+  'platform.unite_doctor_map',
+  'platform.unite_visit_type_map',
+  'contact.external_ref',
+  'platform.booking_external_link',
+  'platform.unite_window_state',
+];
+
+async function seed(name: string): Promise<Side> {
+  const tn = await makeTenant(t.db, name, 'AE');
+  const ids: Record<string, string> = {};
+  const locationId = tn.locationIds[0] as string;
+  await t.db.withTenant(tn.tenantId, async ({ db }) => {
+    const one = async <T>(q: ReturnType<typeof sql<T>>) => (await q.execute(db)).rows[0] as T;
+    ids.service = (
+      await one<{ id: string }>(
+        sql`insert into platform.booking_service (name, duration_minutes) values ('Unmapped visit type', 30) returning id`,
+      )
+    ).id;
+    ids.connection = (
+      await one<{ id: string }>(
+        sql`insert into platform.unite_connection (name, credential_ref, fallback_service_id)
+            values (${`${name} Unite`}, 'sec_unite_connection_00000000000000000000000000000000', ${ids.service}) returning id`,
+      )
+    ).id;
+    ids.resource = (
+      await one<{ id: string }>(
+        sql`insert into platform.bookable_resource (name) values (${`${name} doctor`}) returning id`,
+      )
+    ).id;
+    await sql`insert into platform.unite_doctor_map (unite_connection_id, doctor_id, external_name, resource_id)
+              values (${ids.connection}, 'D-1', 'Dr Test', ${ids.resource})`.execute(db);
+    await sql`insert into platform.unite_visit_type_map (unite_connection_id, raw_value, service_id)
+              values (${ids.connection}, 'Check-up', ${ids.service})`.execute(db);
+    ids.contact = (
+      await one<{ id: string }>(
+        sql`insert into contact.contact (name, created_at, updated_at) values (${`${name} person`}, now(), now()) returning id`,
+      )
+    ).id;
+    await sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+              values (${ids.contact}, ${ids.connection}, 'unite_pin', 'C-1', 'P-100')`.execute(db);
+    ids.booking = (
+      await one<{ id: string }>(
+        sql`insert into platform.booking (location_id, service_id, starts_at, ends_at, capacity)
+            values (${locationId}, ${ids.service}, '2026-06-02T09:00:00Z', '2026-06-02T09:30:00Z', 1) returning id`,
+      )
+    ).id;
+    await sql`insert into platform.booking_external_link
+                (booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+              values (${ids.booking}, ${ids.connection}, 'C-1', 'A-1', '02-06-2026 09:00', '02-06-2026 09:30', 'AAC', 'f00')`.execute(
+      db,
+    );
+    await sql`insert into platform.unite_window_state (unite_connection_id, location_id, window_kind, next_due_at)
+              values (${ids.connection}, ${locationId}, 'near', '2026-06-02T09:00:00Z')`.execute(db);
+  });
+  return { tenantId: tn.tenantId, locationId, ids };
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  A = await seed('M3 Tenant A');
+  B = await seed('M3 Tenant B');
+}, 60_000);
+afterAll(async () => {
+  await t?.dispose();
+});
+
+describe('A1 M3 tables (migration 000034)', () => {
+  it('the tables found in the migration are exactly the six M3 tables', () => {
+    const fromMigration = [
+      ...new Set(
+        readdirSync('migrations/committed')
+          .filter((f) => /^000034-/.test(f))
+          .flatMap((f) =>
+            [
+              ...readFileSync(`migrations/committed/${f}`, 'utf8').matchAll(
+                /create table (?:if not exists )?(\w+\.\w+)/gi,
+              ),
+            ].map((m) => m[1] as string),
+          ),
+      ),
+    ];
+    // before the commit the SQL is still in current.sql
+    const source =
+      fromMigration.length > 0
+        ? fromMigration
+        : [
+            ...new Set(
+              [
+                ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+                  /create table (?:if not exists )?(\w+\.\w+)/gi,
+                ),
+              ].map((m) => m[1] as string),
+            ),
+          ];
+    expect([...source].sort()).toEqual([...EXPECTED].sort());
+  });
+
+  it.each(EXPECTED)(
+    '%s: row level security enabled and forced, exactly the standard policy, tenant_id NOT NULL',
+    async (table) => {
+      const [schema, name] = table.split('.');
+      const root = await t.raw('postgres');
+      const r = await root.query(
+        `select c.relrowsecurity, c.relforcerowsecurity,
+              (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
+              (select p.polname::text from pg_policy p where p.polrelid = c.oid limit 1) as polname,
+              (select pg_get_expr(p.polqual, p.polrelid) from pg_policy p where p.polrelid = c.oid limit 1) as expr,
+              (select a.attnotnull from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id') as notnull
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2`,
+        [schema, name],
+      );
+      expect(r.rows[0], table).toMatchObject({
+        relrowsecurity: true,
+        relforcerowsecurity: true,
+        policies: 1,
+        polname: 'tenant_isolation',
+        expr: '(tenant_id = platform.current_tenant_id())',
+        notnull: true,
+      });
+    },
+  );
+
+  it.each(EXPECTED)(
+    '%s: each tenant sees its own rows only; tenant B cannot see, change or remove tenant A rows',
+    async (table) => {
+      const tbl = sql.raw(table);
+      const rowsOf = (s: Side) =>
+        t.db.withTenant(
+          s.tenantId,
+          async ({ db }) =>
+            (await sql<{ tenant_id: string }>`select tenant_id from ${tbl} x`.execute(db)).rows,
+        );
+      const a = await rowsOf(A);
+      const b = await rowsOf(B);
+      expect(a.length, `${table}: tenant A has rows`).toBeGreaterThan(0);
+      expect(b.length, `${table}: tenant B has rows`).toBeGreaterThan(0);
+      expect(new Set(a.map((r) => r.tenant_id))).toEqual(new Set([A.tenantId]));
+      expect(new Set(b.map((r) => r.tenant_id))).toEqual(new Set([B.tenantId]));
+      for (const stmt of [
+        sql`update ${tbl} set tenant_id = tenant_id where tenant_id = ${A.tenantId}`,
+        sql`delete from ${tbl} where tenant_id = ${A.tenantId}`,
+      ]) {
+        const touched = await t.db
+          .withTenant(B.tenantId, async ({ db }) => Number((await stmt.execute(db)).numAffectedRows ?? 0))
+          .catch((e: Error) => {
+            expect(e.message).toMatch(/permission denied/);
+            return 0;
+          });
+        expect(touched).toBe(0);
+      }
+      expect((await rowsOf(A)).length).toBe(a.length);
+    },
+  );
+
+  it('without a tenant context nothing is visible', async () => {
+    for (const table of EXPECTED) {
+      const n = await t.db.withPlatform(
+        async ({ db }) =>
+          (await sql<{ n: number }>`select count(*)::int as n from ${sql.raw(table)}`.execute(db)).rows[0]?.n,
+      );
+      expect(n, table).toBe(0);
+    }
+  });
+
+  it("a row of tenant B cannot reference tenant A's connection, doctor resource, service, Contact or booking", async () => {
+    const cases: [string, ReturnType<typeof sql>][] = [
+      [
+        'doctor map -> connection',
+        sql`insert into platform.unite_doctor_map (unite_connection_id, doctor_id, external_name, resource_id)
+            values (${A.ids.connection}, 'D-X', 'Dr X', ${B.ids.resource})`,
+      ],
+      [
+        'doctor map -> resource',
+        sql`insert into platform.unite_doctor_map (unite_connection_id, doctor_id, external_name, resource_id)
+            values (${B.ids.connection}, 'D-Y', 'Dr Y', ${A.ids.resource})`,
+      ],
+      [
+        'visit type -> service',
+        sql`insert into platform.unite_visit_type_map (unite_connection_id, raw_value, service_id)
+            values (${B.ids.connection}, 'Other', ${A.ids.service})`,
+      ],
+      [
+        'external ref -> contact',
+        sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+            values (${A.ids.contact}, ${B.ids.connection}, 'unite_pin', 'C-9', 'P-9')`,
+      ],
+      [
+        'external ref -> connection',
+        sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+            values (${B.ids.contact}, ${A.ids.connection}, 'unite_pin', 'C-9', 'P-8')`,
+      ],
+      [
+        'booking link -> booking',
+        sql`insert into platform.booking_external_link
+              (booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+            values (${A.ids.booking}, ${B.ids.connection}, 'C-1', 'A-9', 'x', 'y', 'AAC', 'f')`,
+      ],
+      [
+        'window state -> connection',
+        sql`insert into platform.unite_window_state (unite_connection_id, location_id, window_kind, next_due_at)
+            values (${A.ids.connection}, ${B.locationId}, 'far', '2026-06-02T09:00:00Z')`,
+      ],
+      [
+        'connection -> fallback service',
+        sql`insert into platform.unite_connection (name, credential_ref, fallback_service_id)
+            values ('Sneaky', 'sec_unite_connection_11111111111111111111111111111111', ${A.ids.service})`,
+      ],
+    ];
+    for (const [name, stmt] of cases) {
+      const err = await t.db
+        .withTenant(B.tenantId, async ({ db }) => {
+          await stmt.execute(db);
+          return null;
+        })
+        .catch((e: Error) => e);
+      expect(err, name).toBeInstanceOf(Error);
+      expect((err as Error).message, name).toMatch(/foreign key|violates/);
+    }
+  });
+
+  it('the constraints that make the adapter safe hold: one booking per appointment, one active binding per clinic', async () => {
+    const dupAppointment = t.db.withTenant(A.tenantId, async ({ db }) => {
+      const booking = (
+        await sql<{
+          id: string;
+        }>`insert into platform.booking (location_id, service_id, starts_at, ends_at, capacity)
+          values (${A.locationId}, ${A.ids.service}, '2026-06-03T09:00:00Z', '2026-06-03T09:30:00Z', 1) returning id`.execute(
+          db,
+        )
+      ).rows[0]?.id;
+      await sql`insert into platform.booking_external_link
+                  (booking_id, unite_connection_id, clinic_id, appointment_id, raw_start, raw_end, raw_status, fingerprint)
+                values (${booking}, ${A.ids.connection}, 'C-1', 'A-1', 'x', 'y', 'AAC', 'f')`.execute(db);
+    });
+    await expect(dupAppointment).rejects.toThrow(/duplicate key|unique/);
+    // the same PIN at the same clinic is one reference; at another clinic it is another
+    const samePin = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+                values (${A.ids.contact}, ${A.ids.connection}, 'unite_pin', 'C-1', 'P-100')`.execute(db);
+    });
+    await expect(samePin).rejects.toThrow(/duplicate key|unique/);
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+                values (${A.ids.contact}, ${A.ids.connection}, 'unite_pin', 'C-2', 'P-100')`.execute(db);
+    });
+    // a clinic is bound to one Location at a time
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into platform.location_booking_connection (location_id, provider, unite_connection_id, external_clinic_id)
+                values (${A.locationId}, 'unite', ${A.ids.connection}, 'C-1')`.execute(db);
+    });
+    const second = t.db.withTenant(A.tenantId, async ({ db }) => {
+      const loc2 = (
+        await sql<{ id: string }>`insert into platform.location (name, country_code, time_zone, phone_country)
+          values ('Second', 'AE', 'Asia/Dubai', 'AE') returning id`.execute(db)
+      ).rows[0]?.id;
+      await sql`insert into platform.location_booking_connection (location_id, provider, unite_connection_id, external_clinic_id)
+                values (${loc2}, 'unite', ${A.ids.connection}, 'C-1')`.execute(db);
+    });
+    await expect(second).rejects.toThrow(/duplicate key|unique/);
+    // the unused id helper keeps the import honest
+    expect(uuidv7()).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('a Unite PIN is never stored without its clinic (two clinics, one PIN, would be one patient)', async () => {
+    const noScope = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into contact.external_ref (contact_id, connection_id, kind, scope, value)
+                values (${A.ids.contact}, ${A.ids.connection}, 'unite_pin', '', 'P-777')`.execute(db);
+    });
+    await expect(noScope).rejects.toThrow(/check constraint|violates/);
+    // another kind may have no scope
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into contact.external_ref (contact_id, connection_id, kind, value)
+                values (${A.ids.contact}, ${A.ids.connection}, 'other_ref', 'X-1')`.execute(db);
+    });
+  });
+});
