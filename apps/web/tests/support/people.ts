@@ -137,6 +137,14 @@ export function peopleServer(initial: S['BookingDetail'], opts: PeopleOptions = 
   return { routes, calls, detail, data };
 }
 
+/** One POST /v1/search as the browser sent it. */
+export interface Searched {
+  url: URL;
+  method: string;
+  headers: Record<string, string>;
+  body: { entity_type: string; name?: string; phone?: string; external_ref?: string; limit?: number; cursor?: string };
+}
+
 /** The Contacts of a tenant: a list read 25 at a time with a cursor, and one read per Contact. Every list request is kept. */
 export function contactsServer(
   total: number,
@@ -158,5 +166,48 @@ export function contactsServer(
     const n = Number(new URL(route.request().url()).pathname.slice(-10));
     return json(named(n))(route);
   };
-  return { routes: { '/v1/contacts': list, '/v1/contacts/:id': one } as Record<string, Answer>, urls, idOf: (n: number) => coreId('contact', n) };
+  // POST /v1/search (M3-01): every request is kept (its address, headers and body). A name is matched as a prefix of each
+  // word; a phone answers the Contact whose number is the last two digits (...07 is Test Contact 7). 50 a page, cursor-N.
+  const searches: Searched[] = [];
+  const search: Answer = (route) => {
+    const request = route.request();
+    const body = request.postDataJSON() as Searched['body'];
+    searches.push({ url: new URL(request.url()), method: request.method(), headers: request.headers(), body });
+    const all = Array.from({ length: total }, (_, i) => ({ n: i + 1, c: named(i + 1) })).filter(({ n, c }) => {
+      if (body.name !== undefined) {
+        const words = body.name.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+        const have = (c.name ?? '').toLocaleLowerCase().split(/\s+/);
+        return words.every((w) => have.some((h) => h.startsWith(w)));
+      }
+      if (body.phone !== undefined) return Number(body.phone.replace(/\D/g, '').slice(-2)) === n;
+      return false;
+    }).map(({ c }) => c);
+    const from = Number((body.cursor ?? 'cursor-0').replace('cursor-', ''));
+    const size = body.limit ?? 50;
+    const page = all.slice(from, from + size);
+    const end = from + page.length;
+    return route.fulfill({
+      json: {
+        data: page.map((c) => {
+          // the hints the API adds under a name: the last four digits of the primary phone, and the date of birth
+          const phones = (c.contact_points ?? []).filter((p) => p.kind === 'phone');
+          const phone = phones.find((p) => p.primary) ?? phones[0];
+          return {
+            id: c.id,
+            name: c.name ?? '',
+            location_id: c.location_id ?? null,
+            date_of_birth: c.date_of_birth ?? null,
+            phone_last4: phone ? phone.display.replace(/\D/g, '').slice(-4) : null,
+          };
+        }),
+        next_cursor: end < all.length ? `cursor-${end}` : null,
+      },
+    });
+  };
+  return {
+    routes: { '/v1/contacts': list, '/v1/contacts/:id': one, '/v1/search': search } as Record<string, Answer>,
+    urls,
+    searches,
+    idOf: (n: number) => coreId('contact', n),
+  };
 }
