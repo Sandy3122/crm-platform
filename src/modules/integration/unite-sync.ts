@@ -91,7 +91,7 @@ const mapStatus = (
   return { attendee: m.mapped.attendee, booking: m.mapped.booking, known: true };
 };
 
-/** The hook `unite.write` calls inside the transaction that marks an operation applied (see `Applier.mirror`). */
+/** The hook the Unite write kind calls inside the transaction that marks an operation applied (see `Applier.mirror`). */
 export function mirrorAppliedWrite(deps: UniteSyncDeps): NonNullable<WriteDeps['mirror']> {
   return async (tx, i) => {
     await new Applier(tx, deps, {

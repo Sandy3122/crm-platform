@@ -315,6 +315,10 @@ export function matchesCreated(
   patient: { pin: string; mobile: string },
 ): boolean {
   if (a.ClinicId !== clinicId || a.DoctorId !== doctorId || a.StartTime !== startLocal) return false;
+  // A CANCELLED appointment is never "the one we just created" by attributes: the search reads the cancelled list too,
+  // and a patient who cancelled this very slot earlier would otherwise be matched to the old, cancelled appointment.
+  // (An appointment whose id Unite acknowledged is found by that id, not by this match.)
+  if (a.StatusCode === 'CVI') return false;
   // A create carries no PIN (Unite finds the patient by name and mobile, or makes a new one), so the match is the
   // person's PIN OR the same mobile number: a duplicate patient made by that create must still be found, or the one
   // retry after a lost answer would make a second duplicate.
@@ -550,12 +554,18 @@ class Runner {
     return n >= WRITE_MAX_ATTEMPTS - 1 || this.#ctx.item.attempt >= WRITE_MAX_ATTEMPTS;
   }
 
-  /** The queue's last attempt failed unexpectedly: the operation needs a person, and the poll is released. */
-  /** A write that must not be sent (the live-write switch is off): a person sees it, nothing reaches Unite. */
+  /**
+   * A write that must not be sent (the live-write switch is off): a person sees it, nothing reaches Unite. An operation
+   * that is already past `pending` may have landed, so it is filed as an unknown outcome, not as a conflict.
+   */
   refuse(code: string): Promise<Outcome> {
-    return this.#needsAttention(code, 'operation_conflict');
+    return this.#needsAttention(
+      code,
+      this.#c.op.state === 'pending' ? 'operation_conflict' : 'operation_unknown',
+    );
   }
 
+  /** The queue's last attempt failed unexpectedly: the operation needs a person, and the poll is released. */
   giveUp(code: string): Promise<Outcome> {
     return this.#needsAttention(code, 'operation_unknown');
   }
