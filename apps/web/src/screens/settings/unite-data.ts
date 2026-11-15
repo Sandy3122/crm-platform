@@ -13,6 +13,7 @@ import { useCursorList } from '@/records/hooks';
 import { t } from '@/records/t';
 import { useWrite, type WriteHeaders } from '@/records/write';
 import { liftRefusal, type Op } from './unite-rules';
+import { notHealthyWords } from './unite-sync-words';
 import { bookingsWord, bookingWord } from './unite-words';
 
 type S = components['schemas'];
@@ -96,6 +97,12 @@ export function refusalWords(op: Op, error: ApiError): string | null {
         'This Location still has {bookings} from Unite ahead. Disconnect it once they have passed or been cancelled in Unite.',
         { bookings: bookingsWord() },
       );
+    case 'unite_sync_not_healthy':
+      return notHealthyWords(false);
+    case 'unite_sync_no_locations':
+      return t('unite.error.syncNoLocations', 'Connect a Location first.');
+    case 'unite_sync_too_soon':
+      return t('unite.error.syncTooSoon', 'Sync now was pressed a moment ago. Try again in a few minutes.');
   }
   // 503 (`database_unavailable`): the API does not say why, so neither does this blame one cause
   if (error.status === 503 && (op === 'create' || op === 'rotate')) {
@@ -119,6 +126,8 @@ interface WriteSpec<B extends object, W> {
   id?: string;
   /** which rendered field a server field belongs to (null: the form shows none) */
   place?: (field: string) => string | null;
+  /** words of this screen's own for a refusal, tried before the shared ones (null: the shared ones) */
+  words?: (error: ApiError) => string | null;
   call: (body: B, headers: WriteHeaders) => Promise<ApiResult<W>>;
 }
 
@@ -132,7 +141,7 @@ export function useUniteWrite<B extends object, W>(spec: WriteSpec<B, W>) {
     ...(spec.id ? { recordId: spec.id } : {}),
     precondition: 'none',
     place: spec.place ?? (() => null),
-    messageFor: (error) => refusalWords(spec.op, error),
+    messageFor: (error) => spec.words?.(error) ?? refusalWords(spec.op, error),
     send: (body, headers) => lifted(spec.op, spec.call(body, headers)),
   });
 }
@@ -181,3 +190,16 @@ export const mapVisitType =
       params: { path: { id, visitTypeId }, header: key(h) },
       body,
     });
+
+export type ScheduleBody = { mode: 'continuous' | 'scheduled' | 'manual'; times?: string[]; days?: number[] };
+
+export const setSyncSchedule = (id: string) => (body: ScheduleBody, h: WriteHeaders) =>
+  api().POST('/v1/integrations/unite/connections/{id}/sync-schedule', {
+    params: { path: { id }, header: key(h) },
+    body,
+  });
+
+export const syncNow = (id: string) => (_: Record<string, never>, h: WriteHeaders) =>
+  api().POST('/v1/integrations/unite/connections/{id}/sync-now', {
+    params: { path: { id }, header: key(h) },
+  });
