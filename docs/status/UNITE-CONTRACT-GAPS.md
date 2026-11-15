@@ -35,6 +35,10 @@ against the sandbox and read 143 appointments, 7 days of slots and patient recor
 No staff route sends writes yet (PADR-061), so W1 to W3 are exercised only by tests and by the workflow and assistant
 paths of later milestones. **No write has been sent to the sandbox.**
 
+## What M3-18 did with these facts (2026-11-15)
+
+L4 (two lists) is now explicit in the interface (`getAllAppointments(..., { cancelled })`, `readBothLists`) and paced call by call; the simulator and the local fake model it (the "vanish" behaviour survives only as a fault). Already-cancelled appointments that the CRM never knew are not tracked. W1's create without a PIN is modelled in the simulator (duplicate patients are possible and tested). Writes stay unsent: a live-write switch (off by default) and a scan test. Synthetic fixtures shaped like the sandbox answers live in `test/support/sandbox-shapes.ts`. Decisions: PADR-079 Amendment 1, PADR-046 and PADR-047 amendments (PROPOSED).
+
 ## Still open (for Unite or the owner)
 
 | # | Question | Default meanwhile |
@@ -47,6 +51,8 @@ paths of later milestones. **No write has been sent to the sandbox.**
 | O6 | Rate limits, retention, the production host and token for go-live; the vendor's first token for the `uniteemr.org` host. | The pacer's 500 ms gap and one concurrent call per connection. |
 | O7 | Rotate the App Key and the portal password: the earlier consolidated note held them in plain text and may have been shared (the handover says so). | Owner action. |
 | O8 | The money endpoints (consume-once: delivered records are archived after a fetch; mapping 1020): **never called**; a future consumer must write the full raw response to durable storage first (Q-055). | Not part of M3. |
+| O9 | What does a window with NO appointments answer (live list and cancelled list)? Status Success with `Data: []`, `Data: null`, or something else (the patient search answered "No Data Found" as `Exception`)? | The client treats `Success` with no `Data` or an empty array as an empty list and any other answer without rows as a refused request; the poll then keeps the window unknown. A read-only probe of an empty window would settle it (needs the owner's say-so). |
+| O10 | Does an appointment's end time or length change when the start time does not? | The fingerprint holds the start time, doctor, status and patient number only: a change of length alone is not noticed (a known gap; changing the fingerprint would mark every stored appointment changed once). |
 
 ## Side effect to know about
 

@@ -1,6 +1,6 @@
 # M3 close — Unite adapter, simulator first (2026-11-14)
 
-**Status: M3 is built on the branch `m3-unite-adapter` (all 17 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No live Unite endpoint was called at any point.**
+**Status: M3 is built on the branch `m3-unite-adapter` (all 17 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No write was ever sent to Unite and no money endpoint was ever called; the only live calls were the read-only sandbox reads of M3-17 (section 4, gap 2).**
 
 Written by the main session (Claude Code). Facts come from `git log`, `docs/build/TASKS-M3.md`, `docs/status/PROOFS.md` and the runs named below, all on 2026-11-14. The plan was drafted with an Opus planner from a `context-scout` brief; every owner decision in the plan was taken as recommended under your standing instruction of 2026-11-14.
 
@@ -63,13 +63,44 @@ M2's open list (`docs/status/M2-CLOSE.md` §6) still stands: the oasdiff line, P
 | 1 | Accept PADR-079 (first load, the sync entry, the mapping rules) | Accept |
 | 2 | The erased-patient rule (gap 1) | Build the fingerprint and the attention item before the first real tenant |
 | 3 | PADR-041: the secret store's region (UAE or the deployment's) | Amend to the deployment region at the next decision session |
-| 4 | The live proofs of Q-046 B with the clinic's written agreement | Schedule them before go-live; they decide the wire names and the two contradicted behaviours |
+| 4 | The live proofs of Q-046 B with the clinic's written agreement | Schedule them before go-live; they decide the production behaviour of the two lists, a live write test (writes stay off until then), the empty-window answer (O9) and the remaining open questions of the register |
 | 5 | The AWS Secrets Manager implementation | A go-live task with the AWS accounts |
 | 6 | Finance (Q-055): the consume-once redesign | Decide at the first Unite production consumer; M3 only keeps the simulator side |
-| 7 | Raise the web bundle budget (recommend 420 kB for M3) or ask for the Unite chunk to be reduced | Raise to 420 kB; the gate is yours |
+| 7 | The web bundle budget | **Decided by the owner on 2026-11-15: raised to 420 kB** (`apps/web/package.json`); done |
 | 8 | Confirm that the database migrations 000034 and 000035 were committed under your standing authorisation of 2026-11-14 (it is recorded only in the agent notes) | Confirm |
 | 9 | Set `UNITE_SANDBOX_URL` to `https://ucexternalapiprod.uniteuae.care` (the host Unite's own Explorer uses for the sandbox; the token says `TEST`), and rotate the App Key and the portal password if the earlier consolidated note was shared | Do both; the environment guard protects the CRM either way |
 | 10 | Merge the branch (one pull request; GitHub Actions is blocked by billing, so no green checks exist), then release `prod` with the tags `release/M1`, `release/M2`, `release/M3` | After item 1 of M2's list, item 7 here and the local gate run in section 2 |
+| 11 | Accept the amendments to ACCEPTED decisions, all PROPOSED in `docs/decisions/05f_*.md`: PADR-079 Amendment 1 (§13.1), PADR-046 (§13.2), PADR-047 (§13.3), PADR-046 sync schedule (§13.4) | Accept |
+| 12 | The first-load rule was taken as recommended AND widened: an appointment that arrives already cancelled and was never known is not tracked in any poll (not only a first load); a visit booked and cancelled between two polls leaves no trace | Accept |
+| 13 | Visit types are not needed at launch (every synced booking uses the fallback service) until Unite says where a visit type can be read | Accept |
+| 14 | The sync schedule is chosen per connection by an administrator (continuous, at set times, only on "Sync now"), default unchanged (§13.4) | Accept |
+| 15 | Agree a live WRITE test with Unite before the live-write switch is ever turned on; before that, gate the switch per connection (isolation audit L3) and fix the unknown-outcome filing | Schedule with the live proofs |
+| 16 | Ask Unite (register O1 to O6, O9, O10) | Send the list with the live-proof request |
+
+## 5b. M3-18 (2026-11-15): the simulator, the poll and the first load now follow the real contract
+
+What changed after the vendor documents and the sandbox (register: `docs/status/UNITE-CONTRACT-GAPS.md`):
+
+- **Two lists, two paced calls.** `UniteApi.getAllAppointments` reads ONE list per call (`{ cancelled: true }` for the cancelled list); `readBothLists` merges them; the poll, the daily check and the write runner's fresh read use it through the pacer. If either read fails the window is unknown. Cancellations are changes, not absences (test: ten live appointments all cancelled give ten changes and no mass-absence alert).
+- **Already-cancelled appointments we never knew are not tracked** (no Contact, booking or link), in a first load and in later polls. This widens the owner's recommended answer ("on a first load") on purpose: the windows overlap, so a skipped appointment would otherwise be created by the next window's poll. A cancellation of a known appointment is still followed. Cost: a visit booked and cancelled between two polls leaves no trace.
+- **Simulator and local fake follow the contract**: live and cancelled lists (`vanish` kept only as a fault), doctor-less appointments, `Exception` answers (fault `request_refused`), a fault on the cancelled list only, the vendor mobile form, and a create without a PIN that finds the patient by name and mobile (a different spelling makes a duplicate patient). Synthetic fixtures shaped like the sandbox answers: `test/support/sandbox-shapes.ts`; the fake builds every answer from them; `test/unite-sandbox-shapes.test.ts`.
+- **Writes stay unsent, by two locks.** A live-write switch (`writesEnabled`, default OFF in `registerUniteKinds`): a requested write goes to a person at once (`writes_not_enabled`) and does not hold the poll; a scan test (`test/unite-writes-guard.test.ts`) shows no product code names `requestExternalWrite` or the write work kind. No write has ever been sent to Unite.
+- **Decision records**: PADR-079 Amendment 1 (§13.1), PADR-046 amendment (§13.2), PADR-047 amendment (§13.3), all PROPOSED, in `docs/decisions/05f_*.md`.
+- **Credential form**: optional write-only `initial_token` field and a clear environment label (sandbox: test data only; production: real clinic data) on the settings page.
+- **Mutation checks** (rule broken on purpose, named tests failed, restored): the skip rule, the write switch, the two-list read.
+- **Plain-words explanation of the whole integration**: `docs/architecture/UNITE_INTEGRATION_EXPLAINED.md`.
+
+Taken as recommended under the standing instruction: first-load skip (above), visit types not needed at launch (fallback service), two reads per window. **Left to the owner: the bundle budget** (a gate change is never automatic).
+
+Still open for Unite (register section O): visit type source, name search, how a create can name a patient, the meaning of `modifieddatetime`, the complete status list, rate limits and the production host. The RefreshToken call has only run against the local fake (a live refresh needs the owner's say-so).
+
+## 5c. M3-19 (2026-11-15): the sync schedule is configurable
+
+On the owner's instruction, each connection has a sync mode chosen on the Unite settings page by a user with `integrations.manage`: keep in step all day (default, unchanged), at set times (times and weekdays in each Location's own time zone), or only when "Sync now" is pressed; "Sync now" works in every mode (once in five minutes). Migration 000036 (four columns, expand only), `src/platform/unite/schedule.ts` (pure, DST-tested), the poll and the watch honour it (the no-news alert waits the longest planned gap plus 30 minutes, and is off for manual; no daily check for manual), two routes (`sync-schedule`, `sync-now`) with OpenAPI, tests (17 pure, 8 API on the database including 404 isolation and permissions, 3 poll, 4 watch), and the screen. Decision: PADR-046 amendment §13.4 (PROPOSED).
+
+## 5d. Review fixes after the M3-18 reviews (2026-11-15)
+
+Isolation audit: no high or medium. Fixed: the reconcile after a lost create no longer matches a CANCELLED appointment (test); an operation that is already past `pending` when the write switch is off is filed as an unknown outcome, not a conflict (test); the guard scan now covers `src` and the web app, names the switch, and has mutation cases. Independent review: the second read of a run now waits for its pacer turn instead of sending the window back when another worker took it (test with a real competitor); an empty window answered `Success` with no data is an empty list (test); the owner list, the proof wording and the plain-words document were corrected. **Kept as known gaps** (none blocks the merge): the live-write switch is process-wide, not per connection (before the first live write); the fingerprint has no end time (O10); an oversized cancelled list re-reads the live list at each split level; the no-news alert watches only the `near` window; the Unite error classes still live in `simulator.ts`.
 
 ## 6. Project Knowledge documents to update at the next `/sync-knowledge`
 
