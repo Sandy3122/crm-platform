@@ -63,6 +63,21 @@ export {
 } from './poll.ts';
 export type { ExternalSlot, QueryDeps } from './query.ts';
 export { listExternalSlots, searchExternalPatients, withPacedCall } from './query.ts';
+export type { ScheduleRefusal, SyncMode, SyncSchedule } from './schedule.ts';
+export {
+  ALL_DAYS,
+  isoWeekday,
+  longestGapMs,
+  MANUAL_PARK_MS,
+  MANUAL_SYNC_MIN_GAP_MS,
+  MAX_SYNC_TIMES,
+  nextDueUnder,
+  nextScheduledRun,
+  normaliseSchedule,
+  SCHEDULE_ALERT_GRACE_MS,
+  SYNC_MODES,
+  silenceLimitMs,
+} from './schedule.ts';
 export { simulatedUniteApi } from './simulated-api.ts';
 export {
   fingerprint,
@@ -121,6 +136,7 @@ export {
 export type { ExternalWriteKind, PatientRef, WriteAttention, WriteChange, WriteDeps } from './write.ts';
 export {
   hasOpenWrite,
+  matchesCreated,
   OperationInFlight,
   requestExternalWrite,
   UNITE_WRITE_KIND,
