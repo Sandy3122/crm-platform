@@ -75,8 +75,11 @@ export interface World {
   /** every write the browser sent, in order */
   sent: Sent[];
   /** an answer used for a write instead of the normal one (a refusal): by action */
-  refuse: Partial<Record<'create' | 'rotate' | 'bind' | 'unbind' | 'pause' | 'resume' | 'map', Answer>>;
+  refuse: Partial<Record<'create' | 'rotate' | 'bind' | 'unbind' | 'pause' | 'resume' | 'map' | 'schedule' | 'syncNow', Answer>>;
 }
+
+/** The next planned time the mock reports for a connection that is not manual (a fixed, synthetic instant). */
+export const NEXT_SYNC = '2030-03-11T04:00:00.000Z';
 
 export const emptyWorld = (): World => ({ conns: [], bindings: {}, visits: {}, doctors: {}, sent: [], refuse: {} });
 
@@ -102,6 +105,7 @@ export function uniteRoutes(w: World): Record<string, Answer> {
   };
   const detail = (c: S['UniteConnection']) => ({
     ...c,
+    next_sync_at: c.sync_mode === 'manual' ? null : NEXT_SYNC,
     last_contract_check_at: null,
     last_contract_check_ok: null,
     locations: w.bindings[c.id] ?? [],
@@ -142,6 +146,19 @@ export function uniteRoutes(w: World): Record<string, Answer> {
     }),
     '/v1/integrations/unite/connections/:id/pause': action('pause', setHealth('paused')),
     '/v1/integrations/unite/connections/:id/resume': action('resume', setHealth('healthy')),
+    '/v1/integrations/unite/connections/:id/sync-schedule': action('schedule', (r) => {
+      const c = find(r);
+      const body = r.request().postDataJSON() as { mode: 'continuous' | 'scheduled' | 'manual'; times?: string[]; days?: number[] };
+      c.sync_mode = body.mode;
+      c.sync_times = body.mode === 'scheduled' ? (body.times ?? []) : [];
+      c.sync_days = body.mode === 'scheduled' ? (body.days ?? [1, 2, 3, 4, 5, 6, 7]) : [1, 2, 3, 4, 5, 6, 7];
+      return c;
+    }),
+    '/v1/integrations/unite/connections/:id/sync-now': action('syncNow', (r) => {
+      const c = find(r);
+      c.last_manual_sync_at = '2030-03-11T08:00:00.000Z';
+      return c;
+    }),
     '/v1/integrations/unite/connections/:id/bind': action(
       'bind',
       (r) => {
