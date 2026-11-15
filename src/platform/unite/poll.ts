@@ -497,8 +497,13 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         // the claim is held until this transaction commits: a lost claim rolls the whole apply back
         if (!(await ctx.stillClaimedIn(tx))) throw new FencedOut(ctx.item.id, ctx.item.attempt);
         // The binding may have changed while Unite was being asked (no transaction was open): an unbind, a rebind to
-        // another clinic or connection, a pause. Re-read it under a row lock, in the transaction that applies: an unbind
-        // waits for this apply, and an apply never writes bookings into a Location that Scheduling owns again (A8).
+        // another clinic or connection, a pause, a new schedule. Read it again under row locks, in the transaction that
+        // applies: an unbind or a change of schedule waits for this apply (or this apply waits for it), and an apply never
+        // writes bookings into a Location that Scheduling owns again (A8). The CONNECTION row is locked first and the
+        // binding second, the order the admin routes take, so the two never wait for each other in a circle.
+        await sql`select 1 from platform.unite_connection where id = ${conn.id} for no key update`.execute(
+          tx.db,
+        );
         const bound = (
           await sql<{
             clinic_id: string;

@@ -239,8 +239,15 @@ async function reschedulePoll(
     update platform.work_item set not_before = ${due}
      where kind = 'unite.poll' and ref_type = 'unite_window_state' and ref_id = ${w.id} and state = 'ready'
     returning id`.execute(c.tx.db);
-  // a poll that is running right now writes its own next time when it ends (from the schedule as it is then)
-  if (moved.rows.length === 0)
+  if (moved.rows.length > 0) return;
+  // No ready item. If the poll of this window is RUNNING (claimed) it puts itself back on the queue when it ends, at the
+  // time the schedule gives then: a second ready item with the same key would break the one-ready-item rule when the
+  // running one is requeued. An item is enqueued only when none exists at all.
+  const running = await sql`
+    select 1 from platform.work_item
+     where kind = 'unite.poll' and ref_type = 'unite_window_state' and ref_id = ${w.id} and state = 'claimed'
+     limit 1`.execute(c.tx.db);
+  if (running.rows.length === 0)
     await enqueueWindowPoll(c.tx, c.registry, c.clock, { ...w, connectionId }, due);
 }
 
@@ -430,12 +437,13 @@ export async function bindLocation(
     )
     .returning(['id', 'window_kind', 'next_due_at'])
     .execute();
+  // an earlier bind of this Location (unbound since) may have left a ready poll item parked far ahead (a manual or
+  // scheduled connection): it is moved to the first-load time, never left behind it
   for (const w of windows)
-    await enqueueWindowPoll(
-      c.tx,
-      c.registry,
-      c.clock,
-      { id: w.id, connectionId, locationId: input.locationId, kind: w.window_kind },
+    await reschedulePoll(
+      c,
+      connectionId,
+      { id: w.id, kind: w.window_kind, locationId: input.locationId },
       new Date(w.next_due_at),
     );
   // the connection's operations watch (absence of success, the daily contract check); one per connection
