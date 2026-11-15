@@ -13,6 +13,7 @@ import { enqueue, type Outcome, type Pool, type WorkKind, type WorkRegistry } fr
 import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
 import { PacerBusy, paced, type UniteConnectionRef, UniteNotConfigured } from './poll.ts';
+import { type SyncSchedule, silenceLimitMs } from './schedule.ts';
 import {
   UniteAuthError,
   UniteOversizedError,
@@ -156,7 +157,11 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
               state: string;
               health: string;
               last_contract_check_at: Date | null;
-            }>`select id, environment, credential_ref, state, health, last_contract_check_at
+              sync_mode: SyncSchedule['mode'];
+              sync_times: string[];
+              sync_days: number[];
+            }>`select id, environment, credential_ref, state, health, last_contract_check_at,
+                      sync_mode, sync_times, sync_days
                from platform.unite_connection where id = ${connectionId}`.execute(tx.db)
           ).rows[0],
       );
@@ -181,13 +186,19 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
              where w.unite_connection_id = ${connectionId} and w.window_kind = 'near'`.execute(tx.db)
           ).rows,
       );
+      // How long without a complete snapshot is normal depends on the schedule: 30 minutes when the connection keeps in
+      // step all day, the longest planned gap plus 30 minutes at set times, and never an alert when it is manual.
+      const silenceLimit = silenceLimitMs(
+        { mode: conn.sync_mode, times: conn.sync_times, days: conn.sync_days },
+        ABSENCE_AFTER_MS,
+      );
       // a paused or unhealthy connection is already shown as such: the absence alert is for a connection that should work
-      if (conn.health === 'healthy') {
+      if (conn.health === 'healthy' && silenceLimit !== null) {
         for (const w of rows) {
           // "since": the last complete snapshot, or (never had one) when the window first became due
           const since = new Date(w.last_complete_at ?? w.next_due_at);
           const silentMs = now.getTime() - since.getTime();
-          if (silentMs >= ABSENCE_AFTER_MS && !w.success_alert_at) {
+          if (silentMs >= silenceLimit && !w.success_alert_at) {
             await ctx.inTenant((tx) =>
               sql`update platform.unite_window_state set success_alert_at = ${now} where id = ${w.id}`.execute(
                 tx.db,
@@ -199,7 +210,7 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
               locationId: w.location_id,
               minutes: Math.floor(silentMs / 60_000),
             });
-          } else if (silentMs < ABSENCE_AFTER_MS && w.success_alert_at) {
+          } else if (silentMs < silenceLimit && w.success_alert_at) {
             await ctx.inTenant((tx) =>
               sql`update platform.unite_window_state set success_alert_at = null where id = ${w.id}`.execute(
                 tx.db,
@@ -214,7 +225,8 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
       const due =
         !conn.last_contract_check_at ||
         now.getTime() - new Date(conn.last_contract_check_at).getTime() >= CONTRACT_CHECK_EVERY_MS;
-      if (due && conn.health === 'healthy' && rows.length > 0) {
+      // (a manual connection is asked nothing until someone presses "Sync now": no daily check either)
+      if (due && conn.health === 'healthy' && rows.length > 0 && conn.sync_mode !== 'manual') {
         const ref: UniteConnectionRef = {
           id: conn.id,
           environment: conn.environment,

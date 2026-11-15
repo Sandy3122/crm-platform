@@ -18,6 +18,7 @@ import { enqueue, FencedOut, type Outcome, type WorkKind, type WorkRegistry } fr
 import { massAbsenceGuard, parseZonedTime } from './adapter.ts';
 import { readBothLists, type UniteApi } from './api.ts';
 import { UniteRequestError } from './http.ts';
+import { nextDueUnder, type SyncSchedule } from './schedule.ts';
 import {
   fingerprint,
   UniteAuthError,
@@ -27,7 +28,7 @@ import {
   UniteTimeoutError,
 } from './simulator.ts';
 import type { UniteAppointment } from './types.ts';
-import { nextDueAt, splitWindow, WINDOWS, type WindowKind, windowRange } from './windows.ts';
+import { splitWindow, WINDOWS, type WindowKind, windowRange } from './windows.ts';
 
 export const UNITE_POLL_KIND = 'unite.poll';
 
@@ -160,6 +161,7 @@ interface PollContext {
     credentialRef: string;
     state: string;
     health: string;
+    schedule: SyncSchedule;
   };
   binding: { clinicId: string } | null;
   timeZone: string;
@@ -179,12 +181,16 @@ async function loadContext(tx: TenantTx, windowId: string): Promise<PollContext 
     credential_ref: string;
     state: string;
     health: string;
+    sync_mode: SyncSchedule['mode'];
+    sync_times: string[];
+    sync_days: number[];
     time_zone: string;
     clinic_id: string | null;
     nightly_done: boolean;
   }>`
     select w.id, w.window_kind, w.location_id, w.next_due_at, w.first_load_completed_at, w.consecutive_failures,
-           c.id as conn_id, c.environment, c.credential_ref, c.state, c.health, l.time_zone,
+           c.id as conn_id, c.environment, c.credential_ref, c.state, c.health,
+           c.sync_mode, c.sync_times, c.sync_days, l.time_zone,
            (select b.external_clinic_id from platform.location_booking_connection b
              where b.location_id = w.location_id and b.unite_connection_id = c.id and b.state = 'active') as clinic_id,
            coalesce((select n.first_load_completed_at is not null from platform.unite_window_state n
@@ -211,6 +217,7 @@ async function loadContext(tx: TenantTx, windowId: string): Promise<PollContext 
       credentialRef: row.credential_ref,
       state: row.state,
       health: row.health,
+      schedule: { mode: row.sync_mode, times: row.sync_times, days: row.sync_days },
     },
     binding: row.clinic_id ? { clinicId: row.clinic_id } : null,
     timeZone: row.time_zone,
@@ -241,10 +248,14 @@ export interface Pace {
   nextAt: number;
 }
 
+/** A read after the first one of a run tries this many times (one gap apart) before the run is sent back. */
+const LATER_CALL_TRIES = 12;
+
 /**
  * One paced call: lease, call with no transaction open, release (also when the call fails). The FIRST call of a run
- * that finds the pacer busy sends the run back (PacerBusy). Later calls of the same run (a split window) wait out
- * their own gap here, so a run that has started keeps going.
+ * that finds the pacer busy sends the run back (PacerBusy). A LATER call of the same run (the cancelled list after the
+ * live list, or a split window) waits out its own gap and, when another worker has taken the turn meanwhile, tries
+ * again a few times before giving up: the run has already spent a call, and a window is two reads (PADR-079, 11).
  */
 export async function paced<T>(
   ctx: Parameters<WorkKind['handler']>[0],
@@ -254,10 +265,16 @@ export async function paced<T>(
   call: () => Promise<T>,
 ): Promise<T> {
   const gap = deps.pacerGapMs ?? PACER_GAP_MS;
-  const wait = pace.nextAt - deps.clock.now().getTime();
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-  const at = new Date(Math.max(deps.clock.now().getTime(), pace.nextAt));
-  if (!(await ctx.inTenant((tx) => acquirePacer(tx, connectionId, at, gap)))) throw new PacerBusy();
+  const tries = pace.nextAt > 0 ? LATER_CALL_TRIES : 1;
+  let at = new Date(0);
+  for (let i = 0; ; i++) {
+    const wait = pace.nextAt - deps.clock.now().getTime();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    at = new Date(Math.max(deps.clock.now().getTime(), pace.nextAt));
+    if (await ctx.inTenant((tx) => acquirePacer(tx, connectionId, at, gap))) break;
+    if (i + 1 >= tries) throw new PacerBusy();
+    await new Promise((resolve) => setTimeout(resolve, Math.max(gap, 1)));
+  }
   pace.nextAt = at.getTime() + gap;
   try {
     return await call();
@@ -483,8 +500,16 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         // another clinic or connection, a pause. Re-read it under a row lock, in the transaction that applies: an unbind
         // waits for this apply, and an apply never writes bookings into a Location that Scheduling owns again (A8).
         const bound = (
-          await sql<{ clinic_id: string; c_state: string; health: string }>`
-            select b.external_clinic_id as clinic_id, c.state as c_state, c.health
+          await sql<{
+            clinic_id: string;
+            c_state: string;
+            health: string;
+            sync_mode: SyncSchedule['mode'];
+            sync_times: string[];
+            sync_days: number[];
+          }>`
+            select b.external_clinic_id as clinic_id, c.state as c_state, c.health,
+                   c.sync_mode, c.sync_times, c.sync_days
               from platform.location_booking_connection b
               join platform.unite_connection c on c.id = b.unite_connection_id
              where b.location_id = ${c.window.locationId} and b.unite_connection_id = ${conn.id} and b.state = 'active'
@@ -547,7 +572,15 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           now: at,
           change,
         });
-        const next = nextDueAt(c.window.kind, at, c.window.locationId);
+        // when this window is next due depends on the connection's schedule: every few minutes, at the set times, or only on request
+        // (the schedule is the one read under the lock above: a change made while Unite was being asked still counts)
+        const next = nextDueUnder(
+          { mode: bound.sync_mode, times: bound.sync_times, days: bound.sync_days },
+          c.window.kind,
+          at,
+          c.window.locationId,
+          c.timeZone,
+        );
         await sql`update platform.unite_window_state
                      set last_attempt_at = ${at}, last_complete_at = ${at}, last_row_count = ${snapshot.length},
                          consecutive_failures = 0, next_due_at = ${next},

@@ -477,7 +477,12 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
       // the caller makes the two calls (`readBothLists`) so each one is paced, and a failure of either leaves the
       // window unknown.
       const query = opts?.cancelled ? { ...window, include_cancelled_appointment: 'true' } : window;
-      const rows = limited(rowsOf(await call('GET', WIRE.paths.appointments, { query })));
+      // A window with no appointment may be answered `Status: "Success"` with no `Data` (null): that is an empty list.
+      // Any other answer without rows is a shape problem. (The sandbox has not shown an empty window yet: register O9.)
+      const body = await call('GET', WIRE.paths.appointments, { query });
+      const empty =
+        isObj(body) && body.Status === 'Success' && (body.Data === null || body.Data === undefined);
+      const rows = empty ? [] : limited(rowsOf(body));
       // one row per appointment id, whatever the answer holds: a repeated id must not become two bookings
       const byId = new Map<string, UniteAppointment>();
       for (const o of rows) {
