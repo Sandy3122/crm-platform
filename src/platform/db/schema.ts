@@ -571,6 +571,13 @@ export interface UniteConnectionTable {
   fallback_service_id: string | null;
   pacer_next_call_at: Date | null;
   pacer_lease_until: Date | null;
+  /** M3-19: when the connection is synced (continuous windows, set times, or only on request) */
+  sync_mode: Generated<'continuous' | 'scheduled' | 'manual'>;
+  /** 'HH:MM' in each Location's own time zone, scheduled mode only */
+  sync_times: Generated<string[]>;
+  /** ISO weekdays, 1 = Monday ... 7 = Sunday, scheduled mode only */
+  sync_days: Generated<number[]>;
+  last_manual_sync_at: Date | null;
   version: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
