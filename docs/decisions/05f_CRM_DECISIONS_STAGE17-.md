@@ -1204,7 +1204,7 @@ Status: PROPOSED, awaiting the owner (drafted 2026-11-15, M3-19, on the owner's 
 2. In `scheduled` mode every window of a Location (near, recent, far, nightly, sweep) is read at each planned time, each read still paced and still two lists (PADR-079 decision 11). In `manual` mode the windows are parked 30 days ahead and only "Sync now" or a change of mode brings them forward.
 3. **Sync now**: works in every mode; every window of the connection's bound Locations becomes due at once; at most once in five minutes; refused (400, `errors[]` code) while the connection is paused or unhealthy (`not_healthy`), with no bound Location (`no_locations`), or too soon (`sync_too_soon`). No new Problem code.
 4. A change of mode takes effect at once: all windows and their queued poll items are moved to their next time under the new choice in the same transaction; a poll that is running reads the schedule again under the binding lock when it ends. A first load after a bind always runs once, whatever the mode.
-5. The **absence-of-success alert** (30 minutes) becomes: 30 minutes in `continuous`; the longest planned gap over the week plus 30 minutes in `scheduled`; none in `manual`. The **daily contract check** does not run in `manual`.
+5. The **absence-of-success alert** (30 minutes) becomes: 30 minutes in `continuous`; the longest planned gap over the week plus 90 minutes in `scheduled` (30 minutes, and an hour because on the night the clocks go back a gap is an hour longer in real time); none in `manual`. The **daily contract check** does not run in `manual`.
 6. Audit and change feed: `integration.unite.sync_schedule_changed` (mode and counts only) and `integration.unite.sync_requested`. Stored on `platform.unite_connection` (migration 000036, expand only: `sync_mode`, `sync_times`, `sync_days`, `last_manual_sync_at`, defaults keep today's behaviour).
 
 Layers: tenant configuration (mode, times, days, per connection); core platform capability (the schedule rules, the poll and watch honouring them); no vertical code.
@@ -1234,6 +1234,9 @@ Less frequent sync means the CRM's copy is older by up to the longest planned ga
 - A very sparse schedule (once a week) makes the alert threshold a week: shown to the administrator as the next planned sync; the screen says plainly that the copy can be that old.
 - Several Locations at the same times all fire together: reads of one connection are paced (one call at a time, two a second), so a run takes minutes, not seconds.
 - "Sync now" can be pressed by any administrator: limited to once in five minutes and audited.
+- Changing the mode (for example manual to continuous) brings every window forward without the five-minute limit; it is bounded by the per-connection pacer (one call at a time, two a second), needs `integrations.manage` and is audited. Accepted for now.
+- Under `manual` a read that fails is still retried on a backoff (capped at one hour) until it succeeds: a started sync is finished.
+- A schedule saved while an older build is still running is ignored by that build until it is replaced (release note: replace every copy before choosing a schedule).
 
 ### Operational Impact
 

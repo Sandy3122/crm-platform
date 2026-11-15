@@ -91,7 +91,7 @@ A **Sync now** button works in every choice (once in five minutes at most, and o
 
 What changes when you choose less often:
 - The CRM's copy can be **older** by up to the gap between two syncs. That is the trade-off you are choosing.
-- The "no news from Unite for 30 minutes" alert **waits as long as the longest planned gap** plus 30 minutes (for example a weekday-only schedule allows a weekend), and is **off** for "only when I press Sync now".
+- The "no news from Unite for 30 minutes" alert **waits as long as the longest planned gap** plus an hour and a half (30 minutes, and an hour for the night the clocks go back) (for example a weekday-only schedule allows a weekend), and is **off** for "only when I press Sync now".
 - The once-a-day check that Unite still answers in the shape we expect is **not done** for "only when I press Sync now"; it still runs daily for the other two.
 - Everything else (the two reads, pacing, the first-load rule, never cancelling on a guess) is the same.
 
