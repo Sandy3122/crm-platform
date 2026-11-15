@@ -24,8 +24,9 @@ import { SettingsPage } from './frame';
 import { type Connection, useConnection, useConnections } from './unite-data';
 import { ConnectionView, LIST_PATH, useFocusHeading } from './unite-detail';
 import { CreateConnectionForm } from './unite-forms';
-import { environmentWord, HealthBadge, HealthBanner, IdText, useWhen } from './unite-parts';
+import { EnvironmentBadge, HealthBadge, HealthBanner, IdText, useWhen } from './unite-parts';
 import { healthKind, isConnectionId } from './unite-rules';
+import { syncLine } from './unite-schedule';
 import { bookingsWord } from './unite-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
@@ -48,7 +49,7 @@ function ConnectionCard({ connection }: { connection: Connection }) {
           </span>
           <div className="min-w-0">
             <h2 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{connection.name}</h2>
-            <p className={QUIET}>{environmentWord(connection.environment)}</p>
+            <EnvironmentBadge environment={connection.environment} />
           </div>
         </div>
         <HealthBadge kind={kind} />
@@ -57,6 +58,15 @@ function ConnectionCard({ connection }: { connection: Connection }) {
         {success
           ? t('unite.card.lastSuccess', 'Last success: {when}', { when: success })
           : t('unite.status.never', 'No successful read yet')}
+      </p>
+      <p data-sync-line className={QUIET}>
+        {syncLine(
+          connection,
+          (detail.data?.locations ?? []).flatMap((b) => {
+            const place = lookup.byId.get(b.location_id);
+            return place ? [{ name: place.name, zone: place.time_zone }] : [];
+          }),
+        )}
       </p>
       <div className="flex flex-col gap-1">
         <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">

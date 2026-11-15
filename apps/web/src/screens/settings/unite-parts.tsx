@@ -1,7 +1,7 @@
 // Small shared pieces of the Unite settings (M3-12): the health badge and banner, and where a time is read.
 // Health is told in words and an icon, never by colour alone. The words say what is known: `unhealthy` is set only
 // when Unite refused the saved sign-in details, so that is what it says.
-import { CircleAlert, CircleCheck, CirclePause, Power } from 'lucide-react';
+import { Building2, CircleAlert, CircleCheck, CirclePause, FlaskConical, Power } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
@@ -48,6 +48,26 @@ export function environmentWord(environment: 'sandbox' | 'production'): string {
   return environment === 'production'
     ? t('unite.environment.production', 'Production')
     : t('unite.environment.sandbox', 'Sandbox');
+}
+
+/**
+ * The environment in words and an icon, never by colour alone: test data or real clinic data. Neutral on purpose: a
+ * healthy Production connection is not a problem, so it must not read as a warning (the caution is in the create sheet).
+ */
+export function EnvironmentBadge({ environment }: { environment: 'sandbox' | 'production' }) {
+  const live = environment === 'production';
+  return (
+    <Badge variant="outline" data-environment={environment} className="gap-1.5">
+      <Icon
+        icon={live ? Building2 : FlaskConical}
+        name={live ? 'Building2' : 'FlaskConical'}
+        className="size-3.5"
+      />
+      {live
+        ? t('unite.environment.production.long', 'Production: real clinic data')
+        : t('unite.environment.sandbox.long', 'Sandbox: test data only')}
+    </Badge>
+  );
 }
 
 /**

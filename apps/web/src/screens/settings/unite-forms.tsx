@@ -5,9 +5,12 @@
 // not in a log, not in an error (a refusal is worded from its code, never from what was sent). The sheet unmounts its
 // form when it closes, which drops the state; nothing is kept as a draft and no field is ever filled in again. The
 // key field is a password field with autocomplete off, so the browser neither shows it nor offers to remember it.
+// The optional first token follows exactly the same rules as the key; it is sent only when something was typed.
+import { CircleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
+import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { SelectField } from '@/records/form-fields';
@@ -21,7 +24,8 @@ import {
   rotateCredentials,
   useUniteWrite,
 } from './unite-data';
-import { type Check, checkText, LIMITS } from './unite-rules';
+import { EnvironmentBadge } from './unite-parts';
+import { type Check, checkOptional, checkText, credentialBody, LIMITS } from './unite-rules';
 import { bookingsWord } from './unite-words';
 
 const words = (check: Check): string | undefined =>
@@ -43,14 +47,18 @@ const SECRET = {
 function CredentialFields({
   appId,
   appKey,
+  initialToken,
   setAppId,
   setAppKey,
+  setInitialToken,
   errors,
 }: {
   appId: string;
   appKey: string;
+  initialToken: string;
   setAppId: (v: string) => void;
   setAppKey: (v: string) => void;
+  setInitialToken: (v: string) => void;
   errors: Record<string, string | undefined>;
 }) {
   return (
@@ -86,6 +94,21 @@ function CredentialFields({
       >
         <Input {...SECRET} />
       </FormField>
+      <FormField
+        name="initial_token"
+        label={t('unite.field.initialToken', 'First token (optional)')}
+        description={t(
+          'unite.field.initialToken.help',
+          'Only if Unite sent you one with your App ID and key. Most connections do not need it. It is not shown again after you save.',
+        )}
+        type="password"
+        value={initialToken}
+        onChange={setInitialToken}
+        validationBehavior="aria"
+        {...(errors.initial_token ? { error: errors.initial_token } : {})}
+      >
+        <Input {...SECRET} />
+      </FormField>
     </>
   );
 }
@@ -95,10 +118,12 @@ export function CreateConnectionForm({ onClose }: { onClose: () => void }) {
   const [environment, setEnvironment] = useState<'sandbox' | 'production'>('sandbox');
   const [appId, setAppId] = useState('');
   const [appKey, setAppKey] = useState('');
+  const [initialToken, setInitialToken] = useState('');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const write = useUniteWrite({
     op: 'create',
-    place: (field) => (['name', 'environment', 'app_id', 'app_key'].includes(field) ? field : null),
+    place: (field) =>
+      ['name', 'environment', 'app_id', 'app_key', 'initial_token'].includes(field) ? field : null,
     call: createConnection,
   });
   const submit = async () => {
@@ -106,14 +131,14 @@ export function CreateConnectionForm({ onClose }: { onClose: () => void }) {
       name: words(checkText(name, LIMITS.name)),
       app_id: words(checkText(appId, LIMITS.credential)),
       app_key: words(checkText(appKey, LIMITS.credential)),
+      initial_token: words(checkOptional(initialToken, LIMITS.token)),
     };
     setErrors(found);
-    if (found.name || found.app_id || found.app_key) return;
+    if (found.name || found.app_id || found.app_key || found.initial_token) return;
     const done = await write.submit({
       name: name.trim(),
       environment,
-      app_id: appId.trim(),
-      app_key: appKey.trim(),
+      ...credentialBody({ appId, appKey, initialToken }),
     });
     if (done) {
       // the sheet closes and its form, with the key in it, is dropped
@@ -149,10 +174,14 @@ export function CreateConnectionForm({ onClose }: { onClose: () => void }) {
       <SelectField
         name="environment"
         label={t('unite.field.environment', 'Environment')}
-        description={t(
-          'unite.field.environment.help',
-          'Use Sandbox to try things out. Production is your live Unite system.',
-        )}
+        description={
+          environment === 'sandbox'
+            ? t(
+                'unite.field.environment.help.sandbox',
+                'Use Sandbox to try things out. Unite’s test system has “prod” in its web address. That is expected. The CRM asks Unite whether this is a test connection and stops if it is not.',
+              )
+            : t('unite.field.environment.help.production', 'Production is your live Unite system.')
+        }
         value={environment}
         options={[
           { id: 'sandbox', label: t('unite.environment.sandbox', 'Sandbox') },
@@ -160,11 +189,29 @@ export function CreateConnectionForm({ onClose }: { onClose: () => void }) {
         ]}
         onChange={(v) => setEnvironment(v === 'production' ? 'production' : 'sandbox')}
       />
+      <div className="flex flex-col items-start gap-1.5">
+        <EnvironmentBadge environment={environment} />
+        {environment === 'production' ? (
+          <p className="flex items-start gap-1.5 text-[length:var(--text-sm)] text-[var(--color-ink)]">
+            <Icon
+              icon={CircleAlert}
+              name="CircleAlert"
+              className="mt-0.5 size-4 shrink-0 text-[var(--color-warning)]"
+            />
+            {t(
+              'unite.environment.production.caution',
+              'Production reads and changes real clinic data. Check the details before you add it.',
+            )}
+          </p>
+        ) : null}
+      </div>
       <CredentialFields
         appId={appId}
         appKey={appKey}
+        initialToken={initialToken}
         setAppId={setAppId}
         setAppKey={setAppKey}
+        setInitialToken={setInitialToken}
         errors={errors}
       />
     </SheetForm>
@@ -180,21 +227,23 @@ export function ReplaceCredentialsForm({
 }) {
   const [appId, setAppId] = useState('');
   const [appKey, setAppKey] = useState('');
+  const [initialToken, setInitialToken] = useState('');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const write = useUniteWrite({
     op: 'rotate',
     id: connection.id,
-    place: (field) => (field === 'app_id' || field === 'app_key' ? field : null),
+    place: (field) => (field === 'app_id' || field === 'app_key' || field === 'initial_token' ? field : null),
     call: rotateCredentials(connection.id),
   });
   const submit = async () => {
     const found = {
       app_id: words(checkText(appId, LIMITS.credential)),
       app_key: words(checkText(appKey, LIMITS.credential)),
+      initial_token: words(checkOptional(initialToken, LIMITS.token)),
     };
     setErrors(found);
-    if (found.app_id || found.app_key) return;
-    const done = await write.submit({ app_id: appId.trim(), app_key: appKey.trim() });
+    if (found.app_id || found.app_key || found.initial_token) return;
+    const done = await write.submit(credentialBody({ appId, appKey, initialToken }));
     if (done) {
       onClose();
       toast(t('unite.credentials.saved', 'Credentials replaced'));
@@ -215,11 +264,16 @@ export function ReplaceCredentialsForm({
           'The new App ID and key replace the saved ones. The saved ones are never shown, so they cannot be read back.',
         )}
       </p>
+      <div className="flex flex-col items-start gap-1.5">
+        <EnvironmentBadge environment={connection.environment} />
+      </div>
       <CredentialFields
         appId={appId}
         appKey={appKey}
+        initialToken={initialToken}
         setAppId={setAppId}
         setAppKey={setAppKey}
+        setInitialToken={setInitialToken}
         errors={errors}
       />
     </SheetForm>

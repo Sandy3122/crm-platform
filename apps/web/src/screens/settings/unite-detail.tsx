@@ -38,8 +38,17 @@ import {
   type VisitType,
 } from './unite-data';
 import { BindLocationForm, ReplaceCredentialsForm } from './unite-forms';
-import { environmentWord, Fact, HealthBadge, HealthBanner, IdText, useWhen } from './unite-parts';
+import {
+  EnvironmentBadge,
+  environmentWord,
+  Fact,
+  HealthBadge,
+  HealthBanner,
+  IdText,
+  useWhen,
+} from './unite-parts';
 import { freeLocations, healthActions, healthKind, mappableServices } from './unite-rules';
+import { SyncSection } from './unite-schedule';
 import { bookingsWord } from './unite-words';
 
 export const LIST_PATH = '/settings/integrations/unite';
@@ -410,7 +419,6 @@ export function ConnectionView({ id, headingRef }: { id: string; headingRef: Ref
       {t('unite.credentials.button', 'Replace credentials')}
     </Button>
   );
-  const success = when(c.last_success_at);
   const failure = when(c.last_failure_at);
   return (
     <SettingsPage
@@ -435,13 +443,13 @@ export function ConnectionView({ id, headingRef }: { id: string; headingRef: Ref
           <Fact label={t('unite.status.health', 'Health')}>
             <HealthBadge kind={kind} />
           </Fact>
-          <Fact label={t('unite.status.environment', 'Environment')}>{environmentWord(c.environment)}</Fact>
-          <Fact label={t('unite.status.lastSuccess', 'Last success')}>
-            {success ?? t('unite.status.never', 'No successful read yet')}
+          <Fact label={t('unite.status.environment', 'Environment')}>
+            <EnvironmentBadge environment={c.environment} />
           </Fact>
           {failure ? <Fact label={t('unite.status.lastFailure', 'Last failure')}>{failure}</Fact> : null}
         </dl>
       </RecordSection>
+      <SyncSection connection={c} kind={kind} when={when} />
       <LocationsSection connection={c} />
       <VisitTypesSection connection={c} />
       <DoctorsSection connection={c} />
