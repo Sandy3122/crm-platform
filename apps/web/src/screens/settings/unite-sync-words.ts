@@ -1,5 +1,5 @@
 // Words of the Unite sync panel that need no record word, kept apart from unite-words.ts so a plain-node test can load them.
-import { t } from '@/records/t';
+import { t } from '../../records/t';
 
 /** The refusal "not healthy" of Sync now, worded by what the client knows: a refused sign-in needs new credentials first. */
 export function notHealthyWords(failing: boolean): string {
