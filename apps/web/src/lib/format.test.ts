@@ -9,12 +9,16 @@ import {
   formatDateTime,
   formatMoney,
   instantToZonedInput,
+  listWords,
   localeFor,
   moneyInputValue,
   parseMoneyInput,
   safeZone,
+  weekdayName,
+  zoneCity,
   zonedInputToInstant,
   zoneLabel,
+  zoneOffset,
 } from './format';
 
 beforeAll(() => {
@@ -270,5 +274,23 @@ describe('a Location gives the region of the formats, not the language (M1-19)',
     expect(localeFor({ timeZone: 'Asia/Dubai' })).toBe('en');
     expect(localeFor({ formatLocale: 'not a tag' })).toBe('en');
     expect(localeFor({ formatLocale: 'en' })).toBe('en'); // no region to take
+  });
+});
+
+describe('weekday names, lists and zone names for a settings line', () => {
+  it('names an ISO weekday, Monday first', () => {
+    expect(weekdayName(1)).toBe('Monday');
+    expect(weekdayName(7, 'short')).toBe('Sun');
+  });
+  it('joins a list in words', () => {
+    expect(listWords(['08:00', '18:30'])).toBe('08:00 and 18:30');
+    expect(listWords(['a', 'b', 'c'])).toBe('a, b, and c');
+  });
+  it('names the place and the offset of a zone', () => {
+    expect(zoneCity('Asia/Dubai')).toBe('Dubai');
+    expect(zoneCity('America/Los_Angeles')).toBe('Los Angeles');
+    expect(zoneCity('Not/AZone')).toBe('UTC');
+    expect(zoneOffset('Asia/Dubai', new Date('2030-03-10T12:00:00Z'))).toBe('GMT+4');
+    expect(zoneOffset('Asia/Kolkata', new Date('2030-03-10T12:00:00Z'))).toBe('GMT+5:30');
   });
 });
