@@ -20,6 +20,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { type ProblemCode, ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
+import { normaliseSchedule } from '../../platform/unite/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { getService, lockLocation } from '../scheduling/index.ts';
 import { type AttentionKind, type AttentionRecord, listAttention } from './attention.ts';
@@ -38,7 +39,10 @@ import {
   listDoctors,
   listVisitTypes,
   mapVisitType,
+  nextSyncAt,
   type Paged,
+  requestSyncNow,
+  setSyncSchedule,
   touchConnection,
   unbindLocation,
   type VisitTypeRecord,
@@ -95,6 +99,10 @@ const connectionProps = {
   last_success_at: NS,
   last_failure_at: NS,
   fallback_service_id: NS,
+  sync_mode: S,
+  sync_times: { type: 'array', items: S },
+  sync_days: { type: 'array', items: { type: 'integer' } },
+  last_manual_sync_at: NS,
   version: { type: 'integer' },
   created_at: S,
   updated_at: S,
@@ -113,6 +121,7 @@ const detailSchema = obj({
   ...connectionProps,
   last_contract_check_at: NS,
   last_contract_check_ok: { type: ['boolean', 'null'] },
+  next_sync_at: NS,
   locations: { type: 'array', items: bindingSchema },
 });
 const visitTypeSchema = obj({ id: S, raw_value: S, service_id: NS, first_seen_at: S, updated_at: S });
@@ -145,6 +154,10 @@ const presentConnection = (r: ConnectionRecord) => ({
   last_success_at: iso(r.last_success_at),
   last_failure_at: iso(r.last_failure_at),
   fallback_service_id: r.fallback_service_id,
+  sync_mode: r.sync_mode,
+  sync_times: r.sync_times,
+  sync_days: r.sync_days,
+  last_manual_sync_at: iso(r.last_manual_sync_at),
   version: r.version,
   created_at: iso(r.created_at),
   updated_at: iso(r.updated_at),
@@ -344,6 +357,7 @@ export function registerIntegrationRoutes(
           ...presentConnection(conn),
           last_contract_check_at: iso(conn.last_contract_check_at),
           last_contract_check_ok: conn.last_contract_check_ok,
+          next_sync_at: iso(await nextSyncAt(p.tx, conn)),
           locations: (await activeBindingsOf(p.tx, conn.id)).map(presentBinding),
         };
       });
@@ -398,6 +412,53 @@ export function registerIntegrationRoutes(
       },
     );
   }
+
+  // ---- when the connection is synced (M3-19) ----------------------------------------------------------------------
+
+  app.post<{ Params: { id: string }; Body: { mode: string; times?: string[]; days?: number[] } }>(
+    `${BASE}/:id/sync-schedule`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['mode'],
+          additionalProperties: NOTHING,
+          properties: {
+            mode: { enum: ['continuous', 'scheduled', 'manual'] },
+            times: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 5 } },
+            days: { type: 'array', maxItems: 7, items: { type: 'integer', minimum: 1, maximum: 7 } },
+          },
+        },
+        response: { 200: connectionSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await writer(req, p);
+        const conn = await connectionOr404(p, req.params.id, true);
+        const checked = normaliseSchedule(req.body);
+        if (!checked.ok) throw refuse(checked.refusal.field, checked.refusal.code);
+        const row = await setSyncSchedule(ctxOf(req, p), conn.id, checked.schedule);
+        return { status: 200, body: presentConnection(row) };
+      });
+      return send(reply, r);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    `${BASE}/:id/sync-now`,
+    { schema: { response: { 200: connectionSchema } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await p.access.require(MANAGE);
+        const conn = await connectionOr404(p, req.params.id, true);
+        const row = await requestSyncNow(ctxOf(req, p), conn);
+        return { status: 200, body: presentConnection(row) };
+      });
+      return send(reply, r);
+    },
+  );
 
   // ---- bindings ---------------------------------------------------------------------------------------------------
 

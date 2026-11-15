@@ -16,7 +16,16 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { ChangeOp } from '../../platform/db/schema.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
-import { enqueueWatch, enqueueWindowPoll, firstDueAt, WINDOW_KINDS } from '../../platform/unite/index.ts';
+import {
+  enqueueWatch,
+  enqueueWindowPoll,
+  firstDueAt,
+  MANUAL_SYNC_MIN_GAP_MS,
+  nextDueUnder,
+  type SyncSchedule,
+  WINDOW_KINDS,
+  type WindowKind,
+} from '../../platform/unite/index.ts';
 import { createService, type SchedulingCtx } from '../scheduling/index.ts';
 
 export type IntegrationCtx = SchedulingCtx;
@@ -55,6 +64,10 @@ const CONNECTION_COLUMNS = [
   'last_contract_check_at',
   'last_contract_check_ok',
   'fallback_service_id',
+  'sync_mode',
+  'sync_times',
+  'sync_days',
+  'last_manual_sync_at',
   'version',
   'created_at',
   'updated_at',
@@ -72,6 +85,10 @@ export interface ConnectionRecord {
   last_contract_check_at: Date | null;
   last_contract_check_ok: boolean | null;
   fallback_service_id: string | null;
+  sync_mode: SyncSchedule['mode'];
+  sync_times: string[];
+  sync_days: number[];
+  last_manual_sync_at: Date | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -181,6 +198,129 @@ export async function touchConnection(
     .returning(CONNECTION_COLUMNS)
     .executeTakeFirstOrThrow();
   await changed(c, row.id, row.version, 'updated', action, data);
+  return row;
+}
+
+// --- the sync schedule (M3-19) ---
+
+/**
+ * The windows of a connection's active bindings, with the Location's time zone. Their `next_due_at` and their one ready
+ * work item each are what a schedule change and "Sync now" move.
+ */
+async function activeWindows(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<{ id: string; kind: WindowKind; locationId: string; timeZone: string }[]> {
+  const r = await sql<{ id: string; window_kind: WindowKind; location_id: string; time_zone: string }>`
+    select w.id, w.window_kind, w.location_id, l.time_zone
+      from platform.unite_window_state w
+      join platform.location_booking_connection b
+        on b.location_id = w.location_id and b.unite_connection_id = w.unite_connection_id and b.state = 'active'
+      join platform.location l on l.id = w.location_id
+     where w.unite_connection_id = ${connectionId}
+     order by w.id`.execute(tx.db);
+  return r.rows.map((w) => ({
+    id: w.id,
+    kind: w.window_kind,
+    locationId: w.location_id,
+    timeZone: w.time_zone,
+  }));
+}
+
+/** Moves one window's due time and its ready poll item with it; enqueues the item when none is waiting. */
+async function reschedulePoll(
+  c: IntegrationCtx,
+  connectionId: string,
+  w: { id: string; kind: WindowKind; locationId: string },
+  due: Date,
+): Promise<void> {
+  await sql`update platform.unite_window_state set next_due_at = ${due} where id = ${w.id}`.execute(c.tx.db);
+  const moved = await sql`
+    update platform.work_item set not_before = ${due}
+     where kind = 'unite.poll' and ref_type = 'unite_window_state' and ref_id = ${w.id} and state = 'ready'
+    returning id`.execute(c.tx.db);
+  // a poll that is running right now writes its own next time when it ends (from the schedule as it is then)
+  if (moved.rows.length === 0)
+    await enqueueWindowPoll(c.tx, c.registry, c.clock, { ...w, connectionId }, due);
+}
+
+/** The earliest time any window of the connection is due; null for a manual connection (nothing is planned). */
+export async function nextSyncAt(tx: TenantTx, conn: ConnectionRecord): Promise<Date | null> {
+  if (conn.sync_mode === 'manual') return null;
+  const r = await sql<{ at: Date | null }>`
+    select min(w.next_due_at) as at
+      from platform.unite_window_state w
+      join platform.location_booking_connection b
+        on b.location_id = w.location_id and b.unite_connection_id = w.unite_connection_id and b.state = 'active'
+     where w.unite_connection_id = ${conn.id}`.execute(tx.db);
+  return r.rows[0]?.at ? new Date(r.rows[0].at) : null;
+}
+
+/**
+ * An administrator chose when this connection is synced (locked by the caller). Every window of its bound Locations is
+ * moved to its next time under the new choice at once, so the change is felt now, not after the old wait ends:
+ * continuous = soon (as at a bind), scheduled = the next planned time in the Location's own zone, manual = parked.
+ */
+export async function setSyncSchedule(
+  c: IntegrationCtx,
+  id: string,
+  schedule: SyncSchedule,
+): Promise<ConnectionRecord> {
+  const row = await c.tx.db
+    .updateTable('platform.unite_connection')
+    .set({
+      sync_mode: schedule.mode,
+      sync_times: schedule.times,
+      sync_days: schedule.days,
+      version: sql<number>`version + 1`,
+      updated_at: c.clock.now(),
+    })
+    .where('id', '=', id)
+    .returning(CONNECTION_COLUMNS)
+    .executeTakeFirstOrThrow();
+  const now = c.clock.now();
+  for (const w of await activeWindows(c.tx, id))
+    await reschedulePoll(
+      c,
+      id,
+      w,
+      schedule.mode === 'continuous'
+        ? firstDueAt(w.kind, now, w.locationId)
+        : nextDueUnder(schedule, w.kind, now, w.locationId, w.timeZone),
+    );
+  await changed(c, row.id, row.version, 'updated', 'integration.unite.sync_schedule_changed', {
+    mode: schedule.mode,
+    times: schedule.times.length,
+    days: schedule.days.length,
+  });
+  return row;
+}
+
+/**
+ * "Sync now": every window of the connection's bound Locations is due at once (each read is still paced). Once in five
+ * minutes; the connection is locked by the caller; refused while it is not healthy (nothing would be read) or has no bound Location.
+ */
+export async function requestSyncNow(c: IntegrationCtx, conn: ConnectionRecord): Promise<ConnectionRecord> {
+  const id = conn.id;
+  const now = c.clock.now();
+  if (conn.health !== 'healthy' || conn.state !== 'active') throw refuse('connection_id', 'not_healthy');
+  if (
+    conn.last_manual_sync_at &&
+    now.getTime() - new Date(conn.last_manual_sync_at).getTime() < MANUAL_SYNC_MIN_GAP_MS
+  )
+    throw refuse('connection_id', 'sync_too_soon');
+  const windows = await activeWindows(c.tx, id);
+  if (windows.length === 0) throw refuse('connection_id', 'no_locations');
+  for (const w of windows) await reschedulePoll(c, id, w, now);
+  const row = await c.tx.db
+    .updateTable('platform.unite_connection')
+    .set({ last_manual_sync_at: now, version: sql<number>`version + 1`, updated_at: now })
+    .where('id', '=', id)
+    .returning(CONNECTION_COLUMNS)
+    .executeTakeFirstOrThrow();
+  await changed(c, row.id, row.version, 'updated', 'integration.unite.sync_requested', {
+    windows: windows.length,
+  });
   return row;
 }
 
