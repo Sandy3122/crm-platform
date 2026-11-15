@@ -933,4 +933,31 @@ describe("the connection's schedule decides when the window is next due (M3-19)"
     const next = (await windowRow('near'))?.next_due_at.getTime() as number;
     expect(next - clock.now().getTime()).toBeGreaterThanOrEqual(29 * 86_400_000);
   });
+
+  it("an administrator's change of schedule that is being committed while the poll runs is waited for, not overwritten", async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await setSchedule('continuous');
+    // What this proves: the poll takes turns on the connection row (the pacer) and so waits for an uncommitted change of
+    // schedule, then works out its next time from the schedule as committed. (The explicit row lock before the apply only
+    // closes the last gap after the pacer's release; that gap cannot be hit deterministically, so no test claims it.)
+    // an admin transaction holds the connection row and has changed the mode, but has not committed
+    const root = await t.raw('postgres');
+    await root.query('begin');
+    await root.query('select 1 from platform.unite_connection where id = $1 for update', [
+      seeds.connectionId,
+    ]);
+    await root.query(`update platform.unite_connection set sync_mode = 'manual' where id = $1`, [
+      seeds.connectionId,
+    ]);
+    pollDeps.pacerGapMs = 0;
+    await enqueueNow('near');
+    const running = runDue();
+    await new Promise((r) => setTimeout(r, 400)); // the poll has read Unite and now waits for the connection row
+    await root.query('commit');
+    await running;
+    expect(applied).toHaveLength(1);
+    // the next time comes from the schedule as committed (manual: parked), not from the one read before
+    const next = (await windowRow('near'))?.next_due_at.getTime() as number;
+    expect(next - clock.now().getTime()).toBeGreaterThanOrEqual(29 * 86_400_000);
+  });
 });

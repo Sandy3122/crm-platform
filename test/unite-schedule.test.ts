@@ -8,6 +8,7 @@ import {
   nextDueUnder,
   nextScheduledRun,
   normaliseSchedule,
+  parseZonedTime,
   SCHEDULE_ALERT_GRACE_MS,
   type SyncSchedule,
   silenceLimitMs,
@@ -120,14 +121,32 @@ describe("the next planned run, in the Location's own time zone", () => {
     ).toBe('2026-03-28T09:00:00.000Z');
   });
 
-  it('a local time that does not exist (the skipped hour) is skipped, not invented; the next real run is found', () => {
-    // 2026-03-29 01:30 does not exist in London (01:00 jumps to 02:00)
-    const next = nextScheduledRun(new Date('2026-03-28T22:00:00Z'), 'Europe/London', ['01:30'], DAYS_ALL);
-    expect(next).not.toBeNull();
-    expect(next?.getTime()).toBeGreaterThan(new Date('2026-03-28T22:00:00Z').getTime());
-    // never inside the skipped hour of the 29th, and within two days
-    expect(iso(next)).not.toBe('2026-03-29T01:30:00.000Z');
-    expect((next as Date).getTime() - new Date('2026-03-28T22:00:00Z').getTime()).toBeLessThan(48 * HOUR);
+  it('a local time that does not exist (the skipped hour) is skipped: the next real run is the next day, at its exact instant', () => {
+    // 2026-03-29 01:30 does not exist in London (01:00 jumps to 02:00): the run of that day is skipped,
+    // and the next one is 2026-03-30 01:30 BST = 00:30 UTC
+    expect(
+      iso(nextScheduledRun(new Date('2026-03-28T22:00:00Z'), 'Europe/London', ['01:30'], DAYS_ALL)),
+    ).toBe('2026-03-30T00:30:00.000Z');
+    // New York, 2026-03-08: 02:00 jumps to 03:00. 02:30 does not exist; 03:30 EDT (UTC-4) = 07:30 UTC
+    expect(
+      iso(nextScheduledRun(new Date('2026-03-08T00:00:00Z'), 'America/New_York', ['03:30'], DAYS_ALL)),
+    ).toBe('2026-03-08T07:30:00.000Z');
+    expect(
+      iso(nextScheduledRun(new Date('2026-03-08T00:00:00Z'), 'America/New_York', ['02:30'], DAYS_ALL)),
+    ).toBe(
+      '2026-03-09T06:30:00.000Z', // the 8th is skipped; the 9th 02:30 EDT = 06:30 UTC
+    );
+  });
+
+  it('a local time that happens twice (the clocks go back) runs once, at the first of the two', () => {
+    // New York, 2026-11-01: 01:30 happens in EDT (05:30 UTC) and again in EST (06:30 UTC): the first
+    expect(
+      iso(nextScheduledRun(new Date('2026-11-01T00:00:00Z'), 'America/New_York', ['01:30'], DAYS_ALL)),
+    ).toBe('2026-11-01T05:30:00.000Z');
+    // and the run after it is the next day, in EST (UTC-5)
+    expect(
+      iso(nextScheduledRun(new Date('2026-11-01T05:30:00Z'), 'America/New_York', ['01:30'], DAYS_ALL)),
+    ).toBe('2026-11-02T06:30:00.000Z');
   });
 
   it('no time or no day: no run', () => {
@@ -198,5 +217,35 @@ describe('when a window is next due after it ran', () => {
       'Asia/Dubai',
     );
     expect(next.getTime() - at.getTime()).toBe(MANUAL_PARK_MS);
+  });
+});
+
+describe('parseZonedTime: the wall clock of a zone as an instant (also used for appointment times)', () => {
+  const at = (raw: string, zone: string) => iso(parseZonedTime(raw, zone));
+  it('zones without daylight saving', () => {
+    expect(at('2026-06-02 09:00', 'Asia/Dubai')).toBe('2026-06-02T05:00:00.000Z');
+    expect(at('2026-06-02 09:00', 'Asia/Kolkata')).toBe('2026-06-02T03:30:00.000Z');
+    expect(at('2026-06-02 09:00', 'UTC')).toBe('2026-06-02T09:00:00.000Z');
+  });
+  it('winter and summer in a zone with daylight saving', () => {
+    expect(at('2026-01-15 09:00', 'Europe/London')).toBe('2026-01-15T09:00:00.000Z');
+    expect(at('2026-07-15 09:00', 'Europe/London')).toBe('2026-07-15T08:00:00.000Z');
+    expect(at('2026-01-15 09:00', 'America/New_York')).toBe('2026-01-15T14:00:00.000Z');
+    expect(at('2026-07-15 09:00', 'America/New_York')).toBe('2026-07-15T13:00:00.000Z');
+  });
+  it('the days the clocks change: real times are right, the skipped hour is null, the repeated hour is the first', () => {
+    expect(at('2026-03-08 03:30', 'America/New_York')).toBe('2026-03-08T07:30:00.000Z');
+    expect(at('2026-03-08 01:59', 'America/New_York')).toBe('2026-03-08T06:59:00.000Z');
+    expect(at('2026-03-08 02:30', 'America/New_York')).toBeNull();
+    expect(at('2026-03-29 01:30', 'Europe/London')).toBeNull();
+    expect(at('2026-03-29 02:30', 'Europe/London')).toBe('2026-03-29T01:30:00.000Z');
+    expect(at('2026-11-01 01:30', 'America/New_York')).toBe('2026-11-01T05:30:00.000Z');
+    expect(at('2026-11-01 02:30', 'America/New_York')).toBe('2026-11-01T07:30:00.000Z');
+  });
+  it('anything that is not a date and a time is null', () => {
+    expect(at('', 'Asia/Dubai')).toBeNull();
+    expect(at('NOT-A-DATE', 'Asia/Dubai')).toBeNull();
+    expect(at('2026-06-02', 'Asia/Dubai')).toBeNull();
+    expect(at('02-06-2026 09:00', 'Asia/Dubai')).toBeNull();
   });
 });

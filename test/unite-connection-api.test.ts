@@ -889,6 +889,64 @@ describe('when the connection is synced (M3-19): continuous, at set times, or on
     }
   });
 
+  it('a poll that is RUNNING when a schedule change or Sync now arrives: no second ready item, and the running one can go back to ready', async () => {
+    const { id } = await boundConnection();
+    const root = await t.raw('postgres');
+    const itemsOfNear = async () =>
+      (
+        await root.query<{ state: string }>(
+          `select i.state from platform.work_item i
+             join platform.unite_window_state w on w.id = i.ref_id
+            where i.kind = 'unite.poll' and w.unite_connection_id = $1 and w.window_kind = 'near'
+            order by i.created_at`,
+          [id],
+        )
+      ).rows.map((r) => r.state);
+    // the poll of the near window is claimed by a worker (it is reading Unite)
+    await root.query(
+      `update platform.work_item set state = 'claimed', claimed_by = 'test', claimed_at = now(),
+                                     lease_until = now() + interval '1 hour', attempt = attempt + 1
+        where kind = 'unite.poll' and ref_id = (select id from platform.unite_window_state
+                                                 where unite_connection_id = $1 and window_kind = 'near')`,
+      [id],
+    );
+    expect(await itemsOfNear()).toEqual(['claimed']);
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'manual' }), 200);
+    ok(await post(admin, `${BASE}/${id}/sync-now`), 200);
+    clock.advance(6 * 60_000);
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'continuous' }), 200);
+    // still exactly one item for the window: the running one (a second READY item with the same key would make the
+    // running item's return to ready fail on the unique index and loop the poll for ever)
+    expect(await itemsOfNear()).toEqual(['claimed']);
+    // the worker finishes and puts the item back on the queue: no unique violation
+    await root.query(
+      `update platform.work_item set state = 'ready', claimed_by = null, claimed_at = null, lease_until = null
+        where kind = 'unite.poll' and state = 'claimed' and ref_id = (select id from platform.unite_window_state
+                                                                       where unite_connection_id = $1 and window_kind = 'near')`,
+      [id],
+    );
+    expect(await itemsOfNear()).toEqual(['ready']);
+  });
+
+  it('unbind then bind again under "only on request": the first load is not left waiting behind the old parked item', async () => {
+    const { id, location } = await boundConnection();
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'manual' }), 200);
+    expect(ok(await unbind(admin, id, location), 200)).toBeDefined();
+    ok(
+      await post(admin, `${BASE}/${id}/bind`, {
+        location_id: location,
+        external_clinic_id: `C-again-${++seq}`,
+      }),
+      201,
+    );
+    for (const w of await windowsOf(A.tenantId, id)) {
+      const kind = w.window_kind as Parameters<typeof firstDueAt>[0];
+      const due = firstDueAt(kind, clock.now(), location).toISOString();
+      expect(w.next_due_at.toISOString(), w.window_kind).toBe(due);
+      expect(w.item_not_before?.toISOString(), `${w.window_kind} queued poll`).toBe(due);
+    }
+  });
+
   it('refused: a paused connection, no Location bound, and bad schedules (a field and a stable code)', async () => {
     const lonely = await newConnection(admin);
     refused(await post(admin, `${BASE}/${lonely.id}/sync-now`), 'no_locations');

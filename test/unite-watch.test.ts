@@ -390,27 +390,27 @@ describe('the schedule decides what silence is normal (M3-19)', () => {
     expect((await connection())?.last_contract_check_at).toBeNull();
   });
 
-  it('at set times (once a day): 31 minutes of silence is normal; past a day and half an hour it is one alert', async () => {
+  it('at set times (once a day): 31 minutes of silence is normal; past a day and an hour and a half it is one alert', async () => {
     await schedule('scheduled', ['08:00']);
     await setNear(31);
     await watch();
     await runDue();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
-    await setNear(24 * 60 + 20); // five minutes on, at the look: still inside the planned day and half an hour
+    await setNear(24 * 60 + 80); // five minutes on, at the look: still inside the planned day and an hour and a half
     await tick();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
-    await setNear(24 * 60 + 31);
+    await setNear(24 * 60 + 91);
     await tick();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
   });
 
-  it('weekdays only: a weekend of silence is planned (72 hours and half an hour)', async () => {
+  it('weekdays only: a weekend of silence is planned (72 hours and an hour and a half)', async () => {
     await schedule('scheduled', ['08:00'], [1, 2, 3, 4, 5]);
     await setNear(71 * 60);
     await watch();
     await runDue();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
-    await setNear(72 * 60 + 31);
+    await setNear(72 * 60 + 91);
     await tick();
     expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
   });
