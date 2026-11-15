@@ -2382,6 +2382,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/unite/connections/{id}/sync-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose when a connection is synced
+         * @description Needs `integrations.manage` for the whole tenant. `continuous` keeps the fixed windows (every few minutes). `scheduled` needs `times` (1 to 8 times of day, `HH:MM`, 24 hours, in each Location's own time zone) and may name `days` (ISO weekdays; every day when left out). `manual` reads Unite only when "Sync now" is pressed. The change is felt at once: every window of the bound Locations moves to its next time under the new choice.
+         */
+        post: operations["setUniteSyncSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/unite/connections/{id}/sync-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync a connection now
+         * @description Needs `integrations.manage` for the whole tenant. Every window of the bound Locations becomes due at once (each read is still paced). Refused with 400 `not_healthy` while the connection is paused or unhealthy, `no_locations` when no Location is bound, and `sync_too_soon` within five minutes of the last request.
+         */
+        post: operations["syncUniteNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections/{id}/bind": {
         parameters: {
             query?: never;
@@ -3756,6 +3796,16 @@ export interface components {
             last_failure_at: string | null;
             /** Format: uuid */
             fallback_service_id: string | null;
+            /**
+             * @description When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+             * @enum {string}
+             */
+            sync_mode?: "continuous" | "scheduled" | "manual";
+            sync_times?: string[];
+            /** @description ISO weekdays, 1 = Monday to 7 = Sunday. */
+            sync_days?: number[];
+            /** Format: date-time */
+            last_manual_sync_at?: string | null;
             version: number;
             /** Format: date-time */
             created_at: string;
@@ -3783,6 +3833,21 @@ export interface components {
             last_failure_at: string | null;
             /** Format: uuid */
             fallback_service_id: string | null;
+            /**
+             * @description When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+             * @enum {string}
+             */
+            sync_mode?: "continuous" | "scheduled" | "manual";
+            sync_times?: string[];
+            /** @description ISO weekdays, 1 = Monday to 7 = Sunday. */
+            sync_days?: number[];
+            /** Format: date-time */
+            last_manual_sync_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The earliest time any window is next due; null when the connection is manual.
+             */
+            next_sync_at?: string | null;
             version: number;
             /** Format: date-time */
             created_at: string;
@@ -9516,6 +9581,85 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Resumed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteConnection"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setUniteSyncSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode: "continuous" | "scheduled" | "manual";
+                    times?: string[];
+                    days?: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteConnection"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    syncUniteNow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Requested. */
             200: {
                 headers: {
                     [name: string]: unknown;

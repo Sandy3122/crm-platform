@@ -5304,6 +5304,85 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/sync-schedule:
+    post:
+      operationId: setUniteSyncSchedule
+      tags: [Integrations]
+      summary: Choose when a connection is synced
+      description: >
+        Needs `integrations.manage` for the whole tenant. `continuous` keeps the fixed windows (every few minutes).
+        `scheduled` needs `times` (1 to 8 times of day, `HH:MM`, 24 hours, in each Location's own time zone) and may
+        name `days` (ISO weekdays; every day when left out). `manual` reads Unite only when "Sync now" is pressed. The
+        change is felt at once: every window of the bound Locations moves to its next time under the new choice.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [continuous, scheduled, manual] }
+                times:
+                  type: array
+                  maxItems: 8
+                  items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+                days:
+                  type: array
+                  maxItems: 7
+                  items: { type: integer, minimum: 1, maximum: 7 }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/sync-now:
+    post:
+      operationId: syncUniteNow
+      tags: [Integrations]
+      summary: Sync a connection now
+      description: >
+        Needs `integrations.manage` for the whole tenant. Every window of the bound Locations becomes due at once (each
+        read is still paced). Refused with 400 `not_healthy` while the connection is paused or unhealthy, `no_locations`
+        when no Location is bound, and `sync_too_soon` within five minutes of the last request.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Requested.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections/{id}/bind:
     post:
       operationId: bindUniteLocation
@@ -7214,6 +7293,20 @@ components:
         last_success_at: { type: [string, 'null'], format: date-time }
         last_failure_at: { type: [string, 'null'], format: date-time }
         fallback_service_id: { type: [string, 'null'], format: uuid }
+        sync_mode:
+          type: string
+          enum: [continuous, scheduled, manual]
+          description: >
+            When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on
+            `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+        sync_times:
+          type: array
+          items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        sync_days:
+          type: array
+          description: ISO weekdays, 1 = Monday to 7 = Sunday.
+          items: { type: integer, minimum: 1, maximum: 7 }
+        last_manual_sync_at: { type: [string, 'null'], format: date-time }
         version: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -7255,6 +7348,24 @@ components:
         last_success_at: { type: [string, 'null'], format: date-time }
         last_failure_at: { type: [string, 'null'], format: date-time }
         fallback_service_id: { type: [string, 'null'], format: uuid }
+        sync_mode:
+          type: string
+          enum: [continuous, scheduled, manual]
+          description: >
+            When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on
+            `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+        sync_times:
+          type: array
+          items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        sync_days:
+          type: array
+          description: ISO weekdays, 1 = Monday to 7 = Sunday.
+          items: { type: integer, minimum: 1, maximum: 7 }
+        last_manual_sync_at: { type: [string, 'null'], format: date-time }
+        next_sync_at:
+          type: [string, 'null']
+          format: date-time
+          description: The earliest time any window is next due; null when the connection is manual.
         version: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
