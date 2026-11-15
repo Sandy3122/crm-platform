@@ -5,9 +5,9 @@ import type {
   AuthToken,
   ConnectionHealth,
   FaultKind,
+  ListOptions,
   PatientQuery,
   SimulatorMode,
-  ListOptions,
   UniteAppointment,
   UniteClinic,
   UniteDoctor,
@@ -203,7 +203,10 @@ export class UniteSimulator {
     const id = `U-${randomUUID().slice(0, 8)}`;
     // The real create carries no PIN (document 7.1): the EMR finds the patient by name AND mobile, or makes a new one.
     // An empty PIN means "as the real contract": a second create for the same person-by-another-spelling is a duplicate.
-    const pin = appt.PatientPIN === '' ? this.#patientPinFor(clinicId, appt.PatientName, appt.PatientMobile) : appt.PatientPIN;
+    const pin =
+      appt.PatientPIN === ''
+        ? this.#patientPinFor(clinicId, appt.PatientName, appt.PatientMobile)
+        : appt.PatientPIN;
     const full: UniteAppointment = { ...appt, PatientPIN: pin, AppointmentId: id, ClinicId: clinicId };
     let store = this.#clinics.get(clinicId);
     if (!store) {
