@@ -356,3 +356,70 @@ describe('A1 M3 tables (migration 000034)', () => {
     expect(b[0]?.sync_state).toBe('waiting_for_unite'); // B seeded an open cancel
   });
 });
+
+describe('the sync schedule columns of a Unite connection (migration 000036, M3-19)', () => {
+  /** Tries to set the columns on tenant A's connection; resolves to the constraint that refused it, or null when accepted. */
+  async function trySet(set: string): Promise<string | null> {
+    const root = await t.raw('postgres');
+    await root.query('begin');
+    try {
+      await root.query(`update platform.unite_connection set ${set} where id = $1`, [A.ids.connection]);
+      return null;
+    } catch (e) {
+      return (e as { constraint?: string }).constraint ?? String(e);
+    } finally {
+      await root.query('rollback');
+    }
+  }
+
+  it('a new connection keeps in step all day: continuous, no times, every weekday, no manual sync yet', async () => {
+    const root = await t.raw('postgres');
+    const r = await root.query(
+      `select sync_mode, sync_times, sync_days, last_manual_sync_at from platform.unite_connection where id = $1`,
+      [A.ids.connection],
+    );
+    expect(r.rows[0]).toEqual({
+      sync_mode: 'continuous',
+      sync_times: [],
+      sync_days: [1, 2, 3, 4, 5, 6, 7],
+      last_manual_sync_at: null,
+    });
+  });
+
+  it('good values are accepted', async () => {
+    expect(
+      await trySet(`sync_mode = 'scheduled', sync_times = '{08:00,18:30}', sync_days = '{1,2,3,4,5}'`),
+    ).toBeNull();
+    expect(await trySet(`sync_mode = 'manual'`)).toBeNull();
+    expect(await trySet(`sync_times = '{00:00,23:59}'`)).toBeNull();
+  });
+
+  it('the database refuses what the API would never send: a bad mode, bad or hidden times, bad days, an empty schedule', async () => {
+    expect(await trySet(`sync_mode = 'weekly'`)).toBe('unite_connection_sync_mode_valid');
+    for (const bad of [
+      `'{24:00}'`,
+      `'{8:00}'`,
+      `'{08:60}'`,
+      `'{""}'`,
+      `'{NULL}'`,
+      `'{"08:00,09:00"}'`, // two times hidden in one element
+      `'{"08:00",""}'`,
+      `'{01:00,02:00,03:00,04:00,05:00,06:00,07:00,08:00,09:00}'`, // nine
+    ])
+      expect(await trySet(`sync_times = ${bad}`), bad).toBe('unite_connection_sync_times_valid');
+    for (const bad of [`'{0}'`, `'{8}'`, `'{1,NULL}'`])
+      expect(await trySet(`sync_days = ${bad}`), bad).toBe('unite_connection_sync_days_valid');
+    expect(await trySet(`sync_mode = 'scheduled'`)).toBe('unite_connection_scheduled_has_times'); // no time set
+    expect(await trySet(`sync_mode = 'scheduled', sync_times = '{08:00}', sync_days = '{}'`)).toBe(
+      'unite_connection_scheduled_has_times',
+    );
+  });
+
+  it('the application role may change the four columns and nothing else of the schedule', async () => {
+    const r = await (await t.raw('postgres')).query(
+      `select has_column_privilege('crm_app', 'platform.unite_connection', c, 'UPDATE') as can
+         from unnest(array['sync_mode', 'sync_times', 'sync_days', 'last_manual_sync_at', 'credential_ref', 'id']) as c`,
+    );
+    expect(r.rows.map((x) => x.can)).toEqual([true, true, true, true, true, false]);
+  });
+});

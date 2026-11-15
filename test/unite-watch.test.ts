@@ -371,3 +371,55 @@ describe('the alerts as logged and counted', () => {
     ]);
   });
 });
+
+describe('the schedule decides what silence is normal (M3-19)', () => {
+  const schedule = (mode: string, times: string[] = [], days: number[] = [1, 2, 3, 4, 5, 6, 7]) =>
+    q((db) =>
+      sql`update platform.unite_connection set sync_mode = ${mode}, sync_times = ${times}, sync_days = ${days}
+           where id = ${s.connection}`.execute(db),
+    );
+
+  it('manual: days of silence raise no alert, and no daily contract check asks Unite anything', async () => {
+    await schedule('manual');
+    await setNear(3 * 24 * 60);
+    await watch();
+    await runDue();
+    for (let i = 0; i < 3; i++) await tick();
+    expect(events).toEqual([]);
+    expect(calls).toEqual([]);
+    expect((await connection())?.last_contract_check_at).toBeNull();
+  });
+
+  it('at set times (once a day): 31 minutes of silence is normal; past a day and half an hour it is one alert', async () => {
+    await schedule('scheduled', ['08:00']);
+    await setNear(31);
+    await watch();
+    await runDue();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
+    await setNear(24 * 60 + 20); // five minutes on, at the look: still inside the planned day and half an hour
+    await tick();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
+    await setNear(24 * 60 + 31);
+    await tick();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
+  });
+
+  it('weekdays only: a weekend of silence is planned (72 hours and half an hour)', async () => {
+    await schedule('scheduled', ['08:00'], [1, 2, 3, 4, 5]);
+    await setNear(71 * 60);
+    await watch();
+    await runDue();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(0);
+    await setNear(72 * 60 + 31);
+    await tick();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
+  });
+
+  it('keeping in step all day is unchanged: 31 minutes is an alert', async () => {
+    await schedule('continuous');
+    await setNear(31);
+    await watch();
+    await runDue();
+    expect(events.filter((e) => e.kind === 'absence')).toHaveLength(1);
+  });
+});

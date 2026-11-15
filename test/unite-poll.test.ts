@@ -222,11 +222,14 @@ beforeEach(async () => {
   // the application role cannot delete work items (and must not): a test starts clean through the owner connection
   const root = await t.raw('postgres');
   await root.query('delete from platform.work_item where kind = $1', [UNITE_POLL_KIND]);
+  // an operation left by an earlier test (a write that finished during a read) would make every poll look again shortly
+  await root.query('delete from platform.external_operation');
   await dbq(async (db) => {
     await sql`update platform.unite_window_state
                  set next_due_at = ${clock.now()}, first_load_completed_at = null, last_complete_at = null,
                      last_row_count = null, consecutive_failures = 0`.execute(db);
     await sql`update platform.unite_connection set health = 'healthy', state = 'active', consecutive_failures = 0,
+                     sync_mode = 'continuous', sync_times = '{}', sync_days = '{1,2,3,4,5,6,7}',
                      last_success_at = null, pacer_lease_until = null, pacer_next_call_at = null`.execute(db);
     await sql`update platform.location_booking_connection set state = 'active' where unite_connection_id = ${seeds.connectionId}`.execute(
       db,
@@ -594,6 +597,48 @@ describe('holds, the pacer and who is polled', () => {
     expect(apiCalls.filter((c) => c === 'getAllAppointments')).toHaveLength(4);
   });
 
+  it('another worker takes the turn between the live read and the cancelled read: the run waits for its turn and the window completes', async () => {
+    sim.seed('C-1', [
+      appt('A-1', '2026-06-02 15:00'),
+      appt('A-2', '2026-06-02 16:00', { StatusCode: 'CVI' }),
+    ]);
+    pollDeps.pacerGapMs = 60;
+    const original = pollDeps.apiFor;
+    let stolen = false;
+    pollDeps.apiFor = (conn) => {
+      const inner = original(conn);
+      return new Proxy(inner, {
+        get(target, prop: keyof UniteApi) {
+          const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
+          return async (...args: unknown[]) => {
+            const r = await fn(...args);
+            if (prop === 'getAllAppointments' && !stolen) {
+              stolen = true;
+              // a competitor holds the turn from just after our release until the clock moves on
+              setTimeout(() => {
+                void dbq((db) =>
+                  sql`update platform.unite_connection set pacer_lease_until = ${new Date(clock.now().getTime() + 5_000)}
+                       where id = ${seeds.connectionId}`.execute(db),
+                );
+              }, 5);
+              setTimeout(() => clock.advance(10_000), 250);
+            }
+            return r;
+          };
+        },
+      });
+    };
+    try {
+      await enqueueNow('near');
+      await runDue();
+    } finally {
+      pollDeps.apiFor = original;
+    }
+    expect(stolen).toBe(true);
+    expect(applied).toHaveLength(1); // not sent back: the second read kept trying for its turn
+    expect(applied[0]?.change.added.map((x) => x.AppointmentId).sort()).toEqual(['A-1', 'A-2']);
+  });
+
   it('a pending write for the connection makes the poll yield (writes outrank polls)', async () => {
     sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
     pendingWrite = true;
@@ -818,5 +863,74 @@ describe('review fix: a snapshot that may predate a write is not applied', () =>
     clock.advance(3_000);
     await runDue();
     expect(applied).toHaveLength(1);
+  });
+});
+
+describe("the connection's schedule decides when the window is next due (M3-19)", () => {
+  const setSchedule = (mode: string, times: string[] = []) =>
+    dbq((db) =>
+      sql`update platform.unite_connection set sync_mode = ${mode}, sync_times = ${times}
+           where id = ${seeds.connectionId}`.execute(db),
+    );
+
+  it("at set times: after a complete read every window waits for the next planned time in the Location's zone", async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await setSchedule('scheduled', ['08:00']);
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(1);
+    // the test clock is Tuesday 2026-06-02 12:00 in Dubai: the next 08:00 there is Wednesday 04:00 UTC
+    expect((await windowRow('near'))?.next_due_at.toISOString()).toBe('2026-06-03T04:00:00.000Z');
+    const q = await queuedFor('near');
+    expect(new Date((q[0] as { not_before: Date }).not_before).toISOString()).toBe(
+      '2026-06-03T04:00:00.000Z',
+    );
+    // nothing is asked of Unite until then, however often the queue looks
+    const before = apiCalls.length;
+    clock.advance(6 * 60 * 60_000);
+    await runDue();
+    expect(apiCalls.length).toBe(before);
+  });
+
+  it('only on request: parked a month ahead after the read', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await setSchedule('manual');
+    await enqueueNow('near');
+    await runDue();
+    expect(applied).toHaveLength(1);
+    const next = (await windowRow('near'))?.next_due_at.getTime() as number;
+    expect(next - clock.now().getTime()).toBeGreaterThanOrEqual(29 * 86_400_000);
+  });
+
+  it('a schedule changed WHILE Unite was being asked still counts: the next time is worked out from the schedule as it is at the end', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    const original = pollDeps.apiFor;
+    let changed = false;
+    pollDeps.apiFor = (conn) => {
+      const inner = original(conn);
+      return new Proxy(inner, {
+        get(target, prop: keyof UniteApi) {
+          const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
+          return async (...args: unknown[]) => {
+            const r = await fn(...args);
+            if (prop === 'getAllAppointments' && !changed) {
+              changed = true;
+              await setSchedule('manual'); // an administrator switches to "only on request" mid-read
+            }
+            return r;
+          };
+        },
+      });
+    };
+    try {
+      pollDeps.pacerGapMs = 0;
+      await enqueueNow('near');
+      await runDue();
+    } finally {
+      pollDeps.apiFor = original;
+    }
+    expect(changed).toBe(true);
+    const next = (await windowRow('near'))?.next_due_at.getTime() as number;
+    expect(next - clock.now().getTime()).toBeGreaterThanOrEqual(29 * 86_400_000);
   });
 });

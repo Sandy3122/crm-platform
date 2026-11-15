@@ -772,3 +772,161 @@ describe('isolation: another tenant, unknown and malformed ids answer the same 4
     expect(unknown.status).toBe(404);
   });
 });
+
+describe('when the connection is synced (M3-19): continuous, at set times, or only on request', () => {
+  const windowsOf = (tenantId: string, connectionId: string) =>
+    t.db.withTenant(tenantId, async (tx) => {
+      const r = await sql<{ window_kind: string; next_due_at: Date; item_not_before: Date | null }>`
+        select w.window_kind, w.next_due_at,
+               (select i.not_before from platform.work_item i
+                 where i.kind = 'unite.poll' and i.ref_id = w.id and i.state = 'ready') as item_not_before
+          from platform.unite_window_state w
+         where w.unite_connection_id = ${connectionId}
+         order by w.window_kind`.execute(tx.db);
+      return r.rows;
+    });
+  async function boundConnection(): Promise<{ id: string; location: string }> {
+    const conn = await newConnection(admin);
+    const location = await mkLocation(A.tenantId, `Sync ${++seq}`);
+    ok(
+      await post(admin, `${BASE}/${conn.id}/bind`, { location_id: location, external_clinic_id: `C-${seq}` }),
+      201,
+    );
+    return { id: conn.id, location };
+  }
+  const nextRun = '2026-11-16T04:00:00.000Z'; // Monday 08:00 in Dubai (the test clock is Saturday 2026-11-14 12:00 there)
+
+  it('a new connection keeps in step all day by default, with no times set and no manual sync yet', async () => {
+    const conn = await newConnection(admin);
+    expect(conn).toMatchObject({
+      sync_mode: 'continuous',
+      sync_times: [],
+      sync_days: [1, 2, 3, 4, 5, 6, 7],
+      last_manual_sync_at: null,
+    });
+    const detail = ok(await get(admin, `${BASE}/${conn.id}`), 200);
+    expect(detail.next_sync_at).toBeNull(); // no Location bound: nothing is planned
+  });
+
+  it('at set times: every window of the bound Location moves to the next planned time at once, with its queued poll', async () => {
+    const { id } = await boundConnection();
+    const saved = ok(
+      await post(admin, `${BASE}/${id}/sync-schedule`, {
+        mode: 'scheduled',
+        times: ['18:30', '08:00'],
+        days: [1, 2, 3, 4, 5],
+      }),
+      200,
+    );
+    validate('UniteConnection', saved);
+    expect(saved).toMatchObject({
+      sync_mode: 'scheduled',
+      sync_times: ['08:00', '18:30'],
+      sync_days: [1, 2, 3, 4, 5],
+    });
+    const windows = await windowsOf(A.tenantId, id);
+    expect(windows).toHaveLength(5);
+    for (const w of windows) {
+      expect(w.next_due_at.toISOString(), w.window_kind).toBe(nextRun);
+      expect(w.item_not_before?.toISOString(), `${w.window_kind} queued poll`).toBe(nextRun);
+    }
+    const detail = ok(await get(admin, `${BASE}/${id}`), 200);
+    validate('UniteConnectionDetail', detail);
+    expect(detail.next_sync_at).toBe(nextRun);
+  });
+
+  it('only on request: the windows are parked far ahead and the detail shows no planned sync', async () => {
+    const { id } = await boundConnection();
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'manual' }), 200);
+    for (const w of await windowsOf(A.tenantId, id))
+      expect(w.next_due_at.getTime() - clock.now().getTime(), w.window_kind).toBeGreaterThanOrEqual(
+        29 * 86_400_000,
+      );
+    expect(ok(await get(admin, `${BASE}/${id}`), 200).next_sync_at).toBeNull();
+  });
+
+  it('"Sync now": every window is due now; once in five minutes; the audit trail says who asked', async () => {
+    const { id } = await boundConnection();
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'manual' }), 200);
+    const synced = ok(await post(admin, `${BASE}/${id}/sync-now`), 200);
+    validate('UniteConnection', synced);
+    expect(synced.last_manual_sync_at).toBe(clock.now().toISOString());
+    for (const w of await windowsOf(A.tenantId, id)) {
+      expect(w.next_due_at.toISOString(), w.window_kind).toBe(clock.now().toISOString());
+      expect(w.item_not_before?.toISOString(), `${w.window_kind} queued poll`).toBe(
+        clock.now().toISOString(),
+      );
+    }
+    // pressed again at once: refused with a stable code (no new Problem code)
+    refused(await post(admin, `${BASE}/${id}/sync-now`), 'sync_too_soon');
+    clock.advance(6 * 60_000);
+    ok(await post(admin, `${BASE}/${id}/sync-now`), 200);
+    const audited = await t.db.withTenant(
+      A.tenantId,
+      async (tx) =>
+        (
+          await sql<{ n: string }>`select count(*)::text as n from platform.audit_log
+                                  where entity_id = ${id} and action = 'integration.unite.sync_requested'`.execute(
+            tx.db,
+          )
+        ).rows[0]?.n,
+    );
+    expect(Number(audited)).toBe(2);
+  });
+
+  it('back to keeping in step: every window is due as at a first bind again (the nightly first, the sweep half a day on)', async () => {
+    const { id, location } = await boundConnection();
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'manual' }), 200);
+    ok(await post(admin, `${BASE}/${id}/sync-schedule`, { mode: 'continuous' }), 200);
+    for (const w of await windowsOf(A.tenantId, id)) {
+      const kind = w.window_kind as Parameters<typeof firstDueAt>[0];
+      expect(w.next_due_at.toISOString(), w.window_kind).toBe(
+        firstDueAt(kind, clock.now(), location).toISOString(),
+      );
+      expect(w.item_not_before?.toISOString(), `${w.window_kind} queued poll`).toBe(
+        w.next_due_at.toISOString(),
+      );
+    }
+  });
+
+  it('refused: a paused connection, no Location bound, and bad schedules (a field and a stable code)', async () => {
+    const lonely = await newConnection(admin);
+    refused(await post(admin, `${BASE}/${lonely.id}/sync-now`), 'no_locations');
+    const { id } = await boundConnection();
+    ok(await post(admin, `${BASE}/${id}/pause`), 200);
+    refused(await post(admin, `${BASE}/${id}/sync-now`), 'not_healthy');
+    ok(await post(admin, `${BASE}/${id}/resume`), 200);
+    const schedule = (body: unknown) => post(admin, `${BASE}/${id}/sync-schedule`, body);
+    refused(await schedule({ mode: 'scheduled' }), 'required');
+    refused(await schedule({ mode: 'scheduled', times: ['25:00'] }), 'invalid');
+    refused(await schedule({ mode: 'scheduled', times: ['08:00'], days: [] }), 'required');
+    expect((await schedule({ mode: 'weekly' })).status).toBe(400);
+    expect((await schedule({ mode: 'scheduled', times: ['08:00'], days: [0] })).status).toBe(400);
+    expect((await schedule({ mode: 'manual', extra: 1 })).status).toBe(400);
+    // nothing was changed by the refusals
+    expect(ok(await get(admin, `${BASE}/${id}`), 200).sync_mode).toBe('continuous');
+  });
+
+  it('who may: integrations.manage only; viewing is not enough', async () => {
+    const { id } = await boundConnection();
+    for (const who of [viewer, nobody]) {
+      expect((await post(who, `${BASE}/${id}/sync-schedule`, { mode: 'manual' })).status).toBe(403);
+      expect((await post(who, `${BASE}/${id}/sync-now`)).status).toBe(403);
+    }
+    expect(ok(await get(viewer, `${BASE}/${id}`), 200).sync_mode).toBe('continuous');
+  });
+
+  it("another tenant's, unknown and malformed ids answer the same 404 on both routes", async () => {
+    const { id } = await boundConnection();
+    for (const [path, body] of [
+      ['sync-schedule', { mode: 'manual' }],
+      ['sync-now', undefined],
+    ] as const) {
+      const unknown = await post(adminB, `${BASE}/${uuidv7()}/${path}`, body);
+      expect(unknown.status).toBe(404);
+      expect(stable(await post(adminB, `${BASE}/${id}/${path}`, body))).toEqual(stable(unknown));
+      expect(stable(await post(adminB, `${BASE}/not-an-id/${path}`, body))).toEqual(stable(unknown));
+    }
+    expect(ok(await get(admin, `${BASE}/${id}`), 200).sync_mode).toBe('continuous');
+  });
+});
