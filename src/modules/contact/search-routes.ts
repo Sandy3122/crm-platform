@@ -1,0 +1,182 @@
+// Search API (M3-01; PADR-013 Stage 11 note 05a:393, PADR-040, 053): POST /v1/search. The search text travels in
+// the JSON body only (never the URL, never a log line); read-only, so no Idempotency-Key; at most 50 per page with
+// an opaque cursor and no totals. Results are references to tell people apart: { id, name, location_id, date_of_birth, phone_last4 } (what the list shows the same caller). Contacts
+// only for now: another entity type is 400 until its presenter exists. Candidates come from the one search layer
+// with the caller's own reach (Location scope and the treating-doctor scope); each is then re-checked against the
+// Contact itself, so a stale search row never shows an erased, merged or moved-away Contact.
+import type { FastifyInstance } from 'fastify';
+import type { Clock } from '../../platform/clock/index.ts';
+import type { Pipeline } from '../../platform/http/auth.ts';
+import { ProblemError } from '../../platform/http/problems.ts';
+import { isUuid } from '../../platform/ids.ts';
+import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
+import { heldAmong } from '../../platform/retention/index.ts';
+import { findCandidates, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
+import { getContacts, listContactPointsFor } from './commands.ts';
+
+interface SearchBody {
+  entity_type: string;
+  name?: string;
+  phone?: string;
+  external_ref?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+const resultSchema = {
+  type: 'object',
+  required: ['id', 'name', 'location_id', 'date_of_birth', 'phone_last4'],
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    location_id: { type: ['string', 'null'] },
+    date_of_birth: { type: ['string', 'null'] },
+    phone_last4: { type: ['string', 'null'] },
+  },
+} as const;
+
+const bad = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+/** The search layer's refusal, as a fixed field and code; the text the caller sent is never echoed. */
+function rejected(e: SearchQueryRejected): never {
+  switch (e.message) {
+    case 'no search term':
+      return bad('request', 'no_term');
+    case 'name too short':
+      return bad('name', 'too_short');
+    case 'no name word':
+      return bad('name', 'invalid');
+    case 'phone too short':
+      return bad('phone', 'too_short');
+    case 'bad cursor':
+      return bad('cursor', 'invalid');
+    default:
+      return bad('request', 'invalid');
+  }
+}
+
+function decodeCursor(cursor: string): string {
+  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  if (!isUuid(id)) return bad('cursor', 'invalid');
+  return id;
+}
+
+export interface SearchRouteDeps {
+  clock: Clock;
+}
+
+export function registerContactSearchRoutes(
+  app: FastifyInstance,
+  pipeline: Pipeline,
+  deps: SearchRouteDeps,
+): void {
+  const { clock } = deps;
+
+  app.post<{ Body: SearchBody }>(
+    '/v1/search',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['entity_type'],
+          additionalProperties: false,
+          properties: {
+            entity_type: { type: 'string', minLength: 1, maxLength: 40 },
+            name: { type: 'string', maxLength: 200 },
+            phone: { type: 'string', maxLength: 40 },
+            external_ref: { type: 'string', maxLength: 100 },
+            limit: { type: 'integer', minimum: 1, maximum: MAX_PAGE, default: MAX_PAGE },
+            cursor: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data', 'next_cursor'],
+            properties: {
+              data: { type: 'array', items: resultSchema },
+              next_cursor: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req) => {
+      const body = req.body;
+      const limit = body.limit ?? MAX_PAGE;
+      // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
+      return pipeline.run(req, async (p) => {
+        // the only entity type with a presenter so far; the value is never echoed
+        if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
+        const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
+        const grants = await p.access.grants();
+        const scope = grants.locations('contacts.view');
+        const own = treatingScopeOf(grants, p.principal, 'contacts.view');
+        const now = clock.now();
+        // the same door as the Contact list: no Location and no treating scope is 403, not an empty page
+        if (scope === 'none' && !own) throw new ProblemError('forbidden');
+        const viewer = viewerFor(
+          grants,
+          'contacts.view',
+          undefined,
+          own ? { membershipId: own.membershipId, now } : undefined,
+        );
+        let candidates: { recordId: string; entityType: string }[];
+        try {
+          candidates = await findCandidates(p.tx, viewer, {
+            entityType: 'contact',
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.phone !== undefined ? { phoneSuffix: body.phone.replace(/\D/g, '') } : {}),
+            ...(body.external_ref !== undefined ? { externalRef: body.external_ref } : {}),
+            limit,
+            ...(after ? { after: { entityType: 'contact', recordId: after } } : {}),
+          });
+        } catch (e) {
+          if (e instanceof SearchQueryRejected) rejected(e);
+          throw e;
+        }
+        const ids = candidates.map((c) => c.recordId);
+        const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));
+        const treated = new Set(own ? await treatedAmong(p.tx, own.membershipId, ids, now) : []);
+        // like the list (`notHeld`): a held Contact is never returned, whatever the index row says
+        const held = await heldAmong(p.tx, 'contact', ids);
+        const inScope = (locationId: string | null) =>
+          scope === 'all' ||
+          (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
+        const points = await listContactPointsFor(
+          p.tx,
+          [...records.values()].filter((r) => r.status === 'active'),
+        );
+        const data = [];
+        for (const id of ids) {
+          const r = records.get(id);
+          // re-checked against the Contact itself: a stale row never shows an inactive or out-of-reach Contact
+          if (r?.status !== 'active' || held.has(r.id)) continue;
+          if (!inScope(r.locationId) && !treated.has(r.id)) continue;
+          // the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
+          // unconditionally: if it ever becomes permission-gated there, gate it here the same way)
+          const pts = points.get(r.id) ?? [];
+          const phone =
+            pts.find((x) => x.kind === 'phone' && x.isPrimary) ?? pts.find((x) => x.kind === 'phone');
+          const last4 = phone ? phone.value.replace(/\D/g, '').slice(-4) : '';
+          data.push({
+            id: r.id,
+            name: r.name,
+            location_id: r.locationId,
+            date_of_birth: r.dateOfBirth,
+            phone_last4: last4.length > 0 ? last4 : null,
+          });
+        }
+        // a full page of candidates may have more behind it; the cursor is the last CANDIDATE, not the last shown
+        const last = candidates.at(-1);
+        return {
+          data,
+          next_cursor:
+            candidates.length === limit && last ? Buffer.from(last.recordId).toString('base64url') : null,
+        };
+      });
+    },
+  );
+}

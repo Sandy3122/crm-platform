@@ -545,6 +545,109 @@ describe('A4.2 — cancel-and-recreate starts nothing (grace hold, rebook link, 
     await drain();
     expect(deliveredFor(b)).toHaveLength(1);
   });
+
+  it('PADR-046 Stage 09: EVERY trigger of a sync cancellation waits at least 10 minutes, a workflow cannot shorten it', async () => {
+    const cases: [string, WorkflowDefinition][] = [
+      ['no-grace', { steps: [{ id: 'notify', type: 'action', action: 'send_message' }] }],
+      [
+        'short-grace',
+        { syncGraceMs: 2 * MIN, steps: [{ id: 'notify', type: 'action', action: 'send_message' }] },
+      ],
+    ];
+    for (const [name, def] of cases) {
+      const fx = await fixture(`min-grace-${name}`);
+      await publish(fx, 'cancel-notice', 'booking.cancelled', def);
+      const b = await book(fx, at(44), 'sync');
+      await inTenant(fx, (tx) =>
+        cancelBooking(
+          tx,
+          { clock, events: events('sync') },
+          { bookingId: b, reason: 'removed in external system' },
+        ),
+      );
+      await drain();
+      await advanceTo(new Date(clock.now().getTime() + 9 * MIN));
+      expect(deliveredFor(b), `${name}: nothing before 10 minutes`).toHaveLength(0);
+      await advanceTo(new Date(clock.now().getTime() + 2 * MIN));
+      expect(deliveredFor(b), `${name}: sent once the hold is over`).toHaveLength(1);
+    }
+  });
+
+  it('a sync event that is not a cancellation is not held (a new booking from Unite fires at once)', async () => {
+    const fx = await fixture('sync-created');
+    await publish(fx, 'created-notice', 'booking.created', sendNow);
+    const b = await book(fx, at(46), 'sync');
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+});
+
+describe('A4.2b — a booking that may be gone in Unite holds its message steps (PADR-046 absence handling)', () => {
+  /** An open attention item of a kind for the booking (the poll opens these; the engine only reads them). */
+  async function openItem(fx: Fx, bookingId: string, kind: string): Promise<string> {
+    const root = await t.raw('postgres');
+    const tid = fx.tenant.tenantId;
+    const conn = (
+      await root.query(
+        `insert into platform.unite_connection (tenant_id, name, credential_ref)
+         values ($1, 'A4 connection ' || uuidv7(), 'sec_unite_connection_00000000000000000000000000000000') returning id`,
+        [tid],
+      )
+    ).rows[0].id as string;
+    return (
+      await root.query(
+        `insert into platform.sync_attention_item (tenant_id, unite_connection_id, location_id, kind, appointment_id, booking_id)
+         values ($1, $2, $3, $4, 'A-HELD', $5) returning id`,
+        [tid, conn, fx.location, kind, bookingId],
+      )
+    ).rows[0].id as string;
+  }
+  const resolve = async (id: string) =>
+    (await t.raw('postgres')).query(
+      `update platform.sync_attention_item set state = 'resolved', resolution = 'dismissed', resolved_at = now() where id = $1`,
+      [id],
+    );
+
+  it('a missing appointment: the reminder is NOT sent while the item is open, and is sent once a person has resolved it', async () => {
+    const fx = await fixture('held-missing');
+    await publish(fx, 'remind-now', 'booking.created', sendNow);
+    const b = await book(fx, at(48), 'sync');
+    const item = await openItem(fx, b, 'missing');
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect(await runsOf(fx)).toMatchObject([{ state: 'waiting' }]);
+    await advanceTo(new Date(clock.now().getTime() + 12 * MIN)); // it looks again every five minutes: still held
+    expect(deliveredFor(b)).toHaveLength(0);
+    await resolve(item);
+    await advanceTo(new Date(clock.now().getTime() + 6 * MIN));
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
+
+  it('needs attention and an unknown write outcome hold too; an item of another kind (an unknown status) does not', async () => {
+    const fx = await fixture('held-kinds');
+    await publish(fx, 'remind-now', 'booking.created', sendNow);
+    const held = await book(fx, at(49), 'sync');
+    await openItem(fx, held, 'needs_attention');
+    const unknownWrite = await book(fx, at(53), 'sync');
+    await openItem(fx, unknownWrite, 'operation_unknown');
+    const free = await book(fx, at(50), 'sync');
+    await openItem(fx, free, 'unknown_status');
+    await drain();
+    expect(deliveredFor(held)).toHaveLength(0);
+    expect(deliveredFor(unknownWrite)).toHaveLength(0);
+    expect(deliveredFor(free)).toHaveLength(1);
+  });
+
+  it("another booking's item does not hold this booking's reminder", async () => {
+    const fx = await fixture('held-other');
+    await publish(fx, 'remind-now', 'booking.created', sendNow);
+    const a = await book(fx, at(51), 'sync');
+    const b = await book(fx, at(52), 'sync');
+    await openItem(fx, a, 'missing');
+    await drain();
+    expect(deliveredFor(a)).toHaveLength(0);
+    expect(deliveredFor(b)).toHaveLength(1);
+  });
 });
 
 // ---- 3. non-event origins, replays, no-ops ---------------------------------------------------------------------------

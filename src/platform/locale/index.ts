@@ -12,6 +12,7 @@ export {
   type ReviewStatus,
 } from './packs.ts';
 export {
+  countryDashNumber,
   formatPhone,
   lastDigitsKey,
   MIN_LAST_DIGITS,

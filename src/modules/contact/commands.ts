@@ -34,6 +34,7 @@ import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import { treatedContactIds } from '../../platform/relationship/index.ts';
 import { activeHold, ledgerEntry, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { indexContact } from './search-index.ts';
 
 /** Who is acting (the audit row's actor and correlation id). */
 export type Actor = Pick<AuditInput, 'actorType' | 'actorId' | 'correlationId'>;
@@ -197,6 +198,14 @@ export async function getContact(tx: TenantTx, id: string): Promise<ContactRecor
   return r ? toRecord(r as Row) : undefined;
 }
 
+/** Several Contacts by id in one statement (any status; RLS hides another tenant's). Malformed ids are skipped. */
+export async function getContacts(tx: TenantTx, ids: string[]): Promise<ContactRecord[]> {
+  const wanted = ids.filter(isUuid);
+  if (wanted.length === 0) return [];
+  const rows = await tx.db.selectFrom('contact.contact').selectAll().where('id', 'in', wanted).execute();
+  return rows.map((r) => toRecord(r as Row));
+}
+
 async function lockActive(tx: TenantTx, id: string): Promise<ContactRecord> {
   const r = isUuid(id)
     ? await tx.db
@@ -303,6 +312,7 @@ export async function createContact(c: ContactCtx, input: CreateContactInput): P
       updated_at: now,
     })
     .execute();
+  await indexContact(c.tx, c.clock, id);
   await logWrite(c, 'contact.created', 'contact', id, 1, 'created');
   return (await getContact(c.tx, id)) as ContactRecord;
 }
@@ -342,6 +352,7 @@ export async function updateContact(
     })
     .where('id', '=', id)
     .execute();
+  await indexContact(c.tx, c.clock, id);
   await logWrite(c, 'contact.updated', 'contact', id, version, 'updated');
   return (await getContact(c.tx, id)) as ContactRecord;
 }
@@ -440,6 +451,7 @@ export async function addContactPoint(
       .execute();
   }
   const version = await bumpVersion(c, contactId, contact.version);
+  await indexContact(c.tx, c.clock, contactId);
   await logWrite(c, 'contact.contact_point_added', 'contact', contactId, version, 'updated');
   const views = await listContactPoints(c.tx, contactId, input.phoneCountry);
   return views.find((v) => v.id === point.id) as ContactPointView;
@@ -471,6 +483,7 @@ export async function removeContactPoint(
     .executeTakeFirst();
   if (!gone) throw new ProblemError('not_found');
   const version = await bumpVersion(c, contactId, contact.version);
+  await indexContact(c.tx, c.clock, contactId);
   await logWrite(c, 'contact.contact_point_removed', 'contact', contactId, version, 'updated');
 }
 

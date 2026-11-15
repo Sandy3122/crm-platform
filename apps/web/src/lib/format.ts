@@ -264,3 +264,31 @@ export function zoneLabel(zone: string | null | undefined, at: Date = new Date()
     .find((p) => p.type === 'timeZoneName')?.value;
   return name ?? tz;
 }
+
+/** A weekday by its ISO number (1 = Monday to 7 = Sunday), in the language of the page. 1 January 2024 was a Monday. */
+export function weekdayName(isoDay: number, style: 'long' | 'short' = 'long'): string {
+  return new Intl.DateTimeFormat(locale(), { weekday: style, timeZone: 'UTC' }).format(
+    new Date(Date.UTC(2024, 0, isoDay)),
+  );
+}
+
+/** A list in words in the active language: "08:00 and 18:30", "Mon, Wed and Fri". */
+export function listWords(items: readonly string[]): string {
+  return new Intl.ListFormat(locale(), { style: 'long', type: 'conjunction' }).format(items);
+}
+
+/** The place in an IANA zone name: "Asia/Dubai" is "Dubai", "America/Los_Angeles" is "Los Angeles". */
+export function zoneCity(zone: string | null | undefined): string {
+  const tz = safeZone(zone);
+  const last = tz.split('/').pop() ?? tz;
+  return last.replaceAll('_', ' ');
+}
+
+/** The zone's offset name at an instant ("GMT+4", "GMT+5:30"), so "Dubai time (GMT+4)" is the whole of it. */
+export function zoneOffset(zone: string | null | undefined, at: Date = new Date()): string {
+  const tz = safeZone(zone);
+  const name = new Intl.DateTimeFormat(locale(), { timeZone: tz, timeZoneName: 'short' })
+    .formatToParts(at)
+    .find((p) => p.type === 'timeZoneName')?.value;
+  return name ?? tz;
+}

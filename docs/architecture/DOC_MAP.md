@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (119 KB, 1089 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (141 KB, 1260 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1077,6 +1077,34 @@
     - 1075: Sources (read 2026-11-14)
     - 1079: Classification
     - 1085: Follow-ups (not done here)
+  - 1090: 13.1 Amendment 1 to PADR-079: the real Unite contract (two lists, already-cancelled appointments, token guard, no visit type, doctor-less ap
+    - 1094: Exact text that changes in PADR-079 (§13 above)
+    - 1102: Decision
+    - 1114: Problem/Context
+    - 1118: Alternatives (strongest case for each)
+    - 1127: Reason
+    - 1131: Trade-offs
+    - 1135: Risks
+    - 1143: Operational Impact
+    - 1147: Security/Scalability Impact
+    - 1151: Future Migration Path
+    - 1155: Sources (read 2026-11-15)
+    - 1159: Classification
+  - 1165: 13.2 PADR-046: the two lists settle "cancelled against vanished" (AMENDMENT, PROPOSED, awaiting the owner)
+  - 1181: 13.3 PADR-047: the create reconcile matches on PIN or mobile, and writes need the live-write switch (AMENDMENT, PROPOSED, awaiting the owner
+    - 1190: Follow-ups for the owner (§13.1 to §13.3)
+  - 1197: 13.4 PADR-046: the sync schedule is chosen by the tenant, per connection (AMENDMENT, PROPOSED, awaiting the owner)
+    - 1201: Decision
+    - 1212: Problem/Context
+    - 1216: Alternatives (strongest case for each)
+    - 1224: Reason
+    - 1228: Trade-offs
+    - 1232: Risks
+    - 1241: Operational Impact
+    - 1245: Security/Scalability Impact
+    - 1249: Future Migration Path
+    - 1253: Sources (read 2026-11-15)
+    - 1257: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

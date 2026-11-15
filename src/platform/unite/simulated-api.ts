@@ -8,12 +8,17 @@ export function simulatedUniteApi(sim: UniteSimulator): UniteApi {
     authenticate: async (refreshToken) => sim.authenticate(refreshToken),
     getClinics: async () => sim.getClinics(),
     getDoctors: async (clinicId) => sim.getDoctors(clinicId),
-    getAllAppointments: async (clinicId, from, to) => sim.getAllAppointments(clinicId, from, to),
+    // one list per call, like the vendor: `{}` is the live list, `{ cancelled: true }` the cancelled one
+    getAllAppointments: async (clinicId, from, to, opts) =>
+      sim.getAllAppointments(clinicId, from, to, opts ?? {}),
     getAvailableSlots: async (clinicId, doctorId, fromDate) =>
       sim.getAvailableSlots(clinicId, doctorId, fromDate),
     patientSearch: async (query) => sim.patientSearch(query),
-    createAppointment: async (clinicId, appt) => sim.createAppointment(clinicId, appt),
-    rescheduleAppointment: async (id, changes) => sim.rescheduleAppointment(id, changes),
+    // the real create carries no PIN: the simulator finds the patient by name and mobile, or makes a new one
+    createAppointment: async (clinicId, appt) => sim.createAppointment(clinicId, { ...appt, PatientPIN: '' }),
+    rescheduleAppointment: async (id, changes) => {
+      sim.rescheduleAppointment(id, changes);
+    },
     updateAppointmentStatus: async (id, statusCode) => sim.updateAppointmentStatus(id, statusCode),
   };
 }

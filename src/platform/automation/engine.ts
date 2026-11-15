@@ -25,6 +25,14 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
+/** How soon a message step held by an open attention item looks again. */
+const HELD_RECHECK_MS = 5 * 60_000;
+/** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
+export const ATTENTION_HOLD_KINDS = ['missing', 'needs_attention', 'operation_unknown'] as const;
+
+/** The minimum wait before an automation reacts to a cancellation that came from an external system (PADR-046). */
+export const SYNC_CANCEL_GRACE_MS = 10 * 60_000;
+
 export const WORKFLOW_EVENT_KIND = 'workflow.event';
 export const WORKFLOW_TIMER_KIND = 'workflow.timer';
 const HOUR = 3_600_000;
@@ -373,7 +381,16 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           });
         continue;
       }
-      const grace = ev.origin === 'sync' && wf.definition.syncGraceMs ? wf.definition.syncGraceMs : 0;
+      // PADR-046 (Stage 09 note): EVERY trigger of a sync-origin CANCELLATION waits out the grace hold, whatever the
+      // workflow says: the clinic may be re-booking the patient in Unite (cancel and recreate); a workflow may lengthen
+      // it, never shorten it
+      const grace =
+        ev.origin === 'sync'
+          ? Math.max(
+              wf.definition.syncGraceMs ?? 0,
+              ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
+            )
+          : 0;
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
           (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
@@ -524,6 +541,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               await finish(tx, run.id, 'exited', g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
               return done();
             }
+          }
+          // PADR-046 (absence handling): while an open "missing" or "needs attention" item holds a booking that came from
+          // an external system, a MESSAGE step waits (the appointment may be gone in Unite, and the patient must not be
+          // reminded of a visit nobody has confirmed). The run keeps its deadline: if nobody looks in time it expires.
+          if (run.entity_type === 'booking' && step.type === 'action' && step.action.startsWith('send_')) {
+            const held = await sql`
+              select 1 from platform.sync_attention_item
+               where booking_id = ${run.entity_id} and state = 'open' and kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])
+               limit 1`.execute(tx.db);
+            if (held.rows.length > 0)
+              return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
           }
           const key = `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`;
           const seen =

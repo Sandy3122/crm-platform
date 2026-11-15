@@ -266,6 +266,18 @@ export async function rescheduleBooking(
 ): Promise<void> {
   const b = await lockBooking(tx, input.bookingId);
   if (b.status === 'cancelled') throw new ProblemError('booking_cancelled');
+  // A booking that came from an external system has no occupancy rows: moving it here would put it on a slot the
+  // double-booking constraint never sees (a Location unbound since, or a route that forgot the 422). It stays in
+  // that system's hands; cancel it and book again in Scheduling.
+  const external = await tx.db
+    .selectFrom('platform.booking_external_link')
+    .select('id')
+    .where('booking_id', '=', b.id)
+    .executeTakeFirst();
+  if (external)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'booking', code: 'external_booking_cannot_move' }],
+    });
   // a move to the same time changes nothing: no new version, no event (PADR-051 no-op rule)
   if (new Date(b.starts_at).getTime() === input.startsAt.getTime()) return;
   const service = await loadService(tx, b.service_id);

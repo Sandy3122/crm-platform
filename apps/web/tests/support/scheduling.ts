@@ -58,6 +58,7 @@ export function booking(n = 1, over: Partial<S['Booking']> = {}): S['Booking'] {
     attendee_count: 1,
     created_at: '2030-03-01T08:00:00.000Z',
     updated_at: '2030-03-01T08:00:00.000Z',
+    sync_state: null, // a Scheduling booking has no external link
     ...over,
   };
 }

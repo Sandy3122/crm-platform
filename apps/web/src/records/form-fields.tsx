@@ -42,6 +42,7 @@ export function SelectField({
   onChange,
   isDisabled,
   placeholder,
+  error: localError,
 }: {
   name: string;
   label: string;
@@ -51,11 +52,14 @@ export function SelectField({
   onChange: (value: string) => void;
   isDisabled?: boolean;
   placeholder?: string;
+  /** a check the form itself made (nothing was sent): shown like the server's error and tied to the select */
+  error?: string;
 }) {
   const labelId = useId();
   const descriptionId = useId();
   const errorId = useId();
-  const { error, clear } = useFieldError(name);
+  const { error: serverError, clear } = useFieldError(name);
+  const error = localError ?? serverError;
   return (
     <div className="flex w-full flex-col gap-1">
       <span id={labelId} className="text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)]">

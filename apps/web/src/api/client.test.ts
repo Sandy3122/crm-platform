@@ -52,6 +52,17 @@ describe('headers', () => {
     expect(seen.map((r) => r.headers.has(IDEMPOTENCY_HEADER))).toEqual([true, false, false, false]);
   });
 
+  it('search is a read that uses POST: no Idempotency-Key, the CSRF token, and the text only in the body', async () => {
+    const { client, seen } = fake([{ status: 200, body: { data: [], next_cursor: null } }]);
+    sessionStore.set(session);
+    await client.POST('/v1/search', { body: { entity_type: 'contact', name: 'Test', limit: 50 } });
+    const req = seen[0] as Request;
+    expect(req.headers.has(IDEMPOTENCY_HEADER)).toBe(false);
+    expect(req.headers.get(CSRF_HEADER)).toBe('tok');
+    expect(req.url).toBe(`${ORIGIN}/v1/search`);
+    expect(await req.json()).toEqual({ entity_type: 'contact', name: 'Test', limit: 50 });
+  });
+
   it('a key the caller chose (a person pressing Save again) is kept', async () => {
     const { client, seen } = fake([]);
     // biome-ignore lint/suspicious/noExplicitAny: a create route the contract does not have yet

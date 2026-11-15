@@ -546,7 +546,168 @@ export interface LocationBookingConnectionTable {
   location_id: string;
   provider: string;
   state: Generated<'active' | 'disabled'>;
+  // M3-03: which Unite connection and clinic this Location is bound to (null for other providers)
+  unite_connection_id: string | null;
+  external_clinic_id: string | null;
+  finance_clinic_id: string | null;
   created_at: Generated<Date>;
+}
+
+/** M3-03 (migration 000034): the Unite adapter's tables. See PADR-079. */
+export interface UniteConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  name: string;
+  environment: Generated<'sandbox' | 'production'>;
+  /** an opaque reference into the secret store, never the credential */
+  credential_ref: string;
+  state: Generated<'active' | 'disabled'>;
+  health: Generated<'healthy' | 'unhealthy' | 'paused'>;
+  consecutive_failures: Generated<number>;
+  last_success_at: Date | null;
+  last_failure_at: Date | null;
+  last_contract_check_at: Date | null;
+  last_contract_check_ok: boolean | null;
+  fallback_service_id: string | null;
+  pacer_next_call_at: Date | null;
+  pacer_lease_until: Date | null;
+  /** M3-19: when the connection is synced (continuous windows, set times, or only on request) */
+  sync_mode: Generated<'continuous' | 'scheduled' | 'manual'>;
+  /** 'HH:MM' in each Location's own time zone, scheduled mode only */
+  sync_times: Generated<string[]>;
+  /** ISO weekdays, 1 = Monday ... 7 = Sunday, scheduled mode only */
+  sync_days: Generated<number[]>;
+  last_manual_sync_at: Date | null;
+  version: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface UniteDoctorMapTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  doctor_id: string;
+  external_name: string;
+  resource_id: string;
+  created_at: Generated<Date>;
+}
+
+export interface UniteVisitTypeMapTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  raw_value: string;
+  service_id: string | null;
+  first_seen_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface ContactExternalRefTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_id: string;
+  connection_id: string;
+  kind: string;
+  scope: Generated<string>;
+  value: string;
+  created_at: Generated<Date>;
+}
+
+export interface BookingExternalLinkTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  booking_id: string;
+  unite_connection_id: string;
+  clinic_id: string;
+  appointment_id: string;
+  doctor_id: string | null;
+  visit_type_raw: string | null;
+  raw_start: string;
+  raw_end: string;
+  raw_status: string;
+  fingerprint: string;
+  sync_state: Generated<'in_sync' | 'missing_in_external' | 'needs_attention'>;
+  first_seen_at: Generated<Date>;
+  last_seen_at: Generated<Date>;
+  version: Generated<number>;
+  updated_at: Generated<Date>;
+}
+
+export interface UniteWindowStateTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  location_id: string;
+  window_kind: 'near' | 'recent' | 'far' | 'nightly' | 'sweep';
+  next_due_at: Date;
+  last_attempt_at: Date | null;
+  last_complete_at: Date | null;
+  first_load_completed_at: Date | null;
+  /** M3-10: set while the 30-minute absence-of-success alert is up for this Location (near window row) */
+  success_alert_at: Date | null;
+  last_row_count: number | null;
+  consecutive_failures: Generated<number>;
+}
+
+/** M3-08 (migration 000035): the clinic's attention queue for the Unite sync. Ids and codes only. */
+export interface SyncAttentionItemTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  location_id: string;
+  kind:
+    | 'missing'
+    | 'needs_attention'
+    | 'possible_rebooking'
+    | 'unknown_status'
+    | 'bad_time'
+    | 'no_pin'
+    | 'reopened'
+    | 'attendance_reverted'
+    | 'operation_conflict'
+    | 'operation_unknown';
+  appointment_id: string;
+  booking_id: string | null;
+  related_booking_id: string | null;
+  state: Generated<'open' | 'resolved'>;
+  resolution: 'dismissed' | 'linked' | 'restored' | 'confirmed_gone' | 'retried' | null;
+  due_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  resolved_at: Date | null;
+  resolved_by: string | null;
+  version: Generated<number>;
+}
+
+/** M3-09 (migration 000035): the record of every write to Unite (PADR-047). */
+export interface ExternalOperationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  unite_connection_id: string;
+  booking_id: string;
+  appointment_key: string;
+  kind: 'create' | 'reschedule' | 'cancel' | 'status_update';
+  state: Generated<
+    'pending' | 'submitting' | 'applied_in_external' | 'outcome_unknown' | 'needs_attention' | 'abandoned'
+  >;
+  attempts: Generated<number>;
+  change: Generated<unknown>;
+  fresh_fingerprint: string | null;
+  error_code: string | null;
+  correlation_id: string;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  last_attempt_at: Date | null;
+  version: Generated<number>;
+}
+
+/** The read-only sync state of a booking (a view, PADR-047). */
+export interface BookingSyncStateView {
+  tenant_id: string;
+  booking_id: string;
+  unite_connection_id: string;
+  sync_state: 'waiting_for_unite' | 'needs_attention' | 'missing_in_external' | 'in_sync';
 }
 
 export interface LocationBookingRuleTable {
@@ -1248,6 +1409,15 @@ export interface DB {
   'platform.booking_service_eligibility': BookingServiceEligibilityTable;
   'platform.location_booking_rule': LocationBookingRuleTable;
   'platform.location_booking_connection': LocationBookingConnectionTable;
+  'platform.unite_connection': UniteConnectionTable;
+  'platform.unite_doctor_map': UniteDoctorMapTable;
+  'platform.unite_visit_type_map': UniteVisitTypeMapTable;
+  'contact.external_ref': ContactExternalRefTable;
+  'platform.booking_external_link': BookingExternalLinkTable;
+  'platform.unite_window_state': UniteWindowStateTable;
+  'platform.sync_attention_item': SyncAttentionItemTable;
+  'platform.external_operation': ExternalOperationTable;
+  'platform.booking_sync_state': BookingSyncStateView;
   'platform.booking': BookingTable;
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;

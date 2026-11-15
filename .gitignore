@@ -21,3 +21,6 @@ apps/web/playwright-report/
 apps/web/tests/**/*-darwin.png
 .playwright-mcp/
 .DS_Store
+
+# Vendor documents and the handover note: the note holds real sandbox credentials (owner, 2026-11-14)
+docs/unite-conversations/

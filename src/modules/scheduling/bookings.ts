@@ -79,6 +79,8 @@ const summaryProps = {
   attendee_count: { type: 'integer' },
   created_at: { type: 'string' },
   updated_at: { type: 'string' },
+  // the view platform.booking_sync_state (M3-09); null for a booking with no external link
+  sync_state: { type: ['string', 'null'] },
 } as const;
 const summaryRequired = Object.keys(summaryProps);
 const summarySchema = obj(summaryRequired, summaryProps);
@@ -182,6 +184,14 @@ async function summaries(tx: TenantTx, rows: BookingRow[]) {
         .groupBy('booking_id')
         .execute()
     : [];
+  // one read of the sync-state view for the whole page; only bookings linked to an external system appear in it
+  const sync = ids.length
+    ? await tx.db
+        .selectFrom('platform.booking_sync_state')
+        .select(['booking_id', 'sync_state'])
+        .where('booking_id', 'in', ids)
+        .execute()
+    : [];
   return rows.map((r) => ({
     id: r.id,
     location_id: r.location_id,
@@ -195,6 +205,7 @@ async function summaries(tx: TenantTx, rows: BookingRow[]) {
     attendee_count: counts.find((c) => c.booking_id === r.id)?.n ?? 0,
     created_at: iso(r.created_at),
     updated_at: iso(r.updated_at),
+    sync_state: sync.find((x) => x.booking_id === r.id)?.sync_state ?? null,
   }));
 }
 

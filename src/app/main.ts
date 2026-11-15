@@ -7,6 +7,7 @@ import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
 import { createLogger } from '../platform/log/index.ts';
 import { unconfiguredMailer } from '../platform/mail/index.ts';
+import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
 import { createDevFileMailer } from './dev-mail.ts';
 
@@ -29,6 +30,13 @@ const identity = config.identity
   : undefined;
 if (config.devMailFile) log.warn('app.dev_mail_enabled'); // so it is visible in the log that this is a dev process
 
+// Integration credentials (PADR-079 decision 10): the local-file store in development only (the config refuses it
+// elsewhere); without it adding a Unite connection answers 503. The AWS Secrets Manager store is a go-live item.
+const secrets = config.devSecrets
+  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+  : undefined;
+if (secrets) log.warn('app.dev_secrets_enabled');
+
 const { server } = composeApi({
   db,
   config,
@@ -36,6 +44,7 @@ const { server } = composeApi({
   logger,
   clock: systemClock,
   ...(identity ? { identity } : {}),
+  ...(secrets ? { secrets } : {}),
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

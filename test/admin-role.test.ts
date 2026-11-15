@@ -198,6 +198,9 @@ describe('ensureTenantAdminRole', () => {
     const g = await grantsOf(out.tenantId, out.adminMembershipId as string, full);
     for (const p of full.list()) expect(g.has(p.key), p.key).toBe(true);
     expect(g.has('scheduling.manage')).toBe(true);
+    // M3-05: the Unite connection admin routes
+    expect(g.has('integrations.view')).toBe(true);
+    expect(g.has('integrations.manage')).toBe(true);
     // without a first admin there is no role to give
     const none = await provisionTenantWithAdmin(t.db, {
       name: 'Admin role E',

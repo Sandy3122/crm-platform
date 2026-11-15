@@ -22,6 +22,12 @@ describe('integrations catalogue', () => {
     expect(CONNECTORS.every((c) => !('status' in c))).toBe(true);
   });
 
+  it('links a connector to a Settings page only when one is built, and only inside Settings', () => {
+    const linked = CONNECTORS.filter((c) => c.page);
+    expect(linked.map((c) => c.id)).toEqual(['unite-emr']);
+    for (const c of linked) expect(c.page).toMatch(/^\/settings\/integrations\/[a-z-]+$/);
+  });
+
   it('keeps secrets out: no key, token or secret field in the catalogue', () => {
     expect(JSON.stringify(CONNECTORS)).not.toMatch(/token|secret|password|api_key/i);
   });

@@ -18,6 +18,7 @@ import {
   stage,
   task,
 } from './support/synthetic';
+import { binding, connection, emptyWorld, SERVICES, uniteRoutes, visitType } from './support/unite';
 
 const WIDTHS = [
   { name: 'phone', width: 390, height: 844 },
@@ -50,9 +51,19 @@ const SCREENS: { path: string; heading: string | RegExp }[] = [
   { path: '/settings/customisation/custom-fields', heading: 'Custom fields' },
   { path: '/settings/account/profile', heading: 'Profile' },
   { path: '/settings/integrations/overview', heading: 'Integrations' },
+  { path: '/settings/integrations/unite', heading: 'Unite' },
 ];
 
+// one Unite connection, bound to the Location below, with a visit type to map
+const UNITE = emptyWorld();
+const UNITE_CONNECTION = connection(1);
+UNITE.conns = [UNITE_CONNECTION];
+UNITE.bindings[UNITE_CONNECTION.id] = [binding(1, UNITE_CONNECTION.id, location().id, 'CLINIC-1042')];
+UNITE.visits[UNITE_CONNECTION.id] = [visitType(1, 'Check-up', null)];
+
 const API = {
+  ...uniteRoutes(UNITE),
+  '/v1/scheduling/services': page1(SERVICES),
   '/v1/locations': page1([location()]),
   '/v1/inquiry-stages': list([stage(1, 'open'), stage(2, 'won'), stage(3, 'lost')]),
   '/v1/inquiry-sources': list([
@@ -170,7 +181,7 @@ test.describe('the phone can reach every Settings page through the More sheet', 
     await page.goto('/today');
     await page.getByRole('button', { name: 'More' }).click();
     const sheet = page.getByRole('dialog');
-    for (const name of ['Team', 'Roles', 'Stages', 'Sources', 'Lost reasons', 'Referrers', 'Inactivity rule', 'Locations', 'Saved views', 'Words', 'Profile', 'Overview']) {
+    for (const name of ['Team', 'Roles', 'Stages', 'Sources', 'Lost reasons', 'Referrers', 'Inactivity rule', 'Locations', 'Saved views', 'Words', 'Profile', 'Overview', 'Unite']) {
       await expect(sheet.getByRole('link', { name, exact: true })).toBeVisible();
     }
     await sheet.getByRole('link', { name: 'Stages', exact: true }).click();

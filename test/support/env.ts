@@ -8,7 +8,8 @@ export const ROOT_DATABASE_URL =
 export const DB_HOST = process.env.CRM_DB_HOST ?? '/tmp';
 export const DB_PORT = Number(process.env.CRM_DB_PORT ?? 54318);
 export const DB_PASSWORD = process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret';
-export const TEMPLATE_DB = 'crm_test_template';
+// a second run at the same time (another agent, another terminal) sets CRM_TEMPLATE_DB to its own name
+export const TEMPLATE_DB = process.env.CRM_TEMPLATE_DB ?? 'crm_test_template';
 
 export function urlFor(database: string, user: string): string {
   const u = new URL(ROOT_DATABASE_URL);

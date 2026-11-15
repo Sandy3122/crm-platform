@@ -4,7 +4,7 @@
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import type { Config } from '../config/index.ts';
-import type { Database } from '../db/index.ts';
+import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
@@ -105,6 +105,17 @@ export function buildServer(deps: {
         code: v.keyword,
       }));
       return sendProblem(reply, 'bad_request', { errors });
+    }
+    // A deadlock or serialization failure rolled the whole transaction back (an Idempotency-Key row with it): the
+    // client may retry, with the same key for a write. The pg message names relations and processes: never logged.
+    if (isRetryableConflict(err)) {
+      log.warn('http.retryable_conflict', {
+        error_code: 'database_unavailable',
+        route: req.routeOptions?.url ?? 'unknown',
+        method: req.method,
+      });
+      reply.header('retry-after', '1');
+      return sendProblem(reply, 'database_unavailable');
     }
     const status = (err as FastifyError).statusCode;
     if (status && status >= 400 && status < 500) return sendProblem(reply, 'bad_request');

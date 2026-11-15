@@ -1013,7 +1013,7 @@ No outside facts used. Repository only: 05e lines 167-207 (PADR-061); `src/platf
 
 ## 13. PADR-079 — Unite first load, the sync entry into Scheduling, and the mapping rules of the adapter (NEW, PROPOSED, awaiting the owner)
 
-Status: PROPOSED, awaiting the owner (drafted 2026-11-14, M3-02). Closes gap 1 of claude/14 §9.2 ("Unite first load, before M3 exit"). Builds on PADR-046, 047, 006, 027, 037, 015 and 061 (all ACCEPTED); changes none of their text. The agents built M3 under this draft, as the owner instructed on 2026-11-14 ("take the recommended option"), so it is in force for the build and not yet an accepted decision.
+Status: PROPOSED, awaiting the owner (drafted 2026-11-14, M3-02). Closes gap 1 of claude/14 §9.2 ("Unite first load, before M3 exit"). Builds on PADR-046, 047, 006, 027, 037, 015 and 061 (all ACCEPTED). Amendment 1 (§13.1, drafted 2026-11-15) changes the text of PADR-046 and PADR-047 as listed in §13.2 and §13.3. The agents built M3 under this draft, as the owner instructed on 2026-11-14 ("take the recommended option"), so it is in force for the build and not yet an accepted decision.
 
 ### Exact text that changes
 
@@ -1028,7 +1028,7 @@ None. Every rule below is a gap fill: no accepted text says how a Location is fi
 5. **No occupancy rows on Unite Locations.** The external system owns that calendar and availability comes from the adapter's available-slots call (PADR-061). Unite can hold overlapping appointments for one doctor, which the exclusion constraint on `resource_occupancy` would reject (23P01). The A8 scan still holds: only `src/platform/booking/occupancy.ts` writes the table.
 6. **Status mapping (PADR-027) onto the statuses that exist.** `AAC`, `YTC` and `CNR` → attendee `booked` (`CNR` also opens a confirmation-attempt record); `ACF` → `confirmed`; `APH` → `attended` (the booking is held); `NSW` → `no_show`; `CVI` → `cancelled`, and the booking is cancelled with it. The raw code is stored beside the mapped status. An unknown code keeps the last status, opens a needs-attention item and raises an operations alert; it is never guessed (`src/platform/unite/status.ts`). No new status value is added. The seven codes are the list in PADR-027; the vendor has not said it is complete (Q-015 item 8).
 7. **Unmapped doctor and VisitType never block** (PADR-037). Each connection gets one auto-created "Unmapped visit type" service; the mapping keys on the raw value. Doctors are created as bookable resources from `getdoctors` when the connection is bound; an unknown DoctorId seen later is created the same way. The key is (connection, DoctorId), so a reconnect never duplicates a resource. The tenant can rename them.
-8. **Contact matching from the PIN.** Match on the external reference (connection, `unite_pin`, PIN) only. With no match, create a Contact (origin `sync`; `import` during first load) and the reference. A phone match only feeds the existing duplicate suggestions and never merges (PADR-014 staff-confirmed merge). The same PIN at two clinics is two patients (PADR-015, Stage 11 note).
+8. **Contact matching from the PIN.** Match on the external reference (connection, `unite_pin`, PIN) only. With no match, create a Contact (change-feed origin `sync`, also during first load: the Contact write has no `import` origin, and creating a Contact emits no business event) and the reference. The Booking carries `import` during first load. A phone match only feeds the existing duplicate suggestions and never merges (PADR-014 staff-confirmed merge). The same PIN at two clinics is two patients (PADR-015, Stage 11 note).
 9. **Layers.** Core platform capability: the sync entry, the window state, the operation records, the pacer. Tenant configuration: the connection, the Location binding, the VisitType map. Domain logic: the status map and the diff rules (platform-owned, PADR-027). Reusable platform capability: the secret-store seam (decision 10). Vertical module: none.
 10. **Secret-store seam.** `src/platform/secrets/`: `put`, `get`, `rotate`, `remove`; the database holds only a reference. Only the Unite HTTP client calls `get`; values are never logged. M3 ships an in-memory implementation (tests) and a local-file one (development). The AWS Secrets Manager implementation is deferred and is a go-live item.
 
@@ -1086,3 +1086,174 @@ No outside facts used. Repository only: claude/14 §4 M3 and §9.2 gap 1; 05c li
 
 - Owner: accept or change PADR-079; decide the PADR-041 region wording; the live proofs of Q-046 B.
 - At `/sync-knowledge`: add rows 076 to 079 to the decisions index and the locator (rebuilt by `node tools/knowledge/build-index.ts`).
+
+## 13.1 Amendment 1 to PADR-079: the real Unite contract (two lists, already-cancelled appointments, token guard, no visit type, doctor-less appointments, writes kept unsent) (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-15, M3-18, by the `decision-recorder` agent from `docs/status/UNITE-CONTRACT-GAPS.md`). It revises PADR-079, which is itself still PROPOSED, and amends two ACCEPTED decisions: PADR-046 (§13.2) and PADR-047 (§13.3). Owner questions 1 and 2 of M3-18 were taken as recommended (the owner's standing instruction of 2026-11-14). The build follows this draft; it is not an accepted decision.
+
+### Exact text that changes in PADR-079 (§13 above)
+
+1. Decision 1, add at the end: "A snapshot of a window is complete only when both appointment lists were read (decision 11). An appointment that arrives already cancelled (`CVI`) and was never known to the CRM is not tracked (decision 12)."
+2. Decision 7: "the mapping keys on the raw value" becomes "the appointment list carries no visit type (decision 15), so every synced booking uses this fallback service until a source is found; the visit-type map stays in place for that source." Add: "An appointment with no doctor (`doctor_id` null) sits on one resource per connection named 'Doctor not assigned' (key: connection, `UNASSIGNED`)."
+3. Risks, bullet 3: "CVI against vanishing is settled by the sandbox (decision 11): a cancellation is a status change on the cancelled list. Partial against full update stays a guess until a live write test, which needs the owner's agreement with Unite (decision 16)."
+4. Operational Impact, add: "Each window read is two paced calls (live, then cancelled), so polling costs twice as many calls."
+5. Decisions 11 to 17 below are added.
+
+### Decision
+
+11. **Two-list read.** The default appointment list leaves cancelled appointments out; `include_cancelled_appointment=true` returns ONLY the cancelled ones. One snapshot of a window is two paced calls (live first, then cancelled), merged by appointment id. If either call fails the window is unknown and nothing is diffed. A cancellation is a status change (`CVI`); "missing" means absent from BOTH lists. `UniteApi.getAllAppointments` takes an optional `{ cancelled }` flag; `readBothLists` does the two calls; the poll, the daily contract check and the write runner's fresh read all use it. The simulator keeps "vanish" only as a fault to test against.
+12. **An appointment already cancelled when first seen is not tracked.** If an appointment arrives as `CVI` and the CRM has never known it, nothing is created: no Contact, no booking, no link. This holds in a first load AND in every later poll (the windows overlap, so a skipped appointment must not show up as new in the next window). A cancellation of an appointment the CRM already knows is followed as before (decision 6).
+13. **The token must name the right environment.** The access token is a JWT and its `environment` claim must agree with the connection: a sandbox connection accepts only `TEST`; a production connection refuses `TEST`; a token with no claim is refused. The sandbox host name contains "prod" (`https://ucexternalapiprod.uniteuae.care`) while its token says `TEST`.
+14. **Credentials and token life.** The credential has an optional, write-only `initial_token` (the vendor's first token for the `uniteemr.org` host, document 2.1), kept in the secret store like the App Key. `expires_in` is in minutes (240); the token's own `exp` is used when shorter. A failure can arrive as HTTP 200 with `Status` `Failed` or `Exception`; both count as refused.
+15. **No visit type from the list.** Every synced booking uses the connection's fallback service until Unite says where a visit type can be read (O1). Visit types are not needed at launch (owner question 2, taken as recommended).
+16. **Writes follow the vendor document and stay unsent.** A create carries no PIN: Unite matches the patient by name and mobile or makes a new one, so a create can make a duplicate patient; the reconcile after a lost answer matches on clinic, doctor, start and (the same PIN, or the same mobile) (§13.3). An update needs the patient part: the client reads the EMR's own patient record by PIN and sends it back unchanged with the new times, so the CRM never rewrites patient master data; if the EMR does not know the PIN nothing is sent and a person decides. **Live-write switch:** `writesEnabled` is set in the composition root and is OFF by default. While off, a requested write is never sent, the operation goes to a person at once (`writes_not_enabled`) and the poll is not held up. A repository scan test shows no product code can request a write. No write has ever been sent to the sandbox; turning the switch on needs the owner's agreement with Unite on a live write test.
+17. **The simulator and the local fake follow the contract**: two lists, doctor-less appointments, `Exception` answers, the vendor mobile form (`971-123456789`), a create without a PIN. The synthetic fixtures (`test/support/sandbox-shapes.ts`) have exactly the sandbox's field names and types with invented values.
+
+Layers: core platform capability (two-list read, token guard, token life, the write switch; the switch is a deployment setting, deliberately NOT tenant configuration); tenant configuration (the connection's environment, credentials incl. `initial_token`, fallback service); domain logic ("already cancelled and never known: not tracked", "missing = absent from both lists", fixed in code); reusable platform capability (the secret store, unchanged); vertical module: none.
+
+### Problem/Context
+
+On 2026-11-14 and 15 the adapter was checked against vendor document v0.0.5 and read-only sandbox calls (`docs/status/UNITE-CONTRACT-GAPS.md`, L1 to L8, W1 to W3). Many wire names had been guesses. Three findings changed the design: cancelled appointments come only from a second list; the list has no visit type; the "prod"-named host is the sandbox. In the sandbox window 103 of 143 appointments were cancelled: under the old first-load rule each would have become a Contact and a cancelled booking.
+
+### Alternatives (strongest case for each)
+
+- Read only the live list and treat a vanished appointment as missing: one call per window, but every cancellation becomes a "missing" item and the mass-absence guard would fire on a normal day. Rejected.
+- Track already-cancelled appointments too: a full history, but 72 % of sandbox rows would make Contacts for people with no live visit (more personal data, duplicate suggestions, noise). Rejected.
+- Skip already-cancelled appointments in the first load only: later polls would record a book-and-cancel between two polls, but the windows overlap, so a skipped appointment would arrive as "new" in the next window; the rule would depend on timing. Rejected.
+- Turn on writes now and test them against the sandbox: proves W1 to W3 early, but may make duplicate patients in the vendor's system and needs Unite's agreement. Deferred.
+- Make the live-write switch a tenant setting: one clinic group could go live alone, but a tenant admin could send writes before the vendor test. Rejected for launch.
+- Trust the host name to tell sandbox from production: no token parsing, but the sandbox host says "prod". Rejected.
+
+### Reason
+
+The two-list read is the only way to see cancellations, and it turns the dangerous "vanish" case into a plain status change. The skip rule keeps the CRM to people with a live relationship; a cancellation in Unite cannot be undone (PADR-046 Stage 11 note), so an appointment first seen as cancelled never needs a reminder. The environment guard and the off-by-default switch remove two ways to touch real patients by mistake.
+
+### Trade-offs
+
+Polling makes twice as many calls (the pacer's 500 ms gap and one concurrent call per connection still fit). A visit booked and cancelled between two polls leaves no trace in the CRM. No visit types at launch: reports by visit type show one "Unmapped visit type" line per connection. Writes from the CRM do nothing until the switch is turned on.
+
+### Risks
+
+- A failed second call must never count as "no cancellations": either failure makes the window unknown (tests for a half-read window).
+- The skip rule relies on "a cancellation cannot be reverted" (vendor-stated). If Unite reverts a `CVI`, the appointment would come back as live and be created as new (safe; earlier history is lost).
+- If a visit-type source arrives, every fingerprint changes once (the fingerprint keeps an empty VisitType slot): re-baseline silently when the source is switched on.
+- Duplicate patients on create (O3) stay a risk until Unite answers; the reconcile by mobile limits it to one duplicate.
+- Unverified: that production behaves like the sandbox on the two lists; the value a production token puts in `environment` (only `TEST` has been seen); production rate limits.
+
+### Operational Impact
+
+Each window costs two calls (the first load too). Fewer "missing" items, because cancellations no longer create them. `writes_not_enabled` items reach the clinic's attention queue and staff do the change in Unite themselves. The connection screen shows the environment, so nobody mistakes the "prod"-named sandbox host for production.
+
+### Security/Scalability Impact
+
+Fewer Contacts are created, so less personal data is held. `initial_token` is write-only and never logged. The environment guard stops sandbox credentials reading a production host as the sandbox and the reverse. The switch and the scan test close the path to live writes. Polling load doubles per connection (a quota candidate, Q-022).
+
+### Future Migration Path
+
+If Unite returns both lists in one call or adds a modified-since filter, `readBothLists` switches behind the same interface. A visit-type source fills the existing visit-type map. The write switch can become per connection after a passed live write test. If clinics want book-and-cancel history, an opt-in "track cancelled" setting can be added.
+
+### Sources (read 2026-11-15)
+
+Unite Appointment Integration API v0.0.5 (17 May 2025) and read-only sandbox calls of 2026-11-14 and 15, recorded in `docs/status/UNITE-CONTRACT-GAPS.md` (the vendor files are git-ignored); 05c lines 313-373; §13 above; `src/platform/unite/write.ts`, `api.ts`, `types.ts`, `simulator.ts`; `src/modules/integration/unite-kinds.ts`, `unite-sync.ts`.
+
+### Classification
+
+- Build for launch: the two-list read, the skip rule, the environment guard, `initial_token`, the token-life rule, the doctor-less resource, the fallback service for all, the write switch with its scan test, the simulator and fixtures.
+- Design the seam now: the visit-type source; a per-connection write switch.
+- Not needed until measurements justify: adaptive poll intervals; a "track cancelled" opt-in.
+
+## 13.2 PADR-046: the two lists settle "cancelled against vanished" (AMENDMENT, PROPOSED, awaiting the owner)
+
+PADR-046 is ACCEPTED, so this is an amendment, recorded here; the 05c snapshot text is not edited. Exact text that changes (05c lines):
+
+1. "Snapshot diffing" (line 317), add: "A snapshot is two calls: the default list (live appointments) and `include_cancelled_appointment=true` (cancelled appointments only), merged by appointment ID. The fingerprint's VisitType part is empty, because the list has none (PADR-079 decision 15)."
+2. "Only complete snapshots are diffed" (line 318), add: "Complete means both lists were read. If either fails, the window is unknown."
+3. "Absence" (line 320): "disappears from a complete snapshot" becomes "is absent from both lists of a complete snapshot".
+4. "Mass-absence guard" (line 321), add: "Counted against the previous live appointments. A cancellation is not an absence."
+5. "New appointments created in Unite" (line 324), add: "Exception: an appointment first seen with status `CVI` and never known is not tracked: no Contact, no booking, no reference (PADR-079 decision 12)."
+6. "Authentication" (line 327), add: "`expires_in` is in minutes; the token's own `exp` is used when shorter; the token's `environment` claim must match the connection (PADR-079 decision 13)."
+7. "Contract checks" (line 328), add: "The daily check reads both lists."
+8. Risks (line 336): remove "cancelled appointments disappearing instead of showing CVI (Q-015 item 13)"; replace with "Settled in the sandbox (2026-11-14): cancelled appointments are returned as `CVI` on the cancelled list only. Not yet seen on production (unverified)."
+9. Stage 11 note, item 1 (line 344), correct: "cancelled appointments are returned with status CVI only when `include_cancelled_appointment=true` is sent, and then ONLY the cancelled ones; the default list leaves them out."
+
+Reason, trade-offs and risks are as in §13.1. The rest of PADR-046 is unchanged (windows, rebook linking, grace hold, time zones, the money-endpoint read).
+
+## 13.3 PADR-047: the create reconcile matches on PIN or mobile, and writes need the live-write switch (AMENDMENT, PROPOSED, awaiting the owner)
+
+PADR-047 is ACCEPTED; recorded here; the 05c snapshot text is not edited.
+
+- 05c line 352, "Create". Old: "searching the near window for a matching appointment (same Location, doctor, start time, patient mobile and name)". New: "searching the near window, both lists, for a matching appointment: same clinic, doctor and start time, and the same person: the same PIN (the mobiles are compared only when both sides have one), or, when Unite made a new patient, the same mobile number. The name is not compared, because the front desk types it." Reason: a create carries no PIN and may make a duplicate patient; the reconcile must still find that appointment, or the one retry would make a second duplicate.
+- Reschedule (line 353), add: "The update also needs the patient part: the EMR's own patient record, read by PIN and sent back unchanged. If the PIN is unknown to the EMR, nothing is sent; needs_attention."
+- New bullet: "While the deployment's live-write switch is off (the default), no operation is sent. It goes to needs_attention at once (`writes_not_enabled`) and does not hold the poll (PADR-079 decision 16)."
+- Stage 11 note (line 372): the fresh read uses both lists; partial against full update is still unproven, because no write has been sent.
+
+### Follow-ups for the owner (§13.1 to §13.3)
+
+- Accept or change PADR-079 with Amendment 1, the PADR-046 amendment (§13.2) and the PADR-047 amendment (§13.3).
+- Agree a live write test with Unite before `writesEnabled` is ever turned on.
+- Ask Unite: (O1) where a visit type or the booked items can be read; (O2) what the patient `searchString` matches; (O3) whether a create can name the patient by PIN or photo id, and the matching rule; (O4) whether `modifieddatetime` changes on every edit; (O5) the complete status list and whether `CancelAppointments` exists; (O6) rate limits, retention, the production host and token, the first token for the `uniteemr.org` host.
+- Security: rotate the App Key and the portal password (O7); an earlier note held them in plain text.
+
+## 13.4 PADR-046: the sync schedule is chosen by the tenant, per connection (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-15, M3-19, on the owner's instruction of 2026-11-15: "set the sync at any particular time, configurable from the entity user's dashboard, instead of calling the Unite API all the time"). PADR-046 is ACCEPTED, so this is an amendment, recorded here; the 05c snapshot text is not edited. The build follows this draft; it is not an accepted decision.
+
+### Decision
+
+1. Each Unite connection has a **sync mode**, set by a user with `integrations.manage`: `continuous` (the default: the fixed windows of PADR-046, so nothing changes until someone chooses), `scheduled` (1 to 8 times of day `HH:MM`, on chosen ISO weekdays, read in **each Location's own time zone**; DST handled; a local time that does not exist is skipped), or `manual` (read only on "Sync now").
+2. In `scheduled` mode every window of a Location (near, recent, far, nightly, sweep) is read at each planned time, each read still paced and still two lists (PADR-079 decision 11). In `manual` mode the windows are parked 30 days ahead and only "Sync now" or a change of mode brings them forward.
+3. **Sync now**: works in every mode; every window of the connection's bound Locations becomes due at once; at most once in five minutes; refused (400, `errors[]` code) while the connection is paused or unhealthy (`not_healthy`), with no bound Location (`no_locations`), or too soon (`sync_too_soon`). No new Problem code.
+4. A change of mode takes effect at once: all windows and their queued poll items are moved to their next time under the new choice in the same transaction; a poll that is running reads the schedule again under the binding lock when it ends. A first load after a bind always runs once, whatever the mode.
+5. The **absence-of-success alert** (30 minutes) becomes: 30 minutes in `continuous`; the longest planned gap over the week plus 90 minutes in `scheduled` (30 minutes, and an hour because on the night the clocks go back a gap is an hour longer in real time); none in `manual`. The **daily contract check** does not run in `manual`.
+6. Audit and change feed: `integration.unite.sync_schedule_changed` (mode and counts only) and `integration.unite.sync_requested`. Stored on `platform.unite_connection` (migration 000036, expand only: `sync_mode`, `sync_times`, `sync_days`, `last_manual_sync_at`, defaults keep today's behaviour).
+
+Layers: tenant configuration (mode, times, days, per connection); core platform capability (the schedule rules, the poll and watch honouring them); no vertical code.
+
+### Problem/Context
+
+PADR-046 fixes the poll rhythm for everybody (every 5 minutes for the next two weeks, and so on). A clinic may not want Unite called all day: it costs vendor calls (each window is two reads), it may matter to the vendor's own load and limits (not yet known: register O6), and some clinics only need the CRM brought up to date a few times a day.
+
+### Alternatives (strongest case for each)
+
+- Keep the fixed rhythm for everybody: simplest and freshest; but no control, and every clinic pays the full call cost. Rejected on the owner's instruction.
+- One global schedule per tenant: fewer settings; but a tenant with two Unite accounts, or a pilot clinic beside a live one, cannot differ. Per connection chosen (a connection already carries health, credentials and the pacer).
+- Per Location schedule: finest control; but more screens and a Location bound to one connection already shares its health and pacer; deferred (the times already use each Location's zone).
+- Cron expressions: flexible; but unusable for a clinic administrator and easy to get wrong. Rejected for times and weekdays.
+- Only "Sync now" (no schedule): least calls; but staff forget, and the CRM goes stale. Offered as one of three modes, not the only one.
+
+### Reason
+
+The owner asked for it; the sync rhythm is a business choice (how stale may the copy be) not an engineering constant. Three modes cover keep-in-step, a few times a day, and full control, and the default keeps behaviour unchanged.
+
+### Trade-offs
+
+Less frequent sync means the CRM's copy is older by up to the longest planned gap: front-desk changes in Unite appear later, availability and confirmations built on the copy are less fresh, and the 10-minute hold on cancellations and the "missing" items work on coarser data. The alert threshold grows with the gap, so a stuck poll is noticed later.
+
+### Risks
+
+- A very sparse schedule (once a week) makes the alert threshold a week: shown to the administrator as the next planned sync; the screen says plainly that the copy can be that old.
+- Several Locations at the same times all fire together: reads of one connection are paced (one call at a time, two a second), so a run takes minutes, not seconds.
+- "Sync now" can be pressed by any administrator: limited to once in five minutes and audited.
+- Changing the mode (for example manual to continuous) brings every window forward without the five-minute limit; it is bounded by the per-connection pacer (one call at a time, two a second), needs `integrations.manage` and is audited. Accepted for now.
+- Under `manual` a read that fails is still retried on a backoff (capped at one hour) until it succeeds: a started sync is finished.
+- A schedule saved while an older build is still running is ignored by that build until it is replaced (release note: replace every copy before choosing a schedule).
+
+### Operational Impact
+
+Fewer vendor calls for clinics that choose set times or manual (the near window alone is about 288 reads a day per Location in `continuous`). Support sees the mode in the connection detail and the audit trail.
+
+### Security/Scalability Impact
+
+Only `integrations.manage`; a connection of another tenant answers the same 404 on both routes (tested); no personal data in the audit rows or the change feed (mode and counts). Scalability: fewer, burstier polls; the pacer bounds each burst.
+
+### Future Migration Path
+
+Per-Location schedules; quiet hours inside `continuous`; a per-tenant default schedule; adaptive intervals from measured Unite limits (register O6).
+
+### Sources (read 2026-11-15)
+
+The owner's instruction of 2026-11-15; PADR-046 windows (05c lines 313-373); `src/platform/unite/schedule.ts`, `poll.ts`, `watch.ts`; `src/modules/integration/connections.ts`, `routes.ts`; migration 000036.
+
+### Classification
+
+Build for launch: the three modes, Sync now, the alert and check rules. Design the seam now: per-Location schedules. Not needed until measurements justify: adaptive intervals.

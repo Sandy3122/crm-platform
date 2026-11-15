@@ -13,7 +13,7 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 
 export const FEED_SEQUENCE_KIND = 'platform.feed_sequence';
 
-/** Every value the change_entry.entity_type CHECK allows (migration 000028). A new one needs the CHECK widened first. */
+/** Every value the change_entry.entity_type CHECK allows (migrations 000028, 000031, 000034). A new one needs the CHECK widened first. */
 export type FeedEntityType =
   | 'contact'
   | 'consent'
@@ -29,7 +29,10 @@ export type FeedEntityType =
   | 'booking_service'
   | 'bookable_resource'
   | 'resource_type'
-  | 'location_schedule';
+  | 'location_schedule'
+  | 'unite_connection'
+  | 'sync_attention_item'
+  | 'external_operation';
 
 export interface ChangeInput {
   entityType: FeedEntityType;

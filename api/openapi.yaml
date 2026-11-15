@@ -53,6 +53,10 @@ tags:
       shown again, logged, audited or put in the change feed. Every read of that Contact through a grant is audited and
       raises an alert (at most one alert per grant every 10 minutes). The grant opens the Contact's own record only, not
       lists or search, and it ends at `expires_at` (at most 4 hours).
+  - name: Search
+    description: >
+      One search for the records a caller may see (PADR-040, 053). The text is in the request body, never in the URL
+      or in logs. Results are references with display names; read the record itself for its fields.
   - name: Locations
     description: The tenant's places of work (read only for now).
   - name: Authentication
@@ -93,6 +97,15 @@ tags:
       constraint (409 `slot_conflict`). A Location whose bookings are kept in an external system refuses every change
       with 422 `field_owned_by_external_system`. Cancel and overbook reasons are staff-entered text, shown only on the
       booking and never put in logs, the audit trail or the change feed.
+  - name: Integrations
+    description: >
+      Connections to external booking systems (Unite EMR first). An admin with `integrations.manage` adds a
+      connection, binds Locations to its clinics, maps the visit types it reports onto services, pauses and resumes it
+      and rotates its credential. A credential is write-only: it is kept in the secret store and never appears in a
+      response, the audit trail or the change feed. Once a Location is bound, its bookings belong to the external
+      system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
+      Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
+      404.
 paths:
   /v1/locations:
     get:
@@ -313,6 +326,41 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/search:
+    post:
+      operationId: search
+      tags: [Search]
+      summary: Search records by name, phone or external reference
+      description: >
+        The search text travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves
+        `entity_type: contact` for now; any other value is 400 `bad_request` (`errors[].code` `unsupported` on
+        `entity_type`). Needs `contacts.view` (a Location grant, or the treating-doctor scope); without it the answer
+        is 403 `forbidden`, as for the Contact list. Results are only the Contacts the caller may see: active ones,
+        inside their Locations or treated by them; held, erased and merged Contacts never appear. At least one term:
+        `name` (a prefix of each word, 2+ characters), `phone` (the trailing digits, 6+; spaces and `+` are ignored)
+        or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code
+        (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent.
+        At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the
+        limit and still have a `next_cursor`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: A page of matching records (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/break-glass:
     get:
       operationId: listBreakGlassGrants
@@ -5082,6 +5130,504 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections:
+    get:
+      operationId: listUniteConnections
+      tags: [Integrations]
+      summary: List Unite connections
+      description: >
+        Needs `integrations.view` for the whole tenant. In creation order; never the credential.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The connections.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnectionPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createUniteConnection
+      tags: [Integrations]
+      summary: Add a Unite connection
+      description: >
+        Needs `integrations.manage` for the whole tenant. The app id and key go to the secret store; the response, the
+        audit trail and the change feed never hold them. Creates the connection's one fallback service, "Unmapped visit
+        type (<name>)", 30 minutes, used for any visit type that is not mapped yet. A name already in use (or a service
+        of that fallback name) is 400 `bad_request` with the error code `already_exists`. Without a configured secret
+        store the request is refused with 503 `database_unavailable` ("Service not ready") and nothing is stored.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteConnectionCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}:
+    get:
+      operationId: getUniteConnection
+      tags: [Integrations]
+      summary: A Unite connection, its health and its bound Locations
+      description: >
+        Needs `integrations.view` for the whole tenant. `locations` are the active bindings with their clinic ids.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The connection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnectionDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/credentials:
+    post:
+      operationId: rotateUniteCredentials
+      tags: [Integrations]
+      summary: Replace the connection's app id and key
+      description: >
+        Needs `integrations.manage` for the whole tenant. The new values replace the old ones in the secret store; the
+        connection's version moves. 503 `database_unavailable` without a configured secret store.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteCredentials' }
+      responses:
+        '200':
+          description: Rotated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/pause:
+    post:
+      operationId: pauseUniteConnection
+      tags: [Integrations]
+      summary: Pause a connection
+      description: >
+        Needs `integrations.manage` for the whole tenant. Health becomes `paused`: polling and writes to Unite wait
+        until the connection is resumed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Paused.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/resume:
+    post:
+      operationId: resumeUniteConnection
+      tags: [Integrations]
+      summary: Resume (reconnect) a connection
+      description: >
+        Needs `integrations.manage` for the whole tenant. Health becomes `healthy` and the failure count starts again
+        at 0.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Resumed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/sync-schedule:
+    post:
+      operationId: setUniteSyncSchedule
+      tags: [Integrations]
+      summary: Choose when a connection is synced
+      description: >
+        Needs `integrations.manage` for the whole tenant. `continuous` keeps the fixed windows (every few minutes).
+        `scheduled` needs `times` (1 to 8 times of day, `HH:MM`, 24 hours, in each Location's own time zone) and may
+        name `days` (ISO weekdays; every day when left out). `manual` reads Unite only when "Sync now" is pressed. The
+        change is felt at once: every window of the bound Locations moves to its next time under the new choice.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [continuous, scheduled, manual] }
+                times:
+                  type: array
+                  maxItems: 8
+                  items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+                days:
+                  type: array
+                  maxItems: 7
+                  items: { type: integer, minimum: 1, maximum: 7 }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/sync-now:
+    post:
+      operationId: syncUniteNow
+      tags: [Integrations]
+      summary: Sync a connection now
+      description: >
+        Needs `integrations.manage` for the whole tenant. Every window of the bound Locations becomes due at once (each
+        read is still paced). Refused with 400 `not_healthy` while the connection is paused or unhealthy, `no_locations`
+        when no Location is bound, and `sync_too_soon` within five minutes of the last request.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Requested.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteConnection' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/bind:
+    post:
+      operationId: bindUniteLocation
+      tags: [Integrations]
+      summary: Bind a Location to a Unite clinic
+      description: >
+        Needs `integrations.manage` for the whole tenant. From then on the Location's bookings belong to Unite. A switch
+        is a planned cutover (PADR-061): refused with 400 `bad_request`, error code `live_bookings_exist`, while the
+        Location still has live Scheduling bookings (booked and ending in the future). A Location that already has an
+        active booking connection, or a clinic already bound on this connection, is 400 with the error code
+        `already_bound`. Polling of the Location starts at once.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteBindRequest' }
+      responses:
+        '201':
+          description: Bound.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteBinding' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/unbind:
+    post:
+      operationId: unbindUniteLocation
+      tags: [Integrations]
+      summary: Unbind a Location from its Unite clinic
+      description: >
+        Needs `integrations.manage` for the whole tenant and `cutover_confirmed: true`. Refused with 400 `bad_request`,
+        error code `live_bookings_exist`, while the Location still has live bookings that came from Unite. A Location
+        not bound on this connection answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteUnbindRequest' }
+      responses:
+        '200':
+          description: Unbound.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteBinding' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/visit-types:
+    get:
+      operationId: listUniteVisitTypes
+      tags: [Integrations]
+      summary: Visit types seen on the connection and their mapped service
+      description: >
+        Needs `integrations.view` for the whole tenant. The raw values arrive with the first sync; `service_id` is null
+        while a value is unmapped (its bookings use the fallback service).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The visit types.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteVisitTypePage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/visit-types/{visitTypeId}:
+    put:
+      operationId: mapUniteVisitType
+      tags: [Integrations]
+      summary: Map a visit type onto a service (or clear the map)
+      description: >
+        Needs `integrations.manage` for the whole tenant. `service_id` null clears the map. Another tenant's service
+        answers 404 like an unknown one.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: visitTypeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteVisitTypeMapRequest' }
+      responses:
+        '200':
+          description: Mapped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteVisitType' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/connections/{id}/doctors:
+    get:
+      operationId: listUniteDoctors
+      tags: [Integrations]
+      summary: Unite doctors and the bookable resource each one is
+      description: >
+        Needs `integrations.view` for the whole tenant. Read only: the sync creates a resource for each doctor it sees.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The doctors.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteDoctorPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/attention:
+    get:
+      operationId: listUniteAttention
+      tags: [Integrations]
+      summary: The clinic's attention queue for the Unite sync
+      description: >
+        Needs `integrations.view` for the whole tenant. Newest first. Items carry ids and codes only: no name, no PIN,
+        no free text. Filtering by a Location of another tenant returns no items.
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, resolved] }
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/UniteAttentionKind' }
+        - name: location_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteAttentionPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/unite/attention/{id}/resolve:
+    post:
+      operationId: resolveUniteAttention
+      tags: [Integrations]
+      summary: Resolve an item of the attention queue
+      description: >
+        Needs `integrations.manage` for the whole tenant. `dismissed` fits every open item (a person looked; nothing
+        to do). `confirmed_gone` fits `missing` and `needs_attention`: the appointment is gone in Unite, so the CRM
+        booking is cancelled (reason `cancelled_in_external_system`) when it is still booked. `linked` fits
+        `possible_rebooking`: the cancelled booking (`related_booking_id`) is linked to the new one (`booking_id`),
+        and when the cancelled attendee is linked to exactly one open Inquiry of the same Contact, the new attendee is
+        linked to it. A resolution that does not fit the kind is 400 with errors[] code `resolution_not_allowed`. An
+        unknown, malformed, already resolved or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteAttentionResolveRequest' }
+      responses:
+        '200':
+          description: Resolved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteAttentionItem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -6113,6 +6659,44 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Contact' }
         next_cursor: { type: [string, 'null'] }
+    SearchRequest:
+      type: object
+      required: [entity_type]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
+          description: The kind of record to search; only `contact` is served so far (others are 400).
+          minLength: 1
+          maxLength: 40
+        name: { type: string, maxLength: 200, description: 'A prefix of each name word, 2+ characters.' }
+        phone: { type: string, maxLength: 40, description: 'The trailing digits of a phone, 6+ digits.' }
+        external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+        cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
+    SearchResult:
+      type: object
+      required: [id, name, location_id, date_of_birth, phone_last4]
+      additionalProperties: false
+      description: |
+        A reference to tell people apart in a picker: the name, the Location, and the two things a front desk uses to
+        tell two people of the same name apart. They show what `GET /v1/contacts` shows the same caller for the same
+        Contact (the date of birth, and the last four digits of the primary phone, never the whole number).
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        location_id: { type: [string, 'null'], format: uuid }
+        date_of_birth: { type: [string, 'null'], format: date }
+        phone_last4: { type: [string, 'null'], pattern: '^[0-9]{1,4}$' }
+    SearchResultPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/SearchResult' }
+        next_cursor: { type: [string, 'null'] }
     ContactCreate:
       type: object
       required: [name]
@@ -6506,7 +7090,7 @@ components:
         truncated: { type: boolean }
     Booking:
       type: object
-      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at]
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, sync_state]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -6521,6 +7105,13 @@ components:
         attendee_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        sync_state:
+          description: >
+            How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is
+            on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not
+            have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+          type: [string, 'null']
+          enum: [waiting_for_unite, needs_attention, missing_in_external, in_sync, null]
     BookingAttendee:
       type: object
       required: [id, contact_id, status, overbooked, attended_at]
@@ -6533,7 +7124,7 @@ components:
         attended_at: { type: [string, 'null'], format: date-time }
     BookingDetail:
       type: object
-      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, cancel_reason, attendees]
+      required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, sync_state, cancel_reason, attendees]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -6548,6 +7139,13 @@ components:
         attendee_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        sync_state:
+          description: >
+            How the booking stands against the external booking system (Unite): `waiting_for_unite` while a write is
+            on its way, `needs_attention` while staff must look, `missing_in_external` when the last snapshot did not
+            have it, `in_sync` otherwise. null for a booking with no external link (a Scheduling booking).
+          type: [string, 'null']
+          enum: [waiting_for_unite, needs_attention, missing_in_external, in_sync, null]
         cancel_reason: { type: [string, 'null'] }
         attendees: { type: array, items: { $ref: '#/components/schemas/BookingAttendee' } }
     BookingPage:
@@ -6651,3 +7249,235 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OverbookingRow' }
         truncated: { type: boolean }
+    UniteCredentials:
+      type: object
+      required: [app_id, app_key]
+      additionalProperties: false
+      properties:
+        app_id: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        app_key: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        initial_token: { type: string, minLength: 1, maxLength: 4000, writeOnly: true }
+    UniteConnectionCreate:
+      type: object
+      required: [name, environment, app_id, app_key]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        environment: { type: string, enum: [sandbox, production] }
+        app_id: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        app_key: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        initial_token: { type: string, minLength: 1, maxLength: 4000, writeOnly: true }
+    UniteConnection:
+      type: object
+      required:
+        - id
+        - name
+        - environment
+        - state
+        - health
+        - consecutive_failures
+        - last_success_at
+        - last_failure_at
+        - fallback_service_id
+        - version
+        - created_at
+        - updated_at
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        environment: { type: string, enum: [sandbox, production] }
+        state: { type: string, enum: [active, disabled] }
+        health: { type: string, enum: [healthy, unhealthy, paused] }
+        consecutive_failures: { type: integer }
+        last_success_at: { type: [string, 'null'], format: date-time }
+        last_failure_at: { type: [string, 'null'], format: date-time }
+        fallback_service_id: { type: [string, 'null'], format: uuid }
+        sync_mode:
+          type: string
+          enum: [continuous, scheduled, manual]
+          description: >
+            When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on
+            `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+        sync_times:
+          type: array
+          items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        sync_days:
+          type: array
+          description: ISO weekdays, 1 = Monday to 7 = Sunday.
+          items: { type: integer, minimum: 1, maximum: 7 }
+        last_manual_sync_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UniteConnectionPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/UniteConnection' }
+        next_cursor: { type: [string, 'null'] }
+    UniteConnectionDetail:
+      type: object
+      required:
+        - id
+        - name
+        - environment
+        - state
+        - health
+        - consecutive_failures
+        - last_success_at
+        - last_failure_at
+        - fallback_service_id
+        - version
+        - created_at
+        - updated_at
+        - last_contract_check_at
+        - last_contract_check_ok
+        - locations
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        environment: { type: string, enum: [sandbox, production] }
+        state: { type: string, enum: [active, disabled] }
+        health: { type: string, enum: [healthy, unhealthy, paused] }
+        consecutive_failures: { type: integer }
+        last_success_at: { type: [string, 'null'], format: date-time }
+        last_failure_at: { type: [string, 'null'], format: date-time }
+        fallback_service_id: { type: [string, 'null'], format: uuid }
+        sync_mode:
+          type: string
+          enum: [continuous, scheduled, manual]
+          description: >
+            When the connection is synced: `continuous` (every few minutes, the default), `scheduled` (at `sync_times` on
+            `sync_days`, in each Location's own time zone) or `manual` (only on "Sync now").
+        sync_times:
+          type: array
+          items: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        sync_days:
+          type: array
+          description: ISO weekdays, 1 = Monday to 7 = Sunday.
+          items: { type: integer, minimum: 1, maximum: 7 }
+        last_manual_sync_at: { type: [string, 'null'], format: date-time }
+        next_sync_at:
+          type: [string, 'null']
+          format: date-time
+          description: The earliest time any window is next due; null when the connection is manual.
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_contract_check_at: { type: [string, 'null'], format: date-time }
+        last_contract_check_ok: { type: [boolean, 'null'] }
+        locations:
+          type: array
+          items: { $ref: '#/components/schemas/UniteBinding' }
+    UniteBindRequest:
+      type: object
+      required: [location_id, external_clinic_id]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, minLength: 1, maxLength: 64 }
+        external_clinic_id: { type: string, minLength: 1, maxLength: 100 }
+        finance_clinic_id: { type: string, minLength: 1, maxLength: 100 }
+    UniteUnbindRequest:
+      type: object
+      required: [location_id, cutover_confirmed]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, minLength: 1, maxLength: 64 }
+        cutover_confirmed: { type: boolean, const: true }
+    UniteBinding:
+      type: object
+      required: [id, connection_id, location_id, external_clinic_id, finance_clinic_id, state, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        connection_id: { type: string, format: uuid }
+        location_id: { type: string, format: uuid }
+        external_clinic_id: { type: string }
+        finance_clinic_id: { type: [string, 'null'] }
+        state: { type: string, enum: [active, disabled] }
+        created_at: { type: string, format: date-time }
+    UniteVisitType:
+      type: object
+      required: [id, raw_value, service_id, first_seen_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        raw_value: { type: string }
+        service_id: { type: [string, 'null'], format: uuid }
+        first_seen_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UniteVisitTypePage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/UniteVisitType' }
+        next_cursor: { type: [string, 'null'] }
+    UniteVisitTypeMapRequest:
+      type: object
+      required: [service_id]
+      additionalProperties: false
+      properties:
+        service_id: { type: [string, 'null'], minLength: 1, maxLength: 64 }
+    UniteDoctor:
+      type: object
+      required: [id, doctor_id, external_name, resource_id, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        doctor_id: { type: string }
+        external_name: { type: string }
+        resource_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    UniteDoctorPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/UniteDoctor' }
+        next_cursor: { type: [string, 'null'] }
+    UniteAttentionKind:
+      type: string
+      enum: [missing, needs_attention, possible_rebooking, unknown_status, bad_time, no_pin, reopened, attendance_reverted, operation_conflict, operation_unknown]
+    UniteAttentionItem:
+      type: object
+      required: [id, kind, state, resolution, appointment_id, booking_id, related_booking_id, location_id, connection_id, due_at, created_at, resolved_at, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/UniteAttentionKind' }
+        state: { type: string, enum: [open, resolved] }
+        resolution: { type: [string, 'null'], enum: [dismissed, linked, restored, confirmed_gone, retried, null] }
+        appointment_id: { type: string }
+        booking_id: { type: [string, 'null'], format: uuid }
+        related_booking_id: { type: [string, 'null'], format: uuid }
+        location_id: { type: string, format: uuid }
+        connection_id: { type: string, format: uuid }
+        due_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+    UniteAttentionPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/UniteAttentionItem' }
+        next_cursor: { type: [string, 'null'] }
+    UniteAttentionResolveRequest:
+      type: object
+      required: [resolution]
+      additionalProperties: false
+      properties:
+        resolution: { type: string, enum: [dismissed, linked, confirmed_gone] }

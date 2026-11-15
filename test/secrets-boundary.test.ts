@@ -1,0 +1,42 @@
+// M3-03: a secret is revealed in exactly one place outside the store itself: the Unite HTTP client (PADR-079
+// decision 10). The method has a unique name so this scan can see every caller. This is a test, not a repository
+// rule, because changes to tools/checks need the owner's approval; the scan has its own mutation check below.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const walk = (dir: string): string[] =>
+  readdirSync(dir).flatMap((n) => {
+    const p = path.join(dir, n);
+    return statSync(p).isDirectory() ? walk(p) : p.endsWith('.ts') ? [p] : [];
+  });
+
+const ALLOWED = (rel: string) =>
+  rel.startsWith('src/platform/secrets/') || /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel);
+
+function revealCallers(files: Record<string, string>): string[] {
+  return Object.entries(files)
+    .filter(([rel, text]) => !ALLOWED(rel) && /\.\s*reveal\s*\(/.test(text))
+    .map(([rel]) => rel);
+}
+
+describe('who may reveal a secret', () => {
+  it('only src/platform/secrets and the Unite HTTP client call `.reveal(`', () => {
+    const files = Object.fromEntries(
+      walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
+    );
+    expect(Object.keys(files).length).toBeGreaterThan(100);
+    expect(revealCallers(files)).toEqual([]);
+  });
+
+  it('the scan does catch a stray caller (mutation check)', () => {
+    expect(revealCallers({ 'src/modules/contact/routes.ts': 'const v = await store.reveal(ref);' })).toEqual([
+      'src/modules/contact/routes.ts',
+    ]);
+    expect(revealCallers({ 'src/platform/unite/http.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    expect(revealCallers({ 'src/platform/unite/simulator.ts': 'x.reveal (ref)' })).toEqual([
+      'src/platform/unite/simulator.ts',
+    ]);
+  });
+});

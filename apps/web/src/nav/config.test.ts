@@ -23,7 +23,9 @@ function realPermissionKeys(): Set<string> {
     } catch {
       continue; // a module without a permissions file
     }
-    for (const m of text.matchAll(/(?:key:\s*|\bp\()'([a-z_]+\.[a-z_]+)'/g)) keys.add(m[1] ?? '');
+    // a key is declared as `key: '...'`, `p('...')` or, in a module's permissions file, `export const NAME = '...'`
+    for (const m of text.matchAll(/(?:key:\s*|\bp\(|export const [A-Z_]+\s*=\s*)'([a-z_]+\.[a-z_]+)'/g))
+      keys.add(m[1] ?? '');
   }
   return keys;
 }

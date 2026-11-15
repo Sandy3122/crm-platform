@@ -539,7 +539,7 @@ describe('field visibility follows the treating scope', () => {
   });
 });
 
-describe('search (the platform search layer: no search route exists yet)', () => {
+describe('search (the platform search layer under the treating scope; every Contact is indexed when it is created)', () => {
   const clockNow = () => clock.now();
   const names: [string, string][] = [
     ['p1', 'Pat One'],
@@ -607,7 +607,8 @@ describe('search (the platform search layer: no search route exists yet)', () =>
 
   it('a doctor finds only the patients they treat, anywhere in the tenant, and never an Inquiry row', async () => {
     const got = await find(A, 'doc1', 'Pat');
-    expect(sorted(got.map((r) => r.recordId))).toEqual(sorted([ids.p1, ids.p5] as string[]));
+    // p9's booking has not ended yet: Dr One treats p1, p5 and p9 (p8's expired, p7 was erased, p2 is Dr Two's)
+    expect(sorted(got.map((r) => r.recordId))).toEqual(sorted([ids.p1, ids.p5, ids.p9] as string[]));
     expect(got.every((r) => r.entityType === 'contact')).toBe(true);
     expect((await find(A, 'doc2', 'Pat')).map((r) => r.recordId)).toEqual([ids.p2]);
   });
@@ -619,8 +620,8 @@ describe('search (the platform search layer: no search route exists yet)', () =>
 
   it('the union with a Location grant, and a plain Location user unchanged', async () => {
     const mixed = await find(A, 'mixed', 'Pat');
-    // second Location (p4, p5) plus Dr Mixed's own patient has no search row here: just the Location rows
-    expect(sorted(mixed.map((r) => r.recordId))).toEqual(sorted([ids.p4, ids.p5] as string[]));
+    // the second Location (p4, p5) plus Dr Mixed's own patient (indexed when created)
+    expect(sorted(mixed.map((r) => r.recordId))).toEqual(sorted([ids.p4, ids.p5, ids.pMixedDoc] as string[]));
     const front = await find(A, 'front1', 'Pat');
     expect(front.map((r) => r.recordId)).toContain(ids.p3 as string);
     expect(front.map((r) => r.recordId)).not.toContain(ids.p4 as string);

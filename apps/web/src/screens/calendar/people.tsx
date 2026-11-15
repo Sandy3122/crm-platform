@@ -1,13 +1,15 @@
 // The People section of the booking sheet (M2-10 read, M2-12 write): who is on the booking, and what can be done with
 // each person, by their status. A booked person is offered Confirm, Mark attended, Mark no-show and Remove; a
-// confirmed one the last three; a person marked attended, marked no-show or removed none. Marking attended is the
-// step that moves the funnel, so it is a button on the row, one press, never a menu. There is no confirm dialog for
-// any of them (DESIGN_SYSTEM.md allows three): Remove is undone by adding the person again.
+// confirmed one the last three; a person marked attended, marked no-show or removed none. Each is a button on the row,
+// never a menu. Confirm and Remove run at once (Remove is undone by adding the person again). Mark attended and Mark
+// no-show ask first (M3-13, DESIGN_SYSTEM.md "Confirming an action"): attended moves the funnel and neither can be
+// undone here, so the shared confirm dialog names the person and the action, and its safe button has the focus.
 //
 // After a press the booking is read again (attendees, and the calendar's block with its "n of capacity"), a screen
 // reader hears the result in the sheet's own live region, and focus goes to the person's next action, or to their row
-// when nothing is left to do. A refusal is a banner above the list and takes focus; the last person cannot be removed
-// and the banner then offers "Cancel the booking instead".
+// when nothing is left to do. A refusal is a banner above the list and takes focus (while a confirm dialog is open it
+// is shown in the dialog instead); the last person cannot be removed and the banner then offers "Cancel the booking
+// instead".
 //
 // Names: at most ten people are named (the Contact read is one per person); the rest are counted and have no buttons.
 // The list keeps the order the API gives, except past ten, where removed people go last so the ones to act on are named.
@@ -21,7 +23,9 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Place } from '@/lib/format';
+import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { ConfirmDialog } from '@/records/confirm-dialog';
 import { useContactNameQuery } from '@/records/contact-name';
 import { lower, num, t } from '@/records/t';
 import { AddPersonDialog } from './add-person-dialog';
@@ -149,6 +153,11 @@ export function People({
   const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  /** the person and action waiting for a yes (Mark attended, Mark no-show) */
+  const [ask, setAsk] = useState<{ attendee: Attendee; action: AttendeeAction; name: string } | null>(null);
+  const asking = useRef(false);
+  asking.current = ask !== null;
+  const lastAsked = useRef<string | null>(null);
   /** the person who was just acted on, and the status they will have: focus goes to their row once the list shows it */
   const [focus, setFocus] = useState<{ id: string; status: string } | null>(null);
   const rows = useRef(new Map<string, HTMLLIElement>());
@@ -180,11 +189,11 @@ export function People({
     [attendees],
   );
   // a read-only booking has no use for an old refusal
-  const message = editable ? refusalText(write, refusal) : null;
+  const message = editable && !ask ? refusalText(write, refusal) : null;
   const lastPerson = isLastAttendee(refusal.current) && !!message;
 
   useEffect(() => {
-    if (write.failures > 0) bannerRef.current?.focus();
+    if (write.failures > 0 && !asking.current) bannerRef.current?.focus();
   }, [write.failures]);
 
   // "the last person" no longer holds once someone else is on the booking: the banner goes away
@@ -218,10 +227,22 @@ export function People({
       ) {
         void queryClient.invalidateQueries({ queryKey: ['bookings'] });
       }
-      return;
+      return false;
     }
     announce(actionDone(action, name, word));
     setFocus({ id: attendee.id, status: RESULT_STATUS[action] });
+    return true;
+  };
+
+  /** The two actions that ask first; the others run at once. */
+  const press = (attendee: Attendee, action: AttendeeAction, name: string) => {
+    if (action === 'attended' || action === 'no_show') {
+      lastAsked.current = attendee.id;
+      write.reset();
+      setAsk({ attendee, action, name });
+      return;
+    }
+    void act(attendee, action, name);
   };
 
   if (attendees.length === 0 && !(editable && capacity > 1)) return null;
@@ -266,7 +287,7 @@ export function People({
               if (el) rows.current.set(a.id, el);
               else rows.current.delete(a.id);
             }}
-            onAct={(attendee, action, name) => void act(attendee, action, name)}
+            onAct={press}
           />
         ))}
       </ul>
@@ -280,6 +301,42 @@ export function People({
           </Button>
         </div>
       ) : null}
+      <ConfirmDialog
+        open={ask !== null}
+        onClose={() => {
+          write.reset();
+          setAsk(null);
+        }}
+        title={
+          ask?.action === 'no_show'
+            ? t('calendar.people.confirmNoShow.title', 'Mark {name} as no-show?', { name: ask.name })
+            : t('calendar.people.confirmAttended.title', 'Mark {name} as attended?', {
+                name: ask?.name ?? '',
+              })
+        }
+        description={
+          ask?.action === 'no_show'
+            ? t('calendar.people.confirmNoShow.description', 'This cannot be undone here.')
+            : t(
+                'calendar.people.confirmAttended.description',
+                'If the person has an open {lead}, it moves to the next stage. This cannot be undone here.',
+                { lead: lower(entityLabel('inquiry', 'one')) },
+              )
+        }
+        confirmLabel={ask ? actionLabel(ask.action) : ''}
+        pendingLabel={t('calendar.people.saving', 'Saving…')}
+        cancelLabel={t('calendar.people.notNow', 'Not now')}
+        write={{ ...write, message: refusalText(write, refusal) }}
+        fallbackFocus={() =>
+          (lastAsked.current ? (rows.current.get(lastAsked.current) ?? null) : null) ?? addRef.current
+        }
+        onConfirm={() => {
+          if (!ask) return;
+          void act(ask.attendee, ask.action, ask.name).then((done) => {
+            if (done) setAsk(null);
+          });
+        }}
+      />
       <AddPersonDialog
         open={addOpen}
         bookingId={bookingId}

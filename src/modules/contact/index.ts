@@ -46,6 +46,15 @@ export {
   registerErasureRoutes,
 } from './erasure.ts';
 export {
+  addExternalRef,
+  deleteExternalRefs,
+  type ExternalRefKey,
+  type ExternalRefMatch,
+  externalRefValueOf,
+  findContactByExternalRef,
+  moveExternalRefs,
+} from './external-ref.ts';
+export {
   cancelMerge,
   confirmMerge,
   getMergeRequest,
@@ -87,6 +96,7 @@ export {
   releaseContactHold,
 } from './retention.ts';
 export { registerContactRoutes } from './routes.ts';
+export { registerContactSearchRoutes, type SearchRouteDeps } from './search-routes.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';

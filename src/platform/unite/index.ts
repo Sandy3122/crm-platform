@@ -14,6 +14,20 @@ export {
   splitOversized,
 } from './adapter.ts';
 export type { UniteApi } from './api.ts';
+export { readBothLists } from './api.ts';
+export {
+  createUniteHttpApi,
+  localToWire,
+  MAX_BYTES,
+  MAX_ROWS,
+  REQUEST_TIMEOUT_MS,
+  slotToLocal,
+  UNASSIGNED_DOCTOR,
+  type UniteHttpConfig,
+  UniteRequestError,
+  WIRE,
+  wireToLocal,
+} from './http.ts';
 export type { OperationRecord, WriteApi } from './operations.ts';
 export { OperationRunner } from './operations.ts';
 export type {
@@ -29,6 +43,41 @@ export {
   isAutomationAllowed,
   runSyncCycle,
 } from './pipeline.ts';
+export type {
+  ApplyInput,
+  SnapshotChange,
+  StoredLink,
+  SyncApplier,
+  UniteAlerts,
+  UniteConnectionRef,
+  UniteDeps,
+} from './poll.ts';
+export {
+  diffAgainstLinks,
+  enqueueWindowPoll,
+  PacerBusy,
+  pollOrderingKey,
+  UNITE_POLL_KIND,
+  UniteNotConfigured,
+  unitePollKind,
+} from './poll.ts';
+export type { ExternalSlot, QueryDeps } from './query.ts';
+export { listExternalSlots, searchExternalPatients, withPacedCall } from './query.ts';
+export type { ScheduleRefusal, SyncMode, SyncSchedule } from './schedule.ts';
+export {
+  ALL_DAYS,
+  isoWeekday,
+  longestGapMs,
+  MANUAL_PARK_MS,
+  MANUAL_SYNC_MIN_GAP_MS,
+  MAX_SYNC_TIMES,
+  nextDueUnder,
+  nextScheduledRun,
+  normaliseSchedule,
+  SCHEDULE_ALERT_GRACE_MS,
+  SYNC_MODES,
+  silenceLimitMs,
+} from './schedule.ts';
 export { simulatedUniteApi } from './simulated-api.ts';
 export {
   fingerprint,
@@ -64,3 +113,33 @@ export type {
   UnitePatient,
   UniteSlot,
 } from './types.ts';
+export type { WatchAlerts, WatchDeps } from './watch.ts';
+export {
+  ABSENCE_AFTER_MS,
+  CONTRACT_CHECK_EVERY_MS,
+  createUniteAlerts,
+  enqueueWatch,
+  UNITE_WATCH_KIND,
+  uniteWatchKind,
+  WATCH_EVERY_MS,
+} from './watch.ts';
+export type { WindowKind } from './windows.ts';
+export {
+  firstDueAt,
+  jitterMs,
+  nextDueAt,
+  splitWindow,
+  WINDOW_KINDS,
+  WINDOWS,
+  windowRange,
+} from './windows.ts';
+export type { ExternalWriteKind, PatientRef, WriteAttention, WriteChange, WriteDeps } from './write.ts';
+export {
+  hasOpenWrite,
+  matchesCreated,
+  OperationInFlight,
+  requestExternalWrite,
+  UNITE_WRITE_KIND,
+  uniteWriteKind,
+  writeOrderingKey,
+} from './write.ts';
