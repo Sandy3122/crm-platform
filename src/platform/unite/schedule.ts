@@ -26,8 +26,11 @@ export const MAX_SYNC_TIMES = 8;
 export const MANUAL_SYNC_MIN_GAP_MS = 5 * 60_000;
 /** A manual connection's windows are parked this far ahead; only "Sync now" (or a change of mode) brings them forward. */
 export const MANUAL_PARK_MS = 30 * 86_400_000;
-/** The "no complete snapshot" alert waits this long beyond the longest planned gap. */
-export const SCHEDULE_ALERT_GRACE_MS = 30 * 60_000;
+/**
+ * The "no complete snapshot" alert waits this long beyond the longest planned gap: the usual 30 minutes plus an hour,
+ * because on the night the clocks go back a gap measured on the wall clock is an hour longer in real time.
+ */
+export const SCHEDULE_ALERT_GRACE_MS = 90 * 60_000;
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 

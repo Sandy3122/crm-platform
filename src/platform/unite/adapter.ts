@@ -96,35 +96,60 @@ export function matchRebook(
   return null;
 }
 
-/** Parse Unite's zone-less time string ("2026-06-02 09:00") into a Date using the given IANA zone. */
-export function parseZonedTime(raw: string, timezone: string): Date | null {
-  if (!raw || raw === 'NOT-A-DATE') return null;
-  try {
-    const parts = raw.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})$/);
-    if (!parts) return null;
-    const [, y, m, d, h, min] = parts;
-    const isoStr = `${y}-${m}-${d}T${h}:${min}:00`;
-    if (timezone === 'UTC') return new Date(`${isoStr}Z`);
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+/** The zone's offset from UTC at an instant, in milliseconds (east is positive). */
+function zoneOffsetMs(zone: string, instantMs: number): number {
+  let f = zoneFormats.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
     });
-    const local = new Date(`${isoStr}Z`);
-    const formatted = formatter.format(local);
-    const utcParts = formatted.match(/(\d{2})\/(\d{2})\/(\d{4}),?\s+(\d{2}):(\d{2}):(\d{2})/);
-    if (!utcParts) return local;
-    const offset =
-      local.getTime() -
-      new Date(
-        `${utcParts[3]}-${utcParts[1]}-${utcParts[2]}T${utcParts[4]}:${utcParts[5]}:${utcParts[6]}Z`,
-      ).getTime();
-    return new Date(local.getTime() + offset);
+    zoneFormats.set(zone, f);
+  }
+  const at = Math.floor(instantMs / 1000) * 1000;
+  const p = Object.fromEntries(f.formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+  const wall = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour),
+    Number(p.minute),
+    Number(p.second),
+  );
+  return wall - at;
+}
+
+/**
+ * Parse a zone-less time string ("2026-06-02 09:00") into the instant it means on the wall clocks of the given IANA zone.
+ * A wall-clock time that does not exist (the hour the clocks skip) is null; one that happens twice (the hour the clocks
+ * repeat) is the first of the two. Null for anything that is not a date and a time.
+ */
+export function parseZonedTime(raw: string, timezone: string): Date | null {
+  if (!raw || raw === 'NOT-A-DATE') return null;
+  try {
+    const parts = raw.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})$/);
+    if (!parts) return null;
+    const [, y, m, d, h, min] = parts;
+    const wall = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(h), Number(min));
+    if (Number.isNaN(wall)) return null;
+    if (timezone === 'UTC') return new Date(wall);
+    // The offset can change within a day (the clocks move), so try the offset of a day before and of a day after; a
+    // candidate is right only when its own wall clock reads the requested time (this drops the skipped hour).
+    const DAY = 86_400_000;
+    const candidates = new Set([
+      wall - zoneOffsetMs(timezone, wall - DAY),
+      wall - zoneOffsetMs(timezone, wall + DAY),
+    ]);
+    const valid = [...candidates].filter((t) => t + zoneOffsetMs(timezone, t) === wall).sort((a, b) => a - b);
+    const first = valid[0];
+    return first === undefined ? null : new Date(first);
   } catch {
     return null;
   }
