@@ -240,6 +240,32 @@ describe('reads (documents 3, 4, 5, 7.4)', () => {
     expect(queries).toHaveLength(2);
   });
 
+  it('an empty window: Success with no Data is an empty list; a refused answer or a body with no Status is not', async () => {
+    const answers: Record<string, () => Response> = {
+      empty: () => new Response('{"Status":"Success","Message":"","Data":null}'),
+      emptyArray: () => new Response('{"Status":"Success","Message":"","Data":[]}'),
+      refused: () => new Response('{"Status":"Exception","Message":"x","Data":null}'),
+      noStatus: () => new Response('{"Data":null}'),
+    };
+    let which = 'empty';
+    const { api } = await setup({
+      '/gateway/authorize': authorize(),
+      '/gateway/getallappointments': () => (answers[which] as () => Response)(),
+    });
+    for (const w of ['empty', 'emptyArray']) {
+      which = w;
+      expect(await api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59'), w).toEqual([]);
+    }
+    which = 'refused';
+    await expect(api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59')).rejects.toBeInstanceOf(
+      UniteRequestError,
+    );
+    which = 'noStatus';
+    await expect(api.getAllAppointments('C', '2024-07-04 00:00', '2024-07-04 23:59')).rejects.toBeInstanceOf(
+      UniteShapeError,
+    );
+  });
+
   it('an id that does not fit a JSON number exactly is a shape error (JSON.parse would have rounded it)', async () => {
     const { api } = await setup({
       '/gateway/authorize': authorize(),

@@ -23,6 +23,7 @@ import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import {
   hasOpenWrite,
+  matchesCreated,
   OperationInFlight,
   requestExternalWrite,
   simulatedUniteApi,
@@ -1066,40 +1067,40 @@ describe('one active operation per booking (review)', () => {
   });
 });
 
-describe('the live-write switch: off until the owner has agreed a live write test with Unite', () => {
-  async function crmBookingForSwitch(): Promise<{ bookingId: string; contactId: string }> {
-    return t.db.withTenant(A.tenantId, async (tx) => {
-      const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
-      await addExternalRef(cctx(tx), contact.id, {
-        connectionId: s.connection,
-        kind: UNITE_PIN_KIND,
-        scope: 'C-1',
-        value: 'PIN-SWITCH',
-      });
-      await knowPatient(tx, contact.id, 'PIN-SWITCH');
-      const resource = (
-        await sql<{
-          id: string;
-        }>`insert into platform.bookable_resource (name) values ('Doctor switch') returning id`.execute(tx.db)
-      ).rows[0]?.id as string;
-      const made = await createExternalBooking(
-        tx,
-        { clock },
-        {
-          locationId: s.loc,
-          serviceId: s.service,
-          resourceId: resource,
-          startsAt: new Date('2026-06-04T06:00:00Z'),
-          endsAt: new Date('2026-06-04T06:30:00Z'),
-          bookingStatus: 'booked',
-          attendeeStatus: 'booked',
-        },
-        contact.id,
-      );
-      return { bookingId: made.bookingId, contactId: contact.id };
+async function crmBookingForSwitch(): Promise<{ bookingId: string; contactId: string }> {
+  return t.db.withTenant(A.tenantId, async (tx) => {
+    const contact = await createContact(cctx(tx), { name: SECRET_NAME, locationId: s.loc });
+    await addExternalRef(cctx(tx), contact.id, {
+      connectionId: s.connection,
+      kind: UNITE_PIN_KIND,
+      scope: 'C-1',
+      value: 'PIN-SWITCH',
     });
-  }
+    await knowPatient(tx, contact.id, 'PIN-SWITCH');
+    const resource = (
+      await sql<{
+        id: string;
+      }>`insert into platform.bookable_resource (name) values ('Doctor switch') returning id`.execute(tx.db)
+    ).rows[0]?.id as string;
+    const made = await createExternalBooking(
+      tx,
+      { clock },
+      {
+        locationId: s.loc,
+        serviceId: s.service,
+        resourceId: resource,
+        startsAt: new Date('2026-06-04T06:00:00Z'),
+        endsAt: new Date('2026-06-04T06:30:00Z'),
+        bookingStatus: 'booked',
+        attendeeStatus: 'booked',
+      },
+      contact.id,
+    );
+    return { bookingId: made.bookingId, contactId: contact.id };
+  });
+}
 
+describe('the live-write switch: off until the owner has agreed a live write test with Unite', () => {
   it('with the switch off a requested write is never sent: it goes to a person at once, nothing is called, the poll is not held', async () => {
     const { bookingId, contactId } = await crmBookingForSwitch();
     writeDeps.writesEnabled = false;
@@ -1121,6 +1122,57 @@ describe('the live-write switch: off until the owner has agreed a live write tes
       expect(attentionKinds).toContain('operation_conflict');
       // a finished operation no longer holds the poll back
       expect(await t.db.withTenant(A.tenantId, (tx) => hasOpenWrite(tx, s.connection, s.loc))).toBe(false);
+    } finally {
+      writeDeps.writesEnabled = true;
+    }
+  });
+});
+
+describe('review fixes of M3-18', () => {
+  const base = {
+    AppointmentId: 'X-1',
+    ClinicId: 'C-1',
+    DoctorId: 'D-1',
+    PatientPIN: 'P-1',
+    PatientName: 'Ada Test',
+    PatientMobile: '+971500000001',
+    StartTime: '2026-06-04 10:00',
+    EndTime: '2026-06-04 10:30',
+    StatusCode: 'AAC',
+    VisitType: '',
+  };
+  const me = { pin: 'P-1', mobile: '+971500000001' };
+
+  it('a CANCELLED appointment of the same slot and person is never "the one we just created"', () => {
+    expect(matchesCreated(base, 'C-1', 'D-1', '2026-06-04 10:00', me)).toBe(true);
+    expect(matchesCreated({ ...base, StatusCode: 'CVI' }, 'C-1', 'D-1', '2026-06-04 10:00', me)).toBe(false);
+    // by the duplicate patient's mobile too
+    expect(
+      matchesCreated({ ...base, PatientPIN: 'P-9', StatusCode: 'CVI' }, 'C-1', 'D-1', '2026-06-04 10:00', me),
+    ).toBe(false);
+  });
+
+  it('the switch turned off while an operation was already past pending: a person is told the OUTCOME may be unknown, not "conflict"', async () => {
+    const { bookingId, contactId } = await crmBookingForSwitch();
+    const { operationId } = await request(bookingId, `new:${bookingId}`, 'create', {
+      contact_id: contactId,
+      doctor_id: 'D-1',
+      visit_type: 'Check-up',
+      start: '2026-06-04T06:00:00.000Z',
+      end: '2026-06-04T06:30:00.000Z',
+    });
+    const root = await t.raw('postgres');
+    await root.query(`update platform.external_operation set state = 'outcome_unknown' where id = $1`, [
+      operationId,
+    ]);
+    writeDeps.writesEnabled = false;
+    try {
+      await runDue();
+      expect(await opRow(operationId)).toMatchObject({
+        state: 'needs_attention',
+        error_code: 'writes_not_enabled',
+      });
+      expect(attentionKinds).toEqual(['operation_unknown']);
     } finally {
       writeDeps.writesEnabled = true;
     }

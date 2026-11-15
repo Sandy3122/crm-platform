@@ -52,7 +52,10 @@ function world() {
 
 async function http(sim: UniteSimulator) {
   const secrets = new InMemorySecretStore();
-  const credentialRef = await secrets.put('unite_connection', JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }));
+  const credentialRef = await secrets.put(
+    'unite_connection',
+    JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+  );
   const fake = fakeUnite(sim);
   const api = createUniteHttpApi({
     baseUrl: 'https://unite.test.invalid',

@@ -313,11 +313,11 @@ describe('the PADR-027 status map', () => {
   it('each code lands on its attendee and booking status; the raw code is kept', async () => {
     const codes = ['AAC', 'YTC', 'CNR', 'ACF', 'APH', 'NSW', 'CVI'];
     // a cancelled appointment we never knew is not tracked (see the test below); CVI is a CHANGE of a known appointment
-    const at = (c: string, i: number) => `2026-06-03 ${String(8 + i).padStart(2, '0')}:00`;
+    const at = (i: number) => `2026-06-03 ${String(8 + i).padStart(2, '0')}:00`;
     await apply(
       'A',
       {
-        added: codes.map((c, i) => appt(`S-${c}`, at(c, i), { StatusCode: c === 'CVI' ? 'AAC' : c })),
+        added: codes.map((c, i) => appt(`S-${c}`, at(i), { StatusCode: c === 'CVI' ? 'AAC' : c })),
       },
       { firstLoad: true },
     );
@@ -325,7 +325,7 @@ describe('the PADR-027 status map', () => {
       changed: [
         {
           link: await link('A', 'S-CVI'),
-          current: appt('S-CVI', at('CVI', codes.indexOf('CVI')), { StatusCode: 'CVI' }),
+          current: appt('S-CVI', at(codes.indexOf('CVI')), { StatusCode: 'CVI' }),
         },
       ],
     });
