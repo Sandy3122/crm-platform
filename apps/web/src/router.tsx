@@ -51,7 +51,7 @@ const t = (id: string, message: string) => i18n._(id, undefined, { message });
 /** While the first session check runs: a calm, centred notice instead of a blank page (B1). */
 function SessionCheck() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--color-canvas)]">
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--color-canvas)]">
       <Spinner decorative />
       <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {t('session.checking', 'Checking your session…')}
@@ -69,7 +69,7 @@ function SessionCheckError() {
       ? problemMessage(error)
       : t('signIn.offline', 'We could not reach the server. Check your connection and try again.');
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--color-canvas)] p-4">
+    <main className="flex min-h-dvh items-center justify-center bg-[var(--color-canvas)] p-4">
       <ErrorState
         variant="full-page"
         title={t('session.checkFailed', 'We could not check your session')}

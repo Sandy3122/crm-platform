@@ -132,7 +132,7 @@ export function Component() {
       : null;
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--color-canvas)] p-4">
+    <main className="flex min-h-dvh items-center justify-center bg-[var(--color-canvas)] p-4">
       <div className="flex w-full max-w-sm flex-col gap-6 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-6">
         <div>
           <h1 className="text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">
