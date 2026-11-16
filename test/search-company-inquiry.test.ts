@@ -1,0 +1,474 @@
+// Companies and Leads in the one search layer (M8-09; PADR-053, 05d:285): POST /v1/search with `entity_type: company`
+// and `entity_type: inquiry`. Each is found by name (a Lead by its Contact's name); the search row is written in the
+// same transaction as every change (rename, archive, Location change, merge, erasure); archived, erased and merged
+// records are absent; another tenant's records never appear; a Lead outside the caller's Locations, or whose Contact
+// the caller may not see, is absent; no view permission is 403; the rebuild rewrites stale rows and then finds nothing.
+// The Contact search is unchanged. Synthetic data only.
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsModule from 'ajv-formats';
+import yaml from 'js-yaml';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  companySearchEntity,
+  createCompany,
+  ensureCompanySearchCurrent,
+  rebuildCompanySearchBatch,
+  registerCompanyKinds,
+  registerCompanyPermissions,
+  updateCompany,
+} from '../src/modules/company/index.ts';
+import {
+  type ContactCtx,
+  confirmMerge,
+  contactErasureKind,
+  createContact,
+  eraseContact,
+  placeContactHold,
+  proposeMerge,
+  registerContactPermissions,
+  registerContactSearchRoutes,
+  updateContact,
+} from '../src/modules/contact/index.ts';
+import {
+  createInquiry,
+  ensureInquirySearchCurrent,
+  type InquiryCtx,
+  inquiryErasureHook,
+  inquiryMergeMover,
+  inquirySearchEntity,
+  inquirySearchRebuildKind,
+  moveStage,
+  rebuildInquirySearchBatch,
+  registerInquiryPermissions,
+  updateInquiry,
+} from '../src/modules/inquiry/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { sql, type TenantTx } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
+import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+
+declare global {
+  interface Response {
+    // biome-ignore lint/suspicious/noExplicitAny: test responses are read as loose JSON
+    json(): Promise<any>;
+  }
+}
+
+let t: TestDb;
+let api: ApiHarness;
+let A: Awaited<ReturnType<typeof makeTenant>>;
+let B: Awaited<ReturnType<typeof makeTenant>>;
+type T = typeof A;
+let admin: string;
+let adminB: string;
+let loc1: string;
+let loc2: string;
+const clock = new TestClock('2026-11-16T08:00:00Z');
+const registry = new WorkRegistry();
+registry.register(feedSequencerKind(clock, () => registry));
+registry.register(idempotencyExpireKind(clock, () => registry));
+registerCompanyKinds(registry);
+registry.register(inquirySearchRebuildKind());
+const permissions = registerInquiryPermissions(
+  registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+);
+const keys = fingerprintKeys(randomBytes(32));
+const ALL_PERMS = [
+  'locations.view',
+  'contacts.view',
+  'contacts.manage',
+  'companies.view',
+  'companies.manage',
+  'inquiries.view',
+  'inquiries.manage',
+  'retention.manage',
+  'retention_hold.view',
+];
+const ALL = new Grants(ALL_PERMS.map((permission) => ({ permission, scope: { type: 'tenant' as const } })));
+
+const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
+  components: { schemas: Record<string, Record<string, unknown>> };
+};
+const addFormats = addFormatsModule as unknown as typeof addFormatsModule.default;
+const ajv = addFormats(new Ajv2020({ strict: false }));
+const validate = (name: string, value: unknown) =>
+  ajv.compile({ ...spec.components.schemas[name], components: spec.components })(value);
+
+const ctx = (tx: TenantTx): InquiryCtx =>
+  ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+    origin: 'user',
+  }) as ContactCtx as InquiryCtx;
+const run = <R>(tenant: T, fn: (c: InquiryCtx) => Promise<R>) =>
+  t.db.withTenant(tenant.tenantId, (tx) => fn(ctx(tx)));
+const person = (tenant: T, name: string, locationId: string) =>
+  run(tenant, (c) => createContact(c as ContactCtx, { name, locationId }));
+const company = (tenant: T, name: string) => run(tenant, (c) => createCompany(c, { name }));
+const lead = (tenant: T, contactId: string, locationId: string) =>
+  run(tenant, (c) => createInquiry(c, { contactId, locationId }));
+
+const search = (cookie: string, body: unknown) =>
+  fetch(`${api.base}/v1/search`, {
+    method: 'POST',
+    ...withSession(cookie, { 'content-type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+const found = async (cookie: string, body: Record<string, unknown>): Promise<string[]> => {
+  const res = await search(cookie, body);
+  expect(res.status).toBe(200);
+  const json = await res.json();
+  expect(validate('SearchResultPage', json)).toBe(true);
+  return json.data.map((r: { id: string }) => r.id).sort();
+};
+const rowsOf = (tenant: T, entityType: string, recordId: string) =>
+  t.db.withTenant(
+    tenant.tenantId,
+    async (tx) =>
+      (
+        await sql<{ n: number }>`select count(*)::int as n from platform.search_entry
+        where entity_type = ${entityType} and record_id = ${recordId}`.execute(tx.db)
+      ).rows[0]?.n,
+  );
+
+async function member(perms: string[], locationId?: string): Promise<string> {
+  const identityId = uuidv7();
+  await t.db.withPlatform(async (tx) => {
+    await tx.db
+      .insertInto('iam.identity')
+      .values({ id: identityId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${identityId}` })
+      .execute();
+  });
+  const membershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const row = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  });
+  if (locationId) {
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: membershipId }, perms, locationId);
+    return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), []);
+  }
+  return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), perms);
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  registry.register(contactErasureKind(t.db));
+  api = await startApi(t.db, clock, {
+    registry,
+    permissions,
+    configure: (server) => {
+      registerContactSearchRoutes(server.app, server.pipeline, {
+        clock,
+        permissions,
+        entities: [companySearchEntity, inquirySearchEntity],
+      });
+    },
+  });
+  A = await makeTenant(t.db, 'Search CI A', 'AE');
+  B = await makeTenant(t.db, 'Search CI B', 'IN');
+  loc1 = A.locationIds[0] as string;
+  loc2 = (
+    await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .insertInto('platform.location')
+        .values({ name: 'Second place', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    )
+  ).id;
+  admin = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, api.clock.now(), ALL_PERMS);
+  adminB = await makeSession(t.db, B.tenantId, B.adminMembershipId as string, api.clock.now(), ALL_PERMS);
+});
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+});
+
+describe('Companies', () => {
+  it('a Company is found by name; the result is contract-shaped with the Contact fields null', async () => {
+    const co = await company(A, 'Quillmarsh Dental Supplies');
+    const res = await search(admin, { entity_type: 'company', name: 'quillmarsh' });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(validate('SearchResultPage', json)).toBe(true);
+    expect(json).toEqual({
+      data: [
+        {
+          id: co.id,
+          name: 'Quillmarsh Dental Supplies',
+          location_id: null,
+          date_of_birth: null,
+          phone_last4: null,
+          entity_type: 'company',
+        },
+      ],
+      next_cursor: null,
+    });
+    // only Companies come back: a Contact of the same name is not a Company result
+    await person(A, 'Quillmarsh Person', loc1);
+    expect(await found(admin, { entity_type: 'company', name: 'quillmarsh' })).toEqual([co.id]);
+  });
+
+  it('companies.view in one Location finds every Company (a Company is tenant-wide, as in the list)', async () => {
+    const co = await company(A, 'Vantorel Labs');
+    const scoped = await member(['companies.view'], loc2);
+    expect(await found(scoped, { entity_type: 'company', name: 'vantorel' })).toEqual([co.id]);
+  });
+
+  it('a rename, an archive and a restore change the row in the same transaction', async () => {
+    const co = await company(A, 'Brindlecove Imaging');
+    await run(A, (c) => updateCompany(c, co.id, { name: 'Saffrequin Imaging' }));
+    expect(await found(admin, { entity_type: 'company', name: 'brindlecove' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'company', name: 'saffrequin' })).toEqual([co.id]);
+    await run(A, (c) => updateCompany(c, co.id, { archived: true }));
+    expect(await found(admin, { entity_type: 'company', name: 'saffrequin' })).toEqual([]);
+    expect(await rowsOf(A, 'company', co.id)).toBe(0);
+    await run(A, (c) => updateCompany(c, co.id, { archived: false }));
+    expect(await found(admin, { entity_type: 'company', name: 'saffrequin' })).toEqual([co.id]);
+  });
+
+  it("another tenant's Company never appears; each tenant finds its own", async () => {
+    const a = await company(A, 'Ostrevane Partners');
+    const b = await company(B, 'Ostrevane Partners');
+    expect(await found(admin, { entity_type: 'company', name: 'ostrevane' })).toEqual([a.id]);
+    expect(await found(adminB, { entity_type: 'company', name: 'ostrevane' })).toEqual([b.id]);
+  });
+
+  it('without companies.view the answer is 403', async () => {
+    const cookie = await member(['contacts.view', 'inquiries.view']);
+    const res = await search(cookie, { entity_type: 'company', name: 'ostrevane' });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+  });
+});
+
+describe('Leads', () => {
+  it('a Lead is found by its Contact name, with its Location, Contact, stage and outcome', async () => {
+    const p = await person(A, 'Thessaly Urquhart', loc1);
+    const i = await lead(A, p.id, loc1);
+    const res = await search(admin, { entity_type: 'inquiry', name: 'thessaly' });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(validate('SearchResultPage', json)).toBe(true);
+    expect(json.data).toEqual([
+      {
+        id: i.id,
+        name: 'Thessaly Urquhart',
+        location_id: loc1,
+        date_of_birth: null,
+        phone_last4: null,
+        entity_type: 'inquiry',
+        contact_id: p.id,
+        stage_id: i.stageId,
+        outcome: 'open',
+      },
+    ]);
+  });
+
+  it('a closed Lead is still found and shows its outcome', async () => {
+    const p = await person(A, 'Corvinna Wadsley', loc1);
+    const i = await lead(A, p.id, loc1);
+    const won = await t.db.withTenant(A.tenantId, async (tx) =>
+      tx.db.selectFrom('inquiry.stage').select('id').where('key', '=', 'won').executeTakeFirstOrThrow(),
+    );
+    await run(A, (c) => moveStage(c, i.id, { stageId: won.id }));
+    const json = await (await search(admin, { entity_type: 'inquiry', name: 'corvinna' })).json();
+    expect(json.data.map((r: { id: string; outcome: string }) => [r.id, r.outcome])).toEqual([[i.id, 'won']]);
+  });
+
+  it('a Lead outside the caller’s inquiries.view Locations is absent; a Location change moves it', async () => {
+    const p = await person(A, 'Ellorin Paxwell', loc1);
+    const i = await lead(A, p.id, loc2);
+    const atLoc1 = await member(['inquiries.view', 'contacts.view'], loc1);
+    expect(await found(atLoc1, { entity_type: 'inquiry', name: 'ellorin' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'ellorin' })).toEqual([i.id]);
+    await run(A, (c) => updateInquiry(c, i.id, { locationId: loc1 }));
+    expect(await found(atLoc1, { entity_type: 'inquiry', name: 'ellorin' })).toEqual([i.id]);
+  });
+
+  it('a caller who may not see the Lead’s Contact gets no result (the name match would tell them)', async () => {
+    const p = await person(A, 'Marrowind Fesk', loc1);
+    const i = await lead(A, p.id, loc2);
+    const noContact = await member(['inquiries.view']);
+    expect(await found(noContact, { entity_type: 'inquiry', name: 'marrowind' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'marrowind' })).toEqual([i.id]);
+  });
+
+  it('a merge moves the Lead to the survivor’s name in the same transaction', async () => {
+    const loser = await person(A, 'Pellatrix Gorm', loc1);
+    const survivor = await person(A, 'Quorabel Gorm', loc1);
+    const i = await lead(A, loser.id, loc1);
+    const p = await run(A, (c) =>
+      proposeMerge(c as ContactCtx, { loserId: loser.id, survivorId: survivor.id }),
+    );
+    await run(A, (c) => confirmMerge(c as ContactCtx, p.id, { movers: [inquiryMergeMover] }));
+    expect(await found(admin, { entity_type: 'inquiry', name: 'pellatrix' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'quorabel' })).toEqual([i.id]);
+  });
+
+  it('an erasure removes the Lead’s row in the same transaction (it held the erased name)', async () => {
+    const p = await person(A, 'Zennomar Liddick', loc1);
+    const i = await lead(A, p.id, loc1);
+    expect(await rowsOf(A, 'inquiry', i.id)).toBe(1);
+    await run(A, (c) =>
+      eraseContact(c as ContactCtx, p.id, { keys, grants: ALL, hooks: [inquiryErasureHook] }),
+    );
+    expect(await rowsOf(A, 'inquiry', i.id)).toBe(0);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'zennomar' })).toEqual([]);
+  });
+
+  it('a Lead of a held Contact is absent from the ordinary search', async () => {
+    const p = await person(A, 'Heldrin Oskarby', loc1);
+    const i = await lead(A, p.id, loc1);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'heldrin' })).toEqual([i.id]);
+    await run(A, (c) =>
+      placeContactHold(c as ContactCtx, p.id, { reason: 'dispute', reviewOn: '2027-01-01' }),
+    );
+    expect(await found(admin, { entity_type: 'inquiry', name: 'heldrin' })).toEqual([]);
+  });
+
+  it("another tenant's Lead never appears; each tenant finds its own", async () => {
+    const pa = await person(A, 'Yarrowell Brisk', loc1);
+    const pb = await person(B, 'Yarrowell Brisk', B.locationIds[0] as string);
+    const ia = await lead(A, pa.id, loc1);
+    const ib = await lead(B, pb.id, B.locationIds[0] as string);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'yarrowell' })).toEqual([ia.id]);
+    expect(await found(adminB, { entity_type: 'inquiry', name: 'yarrowell' })).toEqual([ib.id]);
+  });
+
+  it('without inquiries.view the answer is 403', async () => {
+    const cookie = await member(['contacts.view', 'companies.view']);
+    const res = await search(cookie, { entity_type: 'inquiry', name: 'yarrowell' });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+  });
+});
+
+describe('the request', () => {
+  it('a Contact-only term with another entity type is 400 unsupported on that field; other types stay 400', async () => {
+    for (const [field, value] of [
+      ['phone', '501234567'],
+      ['external_ref', 'PIN-1'],
+      ['text', 'word'],
+    ] as const) {
+      const res = await search(admin, { entity_type: 'company', name: 'ostrevane', [field]: value });
+      expect(res.status).toBe(400);
+      expect((await res.json()).errors).toEqual([{ field, code: 'unsupported' }]);
+    }
+    const deal = await search(admin, { entity_type: 'deal', name: 'ostrevane' });
+    expect(deal.status).toBe(400);
+    expect((await deal.json()).errors).toEqual([{ field: 'entity_type', code: 'unsupported' }]);
+  });
+
+  it('a name is still required (2+ characters), as for Contacts', async () => {
+    const none = await search(admin, { entity_type: 'inquiry' });
+    expect(none.status).toBe(400);
+    expect((await none.json()).errors).toEqual([{ field: 'request', code: 'no_term' }]);
+    const short = await search(admin, { entity_type: 'company', name: 'o' });
+    expect((await short.json()).errors).toEqual([{ field: 'name', code: 'too_short' }]);
+  });
+
+  it('Company pages continue with the cursor, without duplicates', async () => {
+    const made: string[] = [];
+    for (const n of ['One', 'Two', 'Three']) made.push((await company(A, `Pagelorn ${n}`)).id);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const json: { data: { id: string }[]; next_cursor: string | null } = await (
+        await search(admin, {
+          entity_type: 'company',
+          name: 'pagelorn',
+          limit: 2,
+          ...(cursor ? { cursor } : {}),
+        })
+      ).json();
+      seen.push(...json.data.map((r: { id: string }) => r.id));
+      cursor = json.next_cursor;
+      pages++;
+    } while (cursor && pages < 5);
+    expect(seen.sort()).toEqual(made.sort());
+  });
+
+  it('the Contact search is unchanged: the same five fields, no entity_type', async () => {
+    const p = await person(A, 'Unchangia Drevitt', loc1);
+    const json = await (await search(admin, { entity_type: 'contact', name: 'unchangia' })).json();
+    expect(json.data).toEqual([
+      { id: p.id, name: 'Unchangia Drevitt', location_id: loc1, date_of_birth: null, phone_last4: null },
+    ]);
+  });
+});
+
+describe('rebuild', () => {
+  it('stale Company and Lead rows are rewritten; a second run finds nothing to do', async () => {
+    const co = await company(A, 'Rebuildor Works');
+    const p = await person(A, 'Rebuildia Stone', loc1);
+    const i = await lead(A, p.id, loc1);
+    const archived = await company(A, 'Rebuildor Archived');
+    await run(A, (c) => updateCompany(c, archived.id, { archived: true }));
+    // an older index version on both rows, and a row an archived Company should not have
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await sql`update platform.search_entry set index_version = '' where record_id in (${co.id}, ${i.id})`.execute(
+        tx.db,
+      );
+      await sql`insert into platform.search_entry (entity_type, record_id, tier, name_keys, name_text, index_version,
+          trigram_text, tsv, external_refs, field_values, location_ids, updated_at)
+        values ('company', ${archived.id}, 'normal', array['rebuildor'], 'rebuildor', '', '', to_tsvector('simple', ''),
+          '{}', '{}', '{}', ${clock.now()})`.execute(tx.db);
+    });
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureCompanySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(true);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(true);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => rebuildCompanySearchBatch(tx, clock, 500)),
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500)),
+    ).toBeGreaterThanOrEqual(1);
+    expect(await rowsOf(A, 'company', archived.id)).toBe(0);
+    expect(await t.db.withTenant(A.tenantId, (tx) => rebuildCompanySearchBatch(tx, clock, 500))).toBe(0);
+    expect(await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500))).toBe(0);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureCompanySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(false);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(false);
+    expect(await found(admin, { entity_type: 'company', name: 'rebuildor' })).toEqual([co.id]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'rebuildia' })).toEqual([i.id]);
+  });
+
+  it('a Contact rename makes its Lead rows stale; the rebuild finds the Lead by the new name', async () => {
+    const p = await person(A, 'Oldenmere Vasq', loc1);
+    const i = await lead(A, p.id, loc1);
+    clock.advance(60_000);
+    await run(A, (c) => updateContact(c as ContactCtx, p.id, { name: 'Newenmere Vasq' }));
+    // the Contact module cannot reach the Lead's row in its transaction: the hourly check sees it as stale
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(true);
+    await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500));
+    expect(await found(admin, { entity_type: 'inquiry', name: 'oldenmere' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'newenmere' })).toEqual([i.id]);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(false);
+  });
+});
