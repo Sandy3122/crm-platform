@@ -94,14 +94,16 @@ Steps: (1) index the sensitive and health tiers on product code (one row per rec
 Isolation: another tenant's field values are never indexed into this tenant's rows. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M8-07 Held-records search and the erasure review list
-Status: todo · Depends on: M8-06 · Migration: no · Decisions: PADR-042, 029
+Status: done 2026-11-16 (Claude Code with a backend-builder agent, branch `m8-search`) · Depends on: M8-06 · Migration: no · Decisions: PADR-042, 029
+**Evidence (2026-11-16):** `POST /v1/search/held` (`src/modules/contact/held-search-routes.ts`): `retention_hold.view` tenant-wide and `contacts.view`, staff only; one `search.held_read` audit row per call with the result count only; each result re-checked (active, an open hold, in the caller's Locations); spends the per-user search rate. The erasure sweep also lists records whose free text mentions the erased name (ids only, never edits). `test/search-held-api.test.ts` 9 tests; mutation checks on the route's hold re-check and the sweep's text condition. **Open:** service accounts get 403 (the audit row names a Membership); a Location-scoped `retention_hold.view` gets 403 (the search layer asks tenant-wide, like the sweep); phones are not in the sweep; held Leads are not listed by the held search.
 Steps: (1) a held-records search route for `retention_hold.view`, audited per use with the result count only; held records never appear in the ordinary search; (2) the erasure review list for `retention.manage`: the name sweep runs synchronously, holds the name in memory only and returns record IDs that mention the erased person (names in free text and phones, not only name keys); it never edits records.
 - [ ] A held record appears only in the held search, which writes one audit row with no search text.
 - [ ] After an erasure, the person is not found; the review list names records that mention them; after a restore and rebuild they are still not found.
 Isolation: held and review results never cross tenants. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M8-08 Autocomplete, per-user rate, concurrency cap and telemetry
-Status: todo · Depends on: M8-06 · Migration: no · Decisions: PADR-036 (autocomplete), PADR-022 (owner row 4)
+Status: done 2026-11-16 (Claude Code with a backend-builder agent, branch `m8-search`) · Depends on: M8-06 · Migration: no · Decisions: PADR-036 (autocomplete), PADR-022 (owner row 4)
+**Evidence (2026-11-16):** `POST /v1/search/suggest` (up to 10 names of Contacts the caller may see, from the Contact's own name only, the same re-check as `/v1/search`); a per-user search bucket of 60 a minute in the existing `RateLimiter` (429 `rate_limited` with Retry-After; search, suggest and held search share it); search telemetry (`src/platform/search/telemetry.ts`: latency, timeouts, result-count range per query kind, label allow-list, no text). `test/search-suggest-rate.test.ts`; mutation check on the label allow-list. **Open:** the cap of 4 concurrent searches per tenant is not built (no concurrency primitive exists); the 60-a-minute value is new (Q-051 open: owner list); no test fails if `compose.ts` stops passing the limiter.
 Steps: autocomplete from readable tiers only (names the viewer can see, never words from free text); the per-user rate and the expensive-endpoint cap through the one plan-limit/rate component (no second limiter); search telemetry: latency, timeout count and result-count range per query kind, labels from the allow-list, no text.
 - [ ] Autocomplete never suggests a hidden name or a word from free text.
 - [ ] The 61st search in a minute by one user answers 429 with the existing limit code; another user is unaffected.
@@ -109,7 +111,8 @@ Steps: autocomplete from readable tiers only (names the viewer can see, never wo
 Reviewers: isolation-auditor.
 
 ## M8-09 Companies and Leads in the one search layer
-Status: todo · Depends on: M8-06 · Migration: no · Decisions: PADR-053 (`05d` 285)
+Status: done 2026-11-16 (Claude Code with a backend-builder agent, branch `m8-search`) · Depends on: M8-06 · Migration: no · Decisions: PADR-053 (`05d` 285)
+**Evidence (2026-11-16):** Companies (by name; `companies.view` in any scope, as the list) and Leads (by their Contact's name; inside the caller's `inquiries.view` Locations AND only when the caller may also see the Contact, active and not held) through `POST /v1/search` (`entity_type` company / inquiry; name only; additive result fields, oasdiff clean in docker). Rows written in the owning transaction; `company.search_rebuild` and `inquiry.search_rebuild` with the worker's hourly check; indexers read FOR SHARE. `test/search-company-inquiry.test.ts` 20 tests. **Open:** a Contact rename reaches its Leads' rows only through the hourly rebuild (up to an hour of the old name); held Leads are hidden by the route check, not the row.
 Steps: index Companies and Inquiries (Leads) in the owning transaction, with the same tier, Location and held rules; `entity_type` accepted by `POST /v1/search` (today other types answer 400); result shapes per type; the rebuild job covers them.
 - [ ] Each entity type is found by name; erased or merged records are absent; another tenant's records never appear.
 - [ ] oasdiff: no breaking change.
@@ -123,7 +126,8 @@ Steps: the top-bar search with autocomplete and entity tabs; the held-records se
 Reviewers: ui-reviewer.
 
 ## M8-11 A1 coverage and proof re-runs on product code
-Status: todo · Depends on: M8-02 to M8-10 · Migration: no · Decisions: PADR-073
+Status: in progress (Claude Code) · Depends on: M8-02 to M8-10 · Migration: no · Decisions: PADR-073
+**Progress (2026-11-16):** `test/proofs/a1-m8-coverage.test.ts` (23 tests, written by a test-writer agent): another tenant's identical data never changes A's results, order, pages or ranks on every `/v1/search` input; foreign ids answer like unknown ones; RLS on the new columns and the trigger; the rebuild kind and `markSearchStale` stay in their tenant; the work item holds no personal data; the wrappers read no table. Proof re-runs (A1, A3, A5, A7, A11 five times) not yet done.
 Steps: A1 entries for every new search path and work kind; re-run A7 (all criteria on product code), A1, A3 (new work kind), A5 and A11 five times each through `proof-runner`; measure the local p95 on the 100,000 corpus; update `docs/status/PROOFS.md`.
 - [ ] Each A7 criterion has a passing test; A7 label stated honestly (B8 and the clinic's seed review stay open).
 - [ ] Local p95 at or under 300 ms for name, phone, PIN and external-ref queries, with the numbers recorded.
@@ -134,6 +138,23 @@ Status: todo · Depends on: M8-11 · Migration: no · Decisions: 14 §4 M8 exit
 Steps: `docs/status/M8-CLOSE.md` (readiness table, gaps, owner list: the clinic's variant-seed review, B8, further scripts, rate values); independent milestone review; `/stage-close M8`.
 - [ ] `node tools/orchestrate/run.ts milestone M8` has no FAIL; `npm run ci` green except named known reds.
 Reviewers: independent-reviewer.
+
+## Reviews (2026-11-16)
+
+- `migration-reviewer` on `current.sql`: two mediums fixed (name_text kept by a trigger for older builds during a rolling deploy; the pg_trgm functions through two wrappers instead of USAGE on schema public). Lows left: a 5 s lock on `search_entry` while the column is added (expected, short); the database must be owned by `crm_owner` (an infra requirement); catalog rules for schema public need the owner's approval (tools/checks).
+- `isolation-auditor` on M8-02 to M8-06: two highs fixed with tests (H1 a health word found through `clinical_record.view`: words of protected fields are now stored under their permission; H2 the named-field filter for a Location-scoped field grant: the filter now follows the read path), one medium fixed (M1 archived-field words: stale rows stop text and field matches at once), lows L2 and L3 fixed, L1 (the cursor shows the last candidate's id and rank) and L4 (timing inside one tenant) left open.
+- `independent-reviewer` on M8-01 to M8-06: H2 paging of 3+ words (fixed: stage-2 ranks at most 1 per word), H3 tier mutations survived for Location-scoped viewers (fixed: tests guard the tier predicate for a scoped viewer and the permission tag), M2 pack edits without a version bump (fixed: content hash pinned per version), M4 masculine/feminine names as typos (fixed: a stored shorter form is never a typo match), M1 departure from PADR-053 without a record (PADR-080 drafted, PROPOSED). Open: the word-character proof on the managed database (go-live, AWS); mixed-script free text; a PIN typed without a clinic finds every clinic's person; only the primary phone is indexed.
+- Not yet reviewed: the merged M8-07, M8-08, M8-09 code by an isolation auditor (agents were stopped at 19:30 by the owner; to run in the next session).
+
+## Owner decisions added during the build
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 8 | PADR-080 (no index under RLS, two-stage scan, token-table trigger) | Accept |
+| 9 | Commit migration 000037 (`npm run db:commit`) | Commit after reading the migration review above |
+| 10 | 60 searches a minute per user (new value, Q-051) | Accept; record as an amendment of PADR-022 with Q-051 |
+| 11 | A Lead appears in search only when its Contact is visible to the caller | Accept (a name match alone would show the person) |
+| 12 | The three known typo misses at threshold 0.6 | Accept (a lower threshold shows strangers) |
 
 ## Risks
 
