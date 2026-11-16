@@ -8,10 +8,11 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import { catalogueFor, catalogueId } from '../../platform/fields/index.ts';
-import type { Pipeline } from '../../platform/http/auth.ts';
+import type { Pipeline, Principal } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
-import type { PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { LocationFilter, PermissionCatalogue } from '../../platform/policy/index.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import {
@@ -19,9 +20,10 @@ import {
   findCandidates,
   MAX_PAGE,
   SearchQueryRejected,
+  type SearchTelemetry,
   viewerFor,
 } from '../../platform/search/index.ts';
-import { getContacts, listContactPointsFor } from './commands.ts';
+import { type ContactRecord, getContacts, listContactPointsFor } from './commands.ts';
 
 interface SearchBody {
   entity_type: string;
@@ -98,10 +100,49 @@ async function phoneCountriesOfTenant(tx: TenantTx): Promise<string[]> {
   return rows.map((r) => r.phone_country).filter((c): c is string => typeof c === 'string' && c.length === 2);
 }
 
+/**
+ * The re-check every search output runs (the result page and the autocomplete): each candidate against the Contact
+ * itself, in candidate order. A stale row never shows an erased, merged, held or out-of-reach Contact (like the list's
+ * `notHeld`: a held Contact is never returned, whatever the index row says).
+ */
+export async function visibleCandidates(
+  tx: TenantTx,
+  candidates: Candidate[],
+  reach: { scope: LocationFilter; own: { membershipId: string } | null; now: Date },
+): Promise<ContactRecord[]> {
+  const { scope, own, now } = reach;
+  const ids = candidates.map((c) => c.recordId);
+  const records = new Map((await getContacts(tx, ids)).map((r) => [r.id, r]));
+  const treated = new Set(own ? await treatedAmong(tx, own.membershipId, ids, now) : []);
+  const held = await heldAmong(tx, 'contact', ids);
+  const inScope = (locationId: string | null) =>
+    scope === 'all' || (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
+  const out: ContactRecord[] = [];
+  for (const id of ids) {
+    const r = records.get(id);
+    if (r?.status !== 'active' || held.has(r.id)) continue;
+    if (!inScope(r.locationId) && !treated.has(r.id)) continue;
+    out.push(r);
+  }
+  return out;
+}
+
+/**
+ * One search by the caller (M8-08): the per-user bucket of the one rate limiter, shared by every search route. A 429
+ * `rate_limited` with Retry-After when the caller has used their searches for the minute; nobody else is slowed.
+ */
+export function spendSearch(limiter: RateLimiter | undefined, principal: Principal): void {
+  limiter?.search(principal.tenantId, principal.id);
+}
+
 export interface SearchRouteDeps {
   clock: Clock;
   /** the permission catalogue the custom-field visibility is read with; without it every named-field filter is 403 */
   permissions?: PermissionCatalogue;
+  /** the server's rate limiter (`server.limiter`): the per-user search bucket. The API always passes it (compose.ts) */
+  limiter?: RateLimiter;
+  /** search telemetry (latency, timeouts, result ranges per query kind); one instance shared by every search route */
+  telemetry?: SearchTelemetry;
 }
 
 export function registerContactSearchRoutes(
@@ -149,6 +190,7 @@ export function registerContactSearchRoutes(
       const limit = body.limit ?? MAX_PAGE;
       // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
       return pipeline.run(req, async (p) => {
+        spendSearch(deps.limiter, p.principal); // every search counts, a refused one too
         // the only entity type with a presenter so far; the value is never echoed
         if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
         if ((body.field_id === undefined) !== (body.field_value === undefined))
@@ -174,60 +216,51 @@ export function registerContactSearchRoutes(
         );
         let candidates: Candidate[];
         try {
-          candidates = await findCandidates(p.tx, viewer, {
-            entityType: 'contact',
-            ...(body.name !== undefined ? { name: body.name } : {}),
-            ...(body.phone !== undefined
-              ? {
-                  phoneSuffix: body.phone.replace(/\D/g, ''),
-                  rawPhone: body.phone,
-                  phoneCountries: await phoneCountriesOfTenant(p.tx),
-                }
-              : {}),
-            ...(body.external_ref !== undefined
-              ? {
-                  externalRef:
-                    body.external_ref_scope === undefined
-                      ? body.external_ref
-                      : `${body.external_ref_scope}:${body.external_ref}`,
-                }
-              : {}),
-            ...(body.text !== undefined ? { text: body.text } : {}),
-            ...(body.field_id !== undefined && body.field_value !== undefined
-              ? {
-                  namedFieldFilter: {
-                    fieldId: isUuid(body.field_id)
-                      ? catalogueId({ entityType: 'contact', id: body.field_id })
-                      : 'contact.unknown_field',
-                    value: body.field_value,
-                  },
-                }
-              : {}),
-            limit,
-            ...(after ? { after: { entityType: 'contact', ...after } } : {}),
-          });
+          candidates = await findCandidates(
+            p.tx,
+            viewer,
+            {
+              entityType: 'contact',
+              ...(body.name !== undefined ? { name: body.name } : {}),
+              ...(body.phone !== undefined
+                ? {
+                    phoneSuffix: body.phone.replace(/\D/g, ''),
+                    rawPhone: body.phone,
+                    phoneCountries: await phoneCountriesOfTenant(p.tx),
+                  }
+                : {}),
+              ...(body.external_ref !== undefined
+                ? {
+                    externalRef:
+                      body.external_ref_scope === undefined
+                        ? body.external_ref
+                        : `${body.external_ref_scope}:${body.external_ref}`,
+                  }
+                : {}),
+              ...(body.text !== undefined ? { text: body.text } : {}),
+              ...(body.field_id !== undefined && body.field_value !== undefined
+                ? {
+                    namedFieldFilter: {
+                      fieldId: isUuid(body.field_id)
+                        ? catalogueId({ entityType: 'contact', id: body.field_id })
+                        : 'contact.unknown_field',
+                      value: body.field_value,
+                    },
+                  }
+                : {}),
+              limit,
+              ...(after ? { after: { entityType: 'contact', ...after } } : {}),
+            },
+            deps.telemetry ? { telemetry: deps.telemetry } : undefined,
+          );
         } catch (e) {
           if (e instanceof SearchQueryRejected) rejected(e);
           throw e;
         }
-        const ids = candidates.map((c) => c.recordId);
-        const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));
-        const treated = new Set(own ? await treatedAmong(p.tx, own.membershipId, ids, now) : []);
-        // like the list (`notHeld`): a held Contact is never returned, whatever the index row says
-        const held = await heldAmong(p.tx, 'contact', ids);
-        const inScope = (locationId: string | null) =>
-          scope === 'all' ||
-          (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
-        const points = await listContactPointsFor(
-          p.tx,
-          [...records.values()].filter((r) => r.status === 'active'),
-        );
+        const visible = await visibleCandidates(p.tx, candidates, { scope, own, now });
+        const points = await listContactPointsFor(p.tx, visible);
         const data = [];
-        for (const id of ids) {
-          const r = records.get(id);
-          // re-checked against the Contact itself: a stale row never shows an inactive or out-of-reach Contact
-          if (r?.status !== 'active' || held.has(r.id)) continue;
-          if (!inScope(r.locationId) && !treated.has(r.id)) continue;
+        for (const r of visible) {
           // the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
           // unconditionally: if it ever becomes permission-gated there, gate it here the same way)
           const pts = points.get(r.id) ?? [];

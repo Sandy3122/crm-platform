@@ -104,6 +104,7 @@ export {
   rebuildContactSearchBatch,
 } from './search-rebuild.ts';
 export { registerContactSearchRoutes, type SearchRouteDeps } from './search-routes.ts';
+export { MAX_SUGGESTIONS, registerContactSuggestRoutes } from './suggest-routes.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
