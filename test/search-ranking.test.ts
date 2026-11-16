@@ -164,3 +164,46 @@ describe('paging through both stages', () => {
     expect(seen.length).toBe(18);
   });
 });
+
+describe('independent review fixes (H2, M4)', () => {
+  it('H2: a three-word query pages through both stages without a repeat, a skip or a rising rank', async () => {
+    const P = await makeTenant(t.db, 'Ranking three words', 'IN');
+    const expected = new Set<string>();
+    for (let i = 0; i < 3; i++)
+      expected.add(await put(P.tenantId, `tw-exact-${i}`, 'Anand Venkat Subramanian'));
+    for (let i = 0; i < 3; i++)
+      expected.add(await put(P.tenantId, `tw-typo-${i}`, 'Anand Venkat Subramaniyam'));
+    const seen: Candidate[] = [];
+    let after: Query['after'];
+    for (let pageNo = 0; pageNo < 10; pageNo++) {
+      const rows = await find(
+        { name: 'anand venkat subramanian', limit: 2, ...(after ? { after } : {}) },
+        P.tenantId,
+      );
+      seen.push(...rows);
+      if (rows.length < 2) break;
+      const last = rows.at(-1) as Candidate;
+      after = { entityType: last.entityType, recordId: last.recordId, score: last.score };
+    }
+    const seenIds = seen.map((r) => r.recordId);
+    expect(new Set(seenIds).size).toBe(seenIds.length);
+    for (const id of expected) expect(seenIds).toContain(id);
+    for (let i = 1; i < seen.length; i++) {
+      expect((seen[i] as Candidate).score).toBeLessThanOrEqual((seen[i - 1] as Candidate).score);
+    }
+  });
+
+  it.each([
+    ['Khalid Haddad', 'khalida'],
+    ['Samir Nasr', 'samira'],
+    ['Rashid Saleh', 'rashida'],
+    ['Sultan Omar', 'sultana'],
+  ])(
+    'M4: stored %s is never a typo match for %s (a different person, not a misspelling)',
+    async (stored, query) => {
+      const tenant = await makeTenant(t.db, `Ranking shorter ${query}`, 'AE');
+      await put(tenant.tenantId, `short-${query}`, stored);
+      expect(await find({ name: query }, tenant.tenantId)).toEqual([]);
+    },
+  );
+});

@@ -339,7 +339,8 @@ function nameCondition(name: string) {
  *   stage 1: every word is a prefix of a stored word (`' ' || name_text like '% word%'`); rank per word: exact key 3,
  *            prefix 2. A stage-1 rank is therefore at least 2 per word.
  *   stage 2: the rest, where some word only matches as a similar spelling (`word <% name_text`, from TYPO_MIN_CHARS
- *            letters); that word ranks by its similarity (below 1), so every stage-2 rank is below 2 per word.
+ *            letters); a word written right ranks 1, a similar spelling its similarity (below 1), so every stage-2 rank
+ *            is at most 1 per word, below the stage-1 floor of 2 per word.
  * One cursor (rank, id) orders both stages: its rank says which stage to resume in.
  */
 /**
@@ -355,7 +356,23 @@ function similarSpelling(term: string) {
     [...pieces].map((p) => sql<boolean>`name_text like ${`%${likeEscape(p)}%`}`),
     sql` or `,
   );
-  return sql<boolean>`(case when (${anyPiece}) then platform.word_similar(${term}, name_text) else false end)`;
+  // A stored word that is a shorter form of the query word (Khalid for "khalida", Samir for "samira", Rashid for
+  // "rashida") is a different person, not a misspelling: such a row is never a typo match (independent review M4,
+  // patient safety: masculine and feminine Arabic names score 0.67-0.86). The query word's own proper prefixes of
+  // 3+ letters are checked as whole stored words.
+  const shorter = letters
+    .slice(0, -1)
+    .map((_, i) => letters.slice(0, i + 1).join(''))
+    .filter((p) => [...p].length >= 3);
+  const shorterForm =
+    shorter.length === 0
+      ? sql<boolean>`false`
+      : sql<boolean>`(${sql.join(
+          shorter.map((p) => sql<boolean>`((' ' || name_text || ' ') like ${`% ${likeEscape(p)} %`})`),
+          sql` or `,
+        )})`;
+  return sql<boolean>`(case when (${anyPiece}) and not ${shorterForm}
+    then platform.word_similar(${term}, name_text) else false end)`;
 }
 
 function nameStages(name: string) {
@@ -388,8 +405,10 @@ function nameStages(name: string) {
           rank: sql<number>`round((${sql.join(
             tokens.map(
               (t) =>
-                sql<number>`(case when ${exact(t)} then ${sql.raw(String(RANK_EXACT))} when ${prefix(t)} then ${sql.raw(String(RANK_PREFIX))}
-                                  else platform.word_similarity(${t}, name_text) end)`,
+                // every word ranks at most 1 here (a word written right 1, a similar spelling its similarity below
+                // 1), so a stage-2 rank stays below the stage-1 floor of 2 per word and one cursor orders both stages
+                // (independent review H2: an exact word scoring 3 here broke paging for queries of 3+ words)
+                sql<number>`(case when ${prefix(t)} then 1 else platform.word_similarity(${t}, name_text) end)`,
             ),
             sql` + `,
           )})::numeric, 4)`,
