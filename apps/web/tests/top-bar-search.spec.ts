@@ -115,7 +115,7 @@ test.describe('top bar search', () => {
   test('more matches than the list shows are said in words', async ({ page }) => {
     await setup(page, searchMock(json({ data: ROWS, next_cursor: 'abc' })));
     await box(page).fill('Test');
-    await expect(page.getByText('More people match. Type more of the name or phone to narrow the list.')).toBeVisible();
+    await expect(page.getByText('More people match. Type more of the name or phone to narrow the list.').first()).toBeVisible();
   });
 
   test('searching: the words show while the answer is awaited', async ({ page }) => {
@@ -144,10 +144,11 @@ test.describe('top bar search', () => {
     await expect(list(page).getByRole('option')).toHaveCount(3);
   });
 
-  test('a search the API refuses (400) does not blame the connection', async ({ page }) => {
+  test('a search the API refuses (400) says search is not working and offers Enter, and never shows the text sent', async ({ page }) => {
     await setup(page, searchMock(refuse(400, 'bad_request', 'Bad request')));
     await box(page).fill('Test');
-    await expect(page.getByText('This search could not be run. Change the text and try again.').first()).toBeVisible();
+    await expect(page.getByText('Search is not working right now. Press Enter to try again.').first()).toBeVisible();
+    await expect(page.getByText('Test', { exact: true })).toHaveCount(0);
   });
 
   test('offline says so', async ({ page, context }) => {

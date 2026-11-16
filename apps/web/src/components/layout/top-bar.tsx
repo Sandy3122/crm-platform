@@ -42,13 +42,13 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
         <ContactSearchBox />
       </Suspense>
 
-      {/* Command palette trigger: keyboard and wide screens (the bottom bar is the way around on a phone) */}
+      {/* Command palette trigger: the icon alone on a phone, with the shortcut and the words as the screen widens */}
       <button
         type="button"
         onClick={onCommandPaletteOpen}
         aria-label={t('palette.search', 'Search or go to…')}
         aria-keyshortcuts="Meta+K Control+K"
-        className="ms-auto hidden h-8 items-center gap-2 sm:flex rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
+        className="ms-auto flex h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-2 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors sm:px-3 duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
       >
         <Icon icon={Search} name="Search" className="size-3.5 shrink-0" />
         <span className="hidden text-start lg:inline" aria-hidden="true">
@@ -90,7 +90,7 @@ function LocationsInfo() {
           aria-label={only ? t('topbar.locations.buttonOne', 'Location: {name}', { name: only }) : undefined}
           className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
         >
-          <span className="max-w-32 truncate max-sm:max-w-14">{label}</span>
+          <span className="max-w-32 truncate max-sm:max-w-12">{label}</span>
           <Icon icon={ChevronDown} name="ChevronDown" className="size-3.5 text-[var(--color-muted)]" />
         </Button>
         <Tooltip>{label}</Tooltip>
