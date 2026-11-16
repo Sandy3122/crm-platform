@@ -8,7 +8,13 @@ import type { TenantTx } from '../../platform/db/index.ts';
 import { catalogueId, type FieldDefinition, listFieldDefinitions } from '../../platform/fields/index.ts';
 import type { Classification } from '../../platform/policy/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { deleteSearchRows, deleteSearchTier, setHeld, writeSearchRow } from '../../platform/search/index.ts';
+import {
+  deleteSearchRows,
+  deleteSearchTier,
+  protectedText,
+  setHeld,
+  writeSearchRow,
+} from '../../platform/search/index.ts';
 
 /** The phone a search row carries: the primary one first, then the oldest point. E.164. */
 export async function primaryPhoneOf(tx: TenantTx, contactId: string): Promise<string | undefined> {
@@ -32,10 +38,11 @@ export async function primaryPhoneOf(tx: TenantTx, contactId: string): Promise<s
  * a visibility permission other than its tier's is never put in the free text (a word of it would find the record for a viewer who may
  * not read the field); it is reachable only through a named-field filter, which checks that permission (403).
  */
-const TIER_PERMISSION: Record<Classification, string | null> = {
-  normal: null,
-  sensitive: 'sensitive_data.view',
-  health: 'health_data.view',
+/** The permissions a field of each tier may use; a field with another permission stays out of the free text. */
+const TIER_TEXT_PERMISSIONS: Record<Classification, (string | null)[]> = {
+  normal: [null],
+  sensitive: ['sensitive_data.view'],
+  health: ['health_data.view', 'clinical_record.view'],
 };
 
 export function searchableContent(
@@ -49,9 +56,11 @@ export function searchableContent(
     if (typeof v !== 'string' || v.trim().length === 0) continue;
     const tier = out.get(d.classification) ?? { text: [], fieldValues: {} };
     tier.fieldValues[catalogueId(d)] = v;
-    // the tier's own permission (sensitive_data.view, health_data.view) is enforced by the row's tier; any other
-    // permission of the field is not, so such a field stays out of the free text
-    if (d.permission === null || d.permission === TIER_PERMISSION[d.classification]) tier.text.push(v);
+    // a word of a sensitive or health field is stored under the field's permission (`protectedText`): the health
+    // tier opens to two permissions, so only a viewer holding this field's permission matches it (review H1). A field
+    // with a permission outside its tier's list stays out of the free text (named filter only).
+    if (TIER_TEXT_PERMISSIONS[d.classification].includes(d.permission))
+      tier.text.push(protectedText(d.permission, v));
     out.set(d.classification, tier);
   }
   return out;

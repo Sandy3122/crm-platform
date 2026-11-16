@@ -166,10 +166,10 @@ export async function deleteSearchTier(
 }
 
 /**
- * Mark every row of an entity type stale (M8-06): a field definition changed what is searchable (the flag, the
- * classification, the permission, archived). The owning module's rebuild job rewrites them; the worker's hourly check
- * finds them even when nobody enqueues it. Until then a row may still match a word of a field that stopped being
- * searchable, so callers that can, enqueue the rebuild in the same transaction.
+ * Mark every row of an entity type stale (M8-06): a field definition changed what is searchable (today: archived; the
+ * API cannot change the flag, the classification or the permission of a definition). A stale row stops matching free
+ * text and field filters at once (findCandidates reads those only from rows of the build's index version) and keeps
+ * matching by name, phone and reference; the owning module's rebuild rewrites it, found by the worker's hourly check.
  */
 export async function markSearchStale(tx: TenantTx, entityType: string): Promise<void> {
   await tx.db
@@ -205,10 +205,40 @@ export interface Viewer {
    * The treating-doctor reach (M2-08): Contacts that the Resources linked to this Membership treat at `now`, in the
    * tiers the viewer may read for a treated Contact. null when the viewer has no treating grant of the permission.
    */
-  readonly treating: { membershipId: string; now: Date; tiers: Classification[] } | null;
+  readonly treating: {
+    membershipId: string;
+    now: Date;
+    tiers: Classification[];
+    textPermissions: string[];
+  } | null;
   /** May this viewer filter on the field? Fails closed: no catalogue, unknown or archived field, no permission. */
   readonly canFilterField: (fieldId: string) => boolean;
+  /** The same for the treating door: the field must be readable with the treating grants (asTreating). */
+  readonly canFilterFieldTreating: (fieldId: string) => boolean;
+  /** The tier permissions held tenant-wide: a free-text word stored under one of them may match (M8-06 review H1). */
+  readonly textPermissions: string[];
 }
+
+/**
+ * The visibility permissions a free-text word of a sensitive or health field is stored under (M8-06 review H1): the
+ * health tier opens to `health_data.view` OR `clinical_record.view`, so the tier alone cannot tell which of the two may
+ * read a field. Each word of such a field is stored as `~<permission>~<word>`; a viewer matches it only while holding
+ * that permission tenant-wide (the record read path's rule, `canRead` without a Location). A query word never contains
+ * `~` (words are split on punctuation), so it can match neither a tag nor a tagged word by accident.
+ */
+export const TEXT_PERMISSIONS = ['sensitive_data.view', 'health_data.view', 'clinical_record.view'] as const;
+
+/** Free text of a field read under `permission` (null: no permission of its own), as the search row stores it. */
+export function protectedText(permission: string | null, text: string): string {
+  if (permission === null) return text;
+  return text
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+    .map((w) => `~${permission}~${w}`)
+    .join(' ');
+}
+
+const textPermissionsOf = (grants: Grants) => TEXT_PERMISSIONS.filter((p) => grants.has(p));
 
 export function viewerFor(
   grants: Grants,
@@ -218,26 +248,28 @@ export function viewerFor(
   treating?: { membershipId: string; now: Date },
 ): Viewer {
   const locations = grants.locations(locationPermission);
-  // A tenant-wide grant of the field permission, or (for a Location-scoped viewer) the grant in every Location
-  // the search covers: results never reveal a value the viewer could not read where the record lives.
-  const canFilterField = (fieldId: string): boolean => {
-    if (!fields) return false;
-    if (fields.canRead(grants, fieldId)) return true;
-    if (locations === 'all' || locations === 'none') return false;
-    return (
-      locations.locationIds.length > 0 &&
-      locations.locationIds.every((l) => fields.canRead(grants, fieldId, l))
-    );
-  };
+  // Exactly the record read path's rule (M8-06 review H2): GET shows a custom field only with a tenant-wide grant of its
+  // permission (`canRead` without a Location), so the filter asks the same; a Location-scoped grant of the field
+  // permission is not enough. The treating door asks the treating grants, as the read of a treated Contact does.
+  const canFilterField = (fieldId: string): boolean => !!fields && fields.canRead(grants, fieldId);
+  const treatingGrants = grants.asTreating();
+  const canFilterFieldTreating = (fieldId: string): boolean =>
+    !!fields && fields.canRead(treatingGrants, fieldId);
   return {
     tiers: visibleTiers(grants),
     locations,
     canViewHeld: grants.has('retention_hold.view'),
     treating:
       treating && grants.hasTreating(locationPermission)
-        ? { ...treating, tiers: visibleTiers(grants.asTreating()) }
+        ? {
+            ...treating,
+            tiers: visibleTiers(treatingGrants),
+            textPermissions: textPermissionsOf(treatingGrants),
+          }
         : null,
     canFilterField,
+    canFilterFieldTreating,
+    textPermissions: textPermissionsOf(grants),
   } as unknown as Viewer;
 }
 
@@ -386,7 +418,10 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
   const hasRef = q.externalRef !== undefined && q.externalRef.length > 0;
   const filter = q.namedFieldFilter;
   // A filter on a field the viewer cannot read is 403, never silently dropped (PADR-036); checked before anything runs.
-  if (filter && !viewer.canFilterField(filter.fieldId)) {
+  const filterThroughLocations = !filter || viewer.canFilterField(filter.fieldId);
+  const filterThroughTreating =
+    !filter || (viewer.treating !== null && viewer.canFilterFieldTreating(filter.fieldId));
+  if (filter && !filterThroughLocations && !filterThroughTreating) {
     throw new ProblemError('filter_not_permitted', {
       errors: [{ field: filter.fieldId, code: 'not_permitted' }],
     });
@@ -425,16 +460,33 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
   // the viewer covers, or - for a Contact row only - through a valid relationship with a Resource linked to the
   // viewer's Membership (M2-08). Each door has its own tiers; a viewer with no door gets nothing. The rank is the best
   // over the rows the viewer may read, so a hidden tier never raises a record's place (PADR-036).
+  // Free text per door (M8-06 review H1): an untagged word matches as written; a protected word only through a
+  // permission this door holds. Text and field filters read only rows of the build's index version (review M1): a row
+  // marked stale (a field archived) stops matching at once and comes back when the rebuild rewrites it.
+  const textFor = (permissions: string[]) => {
+    if (!hasText) return sql<boolean>`true`;
+    const words = textWords.map((w) => {
+      const ways = [sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(w)}%`})`];
+      for (const p of permissions) {
+        ways.push(sql<boolean>`((' ' || trigram_text) like ${`% ~${likeEscape(p)}~${likeEscape(w)}%`})`);
+      }
+      return sql<boolean>`(${sql.join(ways, sql` or `)})`;
+    });
+    return sql<boolean>`(index_version = ${INDEX_VERSION} and ${sql.join(words, sql` and `)})`;
+  };
   const throughLocations =
-    viewer.locations === 'none'
+    viewer.locations === 'none' || !filterThroughLocations
       ? sql<boolean>`false`
       : viewer.locations === 'all'
-        ? sql<boolean>`tier in (${sql.join(viewer.tiers)})`
-        : sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and location_ids && ${viewer.locations.locationIds}::uuid[])`;
-  const throughTreating = viewer.treating
-    ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
-        and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)}))`
-    : sql<boolean>`false`;
+        ? sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and ${textFor(viewer.textPermissions)})`
+        : sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and location_ids && ${viewer.locations.locationIds}::uuid[]
+            and ${textFor(viewer.textPermissions)})`;
+  const throughTreating =
+    viewer.treating && filterThroughTreating
+      ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
+        and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)})
+        and ${textFor(viewer.treating.textPermissions)})`
+      : sql<boolean>`false`;
   const page = async (
     match: { where: ReturnType<typeof sql<boolean>>; rank: ReturnType<typeof sql<number>> } | undefined,
     after: Query['after'],
@@ -460,14 +512,10 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
       if (hasFull) ways.push(sql<boolean>`phone_digits in (${sql.join([...fullPhones])})`);
       b = b.where(sql<boolean>`(${sql.join(ways, sql` or `)})`);
     }
-    if (hasText) {
-      const words = textWords.map((w) => sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(w)}%`})`);
-      b = b.where(sql<boolean>`(${sql.join(words, sql` and `)})`);
-    }
     if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
     if (filter && hasFilter) {
       b = b.where(
-        sql<boolean>`field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[]`,
+        sql<boolean>`(index_version = ${INDEX_VERSION} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
       );
     }
     if (!match && after) {
