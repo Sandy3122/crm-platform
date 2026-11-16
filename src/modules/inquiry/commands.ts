@@ -14,6 +14,8 @@
 //  * Merging two Contacts moves the loser's Inquiries and Referrer; erasing a Contact deletes its Inquiries'
 //    identifiers and free text and keeps source, campaign, stage and outcome (`inquiryMergeMover`,
 //    `inquiryErasureHook`, registered by the composition root).
+//  * The search row (M8-09, `indexInquiry`: the Contact's name and the Inquiry's Location) is written in the same
+//    transaction as a create, an update and a merge, and removed by an erasure.
 import { audit } from '../../platform/audit/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin, SourceCategory } from '../../platform/db/schema.ts';
@@ -26,6 +28,7 @@ import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
+import { deleteSearchRows } from '../../platform/search/index.ts';
 import { lockCompanyShared } from '../company/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import {
@@ -34,6 +37,7 @@ import {
   type InactivityConfig,
   inactivityConfig,
 } from './inactivity.ts';
+import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
 
 /**
  * The Contact module's context plus the two platform services the Inquiry commands reach: the event bus (reporting
@@ -582,6 +586,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
         raw_source_value: ids.rawSourceValue ?? null,
       })
       .execute();
+  await indexInquiry(c.tx, c.clock, id);
   await log(c, 'inquiry.created', id, 1, 'created');
   await emit(c, 'inquiry.created', id, 1);
   return (await getInquiry(c.tx, id)) as InquiryRecord;
@@ -1045,6 +1050,8 @@ export async function updateInquiry(
     .where('id', '=', cur.id)
     .execute();
   if (moves) await markKeys(c, 'inquiry.created', cur.id);
+  // the search row carries the Location and the Contact's current name (M8-09)
+  await indexInquiry(c.tx, c.clock, cur.id);
   await log(c, 'inquiry.updated', cur.id, version, 'updated');
   return (await getInquiry(c.tx, cur.id)) as InquiryRecord;
 }
@@ -1104,6 +1111,8 @@ async function mergeInquiries(c: InquiryCtx, m: { loserId: string; survivorId: s
     .returning(['id', 'version'])
     .execute();
   for (const r of moved) {
+    // the Lead is now found by the survivor's name, in the merge's transaction (M8-09)
+    await indexInquiry(c.tx, c.clock, r.id);
     await recordChange(c.tx, c.registry, c.clock, {
       entityType: 'inquiry',
       entityId: r.id,
@@ -1235,6 +1244,8 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
       .where('id', '=', r.id)
       .execute();
     await deleteFieldIndexRows(c.tx, 'inquiry', r.id);
+    // the search row held the erased person's name (M8-09): it goes in the erasure's transaction
+    await deleteSearchRows(c.tx, INQUIRY_ENTITY, r.id);
     await recordChange(c.tx, c.registry, c.clock, {
       entityType: 'inquiry',
       entityId: r.id,
