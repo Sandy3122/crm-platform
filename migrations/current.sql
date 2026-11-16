@@ -12,19 +12,51 @@
 --   * A token table with B-tree ranges (text comparisons ARE leakproof) is the measured next step if a tenant grows
 --     past what a scan serves; it is not needed now (PADR-053: new structures only on measured triggers).
 --
---   name_text   the expanded name keys joined by spaces, written by the search layer with name_keys. The word-prefix
---               test (`' ' || name_text like '% word%'`) and the word similarity read this one string. Derived data: rows
---               written before this column exist only in development databases (no production yet); the search
---               rebuild job (M8-04) rewrites them. An older build never reads it.
+--   name_text   the expanded name keys joined by spaces, kept by the trigger below from name_keys on every write. The
+--               word-prefix test (`' ' || name_text like '% word%'`) and the word similarity read this one string.
+--               Rows written before this migration hold '' until rewritten: the search rebuild job (M8-04) rewrites every
+--               row whose index_version is not the build's ('' included). An older build never reads it.
 set local lock_timeout = '5s';
 
+--   index_version  the pack and engine version the row was written with (M8-04; src/platform/search/packs.ts). The rebuild
+--               job (contact.search_rebuild) rewrites every row whose version is not the build's; '' marks a row written
+--               before this column existed, so those are rewritten too.
 alter table platform.search_entry
-  add column if not exists name_text text not null default '';
+  add column if not exists name_text text not null default '',
+  add column if not exists index_version text not null default '';
 
--- crm_app calls pg_trgm's word_similarity() and its <% operator (PADR-053 names pg_trgm as the engine). The extensions
--- live in schema public, which the bootstrap closes to everyone (`revoke all on schema public from public`). USAGE lets
--- crm_app look the functions up; CREATE stays revoked, so nobody can add objects to public. No other role is changed.
-grant usage on schema public to crm_app;
+-- name_text is derived IN THE DATABASE from name_keys (migration review M1): during a rolling deploy an older build keeps
+-- writing name_keys without name_text, and its rows would silently drop out of name search. The trigger covers every
+-- writer, old or new (an older build's upsert lists name_keys in its update set, so it fires there too). SECURITY INVOKER.
+create or replace function platform.search_entry_name_text() returns trigger
+  language plpgsql set search_path = pg_catalog as
+$fn$
+begin
+  new.name_text := array_to_string(new.name_keys, ' ');
+  return new;
+end
+$fn$;
+drop trigger if exists search_entry_name_text on platform.search_entry;
+create trigger search_entry_name_text before insert or update of name_keys on platform.search_entry
+  for each row execute function platform.search_entry_name_text();
+
+-- crm_app needs two pg_trgm functions (PADR-053 names pg_trgm as the engine). The extensions live in schema public,
+-- which the bootstrap closes to everyone. Instead of opening public to crm_app (which would expose every extension
+-- function and anything added there later; migration review M2), two wrappers with SQL-standard bodies live in platform:
+-- the body is bound when the function is created, so the caller needs EXECUTE on the wrapper only. Not SECURITY DEFINER.
+-- The `set local pg_trgm.word_similarity_threshold` of the caller still applies inside the wrapper.
+create or replace function platform.word_similarity(a text, b text) returns real
+  language sql stable parallel safe strict
+begin atomic
+  select public.word_similarity(a, b);
+end;
+create or replace function platform.word_similar(a text, b text) returns boolean
+  language sql stable parallel safe strict
+begin atomic
+  select a operator(public.<%) b;
+end;
+revoke all on function platform.word_similarity(text, text), platform.word_similar(text, text) from public;
+grant execute on function platform.word_similarity(text, text), platform.word_similar(text, text) to crm_app;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 37';
