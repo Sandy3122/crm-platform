@@ -1,10 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import { ArrowUpRight } from 'lucide-react';
 import { type HTMLAttributes, type ReactNode, useEffect, useState } from 'react';
+import { Focusable } from 'react-aria-components';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
+import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { i18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -34,17 +36,21 @@ export function DataAsOf({ value, className }: { value: Date | string; className
     timeStyle: 'short',
   }).format(date);
   return (
-    <time
-      dateTime={date.toISOString()}
-      title={absolute}
-      className={cn('text-[length:var(--text-xs)] tabular-nums text-[var(--color-muted)]', className)}
-    >
-      {i18n._({
-        id: 'dashboard.dataAsOf',
-        message: 'Data as of {when}',
-        values: { when: relativeLabel(date, now) },
-      })}
-    </time>
+    <TooltipTrigger>
+      <Focusable>
+        <time
+          dateTime={date.toISOString()}
+          className={cn('text-[length:var(--text-xs)] tabular-nums text-[var(--color-muted)]', className)}
+        >
+          {i18n._({
+            id: 'dashboard.dataAsOf',
+            message: 'Data as of {when}',
+            values: { when: relativeLabel(date, now) },
+          })}
+        </time>
+      </Focusable>
+      <Tooltip>{absolute}</Tooltip>
+    </TooltipTrigger>
   );
 }
 
