@@ -21,7 +21,7 @@ import {
   SearchQueryRejected,
   viewerFor,
 } from '../../platform/search/index.ts';
-import { getContacts, listContactPointsFor } from './commands.ts';
+import { type ContactPointView, type ContactRecord, getContacts, listContactPointsFor } from './commands.ts';
 
 interface SearchBody {
   entity_type: string;
@@ -39,7 +39,7 @@ interface SearchBody {
   cursor?: string;
 }
 
-const resultSchema = {
+export const resultSchema = {
   type: 'object',
   required: ['id', 'name', 'location_id', 'date_of_birth', 'phone_last4'],
   properties: {
@@ -51,12 +51,12 @@ const resultSchema = {
   },
 } as const;
 
-const bad = (field: string, code: string): never => {
+export const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
 /** The search layer's refusal, as a fixed field and code; the text the caller sent is never echoed. */
-function rejected(e: SearchQueryRejected): never {
+export function rejected(e: SearchQueryRejected): never {
   switch (e.message) {
     case 'no search term':
       return bad('request', 'no_term');
@@ -79,17 +79,33 @@ function rejected(e: SearchQueryRejected): never {
  * The cursor is opaque: the last candidate's rank and id (`<rank>:<id>`, base64url). Ranked pages (a name query) order
  * by rank, then id, so the cursor must carry both or pages would skip or repeat (M8-03).
  */
-function encodeCursor(c: { recordId: string; score: number }): string {
+export function encodeCursor(c: { recordId: string; score: number }): string {
   return Buffer.from(`${c.score}:${c.recordId}`).toString('base64url');
 }
 
-function decodeCursor(cursor: string): { recordId: string; score: number } {
+export function decodeCursor(cursor: string): { recordId: string; score: number } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const at = raw.indexOf(':');
   const score = at < 0 ? 0 : Number(raw.slice(0, at));
   const recordId = at < 0 ? raw : raw.slice(at + 1);
   if (!isUuid(recordId) || !Number.isFinite(score) || score < 0) return bad('cursor', 'invalid');
   return { recordId, score };
+}
+
+/**
+ * One result: the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
+ * unconditionally: if it ever becomes permission-gated there, gate it here the same way).
+ */
+export function searchResultOf(r: ContactRecord, pts: ContactPointView[]) {
+  const phone = pts.find((x) => x.kind === 'phone' && x.isPrimary) ?? pts.find((x) => x.kind === 'phone');
+  const last4 = phone ? phone.value.replace(/\D/g, '').slice(-4) : '';
+  return {
+    id: r.id,
+    name: r.name,
+    location_id: r.locationId,
+    date_of_birth: r.dateOfBirth,
+    phone_last4: last4.length > 0 ? last4 : null,
+  };
 }
 
 /** The default phone countries of the tenant's Locations (M8-05): a local format is read with each of them. */
@@ -228,19 +244,7 @@ export function registerContactSearchRoutes(
           // re-checked against the Contact itself: a stale row never shows an inactive or out-of-reach Contact
           if (r?.status !== 'active' || held.has(r.id)) continue;
           if (!inScope(r.locationId) && !treated.has(r.id)) continue;
-          // the same two hints GET /v1/contacts shows this caller for this Contact (date_of_birth is returned there
-          // unconditionally: if it ever becomes permission-gated there, gate it here the same way)
-          const pts = points.get(r.id) ?? [];
-          const phone =
-            pts.find((x) => x.kind === 'phone' && x.isPrimary) ?? pts.find((x) => x.kind === 'phone');
-          const last4 = phone ? phone.value.replace(/\D/g, '').slice(-4) : '';
-          data.push({
-            id: r.id,
-            name: r.name,
-            location_id: r.locationId,
-            date_of_birth: r.dateOfBirth,
-            phone_last4: last4.length > 0 ? last4 : null,
-          });
+          data.push(searchResultOf(r, points.get(r.id) ?? []));
         }
         // a full page of candidates may have more behind it; the cursor is the last CANDIDATE, not the last shown
         const last = candidates.at(-1);

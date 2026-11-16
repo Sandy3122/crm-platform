@@ -361,6 +361,39 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/search/held:
+    post:
+      operationId: searchHeld
+      tags: [Search]
+      summary: Search held records by name (audited)
+      description: >
+        Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs
+        `retention_hold.view` tenant-wide and `contacts.view` (a Location grant); a signed-in staff member only. Without
+        them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`) with the result count
+        only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results
+        are active held Contacts inside the caller's Locations, as the same references as `POST /v1/search`. `name` is
+        required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`,
+        `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page,
+        in id order, with an opaque cursor and no totals.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HeldSearchRequest' }
+      responses:
+        '200':
+          description: A page of matching held records (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/break-glass:
     get:
       operationId: listBreakGlassGrants
@@ -6699,6 +6732,19 @@ components:
           maxLength: 64
           description: A custom field (its definition id) to filter on by exact value; needs field_value. A field the caller may not read is 403 filter_not_permitted.
         field_value: { type: string, minLength: 1, maxLength: 200, description: The exact value for field_id. }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+        cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
+    HeldSearchRequest:
+      type: object
+      required: [entity_type, name]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
+          description: The kind of record to search; only `contact` is served so far (others are 400).
+          minLength: 1
+          maxLength: 40
+        name: { type: string, maxLength: 200, description: 'Name words, 2+ characters each; every word must match.' }
         limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
         cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
     SearchResult:

@@ -54,6 +54,7 @@ export {
   findContactByExternalRef,
   moveExternalRefs,
 } from './external-ref.ts';
+export { type HeldSearchRouteDeps, registerContactHeldSearchRoutes } from './held-search-routes.ts';
 export {
   cancelMerge,
   confirmMerge,

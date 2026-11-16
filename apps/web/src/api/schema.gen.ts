@@ -129,6 +129,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search/held": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search held records by name (audited)
+         * @description Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs `retention_hold.view` tenant-wide and `contacts.view` (a Location grant); a signed-in staff member only. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`) with the result count only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts inside the caller's Locations, as the same references as `POST /v1/search`. `name` is required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`, `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals.
+         */
+        post: operations["searchHeld"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/break-glass": {
         parameters: {
             query?: never;
@@ -3354,6 +3374,16 @@ export interface components {
             /** @description Opaque cursor from a previous page. */
             cursor?: string;
         };
+        HeldSearchRequest: {
+            /** @description The kind of record to search; only `contact` is served so far (others are 400). */
+            entity_type: string;
+            /** @description Name words, 2+ characters each; every word must match. */
+            name: string;
+            /** @default 50 */
+            limit: number;
+            /** @description Opaque cursor from a previous page. */
+            cursor?: string;
+        };
         /**
          * @description A reference to tell people apart in a picker: the name, the Location, and the two things a front desk uses to
          *     tell two people of the same name apart. They show what `GET /v1/contacts` shows the same caller for the same
@@ -4269,6 +4299,39 @@ export interface operations {
         };
         responses: {
             /** @description A page of matching records (references and display names only). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    searchHeld: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description A page of matching held records (references and display names only). */
             200: {
                 headers: {
                     [name: string]: unknown;
