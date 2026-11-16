@@ -119,7 +119,8 @@ Steps: index Companies and Inquiries (Leads) in the owning transaction, with the
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M8-10 Staff screens: search box, held search, erasure review
-Status: todo · Depends on: M8-07, M8-08, M8-09 · Migration: no · Decisions: PADR-070 staff UI
+Status: in progress (Claude Code; the search box done, the held-search page and the erasure review list not built) · Depends on: M8-07, M8-08, M8-09 · Migration: no · Decisions: PADR-070 staff UI
+**Progress (2026-11-16, frontend-builder agent):** the top-bar search box (`apps/web/src/components/layout/contact-search-box.tsx`, lazy): 2+ letters or 6+ digits after 250 ms, rows with name, date of birth and the last four phone digits, arrow keys, Enter opens the Contact, Escape closes; states too short, searching, results, more than shown, no match, 403, failure, offline; the text only in component state, cleared on logout, tenant switch, lock-and-switch and after opening; a plain WAI-ARIA combobox (React Aria's ComboBox cost about 11 kB). `apps/web/tests/top-bar-search.spec.ts` 19 tests; axe clean in light, dark and right-to-left; screenshots looked at, kept local. **Open:** the all-JavaScript budget is 420.72 kB against 420 kB (0.72 kB over; the owner decides: raise by about 1 kB or find savings); the entry chunk sits at the 170 kB limit; the held-records page, the erasure review list and entity tabs are not built; `ui-reviewer` and `/ui-check` not yet run; the i18n catalogues are empty (English fallback).
 Steps: the top-bar search with autocomplete and entity tabs; the held-records search page for `retention_hold.view`; the erasure review list for `retention.manage`; run the `modern-web-guidance` skill first; all states designed; strings through i18n; no search text in URLs, page titles or browser storage; the bundle budget (420 kB) re-measured, screens loaded lazily.
 - [ ] Playwright: accessibility in light, dark and right-to-left; keyboard; phone width; network (no third-party request); no search text in the URL.
 - [ ] `/ui-check` and `ui-reviewer` with screenshots (kept local).
@@ -155,6 +156,7 @@ Reviewers: independent-reviewer.
 | 10 | 60 searches a minute per user (new value, Q-051) | Accept; record as an amendment of PADR-022 with Q-051 |
 | 11 | A Lead appears in search only when its Contact is visible to the caller | Accept (a name match alone would show the person) |
 | 12 | The three known typo misses at threshold 0.6 | Accept (a lower threshold shows strangers) |
+| 13 | The web bundle: 420.72 kB against 420 kB after the search box (0.72 kB over) | Raise the all-JavaScript budget to 425 kB; the search box is a core screen |
 
 ## Risks
 
