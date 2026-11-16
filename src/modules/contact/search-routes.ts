@@ -6,6 +6,7 @@
 // Contact itself, so a stale search row never shows an erased, merged or moved-away Contact.
 import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { TenantTx } from '../../platform/db/index.ts';
 import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -25,6 +26,8 @@ interface SearchBody {
   name?: string;
   phone?: string;
   external_ref?: string;
+  /** the clinic (or other scope) the reference belongs to: the same PIN at two clinics is two people (PADR-015) */
+  external_ref_scope?: string;
   limit?: number;
   cursor?: string;
 }
@@ -80,6 +83,12 @@ function decodeCursor(cursor: string): { recordId: string; score: number } {
   return { recordId, score };
 }
 
+/** The default phone countries of the tenant's Locations (M8-05): a local format is read with each of them. */
+async function phoneCountriesOfTenant(tx: TenantTx): Promise<string[]> {
+  const rows = await tx.db.selectFrom('platform.location').select('phone_country').distinct().execute();
+  return rows.map((r) => r.phone_country).filter((c): c is string => typeof c === 'string' && c.length === 2);
+}
+
 export interface SearchRouteDeps {
   clock: Clock;
 }
@@ -104,6 +113,7 @@ export function registerContactSearchRoutes(
             name: { type: 'string', maxLength: 200 },
             phone: { type: 'string', maxLength: 40 },
             external_ref: { type: 'string', maxLength: 100 },
+            external_ref_scope: { type: 'string', minLength: 1, maxLength: 100 },
             limit: { type: 'integer', minimum: 1, maximum: MAX_PAGE, default: MAX_PAGE },
             cursor: { type: 'string', minLength: 1, maxLength: 200 },
           },
@@ -145,8 +155,21 @@ export function registerContactSearchRoutes(
           candidates = await findCandidates(p.tx, viewer, {
             entityType: 'contact',
             ...(body.name !== undefined ? { name: body.name } : {}),
-            ...(body.phone !== undefined ? { phoneSuffix: body.phone.replace(/\D/g, '') } : {}),
-            ...(body.external_ref !== undefined ? { externalRef: body.external_ref } : {}),
+            ...(body.phone !== undefined
+              ? {
+                  phoneSuffix: body.phone.replace(/\D/g, ''),
+                  rawPhone: body.phone,
+                  phoneCountries: await phoneCountriesOfTenant(p.tx),
+                }
+              : {}),
+            ...(body.external_ref !== undefined
+              ? {
+                  externalRef:
+                    body.external_ref_scope === undefined
+                      ? body.external_ref
+                      : `${body.external_ref_scope}:${body.external_ref}`,
+                }
+              : {}),
             limit,
             ...(after ? { after: { entityType: 'contact', ...after } } : {}),
           });

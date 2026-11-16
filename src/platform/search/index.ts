@@ -218,6 +218,11 @@ export interface Query {
   /** phone in a local format, with the Location's default country for normalization */
   rawPhone?: string;
   phoneCountry?: string;
+  /**
+   * More default countries to read `rawPhone` with (M8-05): the phone countries of the tenant's Locations. A number
+   * that reads as a valid full number in any of them is matched exactly; the digits as typed also match as last digits.
+   */
+  phoneCountries?: string[];
   /** exact external ref match (e.g. PIN) */
   externalRef?: string;
   /** named field filter — if the viewer cannot read this field, 403 */
@@ -324,13 +329,23 @@ function nameStages(name: string) {
 
 export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Promise<Candidate[]> {
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
-  let suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
-  if (!suffix && q.rawPhone && q.phoneCountry) {
-    const norm = normalizePhone(q.rawPhone, q.phoneCountry);
-    if (norm) suffix = digits(norm.e164);
+  const suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
+  // a phone typed in a local or international format ("050 123 4567", "+971 50 123 4567", "0091 98...") is read with
+  // each default country it may belong to; every valid reading is matched as the full number
+  const fullPhones = new Set<string>();
+  if (q.rawPhone) {
+    for (const country of new Set([q.phoneCountry, ...(q.phoneCountries ?? [])])) {
+      const norm = country === undefined ? null : normalizePhone(q.rawPhone, country);
+      if (norm) fullPhones.add(digits(norm.e164));
+    }
+    if (q.rawPhone.trim().startsWith('+')) {
+      const norm = normalizePhone(q.rawPhone, '');
+      if (norm) fullPhones.add(digits(norm.e164));
+    }
   }
   const hasName = name !== undefined && name.length > 0;
   const hasSuffix = suffix !== undefined && suffix.length > 0;
+  const hasFull = fullPhones.size > 0;
   const hasRef = q.externalRef !== undefined && q.externalRef.length > 0;
   const filter = q.namedFieldFilter;
   // A filter on a field the viewer cannot read is 403, never silently dropped (PADR-036); checked before anything runs.
@@ -340,9 +355,10 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
     });
   }
   const hasFilter = filter !== undefined && filter.value.trim().length > 0;
-  if (!hasName && !hasSuffix && !hasRef && !hasFilter) throw new SearchQueryRejected('no search term');
+  if (!hasName && !hasSuffix && !hasFull && !hasRef && !hasFilter)
+    throw new SearchQueryRejected('no search term');
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
-  if (hasSuffix && (suffix as string).length < MIN_PHONE_DIGITS)
+  if (hasSuffix && !hasFull && (suffix as string).length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
   if ((viewer.locations === 'none' && !viewer.treating) || viewer.tiers.length === 0) return [];
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
@@ -385,9 +401,14 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
       .where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
     if (q.entityType) b = b.where('entity_type', '=', q.entityType);
     if (match) b = b.where(match.where);
-    if (hasSuffix) {
-      const rev = likeEscape([...(suffix as string)].reverse().join(''));
-      b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
+    if (hasSuffix || hasFull) {
+      const ways: ReturnType<typeof sql<boolean>>[] = [];
+      if (hasSuffix && (suffix as string).length >= MIN_PHONE_DIGITS) {
+        const rev = likeEscape([...(suffix as string)].reverse().join(''));
+        ways.push(sql<boolean>`phone_reversed like ${`${rev}%`}`);
+      }
+      if (hasFull) ways.push(sql<boolean>`phone_digits in (${sql.join([...fullPhones])})`);
+      b = b.where(sql<boolean>`(${sql.join(ways, sql` or `)})`);
     }
     if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
     if (filter && hasFilter) {
