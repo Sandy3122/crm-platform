@@ -1,11 +1,14 @@
 // The Contact's search row (PADR-040, 053): derived data written in the SAME transaction as every change that can
 // alter what search matches (name, Location, phone). The held flag always comes from the hold table (the truth), never
 // from an earlier search row: a Contact held while it had no row (made before indexing, or restored) stays hidden.
-// Erased and merged Contacts are never indexed.
+// Erased and merged Contacts are never indexed. One row per tier (M8-06): normal always, sensitive and health only when
+// the Contact has searchable content of that tier, so a viewer without the tier never matches, counts or ranks by it.
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
+import { catalogueId, type FieldDefinition, listFieldDefinitions } from '../../platform/fields/index.ts';
+import type { Classification } from '../../platform/policy/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { deleteSearchRows, setHeld, writeSearchRow } from '../../platform/search/index.ts';
+import { deleteSearchRows, deleteSearchTier, setHeld, writeSearchRow } from '../../platform/search/index.ts';
 
 /** The phone a search row carries: the primary one first, then the oldest point. E.164. */
 export async function primaryPhoneOf(tx: TenantTx, contactId: string): Promise<string | undefined> {
@@ -23,11 +26,44 @@ export async function primaryPhoneOf(tx: TenantTx, contactId: string): Promise<s
   return phone?.value;
 }
 
-/** Write (or remove) the Contact's search row from the rows as they are now in this transaction. */
+/**
+ * The searchable custom-field content of one Contact, per tier (M8-06; PADR-036): only active text fields flagged
+ * `searchable` (the default is on for normal text, off for sensitive and health; an admin may switch it). A field with
+ * a visibility permission other than its tier's is never put in the free text (a word of it would find the record for a viewer who may
+ * not read the field); it is reachable only through a named-field filter, which checks that permission (403).
+ */
+const TIER_PERMISSION: Record<Classification, string | null> = {
+  normal: null,
+  sensitive: 'sensitive_data.view',
+  health: 'health_data.view',
+};
+
+export function searchableContent(
+  defs: FieldDefinition[],
+  custom: Record<string, unknown>,
+): Map<Classification, { text: string[]; fieldValues: Record<string, string> }> {
+  const out = new Map<Classification, { text: string[]; fieldValues: Record<string, string> }>();
+  for (const d of defs) {
+    if (d.status !== 'active' || !d.searchable || d.type !== 'text') continue;
+    const v = custom[d.id];
+    if (typeof v !== 'string' || v.trim().length === 0) continue;
+    const tier = out.get(d.classification) ?? { text: [], fieldValues: {} };
+    tier.fieldValues[catalogueId(d)] = v;
+    // the tier's own permission (sensitive_data.view, health_data.view) is enforced by the row's tier; any other
+    // permission of the field is not, so such a field stays out of the free text
+    if (d.permission === null || d.permission === TIER_PERMISSION[d.classification]) tier.text.push(v);
+    out.set(d.classification, tier);
+  }
+  return out;
+}
+
+const TIERS: Classification[] = ['normal', 'sensitive', 'health'];
+
+/** Write (or remove) the Contact's search rows from the rows as they are now in this transaction. */
 export async function indexContact(tx: TenantTx, clock: Clock, contactId: string): Promise<void> {
   const c = await tx.db
     .selectFrom('contact.contact')
-    .select(['id', 'name', 'location_id', 'status'])
+    .select(['id', 'name', 'location_id', 'status', 'custom_values'])
     .where('id', '=', contactId)
     .executeTakeFirst();
   if (!c || c.status !== 'active') {
@@ -45,15 +81,31 @@ export async function indexContact(tx: TenantTx, clock: Clock, contactId: string
   const externalRefs = [
     ...new Set(refs.flatMap((r) => (r.scope ? [r.value, `${r.scope}:${r.value}`] : [r.value]))),
   ];
-  await writeSearchRow(tx, clock, {
-    entityType: 'contact',
-    recordId: contactId,
-    tier: 'normal',
-    nameKeys: [c.name],
-    ...(externalRefs.length > 0 ? { externalRefs } : {}),
-    ...(phone ? { phone } : {}),
-    ...(c.location_id ? { locationIds: [c.location_id] } : {}),
-  }); // search_entry.held mirrors platform.retention_hold; held rows are excluded from every result
+  const content = searchableContent(
+    await listFieldDefinitions(tx, 'contact'),
+    (c.custom_values ?? {}) as Record<string, unknown>,
+  );
+  for (const tier of TIERS) {
+    const own = content.get(tier);
+    // the normal row always exists (name, phone, references); a higher tier only when it has searchable content.
+    // Every row carries the name, so a holder of the tier can combine a name with a word of that tier.
+    if (tier !== 'normal' && !own) {
+      await deleteSearchTier(tx, 'contact', contactId, tier);
+      continue;
+    }
+    await writeSearchRow(tx, clock, {
+      entityType: 'contact',
+      recordId: contactId,
+      tier,
+      nameKeys: [c.name],
+      ...(own && own.text.length > 0 ? { text: own.text.join(' ') } : {}),
+      ...(own ? { fieldValues: own.fieldValues } : {}),
+      ...(tier === 'normal' && externalRefs.length > 0 ? { externalRefs } : {}),
+      ...(tier === 'normal' && phone ? { phone } : {}),
+      ...(c.location_id ? { locationIds: [c.location_id] } : {}),
+    });
+  }
+  // search_entry.held mirrors platform.retention_hold; held rows are excluded from every result
   await setHeld(
     tx,
     clock,

@@ -7,9 +7,11 @@
 import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
+import { catalogueFor, catalogueId } from '../../platform/fields/index.ts';
 import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
+import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import {
@@ -28,6 +30,11 @@ interface SearchBody {
   external_ref?: string;
   /** the clinic (or other scope) the reference belongs to: the same PIN at two clinics is two people (PADR-015) */
   external_ref_scope?: string;
+  /** words of searchable free text (custom fields flagged searchable, in the tiers the caller holds) */
+  text?: string;
+  /** a named-field filter: one custom field (its definition id) and the exact value (403 when the field is hidden) */
+  field_id?: string;
+  field_value?: string;
   limit?: number;
   cursor?: string;
 }
@@ -59,6 +66,8 @@ function rejected(e: SearchQueryRejected): never {
       return bad('name', 'invalid');
     case 'phone too short':
       return bad('phone', 'too_short');
+    case 'text too short':
+      return bad('text', 'too_short');
     case 'bad cursor':
       return bad('cursor', 'invalid');
     default:
@@ -91,6 +100,8 @@ async function phoneCountriesOfTenant(tx: TenantTx): Promise<string[]> {
 
 export interface SearchRouteDeps {
   clock: Clock;
+  /** the permission catalogue the custom-field visibility is read with; without it every named-field filter is 403 */
+  permissions?: PermissionCatalogue;
 }
 
 export function registerContactSearchRoutes(
@@ -114,6 +125,9 @@ export function registerContactSearchRoutes(
             phone: { type: 'string', maxLength: 40 },
             external_ref: { type: 'string', maxLength: 100 },
             external_ref_scope: { type: 'string', minLength: 1, maxLength: 100 },
+            text: { type: 'string', maxLength: 200 },
+            field_id: { type: 'string', minLength: 1, maxLength: 64 },
+            field_value: { type: 'string', minLength: 1, maxLength: 200 },
             limit: { type: 'integer', minimum: 1, maximum: MAX_PAGE, default: MAX_PAGE },
             cursor: { type: 'string', minLength: 1, maxLength: 200 },
           },
@@ -137,6 +151,8 @@ export function registerContactSearchRoutes(
       return pipeline.run(req, async (p) => {
         // the only entity type with a presenter so far; the value is never echoed
         if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
+        if ((body.field_id === undefined) !== (body.field_value === undefined))
+          bad('field_id', 'pair_required');
         const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
         const grants = await p.access.grants();
         const scope = grants.locations('contacts.view');
@@ -144,10 +160,16 @@ export function registerContactSearchRoutes(
         const now = clock.now();
         // the same door as the Contact list: no Location and no treating scope is 403, not an empty page
         if (scope === 'none' && !own) throw new ProblemError('forbidden');
+        // the field catalogue only when a named field is filtered: an unknown id, another tenant's field, an archived
+        // field or one the caller may not read all fail closed (403 filter_not_permitted, never a silent empty page)
+        const fields =
+          body.field_id !== undefined && deps.permissions
+            ? await catalogueFor(p.tx, deps.permissions, 'contact')
+            : undefined;
         const viewer = viewerFor(
           grants,
           'contacts.view',
-          undefined,
+          fields,
           own ? { membershipId: own.membershipId, now } : undefined,
         );
         let candidates: Candidate[];
@@ -168,6 +190,17 @@ export function registerContactSearchRoutes(
                     body.external_ref_scope === undefined
                       ? body.external_ref
                       : `${body.external_ref_scope}:${body.external_ref}`,
+                }
+              : {}),
+            ...(body.text !== undefined ? { text: body.text } : {}),
+            ...(body.field_id !== undefined && body.field_value !== undefined
+              ? {
+                  namedFieldFilter: {
+                    fieldId: isUuid(body.field_id)
+                      ? catalogueId({ entityType: 'contact', id: body.field_id })
+                      : 'contact.unknown_field',
+                    value: body.field_value,
+                  },
                 }
               : {}),
             limit,

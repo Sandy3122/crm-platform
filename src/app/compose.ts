@@ -213,7 +213,7 @@ export function composeApi(deps: {
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // POST /v1/search (M3-01): Contacts first, through the one search layer
-  registerContactSearchRoutes(server.app, server.pipeline, { clock });
+  registerContactSearchRoutes(server.app, server.pipeline, { clock, permissions });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
