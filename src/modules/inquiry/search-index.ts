@@ -25,6 +25,9 @@ export async function indexInquiry(tx: TenantTx, clock: Clock, inquiryId: string
     .selectFrom('inquiry.inquiry')
     .select(['id', 'contact_id', 'location_id'])
     .where('id', '=', inquiryId)
+    // FOR SHARE: a rebuild and an erasure (whose hook locks these rows FOR UPDATE) wait for each other, so a rebuild
+    // never writes an erased name back after the erasure removed the row
+    .forShare()
     .executeTakeFirst();
   const contact = i ? await getContact(tx, i.contact_id) : undefined;
   if (

@@ -19,6 +19,8 @@ export async function indexCompany(tx: TenantTx, clock: Clock, companyId: string
     .selectFrom('company.company')
     .select(['id', 'name', 'status'])
     .where('id', '=', companyId)
+    // FOR SHARE: a rebuild waits for a concurrent archive, so it never writes back the row the archive removed
+    .forShare()
     .executeTakeFirst();
   if (co?.status !== 'active') {
     await deleteSearchRows(tx, COMPANY_ENTITY, companyId);
