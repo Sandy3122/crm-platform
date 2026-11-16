@@ -86,4 +86,12 @@ export {
 } from './inactivity-kinds.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
+export { indexInquiry, inquirySearchEntity } from './search-index.ts';
+export {
+  enqueueInquirySearchRebuild,
+  ensureInquirySearchCurrent,
+  INQUIRY_SEARCH_REBUILD_KIND,
+  inquirySearchRebuildKind,
+  rebuildInquirySearchBatch,
+} from './search-rebuild.ts';
 export { listLostReasons, listSources, listStages } from './settings.ts';

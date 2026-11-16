@@ -35,6 +35,7 @@ import {
   inactivityConfig,
   sweepBatch,
 } from './inactivity.ts';
+import { inquirySearchRebuildKind } from './search-rebuild.ts';
 
 export const SWEEP_EVERY_MS = 24 * 3_600_000;
 const BACKLOG_MAX_ATTEMPTS = 10;
@@ -196,6 +197,7 @@ export function registerInquiryKinds(
   registry.register(inactivitySweepKind(full));
   registry.register(inactivityBacklogKind(full));
   registry.register(bulkStageKind(full));
+  registry.register(inquirySearchRebuildKind());
 }
 
 /**
