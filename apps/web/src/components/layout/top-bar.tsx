@@ -87,7 +87,7 @@ function LocationsInfo() {
         </Button>
         <Tooltip>{label}</Tooltip>
       </TooltipTrigger>
-        <Popover
+      <Popover
         placement="bottom end"
         className="w-56 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-float)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"
       >
