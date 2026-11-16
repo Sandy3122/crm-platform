@@ -316,7 +316,7 @@ export function DataTable<TData>({
   getRowId,
   onSelectionChange,
   className,
-  maxBodyHeight = '70vh',
+  maxBodyHeight = '70svh',
   density = 'comfortable',
 }: DataTableProps<TData>) {
   const rowHeight = density === 'compact' ? COMPACT_ROW_HEIGHT : ROW_HEIGHT;

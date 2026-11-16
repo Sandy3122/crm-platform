@@ -210,7 +210,7 @@ export function ErrorState({
       className={cn(
         'flex flex-col items-center gap-4 text-center',
         variant === 'full-page'
-          ? 'min-h-[50vh] justify-center p-8'
+          ? 'min-h-[50svh] justify-center p-8'
           : 'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-6',
         className,
       )}
