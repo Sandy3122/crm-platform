@@ -316,7 +316,17 @@ describe('privacy', () => {
     await search(cookieA, { entity_type: 'contact', name: 'zarafina' });
     await search(cookieA, { entity_type: 'contact', name: 'q' }); // a refused one too
     await search(cookieA, { entity_type: 'contact', phone: '1234567' });
+    await search(cookieA, { entity_type: 'contact', text: 'privtextword' });
+    await search(cookieA, { entity_type: 'contact', external_ref: 'privrefvalue', external_ref_scope: 'C9' });
+    await search(cookieA, {
+      entity_type: 'contact',
+      field_id: '01890000-0000-7000-8000-000000000000',
+      field_value: 'privfieldvalue',
+    });
     const all = logLines.join('\n').toLowerCase();
+    expect(all).not.toContain('privtextword');
+    expect(all).not.toContain('privrefvalue');
+    expect(all).not.toContain('privfieldvalue');
     expect(all).not.toContain('zarafina');
     expect(all).not.toContain('1234567');
     expect(all).not.toContain('unite-pin-90417');

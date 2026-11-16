@@ -28,6 +28,11 @@ export async function staleContactIds(tx: TenantTx, limit: number): Promise<stri
       sql<boolean>`not exists (select 1 from platform.search_entry s
         where s.entity_type = 'contact' and s.record_id = c.id and s.index_version = ${INDEX_VERSION})`,
     )
+    // an erased person is never indexed: left out here, or the job would find the same rows stale forever (review L2)
+    .where(
+      sql<boolean>`not exists (select 1 from platform.erasure_ledger e
+        where e.record_id = c.id or c.id = any(e.related_ids))`,
+    )
     .orderBy('c.id')
     .limit(limit)
     .execute();

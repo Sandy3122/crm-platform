@@ -33,7 +33,8 @@ const grants = (...p: string[]) =>
   );
 const RECEPTION = grants();
 const DENTIST = grants('health_data.view');
-const WRITER = grants('health_data.view', 'sensitive_data.view', 'contacts.manage');
+const WRITER = grants('health_data.view', 'sensitive_data.view', 'contacts.manage', 'clinical_record.view');
+const CLINICAL_ONLY = grants('clinical_record.view');
 
 type Tx = Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0];
 const ctx = (tx: Tx): ContactCtx => ({
@@ -102,6 +103,17 @@ beforeAll(async () => {
           classification: 'health',
         })
       ).id;
+      f[`clinical${suffix}`] = (
+        await mk({
+          entityType: 'contact',
+          key: 'clinical_code',
+          label: 'Clinical code',
+          type: 'text',
+          permission: 'clinical_record.view',
+          classification: 'health',
+          searchable: true,
+        })
+      ).id;
       f[`own${suffix}`] = (
         await mk({
           entityType: 'contact',
@@ -118,6 +130,7 @@ beforeAll(async () => {
     [f.health as string]: 'bruxism night guard',
     [f.healthOff as string]: 'zygomaxwrd',
     [f.own as string]: 'billcodeqx',
+    [f.clinical as string]: 'periocodeqz',
   });
   ids.plain = await person(A, 'Tiervo Beta', { [f.note as string]: 'prefers evenings' });
   ids.otherTenant = await person(B, 'Tiervo Gamma', { [f.health_b as string]: 'bruxism night guard' });
@@ -187,5 +200,50 @@ describe('named-field filter', () => {
     expect(await tryFilter(DENTIST, catalogueId({ entityType: 'contact', id: f.health_b as string }))).toBe(
       'filter_not_permitted',
     );
+  });
+});
+
+describe('migration and audit review fixes (H1, H2, M1)', () => {
+  it('H1: the health tier opens to two permissions; each protected word answers only to its own one', async () => {
+    // health_data.view field: clinical_record.view alone never matches it
+    expect(await find(CLINICAL_ONLY, { text: 'bruxism' })).toEqual([]);
+    // clinical_record.view field: found by its holder, not by a health_data.view holder
+    expect(await find(CLINICAL_ONLY, { text: 'periocodeqz' })).toEqual([ids.health]);
+    expect(await find(DENTIST, { text: 'periocodeqz' })).toEqual([]);
+    // a query word can never match the stored tag itself
+    expect(await find(DENTIST, { text: 'health' })).toEqual([]);
+    expect(await find(DENTIST, { text: 'clinical' })).toEqual([]);
+  });
+
+  it('H2: a field permission held at one Location only does not open the named filter (the read path needs tenant-wide)', async () => {
+    const loc = A.locationIds[0] as string;
+    const scoped = new Grants([
+      { permission: 'contacts.view', scope: { type: 'location', locationId: loc } },
+      { permission: 'health_data.view', scope: { type: 'location', locationId: loc } },
+    ]);
+    const code = await find(scoped, {
+      namedFieldFilter: {
+        fieldId: catalogueId({ entityType: 'contact', id: f.health as string }),
+        value: 'bruxism night guard',
+      },
+    }).then(
+      () => 'ok',
+      (e) => (e instanceof ProblemError ? e.code : 'other'),
+    );
+    expect(code).toBe('filter_not_permitted');
+  });
+
+  it('M1: archiving a field stops its words matching at once (before any rebuild)', async () => {
+    const id = await person(A, 'Archivo Delta', { [f.note as string]: 'archivewordzz' });
+    expect(await find(RECEPTION, { text: 'archivewordzz' })).toEqual([id]);
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const { archiveFieldDefinition } = await import('../src/platform/fields/index.ts');
+      const { markSearchStale } = await import('../src/platform/search/index.ts');
+      await archiveFieldDefinition(tx, clock, actor, f.note as string);
+      await markSearchStale(tx, 'contact');
+    });
+    expect(await find(RECEPTION, { text: 'archivewordzz' })).toEqual([]);
+    // the name still finds the person while the row waits for its rebuild
+    expect(await find(RECEPTION, { name: 'archivo' })).toEqual([id]);
   });
 });
