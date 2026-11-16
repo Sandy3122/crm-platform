@@ -156,7 +156,7 @@ export function Component() {
 
   return (
     <div
-      className={`min-h-screen bg-[var(--color-canvas)] text-[color:var(--color-ink)] ${density === 'compact' ? 'density-compact' : 'density-comfortable'}`}
+      className={`min-h-dvh bg-[var(--color-canvas)] text-[color:var(--color-ink)] ${density === 'compact' ? 'density-compact' : 'density-comfortable'}`}
       dir={dir}
     >
       <Toaster />
@@ -168,14 +168,14 @@ export function Component() {
             <button
               type="button"
               onClick={toggleDensity}
-              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-all duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
+              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-controls duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
             >
               {density === 'comfortable' ? 'Compact' : 'Comfortable'}
             </button>
             <button
               type="button"
               onClick={toggleDir}
-              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-all duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
+              className="px-3 py-1.5 text-[length:var(--text-sm)] font-medium rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] transition-controls duration-[var(--duration-fast)] hover:bg-[var(--color-canvas)] active:scale-[0.98]"
             >
               {dir === 'ltr' ? 'RTL' : 'LTR'}
             </button>
