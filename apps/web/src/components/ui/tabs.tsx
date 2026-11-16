@@ -36,7 +36,7 @@ function Tab({
   return (
     <AriaTab
       className={cn(
-        'cursor-default rounded-[calc(var(--radius-control)-2px)] px-3 py-1.5 text-sm font-medium text-[var(--color-muted)] outline-none transition-all duration-[var(--duration-fast)]',
+        'cursor-default rounded-[calc(var(--radius-control)-2px)] px-3 py-1.5 text-sm font-medium text-[var(--color-muted)] outline-none transition-controls duration-[var(--duration-fast)]',
         'data-[hovered]:text-[var(--color-ink)] data-[selected]:bg-[var(--color-surface)] data-[selected]:text-[var(--color-ink)] data-[selected]:shadow-[var(--shadow-button)]',
         'data-[focus-visible]:ring-2 data-[focus-visible]:ring-[var(--color-focus)] data-[disabled]:opacity-50',
         className,
