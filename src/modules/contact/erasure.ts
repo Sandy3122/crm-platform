@@ -34,17 +34,11 @@ import {
   ledgerEntry,
   recordErasure,
 } from '../../platform/retention/index.ts';
-import {
-  deleteSearchRows,
-  nameSweep,
-  setHeld,
-  viewerFor,
-  writeSearchRow,
-} from '../../platform/search/index.ts';
+import { deleteSearchRows, nameSweep, viewerFor } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
-import { primaryPhoneOf } from './search-index.ts';
+import { indexContact } from './search-index.ts';
 
 export const CONTACT_ERASURE_KIND = 'contact.erasure';
 /** what an erased Contact's name becomes (the row stays as the tombstone the 410 answers from) */
@@ -501,7 +495,7 @@ export async function rebuildContactSearch(tx: TenantTx, clock: Clock): Promise<
   await tx.db.deleteFrom('platform.search_entry').where('entity_type', '=', 'contact').execute();
   const rows = await tx.db
     .selectFrom('contact.contact')
-    .select(['id', 'name', 'location_id'])
+    .select('id')
     .where('status', '=', 'active')
     .orderBy('id')
     .execute();
@@ -509,24 +503,11 @@ export async function rebuildContactSearch(tx: TenantTx, clock: Clock): Promise<
     tx,
     rows.map((r) => r.id),
   );
-  const held = await heldAmong(
-    tx,
-    'contact',
-    rows.map((r) => r.id),
-  );
   let n = 0;
   for (const r of rows) {
     if (erased.has(r.id)) continue; // a live row an older copy-back let through is still never indexed
-    const phone = await primaryPhoneOf(tx, r.id);
-    await writeSearchRow(tx, clock, {
-      entityType: 'contact',
-      recordId: r.id,
-      tier: 'normal',
-      nameKeys: [r.name],
-      ...(phone ? { phone } : {}),
-      ...(r.location_id ? { locationIds: [r.location_id] } : {}),
-    });
-    if (held.has(r.id)) await setHeld(tx, clock, 'contact', r.id, true);
+    // the one writer every Contact change uses: name, phone, External References (the Unite PIN), Location, held flag
+    await indexContact(tx, clock, r.id);
     n++;
   }
   return n;

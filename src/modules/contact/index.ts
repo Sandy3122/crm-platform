@@ -96,13 +96,22 @@ export {
   releaseContactHold,
 } from './retention.ts';
 export { registerContactRoutes } from './routes.ts';
+export {
+  CONTACT_SEARCH_REBUILD_KIND,
+  contactSearchRebuildKind,
+  enqueueContactSearchRebuild,
+  ensureContactSearchCurrent,
+  rebuildContactSearchBatch,
+} from './search-rebuild.ts';
 export { registerContactSearchRoutes, type SearchRouteDeps } from './search-routes.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { contactErasureKind as erasureKind } from './erasure.ts';
+import { contactSearchRebuildKind } from './search-rebuild.ts';
 
 /** The Contact module's work kinds; the API (to enqueue) and the worker (to run) both register them. */
 export function registerContactKinds(registry: WorkRegistry, db: Database): void {
   registry.register(erasureKind(db));
+  registry.register(contactSearchRebuildKind());
 }
