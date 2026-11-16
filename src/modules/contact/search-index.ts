@@ -74,6 +74,8 @@ export async function indexContact(tx: TenantTx, clock: Clock, contactId: string
     .selectFrom('contact.contact')
     .select(['id', 'name', 'location_id', 'status', 'custom_values'])
     .where('id', '=', contactId)
+    // FOR SHARE: a rebuild never writes back the row of a Contact an erasure or merge is changing at this moment
+    .forShare()
     .executeTakeFirst();
   if (!c || c.status !== 'active') {
     await deleteSearchRows(tx, 'contact', contactId);
