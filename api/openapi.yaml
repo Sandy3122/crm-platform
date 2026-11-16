@@ -341,7 +341,8 @@ paths:
         or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code
         (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent.
         At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the
-        limit and still have a `next_cursor`.
+        limit and still have a `next_cursor`. Searches and suggestions share one per-user rate (60 a minute): past it
+        the answer is 429 `rate_limited` with Retry-After.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
       requestBody:
@@ -355,6 +356,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/search/suggest:
+    post:
+      operationId: searchSuggest
+      tags: [Search]
+      summary: Autocomplete names of records the caller may see
+      description: >
+        The prefix travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves
+        `entity_type: contact` for now; any other value is 400 `bad_request` (`entity_type`/`unsupported`). Needs
+        `contacts.view` (a Location grant, or the treating-doctor scope); without it 403 `forbidden`. Up to 10 display
+        names of the Contacts the caller may see, with the same rules as `POST /v1/search`: active ones inside their
+        Locations or treated by them; held, erased and merged Contacts never appear. A suggestion is the Contact's own
+        name, never a word of a free-text field. No cursor and no totals. Searches and suggestions share one per-user
+        rate (60 a minute): past it the answer is 429 `rate_limited` with Retry-After, and other users are not slowed.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestRequest' }
+      responses:
+        '200':
+          description: Up to 10 suggestions (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestPage' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -5661,7 +5694,7 @@ components:
       schema: { type: string, minLength: 1, maxLength: 255 }
   responses:
     RateLimited:
-      description: Rate limit reached (per tenant or per client). Retry after the given seconds.
+      description: Rate limit reached (per tenant, per client, or per user for searches). Retry after the given seconds.
       headers:
         Retry-After:
           description: Seconds until a request can succeed.
@@ -6712,6 +6745,38 @@ components:
           type: array
           items: { $ref: '#/components/schemas/SearchResult' }
         next_cursor: { type: [string, 'null'] }
+    SuggestRequest:
+      type: object
+      required: [entity_type, prefix]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: '`contact` for now; any other value is 400 (`entity_type`/`unsupported`).'
+        prefix:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: The start of each name word, 2+ characters. Never echoed in an answer.
+        limit: { type: integer, minimum: 1, maximum: 10, default: 10 }
+    SuggestResult:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: "The Contact record's own display name." }
+    SuggestPage:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/SuggestResult' }
     ContactCreate:
       type: object
       required: [name]
