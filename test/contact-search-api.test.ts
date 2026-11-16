@@ -534,3 +534,85 @@ describe('searching by an External Reference (a Unite PIN)', () => {
     expect(await found(cookieB)).toEqual([]);
   });
 });
+
+describe('M8-05: phones in every format the front desk types, and the PIN within its clinic', () => {
+  beforeAll(async () => {
+    ids.india = await createContact(cookieB, {
+      name: 'Indrika Phonewell',
+      location_id: B.locationIds[0],
+      contact_points: [{ kind: 'phone', value: '99990 12345', primary: true }],
+    });
+    const loc1 = A.locationIds[0] as string;
+    ids.pinC1 = await createContact(cookieA, { name: 'Pinora Clinicone', location_id: loc1 });
+    ids.pinC2 = await createContact(cookieA, { name: 'Pinora Clinictwo', location_id: loc1 });
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      for (const [id, clinic, name] of [
+        [ids.pinC1, 'C1', 'Pinora Clinicone'],
+        [ids.pinC2, 'C2', 'Pinora Clinictwo'],
+      ] as const) {
+        await writeSearchRow(tx, api.clock, {
+          entityType: 'contact',
+          recordId: id as string,
+          tier: 'normal',
+          nameKeys: [name],
+          externalRefs: ['770041', `${clinic}:770041`],
+          locationIds: [loc1],
+        });
+      }
+    });
+  });
+
+  it.each(['050 123 4567', '+971 50 123 4567', '00971 50 123 4567', '501234567', '1234567'])(
+    'UAE: %s finds the one Contact',
+    async (phone) => {
+      const res = await search(cookieA, { entity_type: 'contact', phone });
+      expect(res.status).toBe(200);
+      expect(names(await res.json())).toEqual(['Zarafina Qorvex']);
+    },
+  );
+
+  it.each(['99990 12345', '+91 99990 12345', '0091 99990 12345', '012345'])(
+    'India: %s finds the one Contact',
+    async (phone) => {
+      const res = await search(cookieB, { entity_type: 'contact', phone });
+      expect(res.status).toBe(200);
+      expect(names(await res.json())).toEqual(['Indrika Phonewell']);
+    },
+  );
+
+  it('five digits that are not a whole number are refused, without echoing them', async () => {
+    const res = await search(cookieA, { entity_type: 'contact', phone: '34567' });
+    expect(res.status).toBe(400);
+    const body = await res.text();
+    expect(body).toContain('too_short');
+    expect(body).not.toContain('34567');
+  });
+
+  it('a whole number never crosses tenants', async () => {
+    const res = await search(cookieA, { entity_type: 'contact', phone: '+91 99990 12345' });
+    expect((await res.json()).data).toEqual([]);
+  });
+
+  it('the same PIN at two clinics: the clinic picks one person, no clinic finds both', async () => {
+    const one = await search(cookieA, {
+      entity_type: 'contact',
+      external_ref: '770041',
+      external_ref_scope: 'C1',
+    });
+    expect(names(await one.json())).toEqual(['Pinora Clinicone']);
+    const two = await search(cookieA, {
+      entity_type: 'contact',
+      external_ref: '770041',
+      external_ref_scope: 'C2',
+    });
+    expect(names(await two.json())).toEqual(['Pinora Clinictwo']);
+    const both = await search(cookieA, { entity_type: 'contact', external_ref: '770041' });
+    expect(names(await both.json())).toEqual(['Pinora Clinicone', 'Pinora Clinictwo']);
+    const other = await search(cookieA, {
+      entity_type: 'contact',
+      external_ref: '770041',
+      external_ref_scope: 'C3',
+    });
+    expect((await other.json()).data).toEqual([]);
+  });
+});
