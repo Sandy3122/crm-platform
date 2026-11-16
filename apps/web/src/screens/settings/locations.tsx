@@ -100,7 +100,7 @@ export function Component() {
             onPageChange: () => {},
           }}
           showPagination={false}
-          maxBodyHeight="65vh"
+          maxBodyHeight="65svh"
         />
         <p className="mt-3 text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t(
