@@ -43,7 +43,7 @@ Facts the owner must supply: none to build. The clinic's review of the variant s
 
 ## M8-01 Own-words check, synthetic corpus and baseline
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-053, 036
-Steps: (1) run `/own-words-check Search` (scenario: a receptionist searches for a word that exists only in a health-tier field) and record it; (2) a seeded generator for 100,000 synthetic Contacts (Arabic, Latin Indian, Devanagari and Western names, phones in both packs) and a timing script that reports p50 and p95 per query kind; (3) record the baseline on the current prefix search.
+Steps: (1) the own-words check `Search` was asked on 2026-11-16 and not answered in the owner's own words (recorded in `STAGE17.md`, not counted; the owner said to go on with the recommended answers); (2) a seeded generator for 100,000 synthetic Contacts (Arabic, Latin Indian, Devanagari and Western names, phones in both packs) and a timing script that reports p50 and p95 per query kind; (3) record the baseline on the current prefix search.
 - [ ] Generator is deterministic; no real names or numbers.
 - [ ] Baseline p95 recorded in this file for name, phone, PIN and external-ref queries.
 Reviewers: none.
