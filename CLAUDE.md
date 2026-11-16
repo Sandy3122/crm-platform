@@ -2,6 +2,17 @@
 
 @AGENTS.md
 
+## Modern web practices (mandatory)
+
+For any HTML, CSS, or client-side JS work (UI components, layout, animation, forms, accessibility, performance, web
+APIs), run the `modern-web-guidance` skill first, before writing code: `search` for the capability, then `retrieve` the
+matching guides.
+- Prefer native platform features over libraries and legacy patterns.
+- Use the guide's fallbacks instead of heavy polyfills.
+- Do not add a dependency for something the platform now does natively without checking the guide first.
+- Modernize legacy code only when it is in scope for the current task.
+- Skip the skill for backend, infrastructure and tooling work.
+
 ## Claude Code specifics
 
 This project is built mainly with Claude Code (Claude Max). Everything above applies; this part adds the tooling.
