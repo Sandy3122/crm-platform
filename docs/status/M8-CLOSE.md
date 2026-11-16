@@ -1,6 +1,6 @@
 # M8 Search — close note (2026-11-16, branch `m8-search`, NOT merged)
 
-Written by Claude Code at the end of the first M8 build session. M8 is **built except two items** (the held-records page and erasure review screens of M8-10, and the milestone exit steps). Nothing here is released: the branch is local (not pushed, to keep GitHub at five branches), and `migrations/current.sql` holds migration 000037 (the owner's `db:commit`; `current.sql` must be empty on `main`).
+Written by Claude Code at the end of the first M8 build session. M8 is **built except two items** (the held-records page and erasure review screens of M8-10, and the milestone exit steps). Nothing here is released: `origin/m8-search` exists on GitHub but only at an early commit (09527b3, pushed by someone else); the newer 60 commits are local only, so push before the machine is lost, and `migrations/current.sql` holds migration 000037 (the owner's `db:commit`; `current.sql` must be empty on `main`).
 
 ## 1. What was built
 
@@ -38,7 +38,7 @@ Migration review (2 mediums fixed), isolation audit of M8-02 to M8-06 (2 highs, 
 | 7 | The clinic reviews `docs/status/SEARCH-VARIANT-SEED.md` | Schedule before go-live |
 | 8 | Which Indic scripts after Devanagari | On demand, as packs |
 | 9 | The database must be owned by `crm_owner` (infra requirement of the pg_trgm wrappers) | Record for the AWS set-up |
-| 10 | How to merge: the branch carries the plan commits and one formatting fix; no PR was opened (a push would make six GitHub branches, the limit is five) | Retire two more old branches with `npm run branches:retire`, push, open one PR |
+| 10 | How to merge: GitHub already has six branches besides `main` (limit five: `m8-plan` is a duplicate of `m8-search`'s early part) and the 60 newer commits are unpushed | Retire `m8-plan` (after merge) and one older branch with `npm run branches:retire`, push `m8-search`, open one PR |
 
 ## 6. Next session
 
