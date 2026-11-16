@@ -23,6 +23,7 @@ import {
 } from '../../fields/index.ts';
 import { isUuid } from '../../ids.ts';
 import { type Grants, type PermissionCatalogue, platformPermissions } from '../../policy/index.ts';
+import { markSearchStale } from '../../search/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 
@@ -339,7 +340,7 @@ export function registerCustomFieldRoutes(
           if (!isUuid(id)) throw new ProblemError('not_found');
           const cur = await p.tx.db
             .selectFrom('platform.field_definition')
-            .select(['id', 'status', 'version', 'classification', 'permission'])
+            .select(['id', 'status', 'version', 'classification', 'permission', 'entity_type'])
             .where('id', '=', id)
             .where('status', '!=', 'purged')
             .forUpdate()
@@ -354,6 +355,9 @@ export function registerCustomFieldRoutes(
           const actor = actorOf(p, req);
           if (b.status === 'archived') {
             await archiveFieldDefinition(p.tx, clock, actor, id);
+            // an archived field is no longer searchable: its words leave the search rows when the owning module's
+            // rebuild rewrites them (the worker's hourly check finds the stale rows; M8-06)
+            await markSearchStale(p.tx, cur.entity_type);
           } else {
             await updateFieldDefinition(p.tx, clock, actor, id, {
               ...(b.label === undefined ? {} : { label: b.label }),

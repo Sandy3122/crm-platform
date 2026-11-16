@@ -150,6 +150,35 @@ export async function deleteSearchRows(tx: TenantTx, entityType: string, recordI
     .execute();
 }
 
+/** One tier's row of a record (the record no longer has searchable content of that tier). */
+export async function deleteSearchTier(
+  tx: TenantTx,
+  entityType: string,
+  recordId: string,
+  tier: Classification,
+): Promise<void> {
+  await tx.db
+    .deleteFrom('platform.search_entry')
+    .where('entity_type', '=', entityType)
+    .where('record_id', '=', recordId)
+    .where('tier', '=', tier)
+    .execute();
+}
+
+/**
+ * Mark every row of an entity type stale (M8-06): a field definition changed what is searchable (the flag, the
+ * classification, the permission, archived). The owning module's rebuild job rewrites them; the worker's hourly check
+ * finds them even when nobody enqueues it. Until then a row may still match a word of a field that stopped being
+ * searchable, so callers that can, enqueue the rebuild in the same transaction.
+ */
+export async function markSearchStale(tx: TenantTx, entityType: string): Promise<void> {
+  await tx.db
+    .updateTable('platform.search_entry')
+    .set({ index_version: '' })
+    .where('entity_type', '=', entityType)
+    .execute();
+}
+
 /** A retention hold is set in the hold's own transaction; held records are excluded from every result. */
 export async function setHeld(
   tx: TenantTx,
@@ -228,6 +257,11 @@ export interface Query {
   phoneCountries?: string[];
   /** exact external ref match (e.g. PIN) */
   externalRef?: string;
+  /**
+   * Words of searchable free text (M8-06): each word, 2+ characters, must start a word of the text of a row the viewer
+   * may read. Text of a tier the viewer does not hold is never matched, counted or ranked (PADR-036).
+   */
+  text?: string;
   /** named field filter — if the viewer cannot read this field, 403 */
   namedFieldFilter?: { fieldId: string; value: string };
   limit?: number;
@@ -358,6 +392,19 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
     });
   }
   const hasFilter = filter !== undefined && filter.value.trim().length > 0;
+  const textWords =
+    q.text === undefined
+      ? []
+      : [
+          ...new Set(
+            normalizeForScript(q.text)
+              .split(/[\s\p{P}]+/u)
+              .filter((w) => w.length > 0),
+          ),
+        ];
+  const hasText = textWords.length > 0;
+  if (hasText && textWords.some((w) => [...w].length < MIN_NAME_CHARS))
+    throw new SearchQueryRejected('text too short');
   if (!hasName && !hasSuffix && !hasFull && !hasRef && !hasFilter)
     throw new SearchQueryRejected('no search term');
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
@@ -412,6 +459,10 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
       }
       if (hasFull) ways.push(sql<boolean>`phone_digits in (${sql.join([...fullPhones])})`);
       b = b.where(sql<boolean>`(${sql.join(ways, sql` or `)})`);
+    }
+    if (hasText) {
+      const words = textWords.map((w) => sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(w)}%`})`);
+      b = b.where(sql<boolean>`(${sql.join(words, sql` and `)})`);
     }
     if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
     if (filter && hasFilter) {
@@ -562,6 +613,6 @@ export function assertFilterPermitted(
   }
 }
 
-export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
 export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
+export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
 export { expandNameKeys } from './variants.ts';
