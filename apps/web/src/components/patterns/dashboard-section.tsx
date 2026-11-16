@@ -47,6 +47,8 @@ export function DataAsOf({ value, className }: { value: Date | string; className
             message: 'Data as of {when}',
             values: { when: relativeLabel(date, now) },
           })}
+          {/* the tooltip's text for screen readers, which do not reliably read the description of a time element */}
+          <span className="sr-only"> ({absolute})</span>
         </time>
       </Focusable>
       <Tooltip>{absolute}</Tooltip>
