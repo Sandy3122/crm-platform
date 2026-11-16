@@ -1,7 +1,7 @@
 // The Calendar's one source of "now" (M2-10): the screen asks for the current instant here, never with `new Date()`
 // in render code, so a test can pin the time and "today" is always worked out on the Location's clock from one
 // instant. The browser's own zone plays no part: the instant is turned into a date by calendar-math.ts.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 export const nowMs = (): number => Date.now();
 /** An instant (milliseconds) as the ISO text the date helpers take. */
@@ -21,13 +21,13 @@ export function useNow(everyMs = 60_000): number {
 
 /** True while the window matches the media query (the calendar shows one resource at a time on phones and tablets). */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const update = () => setMatches(list.matches);
-    update();
-    list.addEventListener('change', update);
-    return () => list.removeEventListener('change', update);
-  }, [query]);
-  return matches;
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const list = window.matchMedia(query);
+      list.addEventListener('change', onChange);
+      return () => list.removeEventListener('change', onChange);
+    },
+    [query],
+  );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
 }
