@@ -1,7 +1,8 @@
 // Search API (M3-01; PADR-013 Stage 11 note 05a:393, PADR-040, 053): POST /v1/search. The search text travels in
 // the JSON body only (never the URL, never a log line); read-only, so no Idempotency-Key; at most 50 per page with
-// an opaque cursor and no totals. Results are references to tell people apart: { id, name, location_id, date_of_birth, phone_last4 } (what the list shows the same caller). Contacts
-// only for now: another entity type is 400 until its presenter exists. Candidates come from the one search layer
+// an opaque cursor and no totals. Results are references to tell people apart: { id, name, location_id, date_of_birth, phone_last4 } (what the list shows the same caller). Contacts,
+// and (M8-09) Companies and Leads through the presenters their modules register (`SearchEntity`, by name only);
+// another entity type is 400 until its presenter exists. Candidates come from the one search layer
 // with the caller's own reach (Location scope and the treating-doctor scope); each is then re-checked against the
 // Contact itself, so a stale search row never shows an erased, merged or moved-away Contact.
 import type { FastifyInstance } from 'fastify';
@@ -12,7 +13,7 @@ import type { Pipeline, Principal } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
-import type { LocationFilter, PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { Grants, LocationFilter, PermissionCatalogue } from '../../platform/policy/index.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import {
@@ -21,6 +22,7 @@ import {
   MAX_PAGE,
   SearchQueryRejected,
   type SearchTelemetry,
+  type Viewer,
   viewerFor,
 } from '../../platform/search/index.ts';
 import { type ContactPointView, type ContactRecord, getContacts, listContactPointsFor } from './commands.ts';
@@ -50,6 +52,11 @@ export const resultSchema = {
     location_id: { type: ['string', 'null'] },
     date_of_birth: { type: ['string', 'null'] },
     phone_last4: { type: ['string', 'null'] },
+    // M8-09, only on Company and Lead results (a Contact result is unchanged)
+    entity_type: { type: 'string' },
+    contact_id: { type: 'string' },
+    stage_id: { type: 'string' },
+    outcome: { type: 'string' },
   },
 } as const;
 
@@ -151,6 +158,35 @@ export function spendSearch(limiter: RateLimiter | undefined, principal: Princip
   limiter?.search(principal.tenantId, principal.id);
 }
 
+/** One result of POST /v1/search for another entity type: the SearchResult shape, the Contact fields null. */
+export interface SearchHit {
+  id: string;
+  name: string;
+  location_id: string | null;
+  date_of_birth: null;
+  phone_last4: null;
+  entity_type: string;
+  /** a Lead's Contact */
+  contact_id?: string;
+  stage_id?: string;
+  outcome?: string;
+}
+
+/**
+ * Another module's records in POST /v1/search (M8-09). The owning module builds it and the composition root passes it
+ * in (this module never imports them). Search by `name` only for now.
+ */
+export interface SearchEntity {
+  /** the `entity_type` value the caller sends, and the type of the module's search rows */
+  entityType: string;
+  /** the door of the type's own list route: false answers 403, not an empty page */
+  mayView(grants: Grants): boolean;
+  /** the reach the search layer applies inside its query */
+  viewer(grants: Grants): Viewer;
+  /** each candidate re-checked against the record (active, in reach, not held); kept in the candidates' order */
+  present(tx: TenantTx, grants: Grants, ids: string[]): Promise<SearchHit[]>;
+}
+
 export interface SearchRouteDeps {
   clock: Clock;
   /** the permission catalogue the custom-field visibility is read with; without it every named-field filter is 403 */
@@ -159,7 +195,19 @@ export interface SearchRouteDeps {
   limiter?: RateLimiter;
   /** search telemetry (latency, timeouts, result ranges per query kind); one instance shared by every search route */
   telemetry?: SearchTelemetry;
+  /** the other entity types served (Companies, Leads); any type not here and not `contact` is 400 unsupported */
+  entities?: SearchEntity[];
 }
+
+/** The terms only a Contact row carries; with another entity type they are 400 unsupported, never an empty page. */
+const CONTACT_ONLY_TERMS = [
+  'phone',
+  'external_ref',
+  'external_ref_scope',
+  'text',
+  'field_id',
+  'field_value',
+] as const;
 
 export function registerContactSearchRoutes(
   app: FastifyInstance,
@@ -207,8 +255,38 @@ export function registerContactSearchRoutes(
       // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
       return pipeline.run(req, async (p) => {
         spendSearch(deps.limiter, p.principal); // every search counts, a refused one too
-        // the only entity type with a presenter so far; the value is never echoed
-        if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
+        // Contacts, and the types whose module registered a presenter; the value is never echoed
+        const entity = deps.entities?.find((e) => e.entityType === body.entity_type);
+        if (body.entity_type !== 'contact' && !entity) bad('entity_type', 'unsupported');
+        if (entity) {
+          for (const term of CONTACT_ONLY_TERMS) if (body[term] !== undefined) bad(term, 'unsupported');
+          const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
+          const grants = await p.access.grants();
+          // the same door as the type's list: no grant is 403, not an empty page
+          if (!entity.mayView(grants)) throw new ProblemError('forbidden');
+          let candidates: Candidate[];
+          try {
+            candidates = await findCandidates(p.tx, entity.viewer(grants), {
+              entityType: entity.entityType,
+              ...(body.name !== undefined ? { name: body.name } : {}),
+              limit,
+              ...(after ? { after: { entityType: entity.entityType, ...after } } : {}),
+            });
+          } catch (e) {
+            if (e instanceof SearchQueryRejected) rejected(e);
+            throw e;
+          }
+          const data = await entity.present(
+            p.tx,
+            grants,
+            candidates.map((c) => c.recordId),
+          );
+          const last = candidates.at(-1);
+          return {
+            data,
+            next_cursor: candidates.length === limit && last ? encodeCursor(last) : null,
+          };
+        }
         if ((body.field_id === undefined) !== (body.field_value === undefined))
           bad('field_id', 'pair_required');
         const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);

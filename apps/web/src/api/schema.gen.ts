@@ -121,6 +121,7 @@ export interface paths {
         /**
          * Search records by name, phone or external reference
          * @description The search text travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves `entity_type: contact` for now; any other value is 400 `bad_request` (`errors[].code` `unsupported` on `entity_type`). Needs `contacts.view` (a Location grant, or the treating-doctor scope); without it the answer is 403 `forbidden`, as for the Contact list. Results are only the Contacts the caller may see: active ones, inside their Locations or treated by them; held, erased and merged Contacts never appear. At least one term: `name` (a prefix of each word, 2+ characters), `phone` (the trailing digits, 6+; spaces and `+` are ignored) or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the limit and still have a `next_cursor`. Searches and suggestions share one per-user rate (60 a minute): past it the answer is 429 `rate_limited` with Retry-After.
+         *     `entity_type: company` and `entity_type: inquiry` (Leads) search by `name` only (`phone`, `external_ref`, `external_ref_scope`, `text`, `field_id` and `field_value` are 400 `unsupported` on that field). Companies need `companies.view` in any scope (403 without it, as for the Company list); every active Company may be found, archived ones never. A Lead is found by its Contact's name and needs `inquiries.view` (403 without it); it appears only inside the caller's `inquiries.view` Locations and only when the caller may also see its Contact (`contacts.view` where the Contact lives), the Contact is active and not held. Closed Leads are found too; the result carries the outcome. These results set `entity_type`; Contact results are unchanged.
          */
         post: operations["search"];
         delete?: never;
@@ -3364,7 +3365,7 @@ export interface components {
             next_cursor: string | null;
         };
         SearchRequest: {
-            /** @description The kind of record to search; only `contact` is served so far (others are 400). */
+            /** @description The kind of record to search; `contact`, `company` and `inquiry` (a Lead) are served (others are 400). */
             entity_type: string;
             /**
              * @description Name words, 2+ characters each; every word must match. Exact names rank first, then names that start with
@@ -3418,6 +3419,27 @@ export interface components {
             /** Format: date */
             date_of_birth: string | null;
             phone_last4: string | null;
+            /**
+             * @description Set on Company and Lead results only (`company`, `inquiry`). For them `date_of_birth` and `phone_last4`
+             *     are null; a Company's `location_id` is null (a Company is tenant-wide); a Lead's `name` is its Contact's
+             *     name and its `location_id` the Lead's own Location.
+             */
+            entity_type?: string;
+            /**
+             * Format: uuid
+             * @description A Lead's Contact (Lead results only).
+             */
+            contact_id?: string;
+            /**
+             * Format: uuid
+             * @description A Lead's stage (Lead results only).
+             */
+            stage_id?: string;
+            /**
+             * @description A Lead's stored outcome (Lead results only); closed Leads are found too.
+             * @enum {string}
+             */
+            outcome?: "open" | "won" | "lost";
         };
         SearchResultPage: {
             data: components["schemas"]["SearchResult"][];

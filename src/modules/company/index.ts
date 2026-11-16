@@ -21,3 +21,12 @@ export {
 } from './commands.ts';
 export { registerCompanyPermissions } from './permissions.ts';
 export { type CompanyRouteDeps, registerCompanyRoutes } from './routes.ts';
+export { companySearchEntity, indexCompany } from './search-index.ts';
+export {
+  COMPANY_SEARCH_REBUILD_KIND,
+  companySearchRebuildKind,
+  enqueueCompanySearchRebuild,
+  ensureCompanySearchCurrent,
+  rebuildCompanySearchBatch,
+  registerCompanyKinds,
+} from './search-rebuild.ts';

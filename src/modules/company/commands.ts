@@ -10,6 +10,7 @@
 //    erasing a Contact removes its links. Both are registered by the composition root (`companyMergeMover`,
 //    `companyErasureHook`), as the platform never imports a module.
 //  * Only active, visible Contacts can be linked; a merged one answers 409 and an erased one 410 in the route.
+//  * The search row (M8-09, `indexCompany`) is written in the same transaction as every create and update.
 import { audit } from '../../platform/audit/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
@@ -18,6 +19,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
+import { indexCompany } from './search-index.ts';
 
 /** Same shape as the Contact module's context, so one transaction context serves both modules' commands. */
 export type CompanyCtx = ContactCtx;
@@ -141,6 +143,7 @@ export async function createCompany(
     .insertInto('company.company')
     .values({ id, name, custom_values: JSON.stringify(custom) as never, created_at: now, updated_at: now })
     .execute();
+  await indexCompany(c.tx, c.clock, id);
   await log(c, 'company.created', 'company', id, 1, 'created');
   return (await getCompany(c.tx, id)) as CompanyRecord;
 }
@@ -194,6 +197,8 @@ export async function updateCompany(
     })
     .where('id', '=', id)
     .execute();
+  // a rename, an archive (the row goes) or a restore (it comes back), in the same transaction
+  await indexCompany(c.tx, c.clock, id);
   await log(c, 'company.updated', 'company', id, cur.version + 1, 'updated');
   return (await getCompany(c.tx, id)) as CompanyRecord;
 }

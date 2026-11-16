@@ -4,6 +4,8 @@
 import {
   companyErasureHook,
   companyMergeMover,
+  companySearchEntity,
+  registerCompanyKinds,
   registerCompanyPermissions,
   registerCompanyRoutes,
 } from '../modules/company/index.ts';
@@ -36,6 +38,7 @@ import {
 } from '../modules/deal/index.ts';
 import {
   inquiryErasureHook,
+  inquirySearchEntity,
   makeInquiryMergeMover,
   registerInquiryKinds,
   registerInquiryPermissions,
@@ -160,6 +163,7 @@ export function composeRuntime(
   const { registry, automation, bus, reporting } = runtime;
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
+  registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
@@ -224,6 +228,8 @@ export function composeApi(deps: {
     permissions,
     limiter: server.limiter,
     telemetry: searchMetrics,
+    // M8-09: Companies and Leads through the same route and the same search layer
+    entities: [companySearchEntity, inquirySearchEntity],
   });
   registerContactSuggestRoutes(server.app, server.pipeline, {
     clock,
