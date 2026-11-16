@@ -300,7 +300,7 @@ export default function ContactForm({ contact, etag, onClose, onSaved }: Contact
         isRequired
         validationBehavior="aria"
       >
-        <Input />
+        <Input autoComplete="off" />
       </FormField>
 
       {showDob ? (
@@ -402,7 +402,7 @@ export default function ContactForm({ contact, etag, onClose, onSaved }: Contact
                   type={row.kind === 'phone' ? 'tel' : 'email'}
                   validationBehavior="aria"
                 >
-                  <Input dir="auto" />
+                  <Input dir="auto" autoComplete="off" />
                 </FormField>
                 <div>
                   <Button

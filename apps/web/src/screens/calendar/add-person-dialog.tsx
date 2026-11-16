@@ -273,7 +273,14 @@ function AddForm({
           value={filter}
           onChange={setFilter}
         >
-          <Input autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={SEARCH_MAX} />
+          <Input
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            enterKeyHint="search"
+            spellCheck={false}
+            maxLength={SEARCH_MAX}
+          />
         </Field>
         {failed ? (
           <RecordProblem error={found.phase === 'error' ? found.error : null} onRetry={search.retry} />
