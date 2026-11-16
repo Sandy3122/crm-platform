@@ -285,7 +285,9 @@ describe('independent review fix H3: the tier predicate for a viewer scoped to o
         locationIds: [loc],
       });
     });
-    const frontDesk = new Grants([{ permission: 'contacts.view', scope: { type: 'location', locationId: loc } }]);
+    const frontDesk = new Grants([
+      { permission: 'contacts.view', scope: { type: 'location', locationId: loc } },
+    ]);
     expect(await find(frontDesk, { text: 'rawhealthwordzz' })).toEqual([]);
     expect(await find(frontDesk, { name: 'rawtier' })).toEqual([]);
     const scopedDentist = new Grants([
