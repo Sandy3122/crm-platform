@@ -557,8 +557,9 @@ export async function findHeld(
 }
 
 /**
- * Erasure name sweep: find records whose name_keys mention any of the given names.
- * Returns record IDs for a review list (retention.manage holders review, never automatic edits).
+ * Erasure name sweep: find records whose name_keys or free text (trigram_text) mention any word of the given names
+ * (`%word%`, particles left out). The names stay in memory, in this statement's parameters only; it returns record IDs
+ * for a review list (retention.manage holders review, never automatic edits).
  */
 export async function nameSweep(
   tx: TenantTx,
@@ -572,15 +573,21 @@ export async function nameSweep(
   if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
   if (names.length === 0) return [];
   const allTerms = new Set<string>();
+  // the words as free text stores them (trigram_text is normalizeForScript of the text): a note that mentions the name
+  const textWords = new Set<string>();
   for (const n of names) {
     for (const k of expandNameKeys(n)) allTerms.add(k);
+    for (const w of normalizeForScript(n).split(/[\s\p{P}]+/u)) textWords.add(w);
+    for (const w of expandNameKeys(n)) if (!/\s/.test(w)) textWords.add(w);
   }
-  const conditions = [...allTerms]
-    .filter((t) => t.length >= MIN_NAME_CHARS && !PARTICLES.has(t)) // "al" alone would list most records
-    .map((term) => {
-      const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
-      return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-    });
+  const keep = (t: string) => [...t].length >= MIN_NAME_CHARS && !PARTICLES.has(t); // "al" alone would list most records
+  const like = (term: string) => `%${likeEscape(term)}%`;
+  const conditions = [
+    ...[...allTerms]
+      .filter(keep)
+      .map((term) => sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like(term)})`),
+    ...[...textWords].filter(keep).map((word) => sql<boolean>`trigram_text like ${like(word)}`),
+  ];
   if (conditions.length === 0) return [];
 
   await tx.db.executeQuery(
