@@ -1,5 +1,5 @@
 import { Check, ChevronDown, LogOut, Monitor, Moon, Search, Sun, User } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import {
   Button,
   Dialog,
@@ -22,6 +22,9 @@ import { cn } from '@/lib/utils';
 import { useLocationsQuery } from '@/records/lookups';
 import { t } from '@/records/t';
 
+// Loaded on its own after the first screen (the first-load budget has no room for it)
+const ContactSearchBox = lazy(() => import('./contact-search-box'));
+
 interface TopBarProps {
   onCommandPaletteOpen: () => void;
 }
@@ -30,28 +33,33 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-line)] bg-[var(--color-surface)] px-4">
       {/* Tenant name — left side */}
-      <span className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">
+      <span className="hidden text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)] sm:inline">
         {t('topbar.appName', 'CRM Platform')}
       </span>
 
-      {/* Command palette trigger */}
+      {/* Search for a Contact by name or phone */}
+      <Suspense>
+        <ContactSearchBox />
+      </Suspense>
+
+      {/* Command palette trigger: keyboard and wide screens (the bottom bar is the way around on a phone) */}
       <button
         type="button"
         onClick={onCommandPaletteOpen}
         aria-label={t('palette.search', 'Search or go to…')}
         aria-keyshortcuts="Meta+K Control+K"
-        className="ms-2 flex h-8 flex-1 max-w-sm items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
+        className="ms-auto hidden h-8 items-center gap-2 sm:flex rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
       >
         <Icon icon={Search} name="Search" className="size-3.5 shrink-0" />
-        <span className="hidden flex-1 text-start sm:inline" aria-hidden="true">
+        <span className="hidden text-start lg:inline" aria-hidden="true">
           {t('palette.search', 'Search or go to…')}
         </span>
-        <Kbd className="ms-auto hidden sm:inline">
+        <Kbd className="hidden sm:inline">
           <bdi>⌘K</bdi>
         </Kbd>
       </button>
 
-      <div className="ms-auto flex items-center gap-1">
+      <div className="flex items-center gap-1">
         {/* The workspace's Locations (information only until the calendar adds a choice) */}
         <LocationsInfo />
 
@@ -82,7 +90,7 @@ function LocationsInfo() {
           aria-label={only ? t('topbar.locations.buttonOne', 'Location: {name}', { name: only }) : undefined}
           className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
         >
-          <span className="max-w-32 truncate">{label}</span>
+          <span className="max-w-32 truncate max-sm:max-w-14">{label}</span>
           <Icon icon={ChevronDown} name="ChevronDown" className="size-3.5 text-[var(--color-muted)]" />
         </Button>
         <Tooltip>{label}</Tooltip>
