@@ -29,7 +29,14 @@ Avatar.displayName = 'Avatar';
 
 export const AvatarImage = forwardRef<HTMLImageElement, ImgHTMLAttributes<HTMLImageElement>>(
   ({ className, alt = '', ...props }, ref) => (
-    <img ref={ref} alt={alt} className={cn('size-full object-cover', className)} {...props} />
+    <img
+      ref={ref}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      className={cn('size-full object-cover', className)}
+      {...props}
+    />
   ),
 );
 AvatarImage.displayName = 'AvatarImage';

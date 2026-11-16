@@ -480,7 +480,11 @@ export function DataTable<TData>({
             className="overflow-auto"
             style={{ maxBlockSize: maxBodyHeight }}
           >
-            <Table aria-label={ariaLabel} aria-rowcount={total} className="border-separate border-spacing-0">
+            <Table
+              aria-label={ariaLabel}
+              aria-rowcount={total + 1}
+              className="border-separate border-spacing-0"
+            >
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id} className="hover:bg-transparent">
@@ -584,7 +588,6 @@ export function DataTable<TData>({
                           data-row-index={item.index}
                           data-selected={selected || undefined}
                           aria-rowindex={pageState.pageIndex * pageState.pageSize + item.index + 2}
-                          aria-selected={enableRowSelection ? selected : undefined}
                           tabIndex={item.index === Math.min(activeIndex, rows.length - 1) ? 0 : -1}
                           onFocus={(e) => {
                             if (e.target === e.currentTarget) setActiveIndex(item.index);

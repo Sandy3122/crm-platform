@@ -78,7 +78,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <Button
                 variant="outline"
                 onPress={() => {
-                  navigator.clipboard.writeText(this.state.correlationId ?? '');
+                  void navigator.clipboard?.writeText(this.state.correlationId ?? '').catch(() => undefined);
                 }}
               >
                 <Icon icon={Copy} name="Copy" className="size-4" />
