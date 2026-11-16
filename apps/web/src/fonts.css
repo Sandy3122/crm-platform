@@ -7,7 +7,6 @@
 
 /* Latin/Cyrillic/Greek — variable font with unicode-range subsets built in */
 @import "@fontsource-variable/ibm-plex-sans/standard.css";
-@import "@fontsource-variable/ibm-plex-sans/standard-italic.css";
 
 /* Arabic — static weights 400, 500, 600 (unicode-range: Arabic block) */
 @import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";

@@ -16,6 +16,7 @@ import { logout } from '@/api/auth';
 import { ApiError } from '@/api/errors';
 import { Icon } from '@/components/ui/icon';
 import { Kbd } from '@/components/ui/kbd';
+import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { getStoredTheme, setTheme, subscribeTheme, type Theme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useLocationsQuery } from '@/records/lookups';
@@ -29,18 +30,21 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-line)] bg-[var(--color-surface)] px-4">
       {/* Tenant name — left side */}
-      <span className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">CRM Platform</span>
+      <span className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">
+        {t('topbar.appName', 'CRM Platform')}
+      </span>
 
       {/* Command palette trigger */}
       <button
         type="button"
         onClick={onCommandPaletteOpen}
-        aria-label="Search or go to…"
+        aria-label={t('palette.search', 'Search or go to…')}
+        aria-keyshortcuts="Meta+K Control+K"
         className="ms-2 flex h-8 flex-1 max-w-sm items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
       >
         <Icon icon={Search} name="Search" className="size-3.5 shrink-0" />
         <span className="hidden flex-1 text-start sm:inline" aria-hidden="true">
-          Search or go to…
+          {t('palette.search', 'Search or go to…')}
         </span>
         <Kbd className="ms-auto hidden sm:inline">
           <bdi>⌘K</bdi>
@@ -73,15 +77,16 @@ function LocationsInfo() {
   const status = 'px-2 py-1.5 text-[length:var(--text-sm)] text-[var(--color-muted)]';
   return (
     <DialogTrigger>
-      <Button
-        aria-label={only ? t('topbar.locations.buttonOne', 'Location: {name}', { name: only }) : undefined}
-        className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
-      >
-        <span title={label} className="max-w-32 truncate">
-          {label}
-        </span>
-        <Icon icon={ChevronDown} name="ChevronDown" className="size-3.5 text-[var(--color-muted)]" />
-      </Button>
+      <TooltipTrigger isDisabled={!only}>
+        <Button
+          aria-label={only ? t('topbar.locations.buttonOne', 'Location: {name}', { name: only }) : undefined}
+          className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-ink)] transition-colors duration-[var(--duration-fast)] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
+        >
+          <span className="max-w-32 truncate">{label}</span>
+          <Icon icon={ChevronDown} name="ChevronDown" className="size-3.5 text-[var(--color-muted)]" />
+        </Button>
+        <Tooltip>{label}</Tooltip>
+      </TooltipTrigger>
       <Popover
         placement="bottom end"
         className="w-56 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-1 shadow-[var(--shadow-float)] transition-opacity duration-[var(--duration-fast)] data-[entering]:opacity-0 data-[exiting]:opacity-0"

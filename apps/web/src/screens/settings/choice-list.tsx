@@ -175,7 +175,7 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
               onPageChange: () => {},
             }}
             showPagination={false}
-            maxBodyHeight="65vh"
+            maxBodyHeight="65svh"
           />
         </div>
         <ul aria-label={kind.title} className="flex flex-col gap-3 md:hidden">

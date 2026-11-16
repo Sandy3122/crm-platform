@@ -33,7 +33,7 @@ function DialogContent({
         <Dialog
           {...(role ? { role } : {})}
           className={cn(
-            'max-h-[85vh] overflow-auto rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] outline-none',
+            'max-h-[85dvh] overflow-auto rounded-[var(--radius-dialog)] border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] outline-none',
             className,
           )}
         >

@@ -123,7 +123,7 @@ export default function CompanyForm({ company, etag, onClose, onSaved }: Company
         isRequired
         validationBehavior="aria"
       >
-        <Input />
+        <Input autoComplete="off" />
       </FormField>
     </SheetForm>
   );

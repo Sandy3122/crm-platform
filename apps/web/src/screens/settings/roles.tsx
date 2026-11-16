@@ -52,7 +52,7 @@ export function Component() {
       >
         <div
           className="overflow-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]"
-          style={{ maxBlockSize: '65vh' }}
+          style={{ maxBlockSize: '65svh' }}
         >
           <table
             aria-label={t('settings.roles.title', 'Roles')}

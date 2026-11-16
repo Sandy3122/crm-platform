@@ -173,6 +173,16 @@ body {
   outline-offset: 2px;
 }
 
+/* The properties a control changes between its states (hover, press, focus, selected, disabled). Used instead of
+   `transition-all`, which would also animate layout properties; the duration still comes from `duration-*`. */
+@utility transition-controls {
+  transition-property:
+    color, background-color, background-image, border-color, text-decoration-color, box-shadow, opacity,
+    scale, filter, outline-color, outline-width, outline-offset;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -184,15 +194,23 @@ body {
   }
 }
 
-/* The native date input (record forms): its calendar icon and picker follow the theme, like the tokens above. */
-input[type="date"] {
+/* Native browser UI (scrollbars, form controls, autofill, the date picker) follows the theme like the tokens above. */
+:root {
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) input[type="date"] {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
   }
 }
-:root[data-theme="dark"] input[type="date"] {
+:root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* iOS Safari zooms the page when a text field under 16px gets focus: on touch devices fields are at least 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
 }

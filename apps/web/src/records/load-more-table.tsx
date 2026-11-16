@@ -138,7 +138,7 @@ export function LoadMoreTable<T>({
         // and show a total nobody has
         pagination={{ pageIndex: 0, pageSize: count, total: list.rows.length, onPageChange: () => {} }}
         showPagination={false}
-        maxBodyHeight="65vh"
+        maxBodyHeight="65svh"
         density={density}
         enableRowSelection={selectable}
         {...(onSelectionChange ? { onSelectionChange } : {})}

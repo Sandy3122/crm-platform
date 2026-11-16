@@ -227,7 +227,7 @@ function MoreSheet() {
           <span>{title}</span>
         </Button>
       </SheetTrigger>
-      <SheetContent side="bottom" className="max-h-[70vh]">
+      <SheetContent side="bottom" className="max-h-[70dvh]">
         {({ close }) => (
           <>
             <SheetHeader>

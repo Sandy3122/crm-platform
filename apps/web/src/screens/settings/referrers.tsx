@@ -175,7 +175,7 @@ export function Component() {
               onPageChange: () => {},
             }}
             showPagination={false}
-            maxBodyHeight="65vh"
+            maxBodyHeight="65svh"
             density="compact"
           />
           <LoadMoreFooter list={list} />

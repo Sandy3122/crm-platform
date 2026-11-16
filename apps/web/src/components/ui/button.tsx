@@ -3,7 +3,7 @@ import { Button as AriaButton, type ButtonProps as AriaButtonProps } from 'react
 import { cn } from '@/lib/utils';
 
 const base =
-  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-control)] border border-transparent text-[length:var(--text-base)] font-medium outline-none transition-all duration-[var(--duration-normal)] data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-[color:var(--color-focus)] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 select-none';
+  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-control)] border border-transparent text-[length:var(--text-base)] font-medium outline-none transition-controls duration-[var(--duration-normal)] data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-[color:var(--color-focus)] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 select-none';
 
 const variants = {
   default:

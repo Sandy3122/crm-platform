@@ -81,7 +81,7 @@ export function Component() {
         getRowId={(r) => r.key}
         pagination={{ pageIndex: 0, pageSize: rows.length, total: rows.length, onPageChange: () => {} }}
         showPagination={false}
-        maxBodyHeight="65vh"
+        maxBodyHeight="65svh"
         density="compact"
       />
       <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
