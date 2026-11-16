@@ -20,6 +20,7 @@ import {
 import { treatedContactIds } from '../relationship/index.ts';
 import { INDEX_VERSION } from './packs.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+import type { SearchQueryKind, SearchTelemetry } from './telemetry.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
 export const MIN_NAME_CHARS = 2;
@@ -364,7 +365,47 @@ function nameStages(name: string) {
   return { stage1, stage2, floor: RANK_PREFIX * tokens.length };
 }
 
-export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Promise<Candidate[]> {
+/** The kind a query is counted under in the telemetry (one per query, by its leading term). */
+export function queryKindOf(q: Query): SearchQueryKind {
+  if (q.name !== undefined && q.name.trim().length > 0) return 'name';
+  if ((q.phoneSuffix ?? '').length > 0 || (q.rawPhone ?? '').length > 0) return 'phone';
+  if ((q.externalRef ?? '').length > 0) return 'ref';
+  if (q.text !== undefined && q.text.trim().length > 0) return 'text';
+  return 'filter';
+}
+
+/**
+ * The one candidate query (M8-03, M8-06), measured when the caller passes the search telemetry (M8-08): the latency,
+ * a statement timeout and the result-count range per query kind. A refused query (too short, no term, a hidden
+ * filter) never ran and is not measured. Nothing of the query's text reaches the telemetry.
+ */
+export async function findCandidates(
+  tx: TenantTx,
+  viewer: Viewer,
+  q: Query,
+  observe?: { telemetry: SearchTelemetry; kind?: 'suggest' },
+): Promise<Candidate[]> {
+  if (!observe) return runCandidateQuery(tx, viewer, q);
+  const { telemetry } = observe;
+  const kind: SearchQueryKind = observe.kind ?? queryKindOf(q);
+  const started = telemetry.clock.now().getTime();
+  const elapsed = () => telemetry.clock.now().getTime() - started;
+  try {
+    const found = await runCandidateQuery(tx, viewer, q);
+    telemetry.done(kind, elapsed(), found.length);
+    return found;
+  } catch (e) {
+    if (e instanceof SearchQueryRejected || e instanceof ProblemError) throw e;
+    telemetry.failed(
+      kind,
+      elapsed(),
+      (e as { code?: unknown } | null)?.code === '57014' ? 'timeout' : 'error',
+    );
+    throw e;
+  }
+}
+
+async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promise<Candidate[]> {
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   const suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
   // a phone typed in a local or international format ("050 123 4567", "+971 50 123 4567", "0091 98...") is read with
@@ -615,4 +656,14 @@ export function assertFilterPermitted(
 
 export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
 export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export {
+  allowedLabel,
+  RESULT_RANGES,
+  resultRange,
+  SEARCH_OUTCOMES,
+  SEARCH_QUERY_KINDS,
+  type SearchQueryKind,
+  type SearchTelemetry,
+  searchTelemetry,
+} from './telemetry.ts';
 export { expandNameKeys } from './variants.ts';
