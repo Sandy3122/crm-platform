@@ -10,7 +10,6 @@
 // A full session: the API answers 409 `capacity_full` and only then does this ask "Add anyway?" with a reason (1 to
 // 300 characters), and sends the same add again with `overbook: {reason}`: a different body, so a new key. Whether the
 // caller may overbook is not known in the browser: a 403 says "You are not allowed to overbook." and nothing is added.
-import { i18n } from '@lingui/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListBox, ListBoxItem, Text } from 'react-aria-components';
@@ -28,14 +27,15 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
-import { formatDateOnly, type Place } from '@/lib/format';
+import type { Place } from '@/lib/format';
 import { useFallbackFocus } from '@/records/focus';
+import { detailOf, type Found, foundMore, someone, titleOf } from '@/records/found-text';
 import { RecordProblem } from '@/records/record-states';
 import { lower, num, t } from '@/records/t';
 import { isCapacityFull } from './attendee-rules';
 import { refusalText, useAddAttendee } from './attendee-writes';
 import { REASON_MAX } from './cancel-booking-dialog';
-import { type Found, useContactSearch } from './contact-search';
+import { useContactSearch } from './contact-search';
 import { useFocusFirst } from './focus-first';
 import { classify, MIN_NAME, MIN_PHONE_DIGITS } from './search-term';
 import { bookingWord } from './words';
@@ -44,33 +44,6 @@ type Add = ReturnType<typeof useAddAttendee>;
 
 /** The API's longest name search (SearchRequest.name); a phone is shorter, and 40 characters hold any number. */
 const SEARCH_MAX = 200;
-
-const someone = () => t('calendar.attendee.hidden', "Person you can't see");
-
-/**
- * The second line of a row, so two people with one name can be told apart: the last four digits of the primary phone
- * (never the whole number) and the date of birth in the Location's format. Only what the API sent: a null is not shown,
- * and nothing is written when neither came.
- */
-function detailOf(r: Found, place: Place): string {
-  const last4 = r.phone_last4
-    ? t('calendar.add.phoneEnds', 'ending {digits}', { digits: r.phone_last4 })
-    : '';
-  const born = r.date_of_birth ? formatDateOnly(r.date_of_birth, place) : '';
-  return [last4, born].filter(Boolean).join(' · ');
-}
-
-/** What a row is called: the name, else its second line; null when the API sent neither (the row is then not selectable). */
-const titleOf = (r: Found, place: Place): string | null => r.name || detailOf(r, place) || null;
-
-/** "{n} found so far, more to show", in the plural form the language needs (a catalogue may give each form). */
-function foundMore(n: number): string {
-  const form = new Intl.PluralRules(i18n.locale || undefined).select(n);
-  const count = num(n);
-  return form === 'one'
-    ? t('calendar.add.foundMore.one', '{count} person found so far, more to show', { count })
-    : t(`calendar.add.foundMore.${form}`, '{count} people found so far, more to show', { count });
-}
 
 interface Chosen {
   id: string;

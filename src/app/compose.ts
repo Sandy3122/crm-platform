@@ -4,6 +4,8 @@
 import {
   companyErasureHook,
   companyMergeMover,
+  companySearchEntity,
+  registerCompanyKinds,
   registerCompanyPermissions,
   registerCompanyRoutes,
 } from '../modules/company/index.ts';
@@ -12,10 +14,12 @@ import {
   getContact,
   registerBreakGlassRoutes,
   registerContactGuards,
+  registerContactHeldSearchRoutes,
   registerContactKinds,
   registerContactPermissions,
   registerContactRoutes,
   registerContactSearchRoutes,
+  registerContactSuggestRoutes,
   registerErasureRoutes,
   registerMergeRoutes,
   registerRetentionRoutes,
@@ -34,6 +38,7 @@ import {
 } from '../modules/deal/index.ts';
 import {
   inquiryErasureHook,
+  inquirySearchEntity,
   makeInquiryMergeMover,
   registerInquiryKinds,
   registerInquiryPermissions,
@@ -69,6 +74,7 @@ import {
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
+import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -157,6 +163,7 @@ export function composeRuntime(
   const { registry, automation, bus, reporting } = runtime;
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
+  registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
@@ -204,7 +211,8 @@ export function composeApi(deps: {
     ...(deps.identity ? { identity: deps.identity } : {}),
   });
   // break-glass: the one alert (a log event and a counter, ids and codes only) is shared by its routes and the Contact read
-  const breakGlass = breakGlassAlert(deps.logger ?? createLogger({ clock }), new MetricsRegistry());
+  const metrics = new MetricsRegistry();
+  const breakGlass = breakGlassAlert(deps.logger ?? createLogger({ clock }), metrics);
   registerContactRoutes(server.app, server.pipeline, {
     clock,
     registry,
@@ -212,8 +220,24 @@ export function composeApi(deps: {
     breakGlassAlert: breakGlass,
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
-  // POST /v1/search (M3-01): Contacts first, through the one search layer
-  registerContactSearchRoutes(server.app, server.pipeline, { clock });
+  // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
+  // server's one rate limiter (60 searches a minute per user) and share one search telemetry (no search text)
+  const searchMetrics = searchTelemetry(metrics, clock);
+  registerContactSearchRoutes(server.app, server.pipeline, {
+    clock,
+    permissions,
+    limiter: server.limiter,
+    telemetry: searchMetrics,
+    // M8-09: Companies and Leads through the same route and the same search layer
+    entities: [companySearchEntity, inquirySearchEntity],
+  });
+  registerContactSuggestRoutes(server.app, server.pipeline, {
+    clock,
+    limiter: server.limiter,
+    telemetry: searchMetrics,
+  });
+  // POST /v1/search/held (M8-07): held Contacts, only for retention_hold.view, audited per use
+  registerContactHeldSearchRoutes(server.app, server.pipeline, { clock, limiter: server.limiter });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves

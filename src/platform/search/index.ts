@@ -18,13 +18,29 @@ import {
   visibleTiers,
 } from '../policy/index.ts';
 import { treatedContactIds } from '../relationship/index.ts';
+import { INDEX_VERSION } from './packs.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+import type { SearchQueryKind, SearchTelemetry } from './telemetry.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
 export const MIN_NAME_CHARS = 2;
 export const MIN_PHONE_DIGITS = 6;
 export const MAX_PAGE = 50;
 export const SEARCH_STATEMENT_TIMEOUT_MS = 5_000;
+/**
+ * Typo tolerance (M8-03, PADR-053 "thresholds set by measurement"): a name word of at least TYPO_MIN_CHARS letters also
+ * matches a stored word whose pg_trgm word similarity is at least TYPO_THRESHOLD. The values are checked by the typo
+ * tests in test/search-ranking.test.ts (misspellings that must be found, different names that must not); the results
+ * are in docs/build/TASKS-M8.md (M8-03). Exact keys always rank above prefixes, and prefixes above similar spellings.
+ */
+export const TYPO_MIN_CHARS = 5;
+// measured 2026-11-16 (TASKS-M8 M8-03): misspellings score 0.50-0.90, different names up to 0.50 (ashok/asha, and a
+// longer word holding a shorter one: stalehold/stale). 0.6 shows no different name in the measured sets and misses
+// three short-word misspellings (fatma/fatima, rashida/rasheida, priyanka/prianka), kept as known misses in the tests.
+export const TYPO_THRESHOLD = 0.6;
+/** Rank of one query word: an exact stored key, a prefix of one, or (below 2) the similarity of a misspelling. */
+const RANK_EXACT = 3;
+const RANK_PREFIX = 2;
 
 export interface SearchRow {
   entityType: string;
@@ -77,6 +93,8 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     record_id: row.recordId,
     tier: row.tier,
     name_keys: nameKeys,
+    name_text: nameKeys.join(' '),
+    index_version: INDEX_VERSION,
     trigram_text: trigramText,
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
@@ -95,6 +113,8 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
         name_keys: eb.ref('excluded.name_keys'),
+        name_text: eb.ref('excluded.name_text'),
+        index_version: eb.ref('excluded.index_version'),
         trigram_text: eb.ref('excluded.trigram_text'),
         tsv: eb.ref('excluded.tsv'),
         phone_digits: eb.ref('excluded.phone_digits'),
@@ -131,6 +151,35 @@ export async function deleteSearchRows(tx: TenantTx, entityType: string, recordI
     .execute();
 }
 
+/** One tier's row of a record (the record no longer has searchable content of that tier). */
+export async function deleteSearchTier(
+  tx: TenantTx,
+  entityType: string,
+  recordId: string,
+  tier: Classification,
+): Promise<void> {
+  await tx.db
+    .deleteFrom('platform.search_entry')
+    .where('entity_type', '=', entityType)
+    .where('record_id', '=', recordId)
+    .where('tier', '=', tier)
+    .execute();
+}
+
+/**
+ * Mark every row of an entity type stale (M8-06): a field definition changed what is searchable (today: archived; the
+ * API cannot change the flag, the classification or the permission of a definition). A stale row stops matching free
+ * text and field filters at once (findCandidates reads those only from rows of the build's index version) and keeps
+ * matching by name, phone and reference; the owning module's rebuild rewrites it, found by the worker's hourly check.
+ */
+export async function markSearchStale(tx: TenantTx, entityType: string): Promise<void> {
+  await tx.db
+    .updateTable('platform.search_entry')
+    .set({ index_version: '' })
+    .where('entity_type', '=', entityType)
+    .execute();
+}
+
 /** A retention hold is set in the hold's own transaction; held records are excluded from every result. */
 export async function setHeld(
   tx: TenantTx,
@@ -157,10 +206,40 @@ export interface Viewer {
    * The treating-doctor reach (M2-08): Contacts that the Resources linked to this Membership treat at `now`, in the
    * tiers the viewer may read for a treated Contact. null when the viewer has no treating grant of the permission.
    */
-  readonly treating: { membershipId: string; now: Date; tiers: Classification[] } | null;
+  readonly treating: {
+    membershipId: string;
+    now: Date;
+    tiers: Classification[];
+    textPermissions: string[];
+  } | null;
   /** May this viewer filter on the field? Fails closed: no catalogue, unknown or archived field, no permission. */
   readonly canFilterField: (fieldId: string) => boolean;
+  /** The same for the treating door: the field must be readable with the treating grants (asTreating). */
+  readonly canFilterFieldTreating: (fieldId: string) => boolean;
+  /** The tier permissions held tenant-wide: a free-text word stored under one of them may match (M8-06 review H1). */
+  readonly textPermissions: string[];
 }
+
+/**
+ * The visibility permissions a free-text word of a sensitive or health field is stored under (M8-06 review H1): the
+ * health tier opens to `health_data.view` OR `clinical_record.view`, so the tier alone cannot tell which of the two may
+ * read a field. Each word of such a field is stored as `~<permission>~<word>`; a viewer matches it only while holding
+ * that permission tenant-wide (the record read path's rule, `canRead` without a Location). A query word never contains
+ * `~` (words are split on punctuation), so it can match neither a tag nor a tagged word by accident.
+ */
+export const TEXT_PERMISSIONS = ['sensitive_data.view', 'health_data.view', 'clinical_record.view'] as const;
+
+/** Free text of a field read under `permission` (null: no permission of its own), as the search row stores it. */
+export function protectedText(permission: string | null, text: string): string {
+  if (permission === null) return text;
+  return text
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+    .map((w) => `~${permission}~${w}`)
+    .join(' ');
+}
+
+const textPermissionsOf = (grants: Grants) => TEXT_PERMISSIONS.filter((p) => grants.has(p));
 
 export function viewerFor(
   grants: Grants,
@@ -170,27 +249,65 @@ export function viewerFor(
   treating?: { membershipId: string; now: Date },
 ): Viewer {
   const locations = grants.locations(locationPermission);
-  // A tenant-wide grant of the field permission, or (for a Location-scoped viewer) the grant in every Location
-  // the search covers: results never reveal a value the viewer could not read where the record lives.
-  const canFilterField = (fieldId: string): boolean => {
-    if (!fields) return false;
-    if (fields.canRead(grants, fieldId)) return true;
-    if (locations === 'all' || locations === 'none') return false;
-    return (
-      locations.locationIds.length > 0 &&
-      locations.locationIds.every((l) => fields.canRead(grants, fieldId, l))
-    );
-  };
+  // Exactly the record read path's rule (M8-06 review H2): GET shows a custom field only with a tenant-wide grant of its
+  // permission (`canRead` without a Location), so the filter asks the same; a Location-scoped grant of the field
+  // permission is not enough. The treating door asks the treating grants, as the read of a treated Contact does.
+  const canFilterField = (fieldId: string): boolean => !!fields && fields.canRead(grants, fieldId);
+  const treatingGrants = grants.asTreating();
+  const canFilterFieldTreating = (fieldId: string): boolean =>
+    !!fields && fields.canRead(treatingGrants, fieldId);
   return {
     tiers: visibleTiers(grants),
     locations,
     canViewHeld: grants.has('retention_hold.view'),
     treating:
       treating && grants.hasTreating(locationPermission)
-        ? { ...treating, tiers: visibleTiers(grants.asTreating()) }
+        ? {
+            ...treating,
+            tiers: visibleTiers(treatingGrants),
+            textPermissions: textPermissionsOf(treatingGrants),
+          }
         : null,
     canFilterField,
+    canFilterFieldTreating,
+    textPermissions: textPermissionsOf(grants),
   } as unknown as Viewer;
+}
+
+/**
+ * The viewer of a tenant-wide entity type (M8-09): a Company has no Location, and the Company list lets every holder of
+ * the permission in any scope see every Company. A Location-scoped viewer would never match a row without Locations,
+ * so the reach is all or nothing here; tiers and held come from the grants as for every viewer.
+ */
+export function tenantWideViewer(grants: Grants, permission: string): Viewer {
+  return {
+    tiers: visibleTiers(grants),
+    locations: grants.hasAny(permission) ? 'all' : 'none',
+    canViewHeld: grants.has('retention_hold.view'),
+    treating: null,
+    canFilterField: () => false,
+  } as unknown as Viewer;
+}
+
+/**
+ * For a module's rebuild query (M8-09): does the record in `idColumn` need its search rows rewritten? A live record
+ * needs one when it has no row of this build's index version (or, with `sinceColumn`, none written at or after that
+ * time: a Lead's row carries its Contact's name, so a newer Contact means a stale row); a record that is not live needs
+ * one when any row is left. A record that rightly has no row never counts, so the hourly check finds nothing to do.
+ */
+export function searchRowsStale(
+  entityType: string,
+  idColumn: string,
+  live: ReturnType<typeof sql<boolean>>,
+  sinceColumn?: string,
+) {
+  const id = sql.ref(idColumn);
+  const fresh = sinceColumn ? sql<boolean>`s.updated_at >= ${sql.ref(sinceColumn)}` : sql<boolean>`true`;
+  return sql<boolean>`(case when ${live}
+    then not exists (select 1 from platform.search_entry s where s.entity_type = ${entityType} and s.record_id = ${id}
+                     and s.index_version = ${INDEX_VERSION} and ${fresh})
+    else exists (select 1 from platform.search_entry s where s.entity_type = ${entityType} and s.record_id = ${id})
+    end)`;
 }
 
 export interface Query {
@@ -202,12 +319,30 @@ export interface Query {
   /** phone in a local format, with the Location's default country for normalization */
   rawPhone?: string;
   phoneCountry?: string;
+  /**
+   * More default countries to read `rawPhone` with (M8-05): the phone countries of the tenant's Locations. A number
+   * that reads as a valid full number in any of them is matched exactly; the digits as typed also match as last digits.
+   */
+  phoneCountries?: string[];
   /** exact external ref match (e.g. PIN) */
   externalRef?: string;
+  /**
+   * Words of searchable free text (M8-06): each word, 2+ characters, must start a word of the text of a row the viewer
+   * may read. Text of a tier the viewer does not hold is never matched, counted or ranked (PADR-036).
+   */
+  text?: string;
   /** named field filter — if the viewer cannot read this field, 403 */
   namedFieldFilter?: { fieldId: string; value: string };
   limit?: number;
-  after?: { entityType: string; recordId: string };
+  /** the last candidate of the previous page; `score` is its rank (0 when the query has no name) */
+  after?: { entityType: string; recordId: string; score?: number };
+}
+
+/** A candidate with its rank: higher first, then by record id (the keyset the cursor carries). */
+export interface Candidate {
+  recordId: string;
+  entityType: string;
+  score: number;
 }
 
 export class SearchQueryRejected extends Error {}
@@ -221,92 +356,292 @@ function queryNameTokens(name: string): string[] {
   return resolveQueryTerm(name);
 }
 
+const likeEscape = (term: string) => term.replace(/[\\%_]/g, '\\$&');
+
+/** Prefix match of one word against the stored keys (the S17-30 rule: every query word must match). */
+const prefixOf = (term: string) =>
+  sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${`${likeEscape(term)}%`})`;
+
 function nameCondition(name: string) {
   const tokens = queryNameTokens(name);
   if (tokens.length === 0) throw new SearchQueryRejected('no name word'); // e.g. only hyphens
-  const conditions = tokens.map((term) => {
-    const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
-    return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-  });
-  return sql<boolean>`(${sql.join(conditions, sql` and `)})`;
+  return sql<boolean>`(${sql.join(tokens.map(prefixOf), sql` and `)})`;
 }
 
+/**
+ * The ranked name match of findCandidates (M8-03). Under row-level security PostgreSQL cannot use an index for LIKE,
+ * array containment or trigram operators (they are not leakproof), so the cost is per row of the tenant: stage 1 keeps
+ * every per-row test cheap, and the costly similarity runs only when stage 1 cannot fill the page.
+ *   stage 1: every word is a prefix of a stored word (`' ' || name_text like '% word%'`); rank per word: exact key 3,
+ *            prefix 2. A stage-1 rank is therefore at least 2 per word.
+ *   stage 2: the rest, where some word only matches as a similar spelling (`word <% name_text`, from TYPO_MIN_CHARS
+ *            letters); a word written right ranks 1, a similar spelling its similarity (below 1), so every stage-2 rank
+ *            is at most 1 per word, below the stage-1 floor of 2 per word.
+ * One cursor (rank, id) orders both stages: its rank says which stage to resume in.
+ */
+/**
+ * A similar spelling of one word, cheapest test first: the similarity runs only on rows that share at least one
+ * three-letter piece with the word (a plain LIKE; a stored word with a word similarity of 0.6 or more always shares
+ * several). `case` fixes the order: PostgreSQL would otherwise be free to run the similarity first.
+ */
+function similarSpelling(term: string) {
+  const letters = [...term];
+  const pieces = new Set<string>();
+  for (let i = 0; i + 3 <= letters.length; i++) pieces.add(letters.slice(i, i + 3).join(''));
+  const anyPiece = sql.join(
+    [...pieces].map((p) => sql<boolean>`name_text like ${`%${likeEscape(p)}%`}`),
+    sql` or `,
+  );
+  // A stored word that is a shorter form of the query word (Khalid for "khalida", Samir for "samira", Rashid for
+  // "rashida") is a different person, not a misspelling: such a row is never a typo match (independent review M4,
+  // patient safety: masculine and feminine Arabic names score 0.67-0.86). The query word's own proper prefixes of
+  // 3+ letters are checked as whole stored words.
+  const shorter = letters
+    .slice(0, -1)
+    .map((_, i) => letters.slice(0, i + 1).join(''))
+    .filter((p) => [...p].length >= 3);
+  const shorterForm =
+    shorter.length === 0
+      ? sql<boolean>`false`
+      : sql<boolean>`(${sql.join(
+          shorter.map((p) => sql<boolean>`((' ' || name_text || ' ') like ${`% ${likeEscape(p)} %`})`),
+          sql` or `,
+        )})`;
+  return sql<boolean>`(case when (${anyPiece}) and not ${shorterForm}
+    then platform.word_similar(${term}, name_text) else false end)`;
+}
+
+function nameStages(name: string) {
+  const tokens = queryNameTokens(name);
+  if (tokens.length === 0) throw new SearchQueryRejected('no name word');
+  const prefix = (term: string) => sql<boolean>`((' ' || name_text) like ${`% ${likeEscape(term)}%`})`;
+  const exact = (term: string) => sql<boolean>`(name_keys @> array[${term}]::text[])`;
+  const typoAble = tokens.filter((t) => [...t].length >= TYPO_MIN_CHARS);
+  const allPrefix = sql<boolean>`(${sql.join(tokens.map(prefix), sql` and `)})`;
+  const stage1 = {
+    where: allPrefix,
+    rank: sql<number>`(${sql.join(
+      tokens.map(
+        (t) =>
+          sql<number>`(case when ${exact(t)} then ${sql.raw(String(RANK_EXACT))} else ${sql.raw(String(RANK_PREFIX))} end)`,
+      ),
+      sql` + `,
+    )})::numeric`,
+  };
+  const stage2 =
+    typoAble.length === 0
+      ? undefined
+      : {
+          where: sql<boolean>`(not ${allPrefix} and ${sql.join(
+            tokens.map((t) =>
+              typoAble.includes(t) ? sql<boolean>`(${prefix(t)} or ${similarSpelling(t)})` : prefix(t),
+            ),
+            sql` and `,
+          )})`,
+          rank: sql<number>`round((${sql.join(
+            tokens.map(
+              (t) =>
+                // every word ranks at most 1 here (a word written right 1, a similar spelling its similarity below
+                // 1), so a stage-2 rank stays below the stage-1 floor of 2 per word and one cursor orders both stages
+                // (independent review H2: an exact word scoring 3 here broke paging for queries of 3+ words)
+                sql<number>`(case when ${prefix(t)} then 1 else platform.word_similarity(${t}, name_text) end)`,
+            ),
+            sql` + `,
+          )})::numeric, 4)`,
+        };
+  return { stage1, stage2, floor: RANK_PREFIX * tokens.length };
+}
+
+/** The kind a query is counted under in the telemetry (one per query, by its leading term). */
+export function queryKindOf(q: Query): SearchQueryKind {
+  if (q.name !== undefined && q.name.trim().length > 0) return 'name';
+  if ((q.phoneSuffix ?? '').length > 0 || (q.rawPhone ?? '').length > 0) return 'phone';
+  if ((q.externalRef ?? '').length > 0) return 'ref';
+  if (q.text !== undefined && q.text.trim().length > 0) return 'text';
+  return 'filter';
+}
+
+/**
+ * The one candidate query (M8-03, M8-06), measured when the caller passes the search telemetry (M8-08): the latency,
+ * a statement timeout and the result-count range per query kind. A refused query (too short, no term, a hidden
+ * filter) never ran and is not measured. Nothing of the query's text reaches the telemetry.
+ */
 export async function findCandidates(
   tx: TenantTx,
   viewer: Viewer,
   q: Query,
-): Promise<{ recordId: string; entityType: string }[]> {
+  observe?: { telemetry: SearchTelemetry; kind?: 'suggest' },
+): Promise<Candidate[]> {
+  if (!observe) return runCandidateQuery(tx, viewer, q);
+  const { telemetry } = observe;
+  const kind: SearchQueryKind = observe.kind ?? queryKindOf(q);
+  const started = telemetry.clock.now().getTime();
+  const elapsed = () => telemetry.clock.now().getTime() - started;
+  try {
+    const found = await runCandidateQuery(tx, viewer, q);
+    telemetry.done(kind, elapsed(), found.length);
+    return found;
+  } catch (e) {
+    if (e instanceof SearchQueryRejected || e instanceof ProblemError) throw e;
+    telemetry.failed(
+      kind,
+      elapsed(),
+      (e as { code?: unknown } | null)?.code === '57014' ? 'timeout' : 'error',
+    );
+    throw e;
+  }
+}
+
+async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promise<Candidate[]> {
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
-  let suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
-  if (!suffix && q.rawPhone && q.phoneCountry) {
-    const norm = normalizePhone(q.rawPhone, q.phoneCountry);
-    if (norm) suffix = digits(norm.e164);
+  const suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
+  // a phone typed in a local or international format ("050 123 4567", "+971 50 123 4567", "0091 98...") is read with
+  // each default country it may belong to; every valid reading is matched as the full number
+  const fullPhones = new Set<string>();
+  if (q.rawPhone) {
+    for (const country of new Set([q.phoneCountry, ...(q.phoneCountries ?? [])])) {
+      const norm = country === undefined ? null : normalizePhone(q.rawPhone, country);
+      if (norm) fullPhones.add(digits(norm.e164));
+    }
+    if (q.rawPhone.trim().startsWith('+')) {
+      const norm = normalizePhone(q.rawPhone, '');
+      if (norm) fullPhones.add(digits(norm.e164));
+    }
   }
   const hasName = name !== undefined && name.length > 0;
   const hasSuffix = suffix !== undefined && suffix.length > 0;
+  const hasFull = fullPhones.size > 0;
   const hasRef = q.externalRef !== undefined && q.externalRef.length > 0;
   const filter = q.namedFieldFilter;
   // A filter on a field the viewer cannot read is 403, never silently dropped (PADR-036); checked before anything runs.
-  if (filter && !viewer.canFilterField(filter.fieldId)) {
+  const filterThroughLocations = !filter || viewer.canFilterField(filter.fieldId);
+  const filterThroughTreating =
+    !filter || (viewer.treating !== null && viewer.canFilterFieldTreating(filter.fieldId));
+  if (filter && !filterThroughLocations && !filterThroughTreating) {
     throw new ProblemError('filter_not_permitted', {
       errors: [{ field: filter.fieldId, code: 'not_permitted' }],
     });
   }
   const hasFilter = filter !== undefined && filter.value.trim().length > 0;
-  if (!hasName && !hasSuffix && !hasRef && !hasFilter) throw new SearchQueryRejected('no search term');
+  const textWords =
+    q.text === undefined
+      ? []
+      : [
+          ...new Set(
+            normalizeForScript(q.text)
+              .split(/[\s\p{P}]+/u)
+              .filter((w) => w.length > 0),
+          ),
+        ];
+  const hasText = textWords.length > 0;
+  if (hasText && textWords.some((w) => [...w].length < MIN_NAME_CHARS))
+    throw new SearchQueryRejected('text too short');
+  if (!hasName && !hasSuffix && !hasFull && !hasRef && !hasFilter && !hasText)
+    throw new SearchQueryRejected('no search term');
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
-  if (hasSuffix && (suffix as string).length < MIN_PHONE_DIGITS)
+  if (hasSuffix && !hasFull && (suffix as string).length < MIN_PHONE_DIGITS)
     throw new SearchQueryRejected('phone too short');
   if ((viewer.locations === 'none' && !viewer.treating) || viewer.tiers.length === 0) return [];
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
+  if (q.after?.score !== undefined && !Number.isFinite(q.after.score))
+    throw new SearchQueryRejected('bad cursor');
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(
     sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
   );
+  const stages = hasName ? nameStages(name as string) : undefined;
 
-  let b = tx.db
-    .selectFrom('platform.search_entry')
-    .select(['record_id', 'entity_type'])
-    .where('held', '=', false);
-  // The viewer's reach, inside the statement: a row is a candidate through a Location the viewer covers, or - for a
-  // Contact row only - through a valid relationship with a Resource linked to the viewer's Membership (M2-08). Each
-  // door has its own tiers. A viewer with no door gets nothing.
+  // The filters every stage shares: the viewer's reach, inside the statement. A row is a candidate through a Location
+  // the viewer covers, or - for a Contact row only - through a valid relationship with a Resource linked to the
+  // viewer's Membership (M2-08). Each door has its own tiers; a viewer with no door gets nothing. The rank is the best
+  // over the rows the viewer may read, so a hidden tier never raises a record's place (PADR-036).
+  // Free text per door (M8-06 review H1): an untagged word matches as written; a protected word only through a
+  // permission this door holds. Text and field filters read only rows of the build's index version (review M1): a row
+  // marked stale (a field archived) stops matching at once and comes back when the rebuild rewrites it.
+  const textFor = (permissions: string[]) => {
+    if (!hasText) return sql<boolean>`true`;
+    const words = textWords.map((w) => {
+      const ways = [sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(w)}%`})`];
+      for (const p of permissions) {
+        ways.push(sql<boolean>`((' ' || trigram_text) like ${`% ~${likeEscape(p)}~${likeEscape(w)}%`})`);
+      }
+      return sql<boolean>`(${sql.join(ways, sql` or `)})`;
+    });
+    return sql<boolean>`(index_version = ${INDEX_VERSION} and ${sql.join(words, sql` and `)})`;
+  };
   const throughLocations =
-    viewer.locations === 'none'
+    viewer.locations === 'none' || !filterThroughLocations
       ? sql<boolean>`false`
       : viewer.locations === 'all'
-        ? sql<boolean>`tier in (${sql.join(viewer.tiers)})`
-        : sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and location_ids && ${viewer.locations.locationIds}::uuid[])`;
-  const throughTreating = viewer.treating
-    ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
-        and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)}))`
-    : sql<boolean>`false`;
-  b = b.where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
-  if (q.entityType) b = b.where('entity_type', '=', q.entityType);
-  if (q.after)
-    b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
-  if (hasName) b = b.where(nameCondition(name as string));
-  if (hasSuffix) {
-    const rev = [...(suffix as string)]
-      .reverse()
-      .join('')
-      .replace(/[\\%_]/g, '\\$&');
-    b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
-  }
-  if (hasRef) {
-    b = b.where(sql<boolean>`${q.externalRef as string} = any(external_refs)`);
-  }
-  if (filter && hasFilter) {
-    b = b.where(sql<boolean>`${fieldValueKey(filter.fieldId, filter.value)} = any(field_values)`);
-  }
-  const rows = await b
-    .groupBy(['record_id', 'entity_type'])
-    .orderBy('record_id')
-    .orderBy('entity_type')
-    .limit(limit)
-    .execute();
-  return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
+        ? sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and ${textFor(viewer.textPermissions)})`
+        : sql<boolean>`(tier in (${sql.join(viewer.tiers)}) and location_ids && ${viewer.locations.locationIds}::uuid[]
+            and ${textFor(viewer.textPermissions)})`;
+  const throughTreating =
+    viewer.treating && filterThroughTreating
+      ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
+        and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)})
+        and ${textFor(viewer.treating.textPermissions)})`
+      : sql<boolean>`false`;
+  const page = async (
+    match: { where: ReturnType<typeof sql<boolean>>; rank: ReturnType<typeof sql<number>> } | undefined,
+    after: Query['after'],
+    size: number,
+  ): Promise<Candidate[]> => {
+    let b = tx.db
+      .selectFrom('platform.search_entry')
+      .select([
+        'record_id',
+        'entity_type',
+        (match ? sql<string>`max(${match.rank})` : sql<string>`0`).as('score'),
+      ])
+      .where('held', '=', false)
+      .where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
+    if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+    if (match) b = b.where(match.where);
+    if (hasSuffix || hasFull) {
+      const ways: ReturnType<typeof sql<boolean>>[] = [];
+      if (hasSuffix && (suffix as string).length >= MIN_PHONE_DIGITS) {
+        const rev = likeEscape([...(suffix as string)].reverse().join(''));
+        ways.push(sql<boolean>`phone_reversed like ${`${rev}%`}`);
+      }
+      if (hasFull) ways.push(sql<boolean>`phone_digits in (${sql.join([...fullPhones])})`);
+      b = b.where(sql<boolean>`(${sql.join(ways, sql` or `)})`);
+    }
+    if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
+    if (filter && hasFilter) {
+      b = b.where(
+        sql<boolean>`(index_version = ${INDEX_VERSION} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
+      );
+    }
+    if (!match && after) {
+      b = b.where(sql<boolean>`(record_id, entity_type) > (${after.recordId}::uuid, ${after.entityType})`);
+    }
+    let g = b.groupBy(['record_id', 'entity_type']);
+    if (match) {
+      if (after) {
+        const s = after.score ?? 0;
+        g = g.having(
+          sql<boolean>`(max(${match.rank}) < ${s}::numeric
+            or (max(${match.rank}) = ${s}::numeric
+                and (record_id, entity_type) > (${after.recordId}::uuid, ${after.entityType})))`,
+        );
+      }
+      g = g.orderBy(sql`max(${match.rank})`, 'desc');
+    }
+    const rows = await g.orderBy('record_id').orderBy('entity_type').limit(size).execute();
+    return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type, score: Number(r.score) }));
+  };
+
+  if (!stages) return page(undefined, q.after, limit);
+  const inStage2 = q.after !== undefined && (q.after.score ?? 0) < stages.floor;
+  const first = inStage2 ? [] : await page(stages.stage1, q.after, limit);
+  if (first.length >= limit || !stages.stage2) return first;
+  await tx.db.executeQuery(
+    sql`set local pg_trgm.word_similarity_threshold = ${sql.raw(String(TYPO_THRESHOLD))}`.compile(tx.db),
+  );
+  const second = await page(stages.stage2, inStage2 ? q.after : undefined, limit - first.length);
+  return [...first, ...second];
 }
 
 /** Audited held-records search, only for retention_hold.view holders. */
@@ -366,8 +701,9 @@ export async function findHeld(
 }
 
 /**
- * Erasure name sweep: find records whose name_keys mention any of the given names.
- * Returns record IDs for a review list (retention.manage holders review, never automatic edits).
+ * Erasure name sweep: find records whose name_keys or free text (trigram_text) mention any word of the given names
+ * (`%word%`, particles left out). The names stay in memory, in this statement's parameters only; it returns record IDs
+ * for a review list (retention.manage holders review, never automatic edits).
  */
 export async function nameSweep(
   tx: TenantTx,
@@ -381,15 +717,21 @@ export async function nameSweep(
   if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
   if (names.length === 0) return [];
   const allTerms = new Set<string>();
+  // the words as free text stores them (trigram_text is normalizeForScript of the text): a note that mentions the name
+  const textWords = new Set<string>();
   for (const n of names) {
     for (const k of expandNameKeys(n)) allTerms.add(k);
+    for (const w of normalizeForScript(n).split(/[\s\p{P}]+/u)) textWords.add(w);
+    for (const w of expandNameKeys(n)) if (!/\s/.test(w)) textWords.add(w);
   }
-  const conditions = [...allTerms]
-    .filter((t) => t.length >= MIN_NAME_CHARS && !PARTICLES.has(t)) // "al" alone would list most records
-    .map((term) => {
-      const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
-      return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-    });
+  const keep = (t: string) => [...t].length >= MIN_NAME_CHARS && !PARTICLES.has(t); // "al" alone would list most records
+  const like = (term: string) => `%${likeEscape(term)}%`;
+  const conditions = [
+    ...[...allTerms]
+      .filter(keep)
+      .map((term) => sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like(term)})`),
+    ...[...textWords].filter(keep).map((word) => sql<boolean>`trigram_text like ${like(word)}`),
+  ];
   if (conditions.length === 0) return [];
 
   await tx.db.executeQuery(
@@ -422,5 +764,16 @@ export function assertFilterPermitted(
   }
 }
 
+export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
 export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export {
+  allowedLabel,
+  RESULT_RANGES,
+  resultRange,
+  SEARCH_OUTCOMES,
+  SEARCH_QUERY_KINDS,
+  type SearchQueryKind,
+  type SearchTelemetry,
+  searchTelemetry,
+} from './telemetry.ts';
 export { expandNameKeys } from './variants.ts';

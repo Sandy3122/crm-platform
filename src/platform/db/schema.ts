@@ -69,6 +69,10 @@ export interface SearchEntryTable {
   record_id: string;
   tier: 'normal' | 'sensitive' | 'health';
   name_keys: Generated<string[]>;
+  /** the expanded name keys joined by spaces (migration 000037): what the trigram index reads */
+  name_text: Generated<string>;
+  /** the pack and engine version the row was written with (migration 000037); the rebuild job rewrites older ones */
+  index_version: Generated<string>;
   trigram_text: Generated<string>;
   tsv: unknown; // written with to_tsvector('simple', ...) in SQL
   phone_digits: string | null;

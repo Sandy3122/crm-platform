@@ -773,7 +773,10 @@ describe('A7 named-field filter (PADR-036)', () => {
       permission: 'health_data.view',
       classification: 'health',
     });
-  const plain = viewerFor(grant(['locations.view'], L4), 'locations.view', fields);
+  // the field permission tenant-wide: the record read path shows a custom field only then (M8-06 audit H2), so the
+  // filter asks the same; a Location-scoped grant of the field permission gets 403 (scoped viewer below)
+  const plain = viewerFor(grant(['locations.view']), 'locations.view', fields);
+  const scopedOnly = viewerFor(grant(['locations.view'], L4), 'locations.view', fields);
   const clinical = viewerFor(grant(['locations.view', 'health_data.view']), 'locations.view', fields);
   const noCatalogue = viewerFor(grant(['locations.view', 'health_data.view']), 'locations.view');
   const dubai = uuidv7();
@@ -817,6 +820,12 @@ describe('A7 named-field filter (PADR-036)', () => {
         await find({ name: 'filter', namedFieldFilter: { fieldId: 'contact.city', value: 'PUNE' } }, plain),
       ),
     ).toEqual([pune]);
+  });
+
+  it('a field permission held at one Location only does not open the filter (403), as the read path hides the field', async () => {
+    await expect(
+      find({ namedFieldFilter: { fieldId: 'contact.city', value: 'dubai' } }, scopedOnly),
+    ).rejects.toMatchObject({ code: 'filter_not_permitted' });
   });
 
   it('a filter on a field the viewer cannot read throws 403 filter_not_permitted from the search itself', async () => {

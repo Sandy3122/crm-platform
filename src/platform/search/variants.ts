@@ -7,11 +7,14 @@
 // written four ways. Both sides fold them into one token, `abdul` + the resolved second part ("abdulrahman"), so
 // they find each other and a plain "Rahman" does not match a query for "Abdulrahman".
 
-export const VARIANT_VERSION = '2026-11-02.1';
+import { ARABIC_LATIN_PACK, INDEX_VERSION, INDIAN_LATIN_PACK } from './packs.ts';
+
+/** The version every search row is written with: the packs and the engine together (M8-04). */
+export const VARIANT_VERSION = INDEX_VERSION;
 
 type VariantMap = ReadonlyMap<string, string>;
 
-function buildMap(groups: readonly string[][]): VariantMap {
+function buildMap(groups: readonly (readonly string[])[]): VariantMap {
   const m = new Map<string, string>();
   for (const group of groups) {
     const canonical = (group[0] as string).toLowerCase();
@@ -20,89 +23,8 @@ function buildMap(groups: readonly string[][]): VariantMap {
   return m;
 }
 
-const ARABIC_NAME_GROUPS: readonly string[][] = [
-  // Mohammed variants
-  ['mohammed', 'muhammad', 'mohamed', 'mohammad', 'muhammed', 'mohamad', 'muhamed'],
-  // Ahmed variants
-  ['ahmed', 'ahmad', 'ahamed'],
-  // Abdul / Abdel / Abdal (a lone first part; compounds are folded by foldCompounds)
-  ['abdul', 'abdel', 'abdal', 'abd', 'abdool', 'abdoul'],
-  // Rahman variants (second part of Abdul Rahman; compounds are folded, never mapped to the bare part)
-  ['rahman', 'rahaman', 'rehman'],
-  // Ali variants
-  ['ali', 'aly'],
-  // Omar variants
-  ['omar', 'umar', 'umer'],
-  // Yousef variants
-  ['yousef', 'yousuf', 'youssef', 'yousif', 'yusuf', 'yussef', 'yosef', 'joseph'],
-  // Ibrahim variants
-  ['ibrahim', 'ibraheem', 'ebrahim'],
-  // Hassan variants
-  ['hassan', 'hasan', 'hasen'],
-  // Hussein variants
-  ['hussein', 'husain', 'hussain', 'husein', 'hossein'],
-  // Khalid variants
-  ['khalid', 'khaled'],
-  // Karim variants
-  ['karim', 'kareem', 'kariem'],
-  // Nasser / Nasir variants
-  ['nasser', 'nasir', 'naseer', 'nasr'],
-  // Saleh variants
-  ['saleh', 'salih', 'salah'],
-  // Tariq variants
-  ['tariq', 'tareq', 'tarek'],
-  // Rashid variants
-  ['rashid', 'rasheed'],
-  // Faisal variants
-  ['faisal', 'faisel', 'faysal'],
-  // Bin / Ibn
-  ['bin', 'ibn'],
-  // Al- prefix variants
-  ['al', 'el'],
-  // Fatima variants
-  ['fatima', 'fatimah', 'fatema', 'fatemah'],
-  // Aisha variants
-  ['aisha', 'aysha', 'ayesha', 'aesha'],
-  // Khadija variants
-  ['khadija', 'khadijah', 'khadeeja'],
-  // Maryam variants
-  ['maryam', 'mariam', 'maryem'],
-  // Layla variants
-  ['layla', 'laila', 'leila', 'leyla'],
-];
-
-const INDIAN_NAME_GROUPS: readonly string[][] = [
-  // Suresh variants
-  ['suresh', 'sureesh'],
-  // Rajesh variants
-  ['rajesh', 'rajeesh'],
-  // Krishna variants
-  ['krishna', 'krushna', 'krsna'],
-  // Lakshmi variants
-  ['lakshmi', 'laxmi', 'lakshamy'],
-  // Ganesh variants
-  ['ganesh', 'ganesha', 'ganesa'],
-  // Vishnu variants
-  ['vishnu', 'vishno', 'bisnu'],
-  // Shiva variants
-  ['shiva', 'shiv', 'siva'],
-  // Priya variants
-  ['priya', 'priyaa'],
-  // Ramesh variants
-  ['ramesh', 'rameesh'],
-  // Venkatesh variants
-  ['venkatesh', 'venkatheesh', 'venkatesa'],
-  // Subramanian variants
-  ['subramanian', 'subramaniam', 'subrahmaniam', 'subrahmanyam'],
-  // Srinivas variants
-  ['srinivas', 'shrinivas', 'sreenivas'],
-  // Narasimha variants
-  ['narasimha', 'narsimha', 'narasimhan'],
-  // Anand variants
-  ['anand', 'aanand'],
-  // Patel variants
-  ['patel', 'patil'],
-];
+const ARABIC_NAME_GROUPS = ARABIC_LATIN_PACK.groups;
+const INDIAN_NAME_GROUPS = INDIAN_LATIN_PACK.groups;
 
 const arabicMap = buildMap(ARABIC_NAME_GROUPS);
 const indianMap = buildMap(INDIAN_NAME_GROUPS);

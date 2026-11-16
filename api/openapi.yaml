@@ -341,7 +341,16 @@ paths:
         or `external_ref` (an exact match, for example a practice-system PIN). Refusals carry a fixed field and code
         (`request`/`no_term`, `name`/`too_short`, `phone`/`too_short`, `cursor`/`invalid`) and never the text sent.
         At most 50 per page, in id order, with an opaque cursor and no totals; a page can hold fewer results than the
-        limit and still have a `next_cursor`.
+        limit and still have a `next_cursor`. Searches and suggestions share one per-user rate (60 a minute): past it
+        the answer is 429 `rate_limited` with Retry-After.
+
+        `entity_type: company` and `entity_type: inquiry` (Leads) search by `name` only (`phone`, `external_ref`,
+        `external_ref_scope`, `text`, `field_id` and `field_value` are 400 `unsupported` on that field). Companies
+        need `companies.view` in any scope (403 without it, as for the Company list); every active Company may be
+        found, archived ones never. A Lead is found by its Contact's name and needs `inquiries.view` (403 without it);
+        it appears only inside the caller's `inquiries.view` Locations and only when the caller may also see its
+        Contact (`contacts.view` where the Contact lives), the Contact is active and not held. Closed Leads are found
+        too; the result carries the outcome. These results set `entity_type`; Contact results are unchanged.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
       requestBody:
@@ -355,6 +364,71 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/search/held:
+    post:
+      operationId: searchHeld
+      tags: [Search]
+      summary: Search held records by name (audited)
+      description: >
+        Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs
+        `retention_hold.view` tenant-wide and `contacts.view` (a Location grant); a signed-in staff member only. Without
+        them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`) with the result count
+        only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results
+        are active held Contacts inside the caller's Locations, as the same references as `POST /v1/search`. `name` is
+        required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`,
+        `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page,
+        in id order, with an opaque cursor and no totals.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HeldSearchRequest' }
+      responses:
+        '200':
+          description: A page of matching held records (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResultPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/search/suggest:
+    post:
+      operationId: searchSuggest
+      tags: [Search]
+      summary: Autocomplete names of records the caller may see
+      description: >
+        The prefix travels in the JSON body only, never in the URL. Read-only: no Idempotency-Key. Serves
+        `entity_type: contact` for now; any other value is 400 `bad_request` (`entity_type`/`unsupported`). Needs
+        `contacts.view` (a Location grant, or the treating-doctor scope); without it 403 `forbidden`. Up to 10 display
+        names of the Contacts the caller may see, with the same rules as `POST /v1/search`: active ones inside their
+        Locations or treated by them; held, erased and merged Contacts never appear. A suggestion is the Contact's own
+        name, never a word of a free-text field. No cursor and no totals. Searches and suggestions share one per-user
+        rate (60 a minute): past it the answer is 429 `rate_limited` with Retry-After, and other users are not slowed.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestRequest' }
+      responses:
+        '200':
+          description: Up to 10 suggestions (references and display names only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestPage' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -5661,7 +5735,7 @@ components:
       schema: { type: string, minLength: 1, maxLength: 255 }
   responses:
     RateLimited:
-      description: Rate limit reached (per tenant or per client). Retry after the given seconds.
+      description: Rate limit reached (per tenant, per client, or per user for searches). Retry after the given seconds.
       headers:
         Retry-After:
           description: Seconds until a request can succeed.
@@ -6666,12 +6740,52 @@ components:
       properties:
         entity_type:
           type: string
+          description: The kind of record to search; `contact`, `company` and `inquiry` (a Lead) are served (others are 400).
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          maxLength: 200
+          description: |
+            Name words, 2+ characters each; every word must match. Exact names rank first, then names that start with
+            the word, then (for words of 5+ letters, only when the page is not full otherwise) similar spellings.
+        phone:
+          type: string
+          maxLength: 40
+          description: |
+            A phone in any format the front desk types: the trailing digits (6+), or a whole number in the local format
+            of one of the tenant's Locations ("050 123 4567") or the international one ("+971 50 123 4567", "0091 ...").
+        external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
+        external_ref_scope:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The scope the reference belongs to (a clinic for a Unite PIN); the same value in two scopes is two people.
+        text:
+          type: string
+          maxLength: 200
+          description: |
+            Words of searchable free text (custom fields flagged searchable), 2+ characters each; every word must start a
+            word of that text. Only the data tiers the caller holds are searched: a word in a hidden tier finds nothing.
+        field_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: A custom field (its definition id) to filter on by exact value; needs field_value. A field the caller may not read is 403 filter_not_permitted.
+        field_value: { type: string, minLength: 1, maxLength: 200, description: The exact value for field_id. }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+        cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
+    HeldSearchRequest:
+      type: object
+      required: [entity_type, name]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
           description: The kind of record to search; only `contact` is served so far (others are 400).
           minLength: 1
           maxLength: 40
-        name: { type: string, maxLength: 200, description: 'A prefix of each name word, 2+ characters.' }
-        phone: { type: string, maxLength: 40, description: 'The trailing digits of a phone, 6+ digits.' }
-        external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
+        name: { type: string, maxLength: 200, description: 'Name words, 2+ characters each; every word must match.' }
         limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
         cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
     SearchResult:
@@ -6688,6 +6802,18 @@ components:
         location_id: { type: [string, 'null'], format: uuid }
         date_of_birth: { type: [string, 'null'], format: date }
         phone_last4: { type: [string, 'null'], pattern: '^[0-9]{1,4}$' }
+        entity_type:
+          type: string
+          description: |
+            Set on Company and Lead results only (`company`, `inquiry`). For them `date_of_birth` and `phone_last4`
+            are null; a Company's `location_id` is null (a Company is tenant-wide); a Lead's `name` is its Contact's
+            name and its `location_id` the Lead's own Location.
+        contact_id: { type: string, format: uuid, description: A Lead's Contact (Lead results only). }
+        stage_id: { type: string, format: uuid, description: A Lead's stage (Lead results only). }
+        outcome:
+          type: string
+          enum: [open, won, lost]
+          description: A Lead's stored outcome (Lead results only); closed Leads are found too.
     SearchResultPage:
       type: object
       required: [data, next_cursor]
@@ -6697,6 +6823,38 @@ components:
           type: array
           items: { $ref: '#/components/schemas/SearchResult' }
         next_cursor: { type: [string, 'null'] }
+    SuggestRequest:
+      type: object
+      required: [entity_type, prefix]
+      additionalProperties: false
+      properties:
+        entity_type:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: '`contact` for now; any other value is 400 (`entity_type`/`unsupported`).'
+        prefix:
+          type: string
+          minLength: 2
+          maxLength: 100
+          description: The start of each name word, 2+ characters. Never echoed in an answer.
+        limit: { type: integer, minimum: 1, maximum: 10, default: 10 }
+    SuggestResult:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: "The Contact record's own display name." }
+    SuggestPage:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/SuggestResult' }
     ContactCreate:
       type: object
       required: [name]

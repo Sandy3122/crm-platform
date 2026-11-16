@@ -74,16 +74,16 @@ function reduce(state: State, action: Action): State {
   }
 }
 
-async function ask(term: Term, cursor: string | null, signal: AbortSignal) {
+async function ask(term: Term, cursor: string | null, signal: AbortSignal, limit: number) {
   return unwrap(
     await api().POST('/v1/search', {
-      body: { entity_type: 'contact', [term.kind]: term.value, limit: PAGE, ...(cursor ? { cursor } : {}) },
+      body: { entity_type: 'contact', [term.kind]: term.value, limit, ...(cursor ? { cursor } : {}) },
       signal,
     }),
   );
 }
 
-export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS) {
+export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit = PAGE) {
   const [state, dispatch] = useReducer(reduce, { phase: 'idle' } as State);
   const [attempt, again] = useReducer((n: number) => n + 1, 0);
   /** the search that is current: its controller is aborted the moment the text changes or the dialog closes */
@@ -110,7 +110,7 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS) {
     immediate.current = false;
     const timer = setTimeout(() => {
       dispatch({ type: 'loading' });
-      ask(wanted, null, signal).then(
+      ask(wanted, null, signal, limit).then(
         (page) => {
           if (!signal.aborted)
             dispatch({ type: 'page', rows: page.data, next: page.next_cursor, append: false });
@@ -125,14 +125,14 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS) {
       controller.abort();
       if (live.current?.signal === signal) live.current = null;
     };
-  }, [kind, value, attempt, debounceMs]);
+  }, [kind, value, attempt, debounceMs, limit]);
 
   const more = useCallback(() => {
     const current = live.current;
     if (!current || state.phase !== 'ready' || state.stale || !state.next || state.more === 'loading') return;
     const { signal, term: wanted } = current;
     dispatch({ type: 'more' });
-    ask(wanted, state.next, signal).then(
+    ask(wanted, state.next, signal, limit).then(
       (page) => {
         if (!signal.aborted)
           dispatch({ type: 'page', rows: page.data, next: page.next_cursor, append: true });
@@ -141,7 +141,7 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS) {
         if (!signal.aborted) dispatch({ type: 'moreFailed' });
       },
     );
-  }, [state]);
+  }, [state, limit]);
 
   const retry = useCallback(() => {
     immediate.current = true;

@@ -1,8 +1,17 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
-import { registerContactGuards, registerContactKinds } from '../modules/contact/index.ts';
-import { ensureInactivitySweep, registerInquiryKinds } from '../modules/inquiry/index.ts';
+import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
+import {
+  ensureContactSearchCurrent,
+  registerContactGuards,
+  registerContactKinds,
+} from '../modules/contact/index.ts';
+import {
+  ensureInactivitySweep,
+  ensureInquirySearchCurrent,
+  registerInquiryKinds,
+} from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import { registerTaskAutomation } from '../modules/task/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
@@ -29,6 +38,7 @@ registerContactGuards(runtime.automation);
 registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runtime.registry });
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
+registerCompanyKinds(runtime.registry);
 // the Unite poll (the API registers the same kind to enqueue it); the credential store is the same one the API uses
 registerUniteKinds(runtime.registry, {
   clock: systemClock,
@@ -72,6 +82,35 @@ const armSweeps = async () => {
       baseLog
         .with({ tenantId: t.id, correlationId })
         .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+    }
+    // search rows of an older pack or engine version are rewritten in the background (M8-04)
+    try {
+      await db.withTenant(t.id, (tx) =>
+        ensureContactSearchCurrent(tx, runtime.registry, systemClock, correlationId),
+      );
+    } catch (e) {
+      baseLog
+        .with({ tenantId: t.id, correlationId })
+        .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
+    }
+    // the same for Companies and Leads (M8-09); a Lead's row is also stale when its Contact changed after it
+    try {
+      await db.withTenant(t.id, (tx) =>
+        ensureCompanySearchCurrent(tx, runtime.registry, systemClock, correlationId),
+      );
+    } catch (e) {
+      baseLog
+        .with({ tenantId: t.id, correlationId })
+        .warn('company.search_rebuild_arm_failed', { error_code: errorCode(e) });
+    }
+    try {
+      await db.withTenant(t.id, (tx) =>
+        ensureInquirySearchCurrent(tx, runtime.registry, systemClock, correlationId),
+      );
+    } catch (e) {
+      baseLog
+        .with({ tenantId: t.id, correlationId })
+        .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
     }
   }
 };

@@ -1257,3 +1257,54 @@ The owner's instruction of 2026-11-15; PADR-046 windows (05c lines 313-373); `sr
 ### Classification
 
 Build for launch: the three modes, Sync now, the alert and check rules. Design the seam now: per-Location schedules. Not needed until measurements justify: adaptive intervals.
+
+## 14. PADR-080 — Search under row-level security: no index for the matching predicates, a per-tenant scan in two stages, and the measured trigger for a token table (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-16 in M8, after the independent M8 review found this a medium: the engine departs from accepted PADR-053 without a record). Amends PADR-053 (05d lines 274-314; ACCEPTED 2026-10-11, amended 2026-10-14, 05e §4). Under 05f > 05e > Part 2 it governs once accepted.
+
+### Decision
+
+1. **No GIN or trigram index serves the search predicates for the application role.** Under row-level security PostgreSQL may put only leakproof operators into an index condition; LIKE, array containment (`@>`, `&&`), the pg_trgm operators (`%`, `<%`) and full-text `@@` are not leakproof (checked in `pg_proc.proleakproof` on PostgreSQL 18, 2026-11-16), so for `crm_app` the planner scans the tenant's rows even with `enable_seqscan = off` (EXPLAIN as crm_app on a 100,000-row corpus; the superuser plan uses the index). Migration 000037 therefore creates none; an unused index would only slow every write.
+2. **The engine scans the tenant's rows in two stages** (`src/platform/search/index.ts`): stage 1 cheap word-prefix tests (exact name keys rank 3 per word, prefixes 2); stage 2, only when the page is not full, similar spellings (pg_trgm word similarity through two wrapper functions, threshold 0.6, words of 5+ letters, a stored shorter form of the word never counts) ranked at most 1 per word, so one cursor (rank, id) orders both stages. Measured on two tenants of 100,000 synthetic Contacts each: every query kind under 300 ms at the 95th percentile (typo 129 ms, the rest 23-78 ms).
+3. **The measured trigger for the next step**: when a tenant's search p95 (search telemetry, M8-08) passes 300 ms, or a tenant passes 300,000 search rows, a token table (`(tenant_id, kind, token, record)` with B-tree ranges; text comparisons ARE leakproof, so the index works under row-level security) is built for prefixes and exact keys. A search engine or a replica stays behind the triggers of PADR-053.
+4. **`tsv` stays written but unread** until a feature needs whole-word full-text ranking; free text is matched by word prefix on `trigram_text`, with words of sensitive and health fields stored under their field's permission (`~<permission>~<word>`, M8-06 isolation audit H1).
+
+### Problem / Context
+
+PADR-053 named `tsvector` plus pg_trgm with "the index choice (GIN or GiST) set by measurement". The measurement showed the index cannot be used by the role the application runs as, because the one tenant-isolation mechanism (PADR-003) forces a security barrier.
+
+### Alternatives
+
+(a) Indexes as PADR-053 assumed: unused under RLS (measured). (b) Mark the operators LEAKPROOF: needs a true superuser (not available on RDS) and weakens the barrier for every table. (c) A search table without RLS: breaks PADR-003. (d) A token table now: more writes, more code and another tenant table before any tenant needs it. (e) Chosen: a per-tenant scan with cheap tests, the costly test only when needed, and a measured trigger for (d).
+
+### Reason
+
+It keeps tenant isolation exactly as accepted and meets the 300 ms target with room at launch sizes (the first group is a few tens of thousands of patients).
+
+### Trade-offs
+
+Search cost grows linearly with the tenant's size; a tenant of several hundred thousand records will need the token table. Typo tolerance misses three measured short-word misspellings (fatma/fatima, rashida/rasheida, priyanka/prianka).
+
+### Risks
+
+A large tenant onboarded by import could cross the trigger quickly: the import milestone (M12) checks the row count. Telemetry is the only early warning until B8 runs at 3x peak.
+
+### Operational Impact
+
+Watch the search p95 per tenant; the trigger is an operations ticket, not a page.
+
+### Security / Scalability Impact
+
+No change to isolation (RLS and FORCE stay; the wrappers are SECURITY INVOKER; crm_app has no USAGE on schema public). Scalability is bounded per tenant by the trigger above.
+
+### Future Migration Path
+
+The token table (expand: a new table written by the same search layer, read behind the same `findCandidates`), then a search engine only on PADR-053's triggers.
+
+### Sources
+
+`test/bench/search-bench.ts` and the numbers in `docs/build/TASKS-M8.md` (M8-02, M8-03); the independent M8 review and the isolation audit of 2026-11-16; PostgreSQL 18 `pg_proc.proleakproof`; migration `current.sql` (000037).
+
+### Classification
+
+Build for launch: the two-stage scan and the telemetry. Design the seam now: the token table behind `findCandidates`. Not needed until measurements justify: a search engine or replica.
