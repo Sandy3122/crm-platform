@@ -405,7 +405,7 @@ export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Pr
   const hasText = textWords.length > 0;
   if (hasText && textWords.some((w) => [...w].length < MIN_NAME_CHARS))
     throw new SearchQueryRejected('text too short');
-  if (!hasName && !hasSuffix && !hasFull && !hasRef && !hasFilter)
+  if (!hasName && !hasSuffix && !hasFull && !hasRef && !hasFilter && !hasText)
     throw new SearchQueryRejected('no search term');
   if (hasName && (name as string).length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (hasSuffix && !hasFull && (suffix as string).length < MIN_PHONE_DIGITS)
