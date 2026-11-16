@@ -4,6 +4,8 @@
 import {
   companyErasureHook,
   companyMergeMover,
+  companySearchEntity,
+  registerCompanyKinds,
   registerCompanyPermissions,
   registerCompanyRoutes,
 } from '../modules/company/index.ts';
@@ -34,6 +36,7 @@ import {
 } from '../modules/deal/index.ts';
 import {
   inquiryErasureHook,
+  inquirySearchEntity,
   makeInquiryMergeMover,
   registerInquiryKinds,
   registerInquiryPermissions,
@@ -157,6 +160,7 @@ export function composeRuntime(
   const { registry, automation, bus, reporting } = runtime;
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
+  registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
@@ -212,8 +216,12 @@ export function composeApi(deps: {
     breakGlassAlert: breakGlass,
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
-  // POST /v1/search (M3-01): Contacts first, through the one search layer
-  registerContactSearchRoutes(server.app, server.pipeline, { clock, permissions });
+  // POST /v1/search (M3-01): Contacts, and (M8-09) Companies and Leads, through the one search layer
+  registerContactSearchRoutes(server.app, server.pipeline, {
+    clock,
+    permissions,
+    entities: [companySearchEntity, inquirySearchEntity],
+  });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
