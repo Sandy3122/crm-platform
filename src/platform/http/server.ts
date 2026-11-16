@@ -32,6 +32,8 @@ export interface ApiServer {
   readonly app: FastifyInstance;
   /** the one request pipeline; routes added before listen() use it */
   readonly pipeline: Pipeline;
+  /** the pipeline's rate limiter: routes with their own bucket (search) spend from the same one */
+  readonly limiter: RateLimiter;
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -186,6 +188,7 @@ export function buildServer(deps: {
   return {
     app,
     pipeline,
+    limiter,
     async listen() {
       await app.listen({ host: config.host, port: config.port });
       const addr = app.server.address();

@@ -7,10 +7,19 @@ import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import { findHeld, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
 import { getContacts, listContactPointsFor } from './commands.ts';
-import { bad, decodeCursor, encodeCursor, rejected, resultSchema, searchResultOf } from './search-routes.ts';
+import {
+  bad,
+  decodeCursor,
+  encodeCursor,
+  rejected,
+  resultSchema,
+  searchResultOf,
+  spendSearch,
+} from './search-routes.ts';
 
 interface HeldSearchBody {
   entity_type: string;
@@ -21,12 +30,14 @@ interface HeldSearchBody {
 
 export interface HeldSearchRouteDeps {
   clock: Clock;
+  /** the server's rate limiter: the held search spends from the same per-user search bucket (M8-08) */
+  limiter?: RateLimiter;
 }
 
 export function registerContactHeldSearchRoutes(
   app: FastifyInstance,
   pipeline: Pipeline,
-  _deps: HeldSearchRouteDeps,
+  deps: HeldSearchRouteDeps,
 ): void {
   app.post<{ Body: HeldSearchBody }>(
     '/v1/search/held',
@@ -60,6 +71,7 @@ export function registerContactHeldSearchRoutes(
       const limit = body.limit ?? MAX_PAGE;
       // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
       return pipeline.run(req, async (p) => {
+        spendSearch(deps.limiter, p.principal);
         const grants = await p.access.grants();
         const scope = grants.locations('contacts.view');
         // staff only: the audit row names a Membership. The search layer's held reach is the tenant-wide grant.

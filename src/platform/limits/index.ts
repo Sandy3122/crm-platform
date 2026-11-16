@@ -15,6 +15,8 @@ export const LIMITS = {
   ai_requests_month: { kind: 'allowance' },
   partner_api_per_minute: { kind: 'rate' },
   ui_per_minute: { kind: 'rate' },
+  /** searches (and autocomplete) per minute per user, inside the UI's share (M8-08; PROPOSED, owner row 4) */
+  search_per_user_per_minute: { kind: 'rate' },
 } as const satisfies Record<string, { kind: LimitKind }>;
 export type LimitName = keyof typeof LIMITS;
 
@@ -29,6 +31,7 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     ai_requests_month: 2_000,
     partner_api_per_minute: 60,
     ui_per_minute: 600,
+    search_per_user_per_minute: 60,
   },
   plan2: {
     locations: 10,
@@ -38,6 +41,7 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     ai_requests_month: 10_000,
     partner_api_per_minute: 300,
     ui_per_minute: 600,
+    search_per_user_per_minute: 60,
   },
 };
 
@@ -109,3 +113,6 @@ export function enforce(d: Decision): void {
 export function rateValues(plan: PlanLimits): { partnerPerMinute: number; uiPerMinute: number } {
   return { partnerPerMinute: plan.partner_api_per_minute, uiPerMinute: plan.ui_per_minute };
 }
+
+/** The per-user search rate the limiter uses when the operator sets none (the same on both plans for now). */
+export const DEFAULT_SEARCH_PER_USER_PER_MINUTE = PLANS.plan1.search_per_user_per_minute;
