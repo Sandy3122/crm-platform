@@ -192,7 +192,7 @@ function TopBar() {
 
 export function Component() {
   return (
-    <div className="flex h-screen bg-[var(--color-canvas)] text-[color:var(--color-ink)]">
+    <div className="flex h-dvh bg-[var(--color-canvas)] text-[color:var(--color-ink)]">
       <Sidebar active="today" />
       <div className="flex flex-1 flex-col overflow-hidden">
         <TopBar />
