@@ -18,6 +18,7 @@ import {
   visibleTiers,
 } from '../policy/index.ts';
 import { treatedContactIds } from '../relationship/index.ts';
+import { INDEX_VERSION } from './packs.ts';
 import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
@@ -92,6 +93,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     tier: row.tier,
     name_keys: nameKeys,
     name_text: nameKeys.join(' '),
+    index_version: INDEX_VERSION,
     trigram_text: trigramText,
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
@@ -111,6 +113,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
         name_keys: eb.ref('excluded.name_keys'),
         name_text: eb.ref('excluded.name_text'),
+        index_version: eb.ref('excluded.index_version'),
         trigram_text: eb.ref('excluded.trigram_text'),
         tsv: eb.ref('excluded.tsv'),
         phone_digits: eb.ref('excluded.phone_digits'),
@@ -285,7 +288,7 @@ function similarSpelling(term: string) {
     [...pieces].map((p) => sql<boolean>`name_text like ${`%${likeEscape(p)}%`}`),
     sql` or `,
   );
-  return sql<boolean>`(case when (${anyPiece}) then (${term} operator(public.<%) name_text) else false end)`;
+  return sql<boolean>`(case when (${anyPiece}) then platform.word_similar(${term}, name_text) else false end)`;
 }
 
 function nameStages(name: string) {
@@ -319,7 +322,7 @@ function nameStages(name: string) {
             tokens.map(
               (t) =>
                 sql<number>`(case when ${exact(t)} then ${sql.raw(String(RANK_EXACT))} when ${prefix(t)} then ${sql.raw(String(RANK_PREFIX))}
-                                  else public.word_similarity(${t}, name_text) end)`,
+                                  else platform.word_similarity(${t}, name_text) end)`,
             ),
             sql` + `,
           )})::numeric, 4)`,
@@ -560,4 +563,5 @@ export function assertFilterPermitted(
 }
 
 export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
 export { expandNameKeys } from './variants.ts';
