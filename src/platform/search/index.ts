@@ -241,6 +241,42 @@ export function viewerFor(
   } as unknown as Viewer;
 }
 
+/**
+ * The viewer of a tenant-wide entity type (M8-09): a Company has no Location, and the Company list lets every holder of
+ * the permission in any scope see every Company. A Location-scoped viewer would never match a row without Locations,
+ * so the reach is all or nothing here; tiers and held come from the grants as for every viewer.
+ */
+export function tenantWideViewer(grants: Grants, permission: string): Viewer {
+  return {
+    tiers: visibleTiers(grants),
+    locations: grants.hasAny(permission) ? 'all' : 'none',
+    canViewHeld: grants.has('retention_hold.view'),
+    treating: null,
+    canFilterField: () => false,
+  } as unknown as Viewer;
+}
+
+/**
+ * For a module's rebuild query (M8-09): does the record in `idColumn` need its search rows rewritten? A live record
+ * needs one when it has no row of this build's index version (or, with `sinceColumn`, none written at or after that
+ * time: a Lead's row carries its Contact's name, so a newer Contact means a stale row); a record that is not live needs
+ * one when any row is left. A record that rightly has no row never counts, so the hourly check finds nothing to do.
+ */
+export function searchRowsStale(
+  entityType: string,
+  idColumn: string,
+  live: ReturnType<typeof sql<boolean>>,
+  sinceColumn?: string,
+) {
+  const id = sql.ref(idColumn);
+  const fresh = sinceColumn ? sql<boolean>`s.updated_at >= ${sql.ref(sinceColumn)}` : sql<boolean>`true`;
+  return sql<boolean>`(case when ${live}
+    then not exists (select 1 from platform.search_entry s where s.entity_type = ${entityType} and s.record_id = ${id}
+                     and s.index_version = ${INDEX_VERSION} and ${fresh})
+    else exists (select 1 from platform.search_entry s where s.entity_type = ${entityType} and s.record_id = ${id})
+    end)`;
+}
+
 export interface Query {
   entityType?: string;
   /** name prefix, 2+ characters */

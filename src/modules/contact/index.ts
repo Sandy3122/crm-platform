@@ -17,6 +17,7 @@ export {
   erasedProblem,
   findContactsByPoint,
   getContact,
+  getContacts,
   listContactPoints,
   listContactPointsFor,
   listContacts,
@@ -103,7 +104,12 @@ export {
   ensureContactSearchCurrent,
   rebuildContactSearchBatch,
 } from './search-rebuild.ts';
-export { registerContactSearchRoutes, type SearchRouteDeps } from './search-routes.ts';
+export {
+  registerContactSearchRoutes,
+  type SearchEntity,
+  type SearchHit,
+  type SearchRouteDeps,
+} from './search-routes.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
