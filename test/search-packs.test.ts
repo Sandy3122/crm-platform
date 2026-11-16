@@ -1,6 +1,7 @@
 // M8-04 (PADR-053 amendment: script and language packs, "each proven", "name search proofs per supported script").
 // Every pack is versioned data with its own name-search test; a variant belongs to one group of one pack only; the
 // index version names every pack, so a change to any pack makes the rebuild job rewrite the rows.
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { INDEX_VERSION, PACKS } from '../src/platform/search/index.ts';
 import { normalizeArabic, normalizeForScript } from '../src/platform/search/scripts.ts';
@@ -87,4 +88,41 @@ describe('devanagari: normalisation only', () => {
     expect(normalizeForScript(composed)).toBe(normalizeForScript(decomposed));
     expect(normalizeForScript('सुरेश')).toBe('सुरेश');
   });
+});
+
+// Independent review M2: a change to a pack must raise its version, or old rows keep old keys with no warning. Each
+// pack's content hash is pinned to its version here: editing a group without a new version fails this test; with a new
+// version, record the new hash below (the rebuild job then rewrites the rows).
+const PINNED: Record<string, { version: string; sha256: string }> = {
+  'arabic-latin': {
+    version: '2026-11-02.1',
+    sha256: '2f2866829e4eb6f2a87fc42e779d00d2a60689f91b60f662026ba02757817f87',
+  },
+  'indian-latin': {
+    version: '2026-11-02.1',
+    sha256: '5fc0f35aec979d9b6a0e50df3b7b8174ac244e65682cb15d76659b86cf7840e1',
+  },
+  'arabic-script': {
+    version: '2026-11-16.1',
+    sha256: '4cd4f93a9893fdf8e1a107d63daa0687667d6f9874027a7c4475de6758de95f9',
+  },
+  devanagari: {
+    version: '2026-11-16.1',
+    sha256: 'c7b9c3fe02783b70594df1838a36cae8ce479d20da74bd247704a6daa0e1f281',
+  },
+};
+const contentHash = (p: (typeof PACKS)[number]) =>
+  createHash('sha256')
+    .update(JSON.stringify({ script: p.script, groups: p.groups }))
+    .digest('hex');
+
+describe('a pack change raises its version', () => {
+  it.each(PACKS.map((p) => [p.id, p] as const))(
+    '%s: the content matches the hash pinned to its version',
+    (_id, p) => {
+      const pin = PINNED[p.id];
+      expect(pin, 'pin the new pack here').toBeDefined();
+      expect({ version: p.version, sha256: contentHash(p) }).toEqual(pin);
+    },
+  );
 });

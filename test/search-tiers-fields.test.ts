@@ -245,5 +245,53 @@ describe('migration and audit review fixes (H1, H2, M1)', () => {
     expect(await find(RECEPTION, { text: 'archivewordzz' })).toEqual([]);
     // the name still finds the person while the row waits for its rebuild
     expect(await find(RECEPTION, { name: 'archivo' })).toEqual([id]);
+    // the rebuild rewrites the rows: the other fields' words match again, the archived field's never
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const { rebuildContactSearchBatch } = await import('../src/modules/contact/index.ts');
+      await rebuildContactSearchBatch(tx, clock, 1000);
+    });
+    expect(await find(DENTIST, { text: 'bruxism' })).toEqual([ids.health]);
+    expect(await find(RECEPTION, { text: 'archivewordzz' })).toEqual([]);
+  });
+});
+
+describe('independent review fix H3: the tier predicate for a viewer scoped to one Location', () => {
+  it('a front desk scoped to the Location finds no health-only word; with health_data.view tenant-wide it does', async () => {
+    const loc = A.locationIds[0] as string;
+    const frontDesk = new Grants([
+      { permission: 'contacts.view', scope: { type: 'location', locationId: loc } },
+    ]);
+    expect(await find(frontDesk, { text: 'bruxism' })).toEqual([]);
+    expect(await find(frontDesk, { name: 'tiervo', text: 'bruxism' })).toEqual([]);
+    const scopedDentist = new Grants([
+      { permission: 'contacts.view', scope: { type: 'location', locationId: loc } },
+      { permission: 'health_data.view', scope: { type: 'tenant' } },
+    ]);
+    expect(await find(scopedDentist, { text: 'bruxism' })).toEqual([ids.health]);
+  });
+
+  it('the tier predicate itself: an untagged word in a health row is hidden from a Location-scoped front desk', async () => {
+    // written straight through the search layer (no permission tag): only the tier predicate stands in the way
+    const loc = A.locationIds[0] as string;
+    const id = uuidv7();
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const { writeSearchRow } = await import('../src/platform/search/index.ts');
+      await writeSearchRow(tx, clock, {
+        entityType: 'contact',
+        recordId: id,
+        tier: 'health',
+        nameKeys: ['Rawtier Epsilon'],
+        text: 'rawhealthwordzz',
+        locationIds: [loc],
+      });
+    });
+    const frontDesk = new Grants([{ permission: 'contacts.view', scope: { type: 'location', locationId: loc } }]);
+    expect(await find(frontDesk, { text: 'rawhealthwordzz' })).toEqual([]);
+    expect(await find(frontDesk, { name: 'rawtier' })).toEqual([]);
+    const scopedDentist = new Grants([
+      { permission: 'contacts.view', scope: { type: 'location', locationId: loc } },
+      { permission: 'health_data.view', scope: { type: 'tenant' } },
+    ]);
+    expect(await find(scopedDentist, { text: 'rawhealthwordzz' })).toEqual([id]);
   });
 });
