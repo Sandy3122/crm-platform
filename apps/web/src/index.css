@@ -173,6 +173,16 @@ body {
   outline-offset: 2px;
 }
 
+/* The properties a control changes between its states (hover, press, focus, selected, disabled). Used instead of
+   `transition-all`, which would also animate layout properties; the duration still comes from `duration-*`. */
+@utility transition-controls {
+  transition-property:
+    color, background-color, background-image, border-color, text-decoration-color, box-shadow, opacity,
+    scale, filter, outline-color, outline-width, outline-offset;
+  transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
+  transition-duration: var(--tw-duration, var(--default-transition-duration));
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,
