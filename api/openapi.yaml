@@ -6669,9 +6669,24 @@ components:
           description: The kind of record to search; only `contact` is served so far (others are 400).
           minLength: 1
           maxLength: 40
-        name: { type: string, maxLength: 200, description: 'A prefix of each name word, 2+ characters.' }
-        phone: { type: string, maxLength: 40, description: 'The trailing digits of a phone, 6+ digits.' }
+        name:
+          type: string
+          maxLength: 200
+          description: |
+            Name words, 2+ characters each; every word must match. Exact names rank first, then names that start with
+            the word, then (for words of 5+ letters, only when the page is not full otherwise) similar spellings.
+        phone:
+          type: string
+          maxLength: 40
+          description: |
+            A phone in any format the front desk types: the trailing digits (6+), or a whole number in the local format
+            of one of the tenant's Locations ("050 123 4567") or the international one ("+971 50 123 4567", "0091 ...").
         external_ref: { type: string, maxLength: 100, description: An exact External Reference value. }
+        external_ref_scope:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The scope the reference belongs to (a clinic for a Unite PIN); the same value in two scopes is two people.
         limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
         cursor: { type: string, minLength: 1, maxLength: 200, description: Opaque cursor from a previous page. }
     SearchResult:

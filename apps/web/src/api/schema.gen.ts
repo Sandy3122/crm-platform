@@ -3326,12 +3326,20 @@ export interface components {
         SearchRequest: {
             /** @description The kind of record to search; only `contact` is served so far (others are 400). */
             entity_type: string;
-            /** @description A prefix of each name word, 2+ characters. */
+            /**
+             * @description Name words, 2+ characters each; every word must match. Exact names rank first, then names that start with
+             *     the word, then (for words of 5+ letters, only when the page is not full otherwise) similar spellings.
+             */
             name?: string;
-            /** @description The trailing digits of a phone, 6+ digits. */
+            /**
+             * @description A phone in any format the front desk types: the trailing digits (6+), or a whole number in the local format
+             *     of one of the tenant's Locations ("050 123 4567") or the international one ("+971 50 123 4567", "0091 ...").
+             */
             phone?: string;
             /** @description An exact External Reference value. */
             external_ref?: string;
+            /** @description The scope the reference belongs to (a clinic for a Unite PIN); the same value in two scopes is two people. */
+            external_ref_scope?: string;
             /** @default 50 */
             limit: number;
             /** @description Opaque cursor from a previous page. */
