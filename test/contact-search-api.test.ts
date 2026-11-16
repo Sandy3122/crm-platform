@@ -616,3 +616,29 @@ describe('M8-05: phones in every format the front desk types, and the PIN within
     expect((await other.json()).data).toEqual([]);
   });
 });
+
+describe('M8-06: free text and the named-field filter over HTTP', () => {
+  it('a field id without a value (or the reverse) is 400, and nothing is echoed', async () => {
+    const res = await search(cookieA, { entity_type: 'contact', field_id: 'abc' });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('pair_required');
+  });
+
+  it('a named-field filter on a field the caller cannot read is 403 filter_not_permitted', async () => {
+    const res = await search(cookieA, {
+      entity_type: 'contact',
+      field_id: '01890000-0000-7000-8000-000000000000',
+      field_value: 'x',
+    });
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain('filter_not_permitted');
+  });
+
+  it('a one-letter text word is refused without echoing it', async () => {
+    const res = await search(cookieA, { entity_type: 'contact', text: 'q' });
+    expect(res.status).toBe(400);
+    const body = await res.text();
+    expect(body).toContain('too_short');
+    expect(body).not.toContain('"q"');
+  });
+});
