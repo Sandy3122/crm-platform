@@ -6,7 +6,7 @@ export function Textarea({ className, ...props }: TextAreaProps) {
     <AriaTextArea
       className={(values) =>
         cn(
-          'min-h-20 w-full resize-y rounded-[var(--radius-control)] border border-[color:var(--color-line)] bg-[var(--color-surface)] px-3 py-2 text-[length:var(--text-base)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] outline-none transition-controls duration-[var(--duration-normal)] placeholder:text-[color:var(--color-muted)] data-[focused]:border-[color:var(--color-accent)] data-[focused]:outline-2 data-[focused]:outline-offset-[-1px] data-[focused]:outline-[color:var(--color-focus)] data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50',
+          'min-h-20 w-full resize-y rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 py-2 text-[length:var(--text-base)] text-[color:var(--color-ink)] shadow-[var(--shadow-button)] outline-none transition-controls duration-[var(--duration-normal)] placeholder:text-[color:var(--color-muted)] data-[focused]:border-[color:var(--color-accent)] data-[focused]:outline-2 data-[focused]:outline-offset-[-1px] data-[focused]:outline-[color:var(--color-focus)] data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50',
           typeof className === 'function' ? className(values) : className,
         )
       }
