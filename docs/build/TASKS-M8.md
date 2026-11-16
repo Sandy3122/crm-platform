@@ -42,14 +42,16 @@ Facts the owner must supply: none to build. The clinic's review of the variant s
 ---
 
 ## M8-01 Own-words check, synthetic corpus and baseline
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-053, 036
+Status: done 2026-11-16 (Claude Code, branch `m8-search`) · Depends on: none · Migration: no · Decisions: PADR-053, 036
+**Evidence (2026-11-16):** `test/bench/search-bench.ts` (outside `npm test`): a seeded generator (Arabic and Indian names in English letters, Western, Arabic script, Devanagari; UAE and India phones), two tenants of 100,000 search rows each sharing the table, `ANALYZE` as the superuser, `findCandidates` timed as crm_app. Baseline on the old prefix engine (one tenant): p95 3-33 ms for hits (the scan stopped at the first 50 rows), 96 ms for a typo with no hit (a full scan that found nothing).
 Steps: (1) the own-words check `Search` was asked on 2026-11-16 and not answered in the owner's own words (recorded in `STAGE17.md`, not counted; the owner said to go on with the recommended answers); (2) a seeded generator for 100,000 synthetic Contacts (Arabic, Latin Indian, Devanagari and Western names, phones in both packs) and a timing script that reports p50 and p95 per query kind; (3) record the baseline on the current prefix search.
 - [ ] Generator is deterministic; no real names or numbers.
 - [ ] Baseline p95 recorded in this file for name, phone, PIN and external-ref queries.
 Reviewers: none.
 
 ## M8-02 Migration: pg_trgm, indexes and the word-character proof
-Status: todo · Depends on: M8-01 · Migration: **next free number** · Decisions: PADR-053 (index by measurement; Arabic proof on the managed database)
+Status: done 2026-11-16 (Claude Code, branch `m8-search`; migration in `current.sql`, NOT committed: the owner's `db:commit`) · Depends on: M8-01 · Migration: **next free number** · Decisions: PADR-053 (index by measurement; Arabic proof on the managed database)
+**Evidence (2026-11-16):** measured with EXPLAIN as crm_app: under row-level security PostgreSQL uses an index only for leakproof operators; LIKE, `@>`, the pg_trgm operators and `@@` are not leakproof, so every GIN or trigram index goes unused (a sequential scan even when 4% of rows match). **Decision: no such index is created** (it would only slow writes); text comparisons are leakproof, so a token table with B-tree ranges is the measured next step if a tenant outgrows a scan. Migration (in `current.sql`, schema 37): `name_text` (kept by a trigger from `name_keys`, so an older build's writes stay findable during a rolling deploy), `index_version`, and two wrappers `platform.word_similarity` / `platform.word_similar` (SQL-standard bodies; crm_app has EXECUTE on them and NO usage on schema public). `migration-reviewer`: two mediums (rolling deploy, the schema grant), both fixed as described; lows noted below. Word characters proven on PostgreSQL 18 as crm_app: `test/search-scripts-db.test.ts` (Arabic and Devanagari: two lexemes, trigram similarity, prefix search, no cross-script match, no public USAGE, the trigger).
 Steps: (1) `pg_trgm` and the GIN (or GiST, by measurement) indexes on `trigram_text` and `tsv`, and a phone index if the baseline needs it; (2) a database test that Arabic and Devanagari letters count as word characters for pg_trgm and the `simple` full-text configuration, and that a query in one script never matches another script; (3) record the measured choice and thresholds.
 - [ ] `db-catalog` passes; `migration-reviewer` has no open high or medium.
 - [ ] The Arabic and Indic word-character tests pass on PostgreSQL 18.
@@ -57,7 +59,8 @@ Steps: (1) `pg_trgm` and the GIN (or GiST, by measurement) indexes on `trigram_t
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M8-03 Name engine: similarity, ranking and exact-first
-Status: todo · Depends on: M8-02 · Migration: no · Decisions: PADR-053
+Status: done 2026-11-16 (Claude Code, branch `m8-search`) · Depends on: M8-02 · Migration: no · Decisions: PADR-053
+**Evidence (2026-11-16):** two-stage ranked engine in `findCandidates`: stage 1 cheap word-prefix tests (exact key 3, prefix 2 per word); stage 2 (only when the page is not full) similar spellings for words of 5+ letters, prefiltered by a three-letter piece, ranked by word similarity (below 2 per word). The cursor carries (rank, id). Typo threshold measured: misspellings score 0.50-0.90, different names up to 0.50 (ashok/asha, stalehold/stale), so **0.6**: no different name in the measured sets; three short-word misspellings (fatma/fatima, rashida/rasheida, priyanka/prianka) are known misses kept visible in the tests. `test/search-ranking.test.ts` 25 tests (order, threshold pairs, known misses, paging of 18 matches in pages of 7 with no repeat and non-increasing rank, another tenant never contributes). **p95 on two tenants of 100,000:** name common 40 ms, two words 42, scoped 78, short prefix 61, rare prefix 71, typo 129, Arabic 62, Devanagari 51, phone suffix 49, full phone 23, external ref 39 — all under 300 ms.
 Steps: use the trigram and full-text columns in `findCandidates`: exact keys first, then similarity for typos and partial names, with the thresholds from M8-02; names 2+ characters; keep keyset paging and the 50 cap; no totals.
 - [ ] "Mohammed" finds "Muhammad"; "Abdul Rahman" finds "Abdulrahman"; one typo finds the name; exact matches rank above similar ones.
 - [ ] Mutation check: removing the tier predicate fails a named test.
@@ -65,7 +68,8 @@ Steps: use the trigram and full-text columns in `findCandidates`: exact keys fir
 Isolation: a similar name in another tenant never appears. Reviewers: isolation-auditor.
 
 ## M8-04 Script and language packs, and the rebuild job
-Status: todo · Depends on: M8-03 · Migration: no · Decisions: PADR-053 amendment (packs, a proof per supported script)
+Status: done 2026-11-16 (Claude Code, branch `m8-search`) · Depends on: M8-03 · Migration: no · Decisions: PADR-053 amendment (packs, a proof per supported script)
+**Evidence (2026-11-16):** `src/platform/search/packs.ts`: four packs (arabic-latin, indian-latin, arabic-script, devanagari), each with id, dated version and script; `INDEX_VERSION` names the engine and every pack; every row carries it. `contact.search_rebuild` (pool d, priority 3, ordering and dedupe key, no payload) rewrites stale or missing rows of live Contacts in batches through `indexContact`; the worker's hourly loop enqueues it only when a stale row exists. **Bug found and fixed:** the old `rebuildContactSearch` dropped External References (a PIN search found nobody after a rebuild); it now uses `indexContact`. Tests: `test/search-packs.test.ts` 18, `test/contact-search-rebuild.test.ts` 3 (stale and missing rows rewritten, never enqueued twice, second run writes nothing, other tenant untouched). The seed list for the clinic's review is still to be written (`docs/status/SEARCH-VARIANT-SEED.md`, M8-12).
 Steps: (1) split `variants.ts` and `scripts.ts` into packs (Arabic, Latin Indian names, Devanagari), each with its own version, seed and tests; (2) the seed list for the clinic's review written to a plain file (`docs/status/SEARCH-VARIANT-SEED.md`, synthetic names only); (3) a work kind that rebuilds search rows in batches after a pack version changes (pool d, idempotent, no personal data in the work item).
 - [ ] Each pack has its own name-search test per script; search stays within the script.
 - [ ] A pack version bump re-indexes every Contact; running the job twice changes nothing.
@@ -73,14 +77,16 @@ Steps: (1) split `variants.ts` and `scripts.ts` into packs (Arabic, Latin Indian
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M8-05 Phone and PIN filters through the route
-Status: todo · Depends on: M8-03 · Migration: no · Decisions: PADR-053, 015 Stage 11 note
+Status: done 2026-11-16 (Claude Code, branch `m8-search`) · Depends on: M8-03 · Migration: no · Decisions: PADR-053, 015 Stage 11 note
+**Evidence (2026-11-16):** a typed phone is read with the phone country of every Location of the tenant: each valid reading matches the full number exactly, the digits as typed also match as last digits (6+). PIN: `external_ref_scope` picks the clinic. Tests in `test/contact-search-api.test.ts` (UAE "050 123 4567", "+971 ...", "00971 ...", "501234567", last 7; India "99990 12345", "+91 ...", "0091 ...", last 6; 5 digits refused without echo; no cross-tenant number; the same PIN at two clinics). Mutation: removing the full-number match fails 3 named tests.
 Steps: the route normalises a phone with the Location's default country (UAE and India packs: "+971 50…", "050…", "0091…" find one Contact); exact match, and suffix from 6 digits; PIN as an exact match within its clinic (the same PIN at two clinics is two people); additive fields in `SearchRequest`.
 - [ ] Phone formats in both packs find one Contact; a 5-digit suffix is refused (400 with an existing code).
 - [ ] A PIN of clinic A never matches clinic B.
 Reviewers: isolation-auditor.
 
 ## M8-06 Tiers, health permission and `searchable` fields
-Status: todo · Depends on: M8-03 · Migration: no · Decisions: PADR-036 (`05d` 296-297, 539)
+Status: done 2026-11-16 (Claude Code, branch `m8-search`) · Depends on: M8-03 · Migration: no · Decisions: PADR-036 (`05d` 296-297, 539)
+**Evidence (2026-11-16):** Contacts are indexed per tier: normal always (name, phone, references, normal searchable text), sensitive and health only when they hold searchable content. Free text takes active text fields flagged searchable whose permission is none or the tier's own; a field with another permission is reachable only through the named-field filter. `POST /v1/search` takes `text` and `field_id`/`field_value` (403 `filter_not_permitted` for a hidden, unknown or other-tenant field). Archiving a field marks the entity's rows stale (rebuilt by the hourly check: **gap**, up to an hour). Tests: `test/search-tiers-fields.test.ts` 8 (a health-only word: nothing for a receptionist, found by a dentist, no rank difference; unsearchable and own-permission fields never in free text; named filter and 403), route tests in `test/contact-search-api.test.ts`. Mutation: dropping the tier predicate fails a named test. Bug found and fixed while testing: a text-only search was refused as "no search term".
 Steps: (1) index the sensitive and health tiers on product code (one row per record and tier); (2) feed `searchable` custom-field values into `trigram_text` and `field_values` (default on for normal text, off for sensitive and health); (3) the named-field filter through the route, 403 `filter_not_permitted` when the viewer cannot read the field; (4) counts, snippets and ranking only from readable tiers.
 - [ ] A word that exists only in a health-tier field finds nothing for a receptionist, shows no count difference and no snippet, and finds the record for a holder of the health permission (A7).
 - [ ] A hidden named-field filter answers 403; the free-text box never errors.
