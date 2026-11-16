@@ -35,12 +35,13 @@ export function TopBar({ onCommandPaletteOpen }: TopBarProps) {
       <button
         type="button"
         onClick={onCommandPaletteOpen}
-        aria-label="Search or go to…"
+        aria-label={t('palette.search', 'Search or go to…')}
+        aria-keyshortcuts="Meta+K Control+K"
         className="ms-2 flex h-8 flex-1 max-w-sm items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-control-border)] bg-[var(--color-canvas)] px-3 text-[length:var(--text-sm)] text-[var(--color-muted)] transition-colors duration-[var(--duration-fast)] hover:border-[var(--color-ink)]"
       >
         <Icon icon={Search} name="Search" className="size-3.5 shrink-0" />
         <span className="hidden flex-1 text-start sm:inline" aria-hidden="true">
-          Search or go to…
+          {t('palette.search', 'Search or go to…')}
         </span>
         <Kbd className="ms-auto hidden sm:inline">
           <bdi>⌘K</bdi>
