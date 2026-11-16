@@ -1,7 +1,11 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
-import { registerContactGuards, registerContactKinds } from '../modules/contact/index.ts';
+import {
+  ensureContactSearchCurrent,
+  registerContactGuards,
+  registerContactKinds,
+} from '../modules/contact/index.ts';
 import { ensureInactivitySweep, registerInquiryKinds } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import { registerTaskAutomation } from '../modules/task/index.ts';
@@ -72,6 +76,16 @@ const armSweeps = async () => {
       baseLog
         .with({ tenantId: t.id, correlationId })
         .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+    }
+    // search rows of an older pack or engine version are rewritten in the background (M8-04)
+    try {
+      await db.withTenant(t.id, (tx) =>
+        ensureContactSearchCurrent(tx, runtime.registry, systemClock, correlationId),
+      );
+    } catch (e) {
+      baseLog
+        .with({ tenantId: t.id, correlationId })
+        .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
     }
   }
 };
