@@ -11,7 +11,13 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { findCandidates, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
+import {
+  type Candidate,
+  findCandidates,
+  MAX_PAGE,
+  SearchQueryRejected,
+  viewerFor,
+} from '../../platform/search/index.ts';
 import { getContacts, listContactPointsFor } from './commands.ts';
 
 interface SearchBody {
@@ -57,10 +63,21 @@ function rejected(e: SearchQueryRejected): never {
   }
 }
 
-function decodeCursor(cursor: string): string {
-  const id = Buffer.from(cursor, 'base64url').toString('utf8');
-  if (!isUuid(id)) return bad('cursor', 'invalid');
-  return id;
+/**
+ * The cursor is opaque: the last candidate's rank and id (`<rank>:<id>`, base64url). Ranked pages (a name query) order
+ * by rank, then id, so the cursor must carry both or pages would skip or repeat (M8-03).
+ */
+function encodeCursor(c: { recordId: string; score: number }): string {
+  return Buffer.from(`${c.score}:${c.recordId}`).toString('base64url');
+}
+
+function decodeCursor(cursor: string): { recordId: string; score: number } {
+  const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+  const at = raw.indexOf(':');
+  const score = at < 0 ? 0 : Number(raw.slice(0, at));
+  const recordId = at < 0 ? raw : raw.slice(at + 1);
+  if (!isUuid(recordId) || !Number.isFinite(score) || score < 0) return bad('cursor', 'invalid');
+  return { recordId, score };
 }
 
 export interface SearchRouteDeps {
@@ -123,7 +140,7 @@ export function registerContactSearchRoutes(
           undefined,
           own ? { membershipId: own.membershipId, now } : undefined,
         );
-        let candidates: { recordId: string; entityType: string }[];
+        let candidates: Candidate[];
         try {
           candidates = await findCandidates(p.tx, viewer, {
             entityType: 'contact',
@@ -131,7 +148,7 @@ export function registerContactSearchRoutes(
             ...(body.phone !== undefined ? { phoneSuffix: body.phone.replace(/\D/g, '') } : {}),
             ...(body.external_ref !== undefined ? { externalRef: body.external_ref } : {}),
             limit,
-            ...(after ? { after: { entityType: 'contact', recordId: after } } : {}),
+            ...(after ? { after: { entityType: 'contact', ...after } } : {}),
           });
         } catch (e) {
           if (e instanceof SearchQueryRejected) rejected(e);
@@ -173,8 +190,7 @@ export function registerContactSearchRoutes(
         const last = candidates.at(-1);
         return {
           data,
-          next_cursor:
-            candidates.length === limit && last ? Buffer.from(last.recordId).toString('base64url') : null,
+          next_cursor: candidates.length === limit && last ? encodeCursor(last) : null,
         };
       });
     },

@@ -25,6 +25,20 @@ export const MIN_NAME_CHARS = 2;
 export const MIN_PHONE_DIGITS = 6;
 export const MAX_PAGE = 50;
 export const SEARCH_STATEMENT_TIMEOUT_MS = 5_000;
+/**
+ * Typo tolerance (M8-03, PADR-053 "thresholds set by measurement"): a name word of at least TYPO_MIN_CHARS letters also
+ * matches a stored word whose pg_trgm word similarity is at least TYPO_THRESHOLD. The values are checked by the typo
+ * tests in test/search-ranking.test.ts (misspellings that must be found, different names that must not); the results
+ * are in docs/build/TASKS-M8.md (M8-03). Exact keys always rank above prefixes, and prefixes above similar spellings.
+ */
+export const TYPO_MIN_CHARS = 5;
+// measured 2026-11-16 (TASKS-M8 M8-03): misspellings score 0.50-0.90, different names up to 0.50 (ashok/asha, and a
+// longer word holding a shorter one: stalehold/stale). 0.6 shows no different name in the measured sets and misses
+// three short-word misspellings (fatma/fatima, rashida/rasheida, priyanka/prianka), kept as known misses in the tests.
+export const TYPO_THRESHOLD = 0.6;
+/** Rank of one query word: an exact stored key, a prefix of one, or (below 2) the similarity of a misspelling. */
+const RANK_EXACT = 3;
+const RANK_PREFIX = 2;
 
 export interface SearchRow {
   entityType: string;
@@ -77,6 +91,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     record_id: row.recordId,
     tier: row.tier,
     name_keys: nameKeys,
+    name_text: nameKeys.join(' '),
     trigram_text: trigramText,
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
@@ -95,6 +110,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
         name_keys: eb.ref('excluded.name_keys'),
+        name_text: eb.ref('excluded.name_text'),
         trigram_text: eb.ref('excluded.trigram_text'),
         tsv: eb.ref('excluded.tsv'),
         phone_digits: eb.ref('excluded.phone_digits'),
@@ -207,7 +223,15 @@ export interface Query {
   /** named field filter — if the viewer cannot read this field, 403 */
   namedFieldFilter?: { fieldId: string; value: string };
   limit?: number;
-  after?: { entityType: string; recordId: string };
+  /** the last candidate of the previous page; `score` is its rank (0 when the query has no name) */
+  after?: { entityType: string; recordId: string; score?: number };
+}
+
+/** A candidate with its rank: higher first, then by record id (the keyset the cursor carries). */
+export interface Candidate {
+  recordId: string;
+  entityType: string;
+  score: number;
 }
 
 export class SearchQueryRejected extends Error {}
@@ -221,21 +245,84 @@ function queryNameTokens(name: string): string[] {
   return resolveQueryTerm(name);
 }
 
+const likeEscape = (term: string) => term.replace(/[\\%_]/g, '\\$&');
+
+/** Prefix match of one word against the stored keys (the S17-30 rule: every query word must match). */
+const prefixOf = (term: string) =>
+  sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${`${likeEscape(term)}%`})`;
+
 function nameCondition(name: string) {
   const tokens = queryNameTokens(name);
   if (tokens.length === 0) throw new SearchQueryRejected('no name word'); // e.g. only hyphens
-  const conditions = tokens.map((term) => {
-    const like = `${term.replace(/[\\%_]/g, '\\$&')}%`;
-    return sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like})`;
-  });
-  return sql<boolean>`(${sql.join(conditions, sql` and `)})`;
+  return sql<boolean>`(${sql.join(tokens.map(prefixOf), sql` and `)})`;
 }
 
-export async function findCandidates(
-  tx: TenantTx,
-  viewer: Viewer,
-  q: Query,
-): Promise<{ recordId: string; entityType: string }[]> {
+/**
+ * The ranked name match of findCandidates (M8-03). Under row-level security PostgreSQL cannot use an index for LIKE,
+ * array containment or trigram operators (they are not leakproof), so the cost is per row of the tenant: stage 1 keeps
+ * every per-row test cheap, and the costly similarity runs only when stage 1 cannot fill the page.
+ *   stage 1: every word is a prefix of a stored word (`' ' || name_text like '% word%'`); rank per word: exact key 3,
+ *            prefix 2. A stage-1 rank is therefore at least 2 per word.
+ *   stage 2: the rest, where some word only matches as a similar spelling (`word <% name_text`, from TYPO_MIN_CHARS
+ *            letters); that word ranks by its similarity (below 1), so every stage-2 rank is below 2 per word.
+ * One cursor (rank, id) orders both stages: its rank says which stage to resume in.
+ */
+/**
+ * A similar spelling of one word, cheapest test first: the similarity runs only on rows that share at least one
+ * three-letter piece with the word (a plain LIKE; a stored word with a word similarity of 0.6 or more always shares
+ * several). `case` fixes the order: PostgreSQL would otherwise be free to run the similarity first.
+ */
+function similarSpelling(term: string) {
+  const letters = [...term];
+  const pieces = new Set<string>();
+  for (let i = 0; i + 3 <= letters.length; i++) pieces.add(letters.slice(i, i + 3).join(''));
+  const anyPiece = sql.join(
+    [...pieces].map((p) => sql<boolean>`name_text like ${`%${likeEscape(p)}%`}`),
+    sql` or `,
+  );
+  return sql<boolean>`(case when (${anyPiece}) then (${term} operator(public.<%) name_text) else false end)`;
+}
+
+function nameStages(name: string) {
+  const tokens = queryNameTokens(name);
+  if (tokens.length === 0) throw new SearchQueryRejected('no name word');
+  const prefix = (term: string) => sql<boolean>`((' ' || name_text) like ${`% ${likeEscape(term)}%`})`;
+  const exact = (term: string) => sql<boolean>`(name_keys @> array[${term}]::text[])`;
+  const typoAble = tokens.filter((t) => [...t].length >= TYPO_MIN_CHARS);
+  const allPrefix = sql<boolean>`(${sql.join(tokens.map(prefix), sql` and `)})`;
+  const stage1 = {
+    where: allPrefix,
+    rank: sql<number>`(${sql.join(
+      tokens.map(
+        (t) =>
+          sql<number>`(case when ${exact(t)} then ${sql.raw(String(RANK_EXACT))} else ${sql.raw(String(RANK_PREFIX))} end)`,
+      ),
+      sql` + `,
+    )})::numeric`,
+  };
+  const stage2 =
+    typoAble.length === 0
+      ? undefined
+      : {
+          where: sql<boolean>`(not ${allPrefix} and ${sql.join(
+            tokens.map((t) =>
+              typoAble.includes(t) ? sql<boolean>`(${prefix(t)} or ${similarSpelling(t)})` : prefix(t),
+            ),
+            sql` and `,
+          )})`,
+          rank: sql<number>`round((${sql.join(
+            tokens.map(
+              (t) =>
+                sql<number>`(case when ${exact(t)} then ${sql.raw(String(RANK_EXACT))} when ${prefix(t)} then ${sql.raw(String(RANK_PREFIX))}
+                                  else public.word_similarity(${t}, name_text) end)`,
+            ),
+            sql` + `,
+          )})::numeric, 4)`,
+        };
+  return { stage1, stage2, floor: RANK_PREFIX * tokens.length };
+}
+
+export async function findCandidates(tx: TenantTx, viewer: Viewer, q: Query): Promise<Candidate[]> {
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   let suffix = q.phoneSuffix === undefined ? undefined : digits(q.phoneSuffix);
   if (!suffix && q.rawPhone && q.phoneCountry) {
@@ -259,19 +346,19 @@ export async function findCandidates(
     throw new SearchQueryRejected('phone too short');
   if ((viewer.locations === 'none' && !viewer.treating) || viewer.tiers.length === 0) return [];
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
+  if (q.after?.score !== undefined && !Number.isFinite(q.after.score))
+    throw new SearchQueryRejected('bad cursor');
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(
     sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
   );
+  const stages = hasName ? nameStages(name as string) : undefined;
 
-  let b = tx.db
-    .selectFrom('platform.search_entry')
-    .select(['record_id', 'entity_type'])
-    .where('held', '=', false);
-  // The viewer's reach, inside the statement: a row is a candidate through a Location the viewer covers, or - for a
-  // Contact row only - through a valid relationship with a Resource linked to the viewer's Membership (M2-08). Each
-  // door has its own tiers. A viewer with no door gets nothing.
+  // The filters every stage shares: the viewer's reach, inside the statement. A row is a candidate through a Location
+  // the viewer covers, or - for a Contact row only - through a valid relationship with a Resource linked to the
+  // viewer's Membership (M2-08). Each door has its own tiers; a viewer with no door gets nothing. The rank is the best
+  // over the rows the viewer may read, so a hidden tier never raises a record's place (PADR-036).
   const throughLocations =
     viewer.locations === 'none'
       ? sql<boolean>`false`
@@ -282,31 +369,60 @@ export async function findCandidates(
     ? sql<boolean>`(entity_type = 'contact' and tier in (${sql.join(viewer.treating.tiers)})
         and record_id in (${treatedContactIds(tx, viewer.treating.membershipId, viewer.treating.now)}))`
     : sql<boolean>`false`;
-  b = b.where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
-  if (q.entityType) b = b.where('entity_type', '=', q.entityType);
-  if (q.after)
-    b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
-  if (hasName) b = b.where(nameCondition(name as string));
-  if (hasSuffix) {
-    const rev = [...(suffix as string)]
-      .reverse()
-      .join('')
-      .replace(/[\\%_]/g, '\\$&');
-    b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
-  }
-  if (hasRef) {
-    b = b.where(sql<boolean>`${q.externalRef as string} = any(external_refs)`);
-  }
-  if (filter && hasFilter) {
-    b = b.where(sql<boolean>`${fieldValueKey(filter.fieldId, filter.value)} = any(field_values)`);
-  }
-  const rows = await b
-    .groupBy(['record_id', 'entity_type'])
-    .orderBy('record_id')
-    .orderBy('entity_type')
-    .limit(limit)
-    .execute();
-  return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
+  const page = async (
+    match: { where: ReturnType<typeof sql<boolean>>; rank: ReturnType<typeof sql<number>> } | undefined,
+    after: Query['after'],
+    size: number,
+  ): Promise<Candidate[]> => {
+    let b = tx.db
+      .selectFrom('platform.search_entry')
+      .select([
+        'record_id',
+        'entity_type',
+        (match ? sql<string>`max(${match.rank})` : sql<string>`0`).as('score'),
+      ])
+      .where('held', '=', false)
+      .where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
+    if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+    if (match) b = b.where(match.where);
+    if (hasSuffix) {
+      const rev = likeEscape([...(suffix as string)].reverse().join(''));
+      b = b.where(sql<boolean>`phone_reversed like ${`${rev}%`}`);
+    }
+    if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
+    if (filter && hasFilter) {
+      b = b.where(
+        sql<boolean>`field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[]`,
+      );
+    }
+    if (!match && after) {
+      b = b.where(sql<boolean>`(record_id, entity_type) > (${after.recordId}::uuid, ${after.entityType})`);
+    }
+    let g = b.groupBy(['record_id', 'entity_type']);
+    if (match) {
+      if (after) {
+        const s = after.score ?? 0;
+        g = g.having(
+          sql<boolean>`(max(${match.rank}) < ${s}::numeric
+            or (max(${match.rank}) = ${s}::numeric
+                and (record_id, entity_type) > (${after.recordId}::uuid, ${after.entityType})))`,
+        );
+      }
+      g = g.orderBy(sql`max(${match.rank})`, 'desc');
+    }
+    const rows = await g.orderBy('record_id').orderBy('entity_type').limit(size).execute();
+    return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type, score: Number(r.score) }));
+  };
+
+  if (!stages) return page(undefined, q.after, limit);
+  const inStage2 = q.after !== undefined && (q.after.score ?? 0) < stages.floor;
+  const first = inStage2 ? [] : await page(stages.stage1, q.after, limit);
+  if (first.length >= limit || !stages.stage2) return first;
+  await tx.db.executeQuery(
+    sql`set local pg_trgm.word_similarity_threshold = ${sql.raw(String(TYPO_THRESHOLD))}`.compile(tx.db),
+  );
+  const second = await page(stages.stage2, inStage2 ? q.after : undefined, limit - first.length);
+  return [...first, ...second];
 }
 
 /** Audited held-records search, only for retention_hold.view holders. */
