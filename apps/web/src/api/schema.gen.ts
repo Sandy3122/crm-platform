@@ -3340,6 +3340,15 @@ export interface components {
             external_ref?: string;
             /** @description The scope the reference belongs to (a clinic for a Unite PIN); the same value in two scopes is two people. */
             external_ref_scope?: string;
+            /**
+             * @description Words of searchable free text (custom fields flagged searchable), 2+ characters each; every word must start a
+             *     word of that text. Only the data tiers the caller holds are searched: a word in a hidden tier finds nothing.
+             */
+            text?: string;
+            /** @description A custom field (its definition id) to filter on by exact value; needs field_value. A field the caller may not read is 403 filter_not_permitted. */
+            field_id?: string;
+            /** @description The exact value for field_id. */
+            field_value?: string;
             /** @default 50 */
             limit: number;
             /** @description Opaque cursor from a previous page. */
