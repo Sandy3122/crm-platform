@@ -1,0 +1,335 @@
+// Held-records search and the erasure review list (M8-07; PADR-042, 029, 053). POST /v1/search/held finds a held
+// Contact only for a `retention_hold.view` holder, writes exactly one `search.held_read` audit row per call with the
+// result count and never the search text; the ordinary POST /v1/search never returns a held Contact; another tenant's
+// held Contact never appears. The erasure name sweep also lists records whose free text mentions the erased name
+// (not only their name keys), never the erased record, never another tenant's. Synthetic data only.
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsModule from 'ajv-formats';
+import yaml from 'js-yaml';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type ContactCtx,
+  contactErasureKind,
+  createContact,
+  eraseContact,
+  placeContactHold,
+  registerContactHeldSearchRoutes,
+  registerContactPermissions,
+  registerContactRoutes,
+  registerContactSearchRoutes,
+  releaseContactHold,
+} from '../src/modules/contact/index.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { nameSweep, viewerFor, writeSearchRow } from '../src/platform/search/index.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
+import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+
+declare global {
+  interface Response {
+    // biome-ignore lint/suspicious/noExplicitAny: test responses are read as loose JSON
+    json(): Promise<any>;
+  }
+}
+
+let t: TestDb;
+let api: ApiHarness;
+let A: Awaited<ReturnType<typeof makeTenant>>;
+let B: Awaited<ReturnType<typeof makeTenant>>;
+let holderA: string;
+let plainA: string;
+let holderB: string;
+const registry: WorkRegistry = new WorkRegistry();
+const permissions = registerContactPermissions(platformPermissions());
+const BASE = ['locations.view', 'contacts.view', 'contacts.manage'];
+const HOLDER = [...BASE, 'retention_hold.view'];
+const logLines: string[] = [];
+const ids: Record<string, string> = {};
+
+const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
+  components: { schemas: Record<string, Record<string, unknown>> };
+};
+const addFormats = addFormatsModule as unknown as typeof addFormatsModule.default;
+const ajv = addFormats(new Ajv2020({ strict: false }));
+const validate = (name: string, value: unknown) =>
+  ajv.compile({ ...spec.components.schemas[name], components: spec.components })(value);
+
+const url = (path: string) => `${api.base}${path}`;
+const newContact = async (cookie: string, body: Record<string, unknown>): Promise<string> => {
+  const res = await fetch(url('/v1/contacts'), {
+    method: 'POST',
+    ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+    body: JSON.stringify(body),
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()).id as string;
+};
+const post = (cookie: string, path: string, body: unknown) =>
+  fetch(url(path), {
+    method: 'POST',
+    ...withSession(cookie, { 'content-type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+const names = (json: { data: { name: string }[] }) => json.data.map((c) => c.name).sort();
+const held = async (cookie: string, name: string) =>
+  names(await (await post(cookie, '/v1/search/held', { entity_type: 'contact', name })).json());
+const ordinary = async (cookie: string, name: string) =>
+  names(await (await post(cookie, '/v1/search', { entity_type: 'contact', name })).json());
+
+type Tx = Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0];
+const ctxOf = (tx: Tx, actorId: string): ContactCtx => ({
+  tx,
+  clock: api.clock,
+  registry,
+  actor: { actorType: 'membership', actorId, correlationId: uuidv7() },
+  origin: 'user',
+});
+const hold = (tenantId: string, actorId: string, id: string) =>
+  t.db.withTenant(tenantId, (tx) =>
+    placeContactHold(ctxOf(tx, actorId), id, { reason: 'other', reviewOn: '2027-01-01' }),
+  );
+const heldAudits = (tenantId: string) =>
+  t.db.withTenant(
+    tenantId,
+    async (tx) =>
+      (
+        await sql<{ action: string; actor_id: string; data: Record<string, unknown> }>`
+          select action, actor_id, data from platform.audit_log where action = 'search.held_read'
+          order by id`.execute(tx.db)
+      ).rows,
+  );
+
+beforeAll(async () => {
+  t = await createTestDb();
+  const clock = new TestClock('2026-11-16T08:00:00Z');
+  registry.register(idempotencyExpireKind(clock, () => registry));
+  registry.register(feedSequencerKind(clock, () => registry));
+  registry.register(contactErasureKind(t.db));
+  api = await startApi(t.db, clock, {
+    registry,
+    permissions,
+    logSink: (line) => logLines.push(line),
+    configure: (server) => {
+      registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions });
+      registerContactSearchRoutes(server.app, server.pipeline, { clock });
+      registerContactHeldSearchRoutes(server.app, server.pipeline, { clock });
+    },
+  });
+  A = await makeTenant(t.db, 'Held search A', 'AE');
+  B = await makeTenant(t.db, 'Held search B', 'IN');
+  holderA = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, api.clock.now(), HOLDER);
+  holderB = await makeSession(t.db, B.tenantId, B.adminMembershipId as string, api.clock.now(), HOLDER);
+  plainA = await memberWith(BASE);
+  ids.held = await newContact(holderA, {
+    name: 'Heldora Quillfen',
+    location_id: A.locationIds[0],
+    contact_points: [{ kind: 'phone', value: '050 765 4321', primary: true }],
+  });
+  ids.free = await newContact(holderA, { name: 'Heldora Openfield', location_id: A.locationIds[0] });
+  ids.heldB = await newContact(holderB, { name: 'Heldora Quillfen', location_id: B.locationIds[0] });
+  await hold(A.tenantId, A.adminMembershipId as string, ids.held);
+  await hold(B.tenantId, B.adminMembershipId as string, ids.heldB);
+});
+afterAll(async () => {
+  await api?.stop();
+  await t?.dispose();
+});
+
+describe('POST /v1/search/held', () => {
+  it('a retention_hold.view holder finds the held Contact, and only held ones, in the contract shape', async () => {
+    const res = await post(holderA, '/v1/search/held', { entity_type: 'contact', name: 'heldora' });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(validate('SearchResultPage', json)).toBe(true);
+    expect(json).toEqual({
+      data: [
+        {
+          id: ids.held,
+          name: 'Heldora Quillfen',
+          location_id: A.locationIds[0],
+          date_of_birth: null,
+          phone_last4: '4321',
+        },
+      ],
+      next_cursor: null,
+    });
+  });
+
+  it('the ordinary search never returns the held Contact, even for a holder', async () => {
+    expect(await ordinary(holderA, 'heldora')).toEqual(['Heldora Openfield']);
+    expect(await ordinary(plainA, 'heldora')).toEqual(['Heldora Openfield']);
+  });
+
+  it('is 403 forbidden without retention_hold.view, and writes no audit row', async () => {
+    const before = (await heldAudits(A.tenantId)).length;
+    const res = await post(plainA, '/v1/search/held', { entity_type: 'contact', name: 'heldora' });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+    expect(await heldAudits(A.tenantId)).toHaveLength(before);
+  });
+
+  it('writes exactly one search.held_read row per call, with the result count and no search text', async () => {
+    const before = await heldAudits(A.tenantId);
+    expect(await held(holderA, 'quillfen')).toEqual(['Heldora Quillfen']);
+    const after = await heldAudits(A.tenantId);
+    expect(after).toHaveLength(before.length + 1);
+    const row = after.at(-1);
+    expect(row).toMatchObject({ actor_id: A.adminMembershipId, data: { results: 1 } });
+    expect(JSON.stringify(row)).not.toMatch(/quillfen|heldora/i);
+    // a search that finds nothing is audited too
+    expect(await held(holderA, 'nobodyhere')).toEqual([]);
+    const third = await heldAudits(A.tenantId);
+    expect(third).toHaveLength(before.length + 2);
+    expect(third.at(-1)?.data).toEqual({ results: 0 });
+    // and the search text never reaches a log line
+    expect(logLines.join('\n')).not.toMatch(/quillfen|nobodyhere/i);
+  });
+
+  it("another tenant's held Contact never appears; each tenant's holder sees only its own", async () => {
+    const a = await (
+      await post(holderA, '/v1/search/held', { entity_type: 'contact', name: 'quillfen' })
+    ).json();
+    expect(a.data.map((r: { id: string }) => r.id)).toEqual([ids.held]);
+    const b = await (
+      await post(holderB, '/v1/search/held', { entity_type: 'contact', name: 'quillfen' })
+    ).json();
+    expect(b.data.map((r: { id: string }) => r.id)).toEqual([ids.heldB]);
+    expect(await heldAudits(B.tenantId)).toHaveLength(1);
+  });
+
+  it('a released hold leaves the held search and returns to the ordinary one', async () => {
+    const id = await newContact(holderA, { name: 'Releasa Moorvane', location_id: A.locationIds[0] });
+    await hold(A.tenantId, A.adminMembershipId as string, id);
+    expect(await held(holderA, 'releasa')).toEqual(['Releasa Moorvane']);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      releaseContactHold(ctxOf(tx, A.adminMembershipId as string), id, 'resolved'),
+    );
+    expect(await held(holderA, 'releasa')).toEqual([]);
+    expect(await ordinary(holderA, 'releasa')).toEqual(['Releasa Moorvane']);
+  });
+
+  it('a stale index row that says held, with no open hold, is filtered by the route itself', async () => {
+    const id = await newContact(holderA, { name: 'Stalemark Pendry', location_id: A.locationIds[0] });
+    await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db.updateTable('platform.search_entry').set({ held: true }).where('record_id', '=', id).execute(),
+    );
+    expect(await held(holderA, 'stalemark')).toEqual([]);
+  });
+
+  it('refusals carry a fixed field and code and never echo the text', async () => {
+    const short = await post(holderA, '/v1/search/held', { entity_type: 'contact', name: 'q' });
+    expect(short.status).toBe(400);
+    const body = await short.json();
+    expect(body.errors).toEqual([{ field: 'name', code: 'too_short' }]);
+    const other = await post(holderA, '/v1/search/held', { entity_type: 'zebrafind', name: 'heldora' });
+    expect(other.status).toBe(400);
+    expect(JSON.stringify(await other.json())).not.toMatch(/zebrafind|heldora/);
+    const noName = await post(holderA, '/v1/search/held', { entity_type: 'contact' });
+    expect(noName.status).toBe(400);
+  });
+});
+
+describe('the erasure review list', () => {
+  const keys = fingerprintKeys(randomBytes(32));
+  const grants = new Grants(
+    ['locations.view', 'contacts.view', 'retention_hold.view', 'retention.manage'].map((permission) => ({
+      permission,
+      scope: { type: 'tenant' as const },
+    })),
+  );
+
+  it('lists a record whose free text mentions the erased name, never the erased record or another tenant', async () => {
+    const loc = A.locationIds[0] as string;
+    const target = await t.db.withTenant(A.tenantId, (tx) =>
+      createContact(ctxOf(tx, A.adminMembershipId as string), { name: 'Tarvinia Bexley', locationId: loc }),
+    );
+    const note = uuidv7();
+    const unrelated = uuidv7();
+    const particleOnly = uuidv7();
+    const otherTenant = uuidv7();
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      // only the free text names the person; the record's own name is someone else
+      await writeSearchRow(tx, api.clock, {
+        entityType: 'note',
+        recordId: note,
+        tier: 'normal',
+        nameKeys: ['Visit summary'],
+        text: 'Referred by Tarvinia last spring',
+        locationIds: [loc],
+      });
+      await writeSearchRow(tx, api.clock, {
+        entityType: 'note',
+        recordId: unrelated,
+        tier: 'normal',
+        nameKeys: ['Visit summary'],
+        text: 'No mention of anyone here',
+        locationIds: [loc],
+      });
+      await writeSearchRow(tx, api.clock, {
+        entityType: 'note',
+        recordId: particleOnly,
+        tier: 'normal',
+        nameKeys: ['Visit summary'],
+        text: 'al bin abu',
+        locationIds: [loc],
+      });
+    });
+    await t.db.withTenant(B.tenantId, (tx) =>
+      writeSearchRow(tx, api.clock, {
+        entityType: 'note',
+        recordId: otherTenant,
+        tier: 'normal',
+        nameKeys: ['Visit summary'],
+        text: 'Referred by Tarvinia Bexley',
+        locationIds: [B.locationIds[0] as string],
+      }),
+    );
+    const done = await t.db.withTenant(A.tenantId, (tx) =>
+      eraseContact(ctxOf(tx, A.adminMembershipId as string), target.id, { keys, grants }),
+    );
+    expect(done.reviewRecordIds).toEqual([{ recordId: note, entityType: 'note' }]);
+    // the sweep only lists: the note's row is unchanged
+    const row = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.search_entry')
+        .select('trigram_text')
+        .where('record_id', '=', note)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(row.trigram_text).toBe('referred by tarvinia last spring');
+    // the person is not found afterwards
+    expect(await ordinary(holderA, 'tarvinia')).toEqual([]);
+    // the other tenant's sweep sees its own note, never tenant A's
+    const inB = await t.db.withTenant(B.tenantId, (tx) =>
+      nameSweep(tx, viewerFor(grants, 'contacts.view'), ['Tarvinia Bexley']),
+    );
+    expect(inB).toEqual([{ recordId: otherTenant, entityType: 'note' }]);
+  });
+});
+
+async function memberWith(perms: string[]): Promise<string> {
+  const identityId = uuidv7();
+  await t.db.withPlatform(async (tx) => {
+    await tx.db
+      .insertInto('iam.identity')
+      .values({ id: identityId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${identityId}` })
+      .execute();
+  });
+  const membershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const row = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  });
+  return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), perms);
+}

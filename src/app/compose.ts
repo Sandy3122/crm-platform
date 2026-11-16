@@ -12,6 +12,7 @@ import {
   getContact,
   registerBreakGlassRoutes,
   registerContactGuards,
+  registerContactHeldSearchRoutes,
   registerContactKinds,
   registerContactPermissions,
   registerContactRoutes,
@@ -214,6 +215,8 @@ export function composeApi(deps: {
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // POST /v1/search (M3-01): Contacts first, through the one search layer
   registerContactSearchRoutes(server.app, server.pipeline, { clock, permissions });
+  // POST /v1/search/held (M8-07): held Contacts, only for retention_hold.view, audited per use
+  registerContactHeldSearchRoutes(server.app, server.pipeline, { clock });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves
