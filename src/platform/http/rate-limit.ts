@@ -3,6 +3,7 @@
 // copy and every limit is divided by the number of copies (a shared store only on the PADR-055 E trigger).
 // Time comes from the platform clock. A 429 carries Retry-After. Per-IP limits proper sit at the WAF.
 import type { Clock } from '../clock/index.ts';
+import { DEFAULT_SEARCH_PER_USER_PER_MINUTE } from '../limits/index.ts';
 import { ProblemError } from './problems.ts';
 
 export interface RateLimitConfig {
@@ -18,6 +19,8 @@ export interface RateLimitConfig {
   preAuthPerMinute: number;
   /** signed vendor webhook requests per minute per source address (default 6000: far above normal traffic) */
   webhookPerMinute?: number;
+  /** searches per minute per user (Membership or service client), across every search route (default: the plan's 60) */
+  searchPerUserPerMinute?: number;
 }
 
 interface Bucket {
@@ -103,6 +106,19 @@ export class RateLimiter {
     this.#take([
       [`client:${tenantId}:${clientId}`, this.#cfg.partnerPerMinute * this.#cfg.clientShare],
       [`tenant:${tenantId}`, this.#cfg.partnerPerMinute],
+    ]);
+  }
+
+  /**
+   * One search by one user (M8-08): POST /v1/search, /v1/search/suggest and the held-records search share the bucket.
+   * Keyed by the tenant and the caller's own id, so one user's burst never slows another's searches.
+   */
+  search(tenantId: string, principalId: string): void {
+    this.#take([
+      [
+        `search:${tenantId}:${principalId}`,
+        this.#cfg.searchPerUserPerMinute ?? DEFAULT_SEARCH_PER_USER_PER_MINUTE,
+      ],
     ]);
   }
 
