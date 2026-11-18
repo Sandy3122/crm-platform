@@ -28,7 +28,13 @@ import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
-import { nameSweep, viewerFor, writeSearchRow } from '../src/platform/search/index.ts';
+import {
+  nameSweep,
+  nameSweepReview,
+  protectedText,
+  viewerFor,
+  writeSearchRow,
+} from '../src/platform/search/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -176,6 +182,25 @@ describe('POST /v1/search/held', () => {
     expect(await heldAudits(A.tenantId)).toHaveLength(before);
   });
 
+  it('the audit count is what was shown after the re-check, not what the index offered (isolation audit L1)', async () => {
+    const stale = await newContact(holderA, { name: 'Stalehold Verrin', location_id: A.locationIds[0] });
+    // an index row that still says held although the Contact has no hold
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`update platform.search_entry set held = true where record_id = ${stale}`.execute(tx.db),
+    );
+    const before = (await heldAudits(A.tenantId)).length;
+    const res = await post(holderA, '/v1/search/held', {
+      entity_type: 'contact',
+      name: 'stalehold',
+      limit: 1,
+    });
+    const json = await res.json();
+    expect(json).toEqual({ data: [], next_cursor: null });
+    const after = await heldAudits(A.tenantId);
+    expect(after).toHaveLength(before + 1);
+    expect(after.at(-1)?.data).toEqual({ results: 0 });
+  });
+
   it('writes exactly one search.held_read row per call, with the result count and no search text', async () => {
     const before = await heldAudits(A.tenantId);
     expect(await held(holderA, 'quillfen')).toEqual(['Heldora Quillfen']);
@@ -296,6 +321,7 @@ describe('the erasure review list', () => {
       eraseContact(ctxOf(tx, A.adminMembershipId as string), target.id, { keys, grants }),
     );
     expect(done.reviewRecordIds).toEqual([{ recordId: note, entityType: 'note' }]);
+    expect(done.reviewTruncated).toBe(false);
     // the sweep only lists: the note's row is unchanged
     const row = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db
@@ -312,6 +338,99 @@ describe('the erasure review list', () => {
       nameSweep(tx, viewerFor(grants, 'contacts.view'), ['Tarvinia Bexley']),
     );
     expect(inB).toEqual([{ recordId: otherTenant, entityType: 'note' }]);
+  });
+});
+
+describe('the erasure name sweep reads protected words only with the permission (isolation audit M1)', () => {
+  const grantsOf = (...perms: string[]) =>
+    new Grants(
+      ['locations.view', 'contacts.view', 'retention_hold.view', ...perms].map((permission) => ({
+        permission,
+        scope: { type: 'tenant' as const },
+      })),
+    );
+  const loc = () => A.locationIds[0] as string;
+  const sweep = (g: Grants, names: string[]) =>
+    t.db.withTenant(A.tenantId, (tx) => nameSweepReview(tx, viewerFor(g, 'contacts.view'), names));
+  const note = async (text: string, tier: 'normal' | 'health' = 'health') => {
+    const id = uuidv7();
+    await t.db.withTenant(A.tenantId, (tx) =>
+      writeSearchRow(tx, api.clock, {
+        entityType: 'note',
+        recordId: id,
+        tier,
+        nameKeys: ['Visit summary'],
+        text,
+        locationIds: [loc()],
+      }),
+    );
+    return id;
+  };
+
+  it('a clinical-only note that mentions the name is not listed for an eraser without clinical_record.view', async () => {
+    const clinical = await note(protectedText('clinical_record.view', 'Quentavia Marsh seen on Tuesday'));
+    const health = await note(protectedText('health_data.view', 'Quentavia Marsh allergy'));
+    const plain = await note('Quentavia Marsh referred by a friend', 'normal');
+    const onlyHealth = await sweep(grantsOf('health_data.view'), ['Quentavia Marsh']);
+    const ids = onlyHealth.records.map((r) => r.recordId);
+    expect(ids).toContain(health);
+    expect(ids).toContain(plain);
+    expect(ids).not.toContain(clinical);
+    const both = await sweep(grantsOf('health_data.view', 'clinical_record.view'), ['Quentavia Marsh']);
+    expect(both.records.map((r) => r.recordId)).toContain(clinical);
+  });
+
+  it('a short name word does not match inside a permission tag ("li" in "clinical")', async () => {
+    const tagged = await note(protectedText('clinical_record.view', 'wound dressing changed'));
+    const found = await sweep(grantsOf('health_data.view'), ['Li Zorvenna']);
+    expect(found.records.map((r) => r.recordId)).not.toContain(tagged);
+  });
+
+  it('says so when the list was cut at the page size instead of stopping silently', async () => {
+    for (let n = 0; n < 51; n++) await note('Brevendra Salk came in', 'normal');
+    const big = await sweep(grantsOf(), ['Brevendra Salk']);
+    expect(big.records).toHaveLength(50);
+    expect(big.truncated).toBe(true);
+    const small = await sweep(grantsOf(), ['Quentavia Marsh']);
+    expect(small.truncated).toBe(false);
+  });
+});
+
+describe('the erasure review list does not spend its slots on the erased chain itself (isolation audit L-a)', () => {
+  const keys = fingerprintKeys(randomBytes(32));
+  const grants = new Grants(
+    ['locations.view', 'contacts.view', 'retention_hold.view', 'retention.manage'].map((permission) => ({
+      permission,
+      scope: { type: 'tenant' as const },
+    })),
+  );
+
+  it('the erased Contact leaves all 50 slots to other records', async () => {
+    const loc = A.locationIds[0] as string;
+    // the erased Contacts are created first, so their ids sort first and would take the first slots
+    const target = await t.db.withTenant(A.tenantId, (tx) =>
+      createContact(ctxOf(tx, A.adminMembershipId as string), { name: 'Zandrevik Holm', locationId: loc }),
+    );
+    const notes: string[] = [];
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      for (let n = 0; n < 50; n++) {
+        const id = uuidv7();
+        notes.push(id);
+        await writeSearchRow(tx, api.clock, {
+          entityType: 'note',
+          recordId: id,
+          tier: 'normal',
+          nameKeys: ['Visit summary'],
+          text: 'Referred by Zandrevik last spring',
+          locationIds: [loc],
+        });
+      }
+    });
+    const done = await t.db.withTenant(A.tenantId, (tx) =>
+      eraseContact(ctxOf(tx, A.adminMembershipId as string), target.id, { keys, grants }),
+    );
+    expect(done.reviewRecordIds.map((r) => r.recordId).sort()).toEqual([...notes].sort());
+    expect(done.reviewTruncated).toBe(false);
   });
 });
 
