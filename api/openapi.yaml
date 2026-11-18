@@ -6181,6 +6181,11 @@ components:
             properties:
               entity_type: { type: string }
               record_id: { type: string, format: uuid }
+        review_truncated:
+          type: boolean
+          description: >
+            True when the review list was cut at one page (50): more records may mention the person. Optional, so
+            an answer stored before this field existed still replays.
     Company:
       type: object
       required: [id, name, status, custom_fields, version]
