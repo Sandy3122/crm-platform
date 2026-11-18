@@ -2879,6 +2879,8 @@ export interface components {
                 /** Format: uuid */
                 record_id: string;
             }[];
+            /** @description True when the review list was cut at one page (50): more records may mention the person. Optional, so an answer stored before this field existed still replays. */
+            review_truncated?: boolean;
         };
         Company: {
             /** Format: uuid */

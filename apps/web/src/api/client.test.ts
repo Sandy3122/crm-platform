@@ -63,6 +63,18 @@ describe('headers', () => {
     expect(await req.json()).toEqual({ entity_type: 'contact', name: 'Test', limit: 50 });
   });
 
+  it('the held-records search is audited by the server: no Idempotency-Key, and a 429 is answered at once, never retried', async () => {
+    const busy = { status: 429, body: problem('rate_limited', 429), headers: { 'retry-after': '1' } };
+    const { client, seen } = fake([busy, { status: 200, body: { data: [], next_cursor: null } }]);
+    sessionStore.set(session);
+    const r = await client.POST('/v1/search/held', {
+      body: { entity_type: 'contact', name: 'Test', limit: 50 },
+    });
+    expect(r.response.status).toBe(429);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.headers.has(IDEMPOTENCY_HEADER)).toBe(false);
+  });
+
   it('a key the caller chose (a person pressing Save again) is kept', async () => {
     const { client, seen } = fake([]);
     // biome-ignore lint/suspicious/noExplicitAny: a create route the contract does not have yet
