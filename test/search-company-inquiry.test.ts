@@ -555,6 +555,26 @@ describe('pageOfShown: the batch cap and the telemetry (isolation audit follow-u
     expect(out.capped).toBe(true);
   });
 
+  it('stops when the time budget is spent: a null cursor, counted as capped (milestone review M1)', async () => {
+    let now = 0;
+    const tel = { ...fakeTelemetry(), clock: { now: () => new Date(now) } };
+    let batches = 0;
+    const out = await pageOfShown({
+      limit: 1,
+      after: undefined,
+      budgetMs: 1000,
+      observe: { telemetry: tel as never, kind: 'name' },
+      fetch: async () => {
+        now += 600; // every batch takes 600 ms
+        return cand(++batches);
+      },
+      show: async () => [],
+    });
+    expect(batches).toBe(2); // the second batch ends past 1000 ms, so no third is started
+    expect(out).toEqual({ shown: [], next: null, capped: true });
+    expect(tel.calls).toEqual(['done:name:0', 'capped:name']);
+  });
+
   it('records the telemetry once for the whole page, with the number shown (not per batch)', async () => {
     const tel = fakeTelemetry();
     let batches = 0;
