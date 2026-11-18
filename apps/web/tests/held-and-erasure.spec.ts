@@ -243,7 +243,7 @@ test.describe('held records search', () => {
 
   test('axe: light, dark and right-to-left, idle and with results', async ({ browser }) => {
     for (const mode of ['light', 'dark', 'rtl'] as const) {
-      const context = await browser.newContext({ colorScheme: mode === 'dark' ? 'dark' : 'light' });
+      const context = await browser.newContext({ colorScheme: mode === 'dark' ? 'dark' : 'light', reducedMotion: 'reduce' });
       const { mockSignedIn } = await import('./fixtures');
       await mockSignedIn(context);
       const page = await context.newPage();
@@ -386,7 +386,7 @@ test.describe('erase a contact and review', () => {
       await page.getByRole('alertdialog').getByRole('button').last().click();
       await expect(page).toHaveURL(new RegExp(`${REVIEW}$`));
       await expect(page.getByRole('list').getByRole('link').first()).toBeVisible();
-      await expect(page.getByText('1 contact erased')).toHaveCount(1, { timeout: 15_000 }); // only the heading is left: the toast is gone
+      await expect(page.locator('[data-title]')).toHaveCount(0, { timeout: 15_000 }); // the toast is gone, so axe never sees it fading
       expect(await violations(page), `${mode} review`).toEqual([]);
       await context.close();
     }
