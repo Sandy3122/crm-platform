@@ -20,6 +20,8 @@ import {
   type Candidate,
   findCandidates,
   MAX_PAGE,
+  queryKindOf,
+  type SearchQueryKind,
   SearchQueryRejected,
   type SearchTelemetry,
   type Viewer,
@@ -183,8 +185,86 @@ export interface SearchEntity {
   mayView(grants: Grants): boolean;
   /** the reach the search layer applies inside its query */
   viewer(grants: Grants): Viewer;
+  /** a second Location reach each row must meet inside the query (a Lead's Contact), when the type has one */
+  alsoContactIn?(grants: Grants): LocationFilter;
   /** each candidate re-checked against the record (active, in reach, not held); kept in the candidates' order */
   present(tx: TenantTx, grants: Grants, ids: string[]): Promise<SearchHit[]>;
+}
+
+/** At most this many candidate batches are read for one page (a guard against a caller whose reach hides nearly all). */
+export const MAX_BATCHES = 40;
+
+/**
+ * One page of SHOWN results (isolation audit H1). Candidates are checked after the query (the record itself decides:
+ * erased, merged, held, out of reach), so a page of candidates may show fewer results, or none. The cursor is therefore
+ * never the last candidate: batches are read until `limit + 1` results are shown or the candidates run out. A cursor is
+ * built only from the last result that is shown, and only when one more is shown behind it; when the candidates run out
+ * the cursor is null. A hidden record's id (or rank) never reaches the caller, and "more" is never claimed for records
+ * the caller may not see.
+ *
+ * At the batch cap (`maxBatches`, default MAX_BATCHES) with the candidates not yet run out, the cursor is also null,
+ * and `capped` is true: the page may then be short or empty, and results beyond the cap are not reachable. A cursor
+ * made from the last candidate examined would name a record the caller may not see, which is what H1 closed, so the
+ * cap costs completeness, never secrecy. The cap is counted in the telemetry (`search_page_cap_total`, by kind).
+ *
+ * The telemetry (one latency, one result range, from the number SHOWN) is recorded once around the whole page, not per
+ * batch; `kind` is the query kind. A refused query (SearchQueryRejected, ProblemError) is not measured.
+ */
+export async function pageOfShown<T extends { id: string }>(opts: {
+  limit: number;
+  after: { recordId: string; score: number } | undefined;
+  fetch: (after: { recordId: string; score: number } | undefined) => Promise<Candidate[]>;
+  show: (candidates: Candidate[]) => Promise<T[]>;
+  maxBatches?: number;
+  observe?: { telemetry: SearchTelemetry; kind: SearchQueryKind };
+}): Promise<{ shown: T[]; next: { recordId: string; score: number } | null; capped: boolean }> {
+  const { limit, observe } = opts;
+  const maxBatches = opts.maxBatches ?? MAX_BATCHES;
+  const started = observe ? observe.telemetry.clock.now().getTime() : 0;
+  const elapsed = () => (observe ? observe.telemetry.clock.now().getTime() - started : 0);
+  const kept: { item: T; cursor: { recordId: string; score: number } }[] = [];
+  let after = opts.after;
+  let finished = false;
+  try {
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const candidates = await opts.fetch(after);
+      if (candidates.length === 0) {
+        finished = true;
+        break;
+      }
+      const shown = new Map((await opts.show(candidates)).map((r) => [r.id, r]));
+      for (const c of candidates) {
+        const item = shown.get(c.recordId);
+        if (item) kept.push({ item, cursor: { recordId: c.recordId, score: c.score } });
+      }
+      const last = candidates.at(-1) as Candidate;
+      after = { recordId: last.recordId, score: last.score };
+      if (kept.length > limit || candidates.length < MAX_PAGE) {
+        finished = true; // a page is full with one more behind it, or the candidates ran out
+        break;
+      }
+    }
+  } catch (e) {
+    if (observe && !(e instanceof SearchQueryRejected || e instanceof ProblemError))
+      observe.telemetry.failed(
+        observe.kind,
+        elapsed(),
+        (e as { code?: unknown } | null)?.code === '57014' ? 'timeout' : 'error',
+      );
+    throw e;
+  }
+  const page = kept.slice(0, limit);
+  const lastShown = page.at(-1);
+  const capped = !finished;
+  if (observe) {
+    observe.telemetry.done(observe.kind, elapsed(), page.length);
+    if (capped) observe.telemetry.capped(observe.kind);
+  }
+  return {
+    shown: page.map((k) => k.item),
+    next: kept.length > limit && lastShown ? lastShown.cursor : null,
+    capped,
+  };
 }
 
 export interface SearchRouteDeps {
@@ -264,28 +344,40 @@ export function registerContactSearchRoutes(
           const grants = await p.access.grants();
           // the same door as the type's list: no grant is 403, not an empty page
           if (!entity.mayView(grants)) throw new ProblemError('forbidden');
-          let candidates: Candidate[];
-          try {
-            candidates = await findCandidates(p.tx, entity.viewer(grants), {
-              entityType: entity.entityType,
-              ...(body.name !== undefined ? { name: body.name } : {}),
-              limit,
-              ...(after ? { after: { entityType: entity.entityType, ...after } } : {}),
-            });
-          } catch (e) {
-            if (e instanceof SearchQueryRejected) rejected(e);
-            throw e;
-          }
-          const data = await entity.present(
-            p.tx,
-            grants,
-            candidates.map((c) => c.recordId),
-          );
-          const last = candidates.at(-1);
-          return {
-            data,
-            next_cursor: candidates.length === limit && last ? encodeCursor(last) : null,
-          };
+          const viewer = entity.viewer(grants);
+          const { shown, next } = await pageOfShown({
+            limit,
+            after,
+            ...(deps.telemetry
+              ? {
+                  observe: {
+                    telemetry: deps.telemetry,
+                    kind: queryKindOf({ ...(body.name !== undefined ? { name: body.name } : {}) }),
+                  },
+                }
+              : {}),
+            fetch: async (cursor) => {
+              try {
+                return await findCandidates(p.tx, viewer, {
+                  entityType: entity.entityType,
+                  ...(body.name !== undefined ? { name: body.name } : {}),
+                  limit: MAX_PAGE,
+                  ...(entity.alsoContactIn ? { alsoContactIn: entity.alsoContactIn(grants) } : {}),
+                  ...(cursor ? { after: { entityType: entity.entityType, ...cursor } } : {}),
+                });
+              } catch (e) {
+                if (e instanceof SearchQueryRejected) rejected(e);
+                throw e;
+              }
+            },
+            show: (candidates) =>
+              entity.present(
+                p.tx,
+                grants,
+                candidates.map((c) => c.recordId),
+              ),
+          });
+          return { data: shown, next_cursor: next ? encodeCursor(next) : null };
         }
         if ((body.field_id === undefined) !== (body.field_value === undefined))
           bad('field_id', 'pair_required');
@@ -308,60 +400,59 @@ export function registerContactSearchRoutes(
           fields,
           own ? { membershipId: own.membershipId, now } : undefined,
         );
-        let candidates: Candidate[];
-        try {
-          candidates = await findCandidates(
-            p.tx,
-            viewer,
-            {
-              entityType: 'contact',
-              ...(body.name !== undefined ? { name: body.name } : {}),
-              ...(body.phone !== undefined
-                ? {
-                    phoneSuffix: body.phone.replace(/\D/g, ''),
-                    rawPhone: body.phone,
-                    phoneCountries: await phoneCountriesOfTenant(p.tx),
-                  }
-                : {}),
-              ...(body.external_ref !== undefined
-                ? {
-                    externalRef:
-                      body.external_ref_scope === undefined
-                        ? body.external_ref
-                        : `${body.external_ref_scope}:${body.external_ref}`,
-                  }
-                : {}),
-              ...(body.text !== undefined ? { text: body.text } : {}),
-              ...(body.field_id !== undefined && body.field_value !== undefined
-                ? {
-                    namedFieldFilter: {
-                      fieldId: isUuid(body.field_id)
-                        ? catalogueId({ entityType: 'contact', id: body.field_id })
-                        : 'contact.unknown_field',
-                      value: body.field_value,
-                    },
-                  }
-                : {}),
-              limit,
-              ...(after ? { after: { entityType: 'contact', ...after } } : {}),
-            },
-            deps.telemetry ? { telemetry: deps.telemetry } : undefined,
-          );
-        } catch (e) {
-          if (e instanceof SearchQueryRejected) rejected(e);
-          throw e;
-        }
-        const visible = await visibleCandidates(p.tx, candidates, { scope, own, now });
-        const points = await listContactPointsFor(p.tx, visible);
-        const data = [];
-        for (const r of visible) {
-          data.push(searchResultOf(r, points.get(r.id) ?? []));
-        }
-        // a full page of candidates may have more behind it; the cursor is the last CANDIDATE, not the last shown
-        const last = candidates.at(-1);
+        const query = {
+          entityType: 'contact',
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.phone !== undefined
+            ? {
+                phoneSuffix: body.phone.replace(/\D/g, ''),
+                rawPhone: body.phone,
+                phoneCountries: await phoneCountriesOfTenant(p.tx),
+              }
+            : {}),
+          ...(body.external_ref !== undefined
+            ? {
+                externalRef:
+                  body.external_ref_scope === undefined
+                    ? body.external_ref
+                    : `${body.external_ref_scope}:${body.external_ref}`,
+              }
+            : {}),
+          ...(body.text !== undefined ? { text: body.text } : {}),
+          ...(body.field_id !== undefined && body.field_value !== undefined
+            ? {
+                namedFieldFilter: {
+                  fieldId: isUuid(body.field_id)
+                    ? catalogueId({ entityType: 'contact', id: body.field_id })
+                    : 'contact.unknown_field',
+                  value: body.field_value,
+                },
+              }
+            : {}),
+          limit: MAX_PAGE,
+        };
+        const { shown, next } = await pageOfShown({
+          limit,
+          after,
+          ...(deps.telemetry ? { observe: { telemetry: deps.telemetry, kind: queryKindOf(query) } } : {}),
+          fetch: async (cursor) => {
+            try {
+              return await findCandidates(p.tx, viewer, {
+                ...query,
+                ...(cursor ? { after: { entityType: 'contact', ...cursor } } : {}),
+              });
+            } catch (e) {
+              if (e instanceof SearchQueryRejected) rejected(e);
+              throw e;
+            }
+          },
+          show: (candidates) => visibleCandidates(p.tx, candidates, { scope, own, now }),
+        });
+        const points = await listContactPointsFor(p.tx, shown);
+        // the cursor is the last SHOWN result, and only when one more is shown behind it (never a hidden candidate)
         return {
-          data,
-          next_cursor: candidates.length === limit && last ? encodeCursor(last) : null,
+          data: shown.map((r) => searchResultOf(r, points.get(r.id) ?? [])),
+          next_cursor: next ? encodeCursor(next) : null,
         };
       });
     },
