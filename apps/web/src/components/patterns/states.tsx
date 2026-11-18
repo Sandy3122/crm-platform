@@ -191,6 +191,8 @@ export interface ErrorStateProps {
   description?: string;
   correlationId?: string;
   onRetry?: () => void;
+  /** the retry button is shown but not yet usable (a rate limit that has not passed) */
+  retryDisabled?: boolean;
   variant?: 'inline' | 'full-page';
   className?: string;
 }
@@ -200,6 +202,7 @@ export function ErrorState({
   description,
   correlationId,
   onRetry,
+  retryDisabled = false,
   variant = 'inline',
   className,
 }: ErrorStateProps) {
@@ -225,7 +228,7 @@ export function ErrorState({
         {description && <p className="mt-1 text-sm text-[var(--color-muted)]">{description}</p>}
       </div>
       {onRetry && (
-        <Button variant="outline" onPress={onRetry}>
+        <Button variant="outline" onPress={onRetry} isDisabled={retryDisabled}>
           <Icon icon={RefreshCw} name="RefreshCw" className="size-4" />
           {t('states.error.retry', 'Try again')}
         </Button>

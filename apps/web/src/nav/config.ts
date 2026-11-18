@@ -221,7 +221,16 @@ export const NAV: NavItem[] = [
         icon: Settings,
         iconName: 'Settings',
         path: 'data',
-        children: [page('saved-views', 'saved-views', m('nav.savedViews', 'Saved views'), 'inquiries.view')],
+        children: [
+          page('saved-views', 'saved-views', m('nav.savedViews', 'Saved views'), 'inquiries.view'),
+          page('held-records', 'held-records', m('nav.heldRecords', 'Held records'), 'retention_hold.view'),
+          page(
+            'erasure-review',
+            'erasure-review',
+            m('nav.erasureReview', 'Erasure review'),
+            'retention.manage',
+          ),
+        ],
       },
       {
         id: 'customisation',
