@@ -74,16 +74,28 @@ function reduce(state: State, action: Action): State {
   }
 }
 
-async function ask(term: Term, cursor: string | null, signal: AbortSignal, limit: number) {
+/** `held` is the audited search of held Contacts (M8-10): by name only, the same answer shape. */
+async function ask(term: Term, cursor: string | null, signal: AbortSignal, limit: number, held: boolean) {
+  const page = { limit, ...(cursor ? { cursor } : {}) };
+  if (held) {
+    // never a fallback to the ordinary search: that one cannot see held records, and a phone is not served here
+    if (term.kind !== 'name') throw new Error('The held-records search takes a name only');
+    return unwrap(
+      await api().POST('/v1/search/held', {
+        body: { entity_type: 'contact', name: term.value, ...page },
+        signal,
+      }),
+    );
+  }
   return unwrap(
     await api().POST('/v1/search', {
-      body: { entity_type: 'contact', [term.kind]: term.value, limit, ...(cursor ? { cursor } : {}) },
+      body: { entity_type: 'contact', [term.kind]: term.value, ...page },
       signal,
     }),
   );
 }
 
-export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit = PAGE) {
+export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit = PAGE, held = false) {
   const [state, dispatch] = useReducer(reduce, { phase: 'idle' } as State);
   const [attempt, again] = useReducer((n: number) => n + 1, 0);
   /** the search that is current: its controller is aborted the moment the text changes or the dialog closes */
@@ -110,7 +122,7 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit =
     immediate.current = false;
     const timer = setTimeout(() => {
       dispatch({ type: 'loading' });
-      ask(wanted, null, signal, limit).then(
+      ask(wanted, null, signal, limit, held).then(
         (page) => {
           if (!signal.aborted)
             dispatch({ type: 'page', rows: page.data, next: page.next_cursor, append: false });
@@ -125,14 +137,14 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit =
       controller.abort();
       if (live.current?.signal === signal) live.current = null;
     };
-  }, [kind, value, attempt, debounceMs, limit]);
+  }, [kind, value, attempt, debounceMs, limit, held]);
 
   const more = useCallback(() => {
     const current = live.current;
     if (!current || state.phase !== 'ready' || state.stale || !state.next || state.more === 'loading') return;
     const { signal, term: wanted } = current;
     dispatch({ type: 'more' });
-    ask(wanted, state.next, signal, limit).then(
+    ask(wanted, state.next, signal, limit, held).then(
       (page) => {
         if (!signal.aborted)
           dispatch({ type: 'page', rows: page.data, next: page.next_cursor, append: true });
@@ -141,7 +153,7 @@ export function useContactSearch(typed: Typed, debounceMs = DEBOUNCE_MS, limit =
         if (!signal.aborted) dispatch({ type: 'moreFailed' });
       },
     );
-  }, [state, limit]);
+  }, [state, limit, held]);
 
   const retry = useCallback(() => {
     immediate.current = true;
