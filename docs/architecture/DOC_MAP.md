@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (146 KB, 1311 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (158 KB, 1384 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1117,6 +1117,18 @@
     - 1300: Future Migration Path
     - 1304: Sources
     - 1308: Classification
+  - 1312: 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (AMENDMENT, PROPOSED, awaitin
+    - 1316: Decision
+    - 1331: Problem / Context
+    - 1335: Alternatives
+    - 1342: Reason
+    - 1346: Trade-offs
+    - 1350: Risks
+    - 1360: Operational Impact
+    - 1364: Security / Scalability Impact
+    - 1368: Future Migration Path
+    - 1372: Exact text that changes
+    - 1381: Sources
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
