@@ -92,6 +92,7 @@ export function registerContactHeldSearchRoutes(
         const { shown, next } = await pageOfShown({
           limit,
           after,
+          clock: deps.clock,
           // held results are in id order: rank 0 and the record id make the cursor
           fetch: async (cursor): Promise<Candidate[]> => {
             try {
