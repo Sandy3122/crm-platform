@@ -1,0 +1,31 @@
+// The messaging channel component (PADR-081; M4-01). The interface, the typed errors and the simulator.
+// The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
+
+export type { MessagingErrorCode, SentCertainty } from './errors.ts';
+export { isMessagingError, MessagingError } from './errors.ts';
+export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
+export type { SimulatedChannel, SimulatorControls } from './simulator.ts';
+export { createSimulatedChannel } from './simulator.ts';
+export type {
+  ChannelCapabilities,
+  ChannelHealth,
+  ConsentMirror,
+  ContactRef,
+  MessageStatus,
+  MessageStatusRead,
+  MessagingChannel,
+  OutboundContent,
+  ProviderKind,
+  ProviderTemplate,
+  QualityRating,
+  RateLimitObserver,
+  RateLimitSnapshot,
+  SendReceipt,
+  SendRequest,
+  TemplateCategory,
+  TemplateStatus,
+  WebhookEvent,
+  WebhookInfo,
+  WebhookRegistration,
+} from './types.ts';
+export { MESSAGE_STATUSES, mergeStatus, WEBHOOK_EVENTS } from './types.ts';
