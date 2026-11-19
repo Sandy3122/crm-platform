@@ -194,6 +194,9 @@ export interface SearchEntity {
 /** At most this many candidate batches are read for one page (a guard against a caller whose reach hides nearly all). */
 export const MAX_BATCHES = 40;
 
+/** The whole page (all its batches) stops after this long: each batch has its own 5 s statement timeout, so 40 of them must not stack (milestone review M1). */
+export const PAGE_BUDGET_MS = 4000;
+
 /**
  * One page of SHOWN results (isolation audit H1). Candidates are checked after the query (the record itself decides:
  * erased, merged, held, out of reach), so a page of candidates may show fewer results, or none. The cursor is therefore
@@ -216,17 +219,23 @@ export async function pageOfShown<T extends { id: string }>(opts: {
   fetch: (after: { recordId: string; score: number } | undefined) => Promise<Candidate[]>;
   show: (candidates: Candidate[]) => Promise<T[]>;
   maxBatches?: number;
+  /** the time budget for the whole page, measured with `clock` (or the telemetry clock) */
+  budgetMs?: number;
+  clock?: Clock;
   observe?: { telemetry: SearchTelemetry; kind: SearchQueryKind };
 }): Promise<{ shown: T[]; next: { recordId: string; score: number } | null; capped: boolean }> {
   const { limit, observe } = opts;
   const maxBatches = opts.maxBatches ?? MAX_BATCHES;
-  const started = observe ? observe.telemetry.clock.now().getTime() : 0;
-  const elapsed = () => (observe ? observe.telemetry.clock.now().getTime() - started : 0);
+  const budgetMs = opts.budgetMs ?? PAGE_BUDGET_MS;
+  const timer = opts.clock ?? observe?.telemetry.clock;
+  const started = timer ? timer.now().getTime() : 0;
+  const elapsed = () => (timer ? timer.now().getTime() - started : 0);
   const kept: { item: T; cursor: { recordId: string; score: number } }[] = [];
   let after = opts.after;
   let finished = false;
   try {
     for (let batch = 0; batch < maxBatches; batch++) {
+      if (batch > 0 && timer && elapsed() > budgetMs) break; // out of time: a short page, null cursor, counted as capped
       const candidates = await opts.fetch(after);
       if (candidates.length === 0) {
         finished = true;
