@@ -1308,3 +1308,73 @@ The token table (expand: a new table written by the same search layer, read behi
 ### Classification
 
 Build for launch: the two-stage scan and the telemetry. Design the seam now: the token table behind `findCandidates`. Not needed until measurements justify: a search engine or replica.
+
+## 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-19). Amends PADR-048 (05c lines 374-399; ACCEPTED, "prefer direct Cloud API as a Meta technology partner") and PADR-045 (05c lines 285-312, vendor signature check) for WhatsApp only. The owner's direction of 2026-11-19: the Gallabox native integration is built first. PADR-035, 014, 028, 031 and 052 keep their rules; only the provider-specific sentences listed below change. Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` (Gallabox API documentation read 2026-11-19; nothing was called live).
+
+### Decision
+
+1. **One interface, `MessagingChannel`, with provider adapters.** All effects on a messaging provider (send, status read, template list, contact mirror, webhook registration) go through it. Adapters: a simulator (tests and demo), `gallabox` (first, built in M4), `meta_cloud` (later, only when a tenant needs it; PADR-048's direct path stays valid as the second adapter, not removed). A tenant's connection names its provider. No code outside the adapter knows a provider's wire names.
+2. **Gallabox account per tenant.** Each tenant uses its own Gallabox account: its own `apiKey` and `apiSecret` (stored as one secret in the secret store, revealed only by the Gallabox client) and its own `channelId` per WhatsApp number. The platform never shares one Gallabox account between tenants.
+3. **The tenant owns the WhatsApp Business Account and the number.** Gallabox is a service provider of the tenant, not the owner of the number. Before the first live clinic is connected the owner obtains written confirmation of (a) whose Meta business account holds the number, (b) that the number can be moved away from Gallabox, (c) that the number is not also served by another API or by Zingly, and (d) Gallabox's answers to the questions in section 10 of the facts file. This is a go-live condition, not a build condition.
+4. **The platform's own consent record is the only source of consent.** Gallabox's `messageOptIn` and `marketingOptIn` flags are a mirror we write, never read for a decision. Opt-out keywords are handled by the platform from the inbound message; if Gallabox flips its own flag first, the platform still records the opt-out.
+5. **Inbound authenticity without a vendor signature.** Gallabox documents no webhook signature. Until Gallabox states a scheme, the inbound route is: one unguessable per-connection path token (at least 256 bits, stored hashed, rotatable), tenant and connection taken from that token and never from the payload, a body size cap, a per-connection rate limit, an optional source address allow-list, and the payload's `accountId` and `channelId` must equal the connection's or the call is parked. Status events are additionally confirmed by reading the message back (`GET .../messages/{id}/status`) before a delivery state is trusted. If Gallabox later documents a signature, it is verified over the raw bytes first and this item shrinks. The A10 criterion "invalid signature rejected before storage" becomes "a call with an unknown, wrong or rotated token is rejected before storage".
+6. **Duplicate sends are prevented by us.** Gallabox has no documented idempotency key. The platform writes its send attempt (state `pending`, its own id) before the call, and treats a timeout or an unreadable answer as `outcome_unknown` (the state already exists since migration 000011): never retried automatically, alerted, resolved by staff or by a status read when an id is known. A confirmed `202 ACCEPTED` id is stored and is the delivery-status key; `localMessageId` is stored when present.
+7. **Templates are created in Gallabox and read by the platform** (the API lists and gets them; it cannot create or edit them). The registry syncs by reading on a schedule and on a `Template.Status` event. The effective category stays the stricter of the platform's and the provider's current category (PADR-035). A re-categorization that is only visible by re-reading is caught by the scheduled sync.
+8. **Duplicate and lost webhooks are expected.** Inbound and status events are deduplicated per tenant by the message id; a scheduled reconcile reads recent message status and the contact and conversation lists to repair gaps (a webhook the provider disabled after failures is detected and re-registered; the alert goes to the tenant's named owners).
+9. **One owner of the conversation.** The platform's shared inbox is the only place staff answer. The Gallabox channel for a connected number runs without Gallabox bots, auto-replies, broadcasts or its own agent inbox for that number; sends set `replyTo` to a notification (assigned to nobody) so Gallabox never assigns, bots never answer. The connection screen shows a warning until the owner confirms this setting.
+10. **Data location and health data are the provider's answer to give.** The storage region and health-data stance of Gallabox are not in its documentation. They are recorded in the sub-processor register (PADR-024 as superseded by PADR-060) when answered. For the UAE tenant, if Gallabox cannot keep message content in the UAE, this is raised to the owner's team as a residual risk; the platform's own storage stays in the deployment's country.
+11. **Not used from Gallabox:** broadcast, bots, contact tagging and conversation assignment (our own), the GET send variant with keys in the query string, and Gallabox's user and team endpoints.
+
+### Problem / Context
+
+PADR-048 chose direct Cloud API with all eight selection criteria required, among them a signed webhook, per-number credentials, template management through the API, regional storage and message deletion. The owner now wants the Gallabox native integration first, to reduce build and onboarding work for a small team and to match what competing CRMs offer. Gallabox's documentation shows account-level credentials, no webhook signature, no idempotency key, read-only templates and no statement on storage region, deletion or click-to-WhatsApp referral. Most of the M4 product (conversations, identity, consent, send path, templates registry, shared inbox, settings) is ours either way, so the cost is in the adapter and in the compensating controls above.
+
+### Alternatives
+
+- **Direct Cloud API first (PADR-048 as accepted).** Strongest control and the cleanest signature, storage and referral story; most onboarding work (Meta app review, Tech Provider status). Kept as the second adapter.
+- **Gallabox only, no interface.** Fastest, but locks the product to one vendor and one wire format; rejected (CR-008 provider replaceability).
+- **Gallabox plus Wati and others at once.** More surface than a 1-2 person team can test; rejected: one adapter first, the interface makes the second cheap.
+- **Poll Gallabox only, no webhooks.** Removes the authenticity gap but slows inbound beyond the one-minute exit; kept as the reconcile path, not the main path.
+
+### Reason
+
+A neutral interface keeps the accepted direct path open and puts every provider difference in one adapter that has one contract suite. The compensating controls make a missing signature acceptable only with defence in depth, and the platform's own consent, send record and category rules stay the single source of truth. The owner's direction is Gallabox first; the interface is the price of not being locked in.
+
+### Trade-offs
+
+Less control than direct Cloud API: no click-to-WhatsApp referral, health events and quality signals are unverified; a second sender (Gallabox's own inbox and bots) is possible unless the setup in item 9 is kept; the provider holds message content; duplicate-send protection is ours.
+
+### Risks
+
+- A forged inbound call if the path token leaks: tokens are hashed, rotatable, and the payload account and channel must match.
+- A duplicate patient message after an unknown outcome: no automatic retry, alerted.
+- The provider disables the webhook silently: a periodic list-and-compare alert.
+- Gallabox cannot meet the UAE storage or health-data expectations: raised to the owner's team; the second adapter is the exit.
+- Referral (first-touch attribution, PADR-052) is not delivered: attribution degrades for WhatsApp until the answer is known; no estimate is shown as fact.
+
+### Operational Impact
+
+Per-tenant secret (key and secret), per-connection webhook token, a scheduled reconcile and template sync, alerts for a disabled webhook, an unhealthy connection (auth failure, 429, repeated errors) and silence beyond a window. Offboarding removes the webhook and the secret and asks the tenant to move the number (PADR-031). Gallabox is added to the sub-processor register.
+
+### Security / Scalability Impact
+
+Secrets never in URLs, logs or the database (boundary test extended to the Gallabox client; the GET send variant is never used). Message text, numbers and message ids never reach logs, metrics, traces or the change feed. Sends respect the 429 headers through the rate limiter (PADR-022); real limits are owed by Gallabox. No change to tenant isolation: the tenant comes from the connection token, never the payload.
+
+### Future Migration Path
+
+Add the `meta_cloud` adapter behind the same interface; move a tenant by creating a second connection, switching the connection's provider and releasing the number at the old provider. SMS and e-mail use the same interface (PADR-048 future path).
+
+### Exact text that changes
+
+- 05c line 379: "prefer direct Cloud API with the platform as a Meta technology partner" becomes "a provider-neutral channel interface; Gallabox is the first adapter (PADR-081), the direct Cloud API stays the second".
+- 05c line 379, criteria "signs its webhooks", "per-number credentials", "template management through its API", "message deletion", "number migration": for the `gallabox` adapter these are replaced by PADR-081 items 2, 3, 5, 7 and the go-live conditions in item 3.
+- 05c lines 378 and 05e 219 and 234 (storage region "set at registration"): the region is the provider's and is recorded in the sub-processor register (item 10).
+- 05c line 383 and 05c 290-291 (signature over raw bytes; route by `phone_number_id`): for Gallabox, route by the connection's path token and verify as in item 5.
+- 05c line 398 (provider message ID as proof of sending): the stored `202` id, with the attempt recorded before the call (item 6).
+- 14:132 and 14:52: M4 scope reads "Gallabox native adapter first"; the demo is on a Gallabox test channel supplied by the owner; the A10 signature criterion reads as in item 5.
+
+### Sources
+
+`docs/status/GALLABOX-CONTRACT-FACTS.md`; Gallabox API documentation https://api-docs.gallabox.com/ (read 2026-11-19); PADR-048 (05c 374-399), 045 (05c 285-312), 035 (05c 5-30; 05e 114), 031 (05b 364-390), 052 (05d 178-269), 024 and 060; the independent review of 2026-11-16 (option c).
