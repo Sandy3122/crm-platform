@@ -9,12 +9,20 @@ import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
-import { findHeld, MAX_PAGE, SearchQueryRejected, viewerFor } from '../../platform/search/index.ts';
+import {
+  auditHeldRead,
+  type Candidate,
+  findHeld,
+  MAX_PAGE,
+  SearchQueryRejected,
+  viewerFor,
+} from '../../platform/search/index.ts';
 import { getContacts, listContactPointsFor } from './commands.ts';
 import {
   bad,
   decodeCursor,
   encodeCursor,
+  pageOfShown,
   rejected,
   resultSchema,
   searchResultOf,
@@ -80,45 +88,50 @@ export function registerContactHeldSearchRoutes(
         if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
         const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
         const viewer = viewerFor(grants, 'contacts.view');
-        let candidates: { recordId: string; entityType: string }[];
-        try {
-          candidates = await findHeld(
-            p.tx,
-            viewer,
-            {
-              entityType: 'contact',
-              name: body.name,
-              limit,
-              ...(after ? { after: { entityType: 'contact', recordId: after.recordId } } : {}),
-            },
-            { actorId: p.principal.id, correlationId: String(req.id) },
-          );
-        } catch (e) {
-          if (e instanceof SearchQueryRejected) rejected(e);
-          throw e;
-        }
-        const ids = candidates.map((c) => c.recordId);
-        const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));
-        // the hold is the truth, not the index row: a released hold whose row still says held is not shown here
-        const held = await heldAmong(p.tx, 'contact', ids);
-        const inScope = (locationId: string | null) =>
-          scope === 'all' || (locationId !== null && scope.locationIds.includes(locationId));
-        const points = await listContactPointsFor(
-          p.tx,
-          [...records.values()].filter((r) => r.status === 'active'),
-        );
-        const data = [];
-        for (const id of ids) {
-          const r = records.get(id);
-          if (r?.status !== 'active' || !held.has(r.id) || !inScope(r.locationId)) continue;
-          data.push(searchResultOf(r, points.get(r.id) ?? []));
-        }
-        // held results are in id order: the cursor carries rank 0 and the last candidate's id
-        const last = candidates.at(-1);
+        const actor = { actorId: p.principal.id, correlationId: String(req.id) };
+        const { shown, next } = await pageOfShown({
+          limit,
+          after,
+          // held results are in id order: rank 0 and the record id make the cursor
+          fetch: async (cursor): Promise<Candidate[]> => {
+            try {
+              const found = await findHeld(
+                p.tx,
+                viewer,
+                {
+                  entityType: 'contact',
+                  name: body.name,
+                  limit: MAX_PAGE,
+                  ...(cursor ? { after: { entityType: 'contact', recordId: cursor.recordId } } : {}),
+                },
+                actor,
+                { audit: false },
+              );
+              return found.map((c) => ({ ...c, score: 0 }));
+            } catch (e) {
+              if (e instanceof SearchQueryRejected) rejected(e);
+              throw e;
+            }
+          },
+          show: async (candidates) => {
+            const ids = candidates.map((c) => c.recordId);
+            const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));
+            // the hold is the truth, not the index row: a released hold whose row still says held is not shown here
+            const held = await heldAmong(p.tx, 'contact', ids);
+            const inScope = (locationId: string | null) =>
+              scope === 'all' || (locationId !== null && scope.locationIds.includes(locationId));
+            return ids.flatMap((id) => {
+              const r = records.get(id);
+              return r?.status === 'active' && held.has(r.id) && inScope(r.locationId) ? [r] : [];
+            });
+          },
+        });
+        // one audit row per call, after the re-check: the count is what is shown (never the search text)
+        await auditHeldRead(p.tx, actor, 'contact', shown.length);
+        const points = await listContactPointsFor(p.tx, shown);
         return {
-          data,
-          next_cursor:
-            candidates.length === limit && last ? encodeCursor({ recordId: last.recordId, score: 0 }) : null,
+          data: shown.map((r) => searchResultOf(r, points.get(r.id) ?? [])),
+          next_cursor: next ? encodeCursor({ recordId: next.recordId, score: 0 }) : null,
         };
       });
     },

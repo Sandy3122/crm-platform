@@ -5,7 +5,7 @@
 // waiting (dedupe key); the item carries no payload. Running it twice changes nothing.
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import { searchRowsStale } from '../../platform/search/index.ts';
+import { CONTACT_LOCATION, searchRowsStale } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
 
@@ -22,7 +22,15 @@ export async function staleInquiryIds(tx: TenantTx, limit: number): Promise<stri
       j.onRef('c.tenant_id', '=', 'i.tenant_id').onRef('c.id', '=', 'i.contact_id'),
     )
     .select('i.id')
-    .where(searchRowsStale(INQUIRY_ENTITY, 'i.id', sql<boolean>`c.status = 'active'`, 'c.updated_at'))
+    .where(
+      sql<boolean>`(${searchRowsStale(INQUIRY_ENTITY, 'i.id', sql<boolean>`c.status = 'active'`, 'c.updated_at')}
+        -- a live Lead whose row does not carry its Contact's CURRENT Location (a row written before the marker
+        -- existed, or a Contact moved since): the search query filters on that marker, so the row must be rewritten
+        or (c.status = 'active' and not exists (
+          select 1 from platform.search_entry m
+           where m.entity_type = ${INQUIRY_ENTITY} and m.record_id = i.id
+             and m.field_values @> array[${`${CONTACT_LOCATION}=`} || coalesce(c.location_id::text, 'none')]::text[])))`,
+    )
     .orderBy('i.id')
     .limit(limit)
     .execute();

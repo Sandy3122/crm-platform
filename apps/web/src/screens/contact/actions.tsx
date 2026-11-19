@@ -1,8 +1,8 @@
 // The Contact record's actions (M1-18c1): "New contact" for the list header and "Edit" for the record header. Both open
 // the same lazy form in a side sheet (no route, so nothing about the person is ever in the address). The record's live
 // ETag comes from its own query, which holds the new one after a save or a "Reload".
-import { Pencil, Plus } from 'lucide-react';
-import { lazy, useState } from 'react';
+import { Eraser, Pencil, Plus } from 'lucide-react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { RecordHeader } from '@/components/patterns/record-page';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import { lower, t } from '@/records/t';
 import { type Contact, useContactRecord } from './shared';
 
 const ContactForm = lazy(() => import('./form'));
+const EraseDialog = lazy(() => import('./erase'));
 
 /** "New contact": for the list header. After a save it opens the new record. */
 export function NewContactButton() {
@@ -54,6 +55,8 @@ export function NewContactButton() {
 /** The Contact record's header with its Edit action (the overview screen). */
 export function ContactRecordHeader({ contact }: { contact: Contact }) {
   const [editing, setEditing] = useState(false);
+  const [erasing, setErasing] = useState(false);
+  const eraseRef = useRef<HTMLButtonElement>(null);
   const read = useContactRecord(contact.id);
   const etag = read.data?.etag ?? null;
   const one = lower(entityLabel('contact', 'one'));
@@ -87,6 +90,20 @@ export function ContactRecordHeader({ contact }: { contact: Contact }) {
               }}
             />
           </FormSheet>
+          <Button ref={eraseRef} variant="outline" onPress={() => setErasing(true)}>
+            <Icon icon={Eraser} name="Eraser" className="size-4" />
+            {t('contacts.erase.open', 'Erase {contact}', { contact: one })}
+          </Button>
+          {erasing ? (
+            <Suspense fallback={null}>
+              <EraseDialog
+                contact={contact}
+                open={erasing}
+                onClose={() => setErasing(false)}
+                returnFocus={() => eraseRef.current}
+              />
+            </Suspense>
+          ) : null}
         </>
       }
     />

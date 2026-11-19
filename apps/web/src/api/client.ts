@@ -16,7 +16,8 @@ import { sessionStore } from './session';
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 /**
  * POSTs that take no Idempotency-Key: the auth actions (their answers carry a session secret, which is never stored for
- * replay) and search (a read: it only uses POST so the text travels in the body, never in the address).
+ * replay) and search (a read: it only uses POST so the text travels in the body, never in the address). The held-records
+ * search is one too, and is never retried: every use is an audit entry, so a retry would write a second one.
  */
 const NO_KEY = new Set([
   '/v1/auth/code',
@@ -24,6 +25,7 @@ const NO_KEY = new Set([
   '/v1/auth/logout',
   '/v1/auth/switch',
   '/v1/search',
+  '/v1/search/held',
 ]);
 /** Here a 401 means "wrong code" or "not signed in yet", not "the session ended". */
 const SIGN_IN = new Set(['/v1/auth/code', '/v1/auth/session']);

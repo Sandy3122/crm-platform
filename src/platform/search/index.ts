@@ -42,6 +42,9 @@ export const TYPO_THRESHOLD = 0.6;
 const RANK_EXACT = 3;
 const RANK_PREFIX = 2;
 
+/** The field-values key a Lead row carries for its Contact's Location (`contact_location=<id>`, or `=none`). */
+export const CONTACT_LOCATION = 'contact_location';
+
 export interface SearchRow {
   entityType: string;
   recordId: string;
@@ -280,13 +283,16 @@ export function viewerFor(
  * so the reach is all or nothing here; tiers and held come from the grants as for every viewer.
  */
 export function tenantWideViewer(grants: Grants, permission: string): Viewer {
-  return {
+  const viewer: Omit<Viewer, typeof viewerBrand> = {
     tiers: visibleTiers(grants),
     locations: grants.hasAny(permission) ? 'all' : 'none',
     canViewHeld: grants.has('retention_hold.view'),
     treating: null,
     canFilterField: () => false,
-  } as unknown as Viewer;
+    canFilterFieldTreating: () => false,
+    textPermissions: [],
+  };
+  return viewer as Viewer;
 }
 
 /**
@@ -331,6 +337,12 @@ export interface Query {
    * may read. Text of a tier the viewer does not hold is never matched, counted or ranked (PADR-036).
    */
   text?: string;
+  /**
+   * A second Location reach a row must also meet (isolation audit H1): a Lead row carries its Contact's Location as
+   * `contact_location=<id>` (or `=none`) and the caller must hold `contacts.view` there as well as `inquiries.view` at
+   * the Lead's own Location. 'all' adds nothing; 'none' finds nothing.
+   */
+  alsoContactIn?: LocationFilter;
   /** named field filter — if the viewer cannot read this field, 403 */
   namedFieldFilter?: { fieldId: string; value: string };
   limit?: number;
@@ -545,6 +557,8 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
   if (q.after?.score !== undefined && !Number.isFinite(q.after.score))
     throw new SearchQueryRejected('bad cursor');
+  const alsoContact = q.alsoContactIn;
+  if (alsoContact === 'none') return [];
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(
@@ -598,6 +612,10 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
       .where('held', '=', false)
       .where(sql<boolean>`(${throughLocations} or ${throughTreating})`);
     if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+    if (alsoContact && alsoContact !== 'all') {
+      const keys = alsoContact.locationIds.map((id) => `${CONTACT_LOCATION}=${id.toLowerCase()}`);
+      b = b.where(sql<boolean>`field_values && ${keys}::text[]`);
+    }
     if (match) b = b.where(match.where);
     if (hasSuffix || hasFull) {
       const ways: ReturnType<typeof sql<boolean>>[] = [];
@@ -651,11 +669,34 @@ export interface HeldSearchActor {
   correlationId: string;
 }
 
+/**
+ * One audit row for a held-records search: the result count only, never the search text. Same transaction as the read:
+ * if the caller rolls back, the audit row goes too; if the audit fails, no result. A route that re-checks the candidates
+ * records the count it shows (isolation audit L1), after the re-check.
+ */
+export async function auditHeldRead(
+  tx: TenantTx,
+  actor: HeldSearchActor,
+  entityType: string | undefined,
+  results: number,
+): Promise<void> {
+  await audit(tx, {
+    actorType: 'membership',
+    actorId: actor.actorId,
+    action: 'search.held_read',
+    entityType,
+    correlationId: actor.correlationId,
+    data: { results },
+  });
+}
+
 export async function findHeld(
   tx: TenantTx,
   viewer: Viewer,
   q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after'>,
   actor: HeldSearchActor,
+  /** `audit: false`: the caller records the use itself, after its own re-check (see `auditHeldRead`) */
+  opts: { audit?: boolean } = {},
 ): Promise<{ recordId: string; entityType: string }[]> {
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
@@ -688,15 +729,7 @@ export async function findHeld(
     .orderBy('entity_type')
     .limit(limit)
     .execute();
-  // Same transaction as the read: if the caller rolls back, the audit row goes too; if the audit fails, no result.
-  await audit(tx, {
-    actorType: 'membership',
-    actorId: actor.actorId,
-    action: 'search.held_read',
-    entityType: q.entityType,
-    correlationId: actor.correlationId,
-    data: { results: rows.length },
-  });
+  if (opts.audit !== false) await auditHeldRead(tx, actor, q.entityType, rows.length);
   return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
 }
 
@@ -711,11 +744,32 @@ export async function nameSweep(
   names: string[],
   limit = MAX_PAGE,
 ): Promise<{ recordId: string; entityType: string }[]> {
+  return (await nameSweepReview(tx, viewer, names, { limit })).records;
+}
+
+/**
+ * The sweep with a `truncated` flag (isolation audit M1): the list is capped at one page, and a cut list says so instead
+ * of stopping silently. Free text is read as findCandidates reads it (`textFor`): an untagged word matches at the start
+ * of a word of the text; a protected word (`~<permission>~<word>`, M8-06) only through a permission the viewer holds
+ * tenant-wide, and a name word never matches inside a tag. `excludeEntityTypes` leaves out types whose rows only repeat
+ * a Contact's name (a Lead's row holds its Contact's name; the Contact's own row is already in the list).
+ */
+export async function nameSweepReview(
+  tx: TenantTx,
+  viewer: Viewer,
+  names: string[],
+  opts: {
+    limit?: number;
+    excludeEntityTypes?: string[];
+    /** records left out in SQL (the erased chain's own rows), so they never use up the page */
+    excludeRecords?: { entityType: string; recordIds: string[] };
+  } = {},
+): Promise<{ records: { recordId: string; entityType: string }[]; truncated: boolean }> {
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
   }
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
-  if (names.length === 0) return [];
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return { records: [], truncated: false };
+  if (names.length === 0) return { records: [], truncated: false };
   const allTerms = new Set<string>();
   // the words as free text stores them (trigram_text is normalizeForScript of the text): a note that mentions the name
   const textWords = new Set<string>();
@@ -726,13 +780,20 @@ export async function nameSweep(
   }
   const keep = (t: string) => [...t].length >= MIN_NAME_CHARS && !PARTICLES.has(t); // "al" alone would list most records
   const like = (term: string) => `%${likeEscape(term)}%`;
+  const textWord = (word: string) => {
+    const ways = [sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(word)}%`})`];
+    for (const p of viewer.textPermissions) {
+      ways.push(sql<boolean>`((' ' || trigram_text) like ${`% ~${likeEscape(p)}~${likeEscape(word)}%`})`);
+    }
+    return sql<boolean>`(${sql.join(ways, sql` or `)})`;
+  };
   const conditions = [
     ...[...allTerms]
       .filter(keep)
       .map((term) => sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like(term)})`),
-    ...[...textWords].filter(keep).map((word) => sql<boolean>`trigram_text like ${like(word)}`),
+    ...[...textWords].filter(keep).map(textWord),
   ];
-  if (conditions.length === 0) return [];
+  if (conditions.length === 0) return { records: [], truncated: false };
 
   await tx.db.executeQuery(
     sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
@@ -746,9 +807,25 @@ export async function nameSweep(
   if (viewer.locations !== 'all') {
     b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
   }
-  const cap = Math.min(Math.max(limit, 1), MAX_PAGE);
-  const rows = await b.groupBy(['record_id', 'entity_type']).orderBy('record_id').limit(cap).execute();
-  return rows.map((r) => ({ recordId: r.record_id, entityType: r.entity_type }));
+  if (opts.excludeEntityTypes && opts.excludeEntityTypes.length > 0) {
+    b = b.where('entity_type', 'not in', opts.excludeEntityTypes);
+  }
+  if (opts.excludeRecords && opts.excludeRecords.recordIds.length > 0) {
+    const { entityType, recordIds } = opts.excludeRecords;
+    b = b.where(sql<boolean>`not (entity_type = ${entityType} and record_id = any(${recordIds}::uuid[]))`);
+  }
+  const cap = Math.min(Math.max(opts.limit ?? MAX_PAGE, 1), MAX_PAGE);
+  // one more than the cap tells whether the list was cut
+  const rows = await b
+    .groupBy(['record_id', 'entity_type'])
+    .orderBy('record_id')
+    .orderBy('entity_type')
+    .limit(cap + 1)
+    .execute();
+  return {
+    records: rows.slice(0, cap).map((r) => ({ recordId: r.record_id, entityType: r.entity_type })),
+    truncated: rows.length > cap,
+  };
 }
 
 /** Assert that a named-field filter is permitted for this viewer (403 filter_not_permitted). */

@@ -31,6 +31,7 @@ import {
   registerContactSearchRoutes,
   updateContact,
 } from '../src/modules/contact/index.ts';
+import { pageOfShown } from '../src/modules/contact/search-routes.ts';
 import {
   createInquiry,
   ensureInquirySearchCurrent,
@@ -44,6 +45,7 @@ import {
   registerInquiryPermissions,
   updateInquiry,
 } from '../src/modules/inquiry/index.ts';
+import { staleInquiryIds } from '../src/modules/inquiry/search-rebuild.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
@@ -341,6 +343,95 @@ describe('Leads', () => {
     expect(await found(admin, { entity_type: 'inquiry', name: 'heldrin' })).toEqual([]);
   });
 
+  it('the cursor never carries a hidden Lead: a Contact the caller may not see (isolation H1)', async () => {
+    const p = await person(A, 'Marrowind Fesk', loc1);
+    const i = await lead(A, p.id, loc2);
+    // inquiries.view and contacts.view at loc2 only: the Lead is in reach, its Contact (at loc1) is not
+    const caller = await member(['inquiries.view', 'contacts.view'], loc2);
+    const json = await (await search(caller, { entity_type: 'inquiry', name: 'marrowind', limit: 1 })).json();
+    expect(json.data).toEqual([]);
+    expect(json.next_cursor).toBeNull();
+    expect(JSON.stringify(json)).not.toContain(i.id);
+    expect(Buffer.from(json.next_cursor ?? '', 'base64url').toString()).not.toContain(i.id);
+  });
+
+  it('the cursor never carries a hidden Lead: a held Contact (isolation H1)', async () => {
+    const p = await person(A, 'Heldrin Oskarby', loc2);
+    const i = await lead(A, p.id, loc2);
+    await run(A, (c) =>
+      placeContactHold(c as ContactCtx, p.id, { reason: 'dispute', reviewOn: '2027-01-01' }),
+    );
+    const caller = await member(['inquiries.view', 'contacts.view'], loc2);
+    const json = await (await search(caller, { entity_type: 'inquiry', name: 'heldrin', limit: 1 })).json();
+    expect(json.data).toEqual([]);
+    expect(json.next_cursor).toBeNull();
+    expect(JSON.stringify(json)).not.toContain(i.id);
+  });
+
+  it('paging with hidden Leads in between: every visible Lead once, cursors only from shown results (H1)', async () => {
+    const pa = await person(A, 'Kestrelvane Aldous', loc2);
+    const ph = await person(A, 'Kestrelvane Bexley', loc1); // hidden from the caller (contacts.view at loc2 only)
+    const pc = await person(A, 'Kestrelvane Corwin', loc2);
+    const la = await lead(A, pa.id, loc2);
+    const lh = await lead(A, ph.id, loc2);
+    const lc = await lead(A, pc.id, loc2);
+    const caller = await member(['inquiries.view', 'contacts.view'], loc2);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let n = 0; n < 6; n++) {
+      const json: { data: { id: string }[]; next_cursor: string | null } = await (
+        await search(caller, {
+          entity_type: 'inquiry',
+          name: 'kestrelvane',
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        })
+      ).json();
+      seen.push(...json.data.map((r) => r.id));
+      if (json.next_cursor) {
+        expect(Buffer.from(json.next_cursor, 'base64url').toString()).not.toContain(lh.id);
+        // a cursor means a visible result really follows it
+        expect(json.data.length).toBe(1);
+      }
+      cursor = json.next_cursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect([...seen].sort()).toEqual([la.id, lc.id].sort());
+  });
+
+  it('the query itself drops a Lead whose Contact is outside the caller’s contacts.view reach (H1a)', async () => {
+    const p = await person(A, 'Quillfern Daxon', loc1);
+    const i = await lead(A, p.id, loc2);
+    const { findCandidates } = await import('../src/platform/search/index.ts');
+    const grants = new Grants([
+      { permission: 'inquiries.view', scope: { type: 'location' as const, locationId: loc2 } },
+      { permission: 'contacts.view', scope: { type: 'location' as const, locationId: loc2 } },
+    ]);
+    const ids = (entity: typeof inquirySearchEntity) =>
+      t.db.withTenant(A.tenantId, async (tx) =>
+        (
+          await findCandidates(tx, entity.viewer(grants), {
+            entityType: 'inquiry',
+            name: 'quillfern',
+            alsoContactIn: entity.alsoContactIn?.(grants) as never,
+          })
+        ).map((c) => c.recordId),
+      );
+    expect(await ids(inquirySearchEntity)).toEqual([]);
+    // without the Contact's reach in the query the row is a candidate (the Lead's own Location is in reach)
+    expect(
+      await t.db.withTenant(A.tenantId, async (tx) =>
+        (
+          await findCandidates(tx, inquirySearchEntity.viewer(grants), {
+            entityType: 'inquiry',
+            name: 'quillfern',
+          })
+        ).map((c) => c.recordId),
+      ),
+    ).toEqual([i.id]);
+  });
+
   it("another tenant's Lead never appears; each tenant finds its own", async () => {
     const pa = await person(A, 'Yarrowell Brisk', loc1);
     const pb = await person(B, 'Yarrowell Brisk', B.locationIds[0] as string);
@@ -413,6 +504,74 @@ describe('the request', () => {
   });
 });
 
+describe('pageOfShown: the batch cap and the telemetry (isolation audit follow-up)', () => {
+  const cand = (n: number) =>
+    Array.from({ length: 50 }, () => ({ recordId: uuidv7(), entityType: 'inquiry', score: n }));
+  const fakeTelemetry = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      clock,
+      done: (kind: string, _ms: number, count: number) => calls.push(`done:${kind}:${count}`),
+      failed: (kind: string) => calls.push(`failed:${kind}`),
+      capped: (kind: string) => calls.push(`capped:${kind}`),
+    };
+  };
+
+  it('at the cap: a null cursor, no hidden id anywhere in the answer, and the cap is counted', async () => {
+    const hidden = new Set<string>();
+    let batches = 0;
+    const tel = fakeTelemetry();
+    const out = await pageOfShown({
+      limit: 1,
+      after: undefined,
+      maxBatches: 3,
+      observe: { telemetry: tel as never, kind: 'name' },
+      fetch: async () => {
+        batches++;
+        const c = cand(batches);
+        for (const x of c) hidden.add(x.recordId);
+        return c; // always a full batch: the candidates never run out
+      },
+      show: async () => [], // every candidate is hidden from this caller
+    });
+    expect(batches).toBe(3);
+    expect(out).toEqual({ shown: [], next: null, capped: true });
+    expect(JSON.stringify(out)).not.toMatch(new RegExp([...hidden].join('|')));
+    expect(tel.calls).toEqual(['done:name:0', 'capped:name']);
+  });
+
+  it('at the cap with one result shown: that result, still a null cursor', async () => {
+    let batches = 0;
+    const out = await pageOfShown({
+      limit: 2,
+      after: undefined,
+      maxBatches: 2,
+      fetch: async () => cand(++batches),
+      show: async (c) => (batches === 1 && c[0] ? [{ id: c[0].recordId }] : []),
+    });
+    expect(out.shown).toHaveLength(1);
+    expect(out.next).toBeNull();
+    expect(out.capped).toBe(true);
+  });
+
+  it('records the telemetry once for the whole page, with the number shown (not per batch)', async () => {
+    const tel = fakeTelemetry();
+    let batches = 0;
+    const out = await pageOfShown({
+      limit: 2,
+      after: undefined,
+      observe: { telemetry: tel as never, kind: 'name' },
+      fetch: async () => (++batches < 3 ? cand(batches) : cand(batches).slice(0, 5)),
+      show: async (c) => c.slice(0, 1).map((x) => ({ id: x.recordId })),
+    });
+    expect(batches).toBe(3);
+    expect(out.shown).toHaveLength(2);
+    expect(out.capped).toBe(false);
+    expect(tel.calls).toEqual(['done:name:2']);
+  });
+});
+
 describe('rebuild', () => {
   it('stale Company and Lead rows are rewritten; a second run finds nothing to do', async () => {
     const co = await company(A, 'Rebuildor Works');
@@ -470,5 +629,54 @@ describe('rebuild', () => {
     expect(
       await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
     ).toBe(false);
+  });
+  const markerOf = async (leadId: string) =>
+    t.db.withTenant(A.tenantId, async (tx) =>
+      (
+        await sql<{ field_values: string[] }>`select field_values from platform.search_entry
+          where entity_type = 'inquiry' and record_id = ${leadId}`.execute(tx.db)
+      ).rows.flatMap((r) => r.field_values),
+    );
+  const staleNow = () => t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500));
+
+  it('a Lead row written before the Contact Location was stored (no marker) is stale and is rewritten (N1)', async () => {
+    const p = await person(A, 'Markerless Quenby', loc1);
+    const i = await lead(A, p.id, loc1);
+    expect(await markerOf(i.id)).toEqual([`contact_location=${loc1}`]);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`update platform.search_entry set field_values = '{}' where record_id = ${i.id}`.execute(tx.db),
+    );
+    expect(await staleNow()).toContain(i.id);
+    await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500));
+    expect(await markerOf(i.id)).toEqual([`contact_location=${loc1}`]);
+    expect(await staleNow()).not.toContain(i.id);
+  });
+
+  it('a Contact that moves Location: after the rebuild the Lead follows the Contact’s new reach (N1)', async () => {
+    const p = await person(A, 'Relocata Thorne', loc1);
+    const i = await lead(A, p.id, loc2);
+    const atLoc1 = await member(['inquiries.view', 'contacts.view'], loc1);
+    const atLoc2 = await member(['inquiries.view', 'contacts.view'], loc2);
+    expect(await found(atLoc2, { entity_type: 'inquiry', name: 'relocata' })).toEqual([]); // Contact is at loc1
+    clock.advance(60_000);
+    await run(A, (c) => updateContact(c as ContactCtx, p.id, { locationId: loc2 }));
+    await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500));
+    expect(await markerOf(i.id)).toEqual([`contact_location=${loc2}`]);
+    expect(await found(atLoc2, { entity_type: 'inquiry', name: 'relocata' })).toEqual([i.id]);
+    expect(await found(atLoc1, { entity_type: 'inquiry', name: 'relocata' })).toEqual([]);
+  });
+
+  it('a Contact with no Location: the Lead is found by a tenant-wide caller, not by a Location-scoped one (N1)', async () => {
+    const p = await run(A, (c) => createContact(c as ContactCtx, { name: 'Nowhere Quillon' }));
+    const i = await lead(A, p.id, loc1);
+    expect(await markerOf(i.id)).toEqual(['contact_location=none']);
+    const scoped = await member(['inquiries.view', 'contacts.view'], loc1);
+    expect(await found(scoped, { entity_type: 'inquiry', name: 'nowhere' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'nowhere' })).toEqual([i.id]);
+    // and a row that lost its marker is stale for this Contact too
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`update platform.search_entry set field_values = '{}' where record_id = ${i.id}`.execute(tx.db),
+    );
+    expect(await staleNow()).toContain(i.id);
   });
 });

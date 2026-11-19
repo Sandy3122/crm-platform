@@ -13,7 +13,12 @@ import type { TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
 import { erasedAmong, heldAmong } from '../../platform/retention/index.ts';
-import { deleteSearchRows, viewerFor, writeSearchRow } from '../../platform/search/index.ts';
+import {
+  CONTACT_LOCATION,
+  deleteSearchRows,
+  viewerFor,
+  writeSearchRow,
+} from '../../platform/search/index.ts';
 import { getContact, getContacts, type SearchEntity, type SearchHit } from '../contact/index.ts';
 
 export const INQUIRY_ENTITY = 'inquiry';
@@ -45,6 +50,8 @@ export async function indexInquiry(tx: TenantTx, clock: Clock, inquiryId: string
     tier: 'normal',
     nameKeys: [contact.name],
     locationIds: [i.location_id],
+    // the Contact's Location, so the query itself can require `contacts.view` there (isolation audit H1)
+    fieldValues: { [CONTACT_LOCATION]: contact.locationId ?? 'none' },
   });
 }
 
@@ -60,6 +67,8 @@ export const inquirySearchEntity: SearchEntity = {
   mayView: (grants: Grants) => grants.hasAny(VIEW),
   // no treating-doctor reach: that door opens Contacts, not Leads
   viewer: (grants: Grants) => viewerFor(grants, VIEW),
+  // the Lead's Contact must also be in the caller's `contacts.view` reach, inside the query
+  alsoContactIn: (grants: Grants) => grants.locations('contacts.view'),
   present: async (tx: TenantTx, grants: Grants, ids: string[]): Promise<SearchHit[]> => {
     const scope = grants.locations(VIEW);
     const wanted = ids.filter(isUuid);

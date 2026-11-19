@@ -15,14 +15,35 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  COMPANY_SEARCH_REBUILD_KIND,
+  companySearchEntity,
+  companySearchRebuildKind,
+  createCompany,
+  ensureCompanySearchCurrent,
+  registerCompanyPermissions,
+} from '../../src/modules/company/index.ts';
+import {
   CONTACT_SEARCH_REBUILD_KIND,
+  type ContactCtx,
   contactSearchRebuildKind,
   ensureContactSearchCurrent,
+  placeContactHold,
   rebuildContactSearch,
+  registerContactHeldSearchRoutes,
   registerContactPermissions,
   registerContactRoutes,
   registerContactSearchRoutes,
+  registerContactSuggestRoutes,
 } from '../../src/modules/contact/index.ts';
+import {
+  createInquiry,
+  ensureInquirySearchCurrent,
+  INQUIRY_SEARCH_REBUILD_KIND,
+  type InquiryCtx,
+  inquirySearchEntity,
+  inquirySearchRebuildKind,
+  registerInquiryPermissions,
+} from '../../src/modules/inquiry/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { feedSequencerKind } from '../../src/platform/feed/index.ts';
@@ -78,7 +99,11 @@ const registry = new WorkRegistry();
 registry.register(idempotencyExpireKind(clock, () => registry));
 registry.register(feedSequencerKind(clock, () => registry));
 registry.register(contactSearchRebuildKind({ batchSize: 3 }));
-const permissions = registerContactPermissions(platformPermissions());
+registry.register(companySearchRebuildKind({ batchSize: 3 }));
+registry.register(inquirySearchRebuildKind({ batchSize: 3 }));
+const permissions = registerInquiryPermissions(
+  registerCompanyPermissions(registerContactPermissions(platformPermissions())),
+);
 const PERMS = ['locations.view', 'contacts.view', 'contacts.manage'];
 const actor: Actor = { actorType: 'system', actorId: null, correlationId: uuidv7() };
 
@@ -256,7 +281,13 @@ beforeAll(async () => {
     permissions,
     configure: (server) => {
       registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions });
-      registerContactSearchRoutes(server.app, server.pipeline, { clock, permissions });
+      registerContactSearchRoutes(server.app, server.pipeline, {
+        clock,
+        permissions,
+        entities: [companySearchEntity, inquirySearchEntity],
+      });
+      registerContactHeldSearchRoutes(server.app, server.pipeline, { clock });
+      registerContactSuggestRoutes(server.app, server.pipeline, { clock });
     },
   });
   A = await seedWorld('M8 Coverage A', 'front_note');
@@ -888,5 +919,210 @@ describe('A1 M8: markSearchStale and contact.search_rebuild stay inside the tena
     const found = await (await search(B.cookie, { entity_type: 'contact', external_ref: '770041' })).json();
     expect(idsOf(found)).not.toContain(CRAFTED_ID);
     expect(idsOf(found).sort()).toEqual([B.p[0], B.p[1]].sort());
+  });
+});
+
+describe('A1 M8: Company and Lead search, held search and suggest never cross tenants (isolation audit M2)', () => {
+  const WIDE = [...PERMS, 'companies.view', 'inquiries.view', 'retention_hold.view', 'retention.manage'];
+  const ctxIn = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]) =>
+    ({
+      tx,
+      clock,
+      registry,
+      actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+      origin: 'user',
+    }) as unknown as InquiryCtx;
+  interface Extra {
+    cookie: string;
+    companies: string[];
+    leads: string[];
+    held: string;
+  }
+  let XA: Extra;
+  let XB: Extra;
+  const COMPANY_NAMES = ['Quillmere Holdings', 'Quillmere Dental', 'Quillmere Labs'];
+  const post = (cookie: string, path: string, body: unknown) =>
+    fetch(url(path), {
+      method: 'POST',
+      ...withSession(cookie, { 'content-type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+  const pagesOf = async (cookie: string, path: string, body: Record<string, unknown>) => {
+    const out: { data: { id: string }[]; next_cursor: string | null }[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 12; i++) {
+      const res = await post(cookie, path, { ...body, limit: 2, ...(cursor ? { cursor } : {}) });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      out.push(json);
+      cursor = json.next_cursor;
+      if (!cursor) return out;
+    }
+    throw new Error('a query did not end');
+  };
+  const queriesOf = (x: Extra) => ({
+    company: () => pagesOf(x.cookie, '/v1/search', { entity_type: 'company', name: 'quillmere' }),
+    inquiry: () => pagesOf(x.cookie, '/v1/search', { entity_type: 'inquiry', name: 'isolwyn' }),
+    held: () => pagesOf(x.cookie, '/v1/search/held', { entity_type: 'contact', name: 'pagewyn' }),
+    suggest: async () =>
+      (await (
+        await post(x.cookie, '/v1/search/suggest', { entity_type: 'contact', prefix: 'isolw' })
+      ).json()) as {
+        data: { id: string; name: string }[];
+      },
+  });
+  async function seedExtra(w: World): Promise<Extra> {
+    const cookie = await makeSession(
+      t.db,
+      w.tenant.tenantId,
+      w.tenant.adminMembershipId as string,
+      clock.now(),
+      WIDE,
+    );
+    const companies: string[] = [];
+    const leads: string[] = [];
+    await t.db.withTenant(w.tenant.tenantId, async (tx) => {
+      for (const name of COMPANY_NAMES) companies.push((await createCompany(ctxIn(tx), { name })).id);
+      for (const contactId of w.p.slice(0, 3))
+        leads.push(
+          (await createInquiry(ctxIn(tx), { contactId, locationId: w.tenant.locationIds[0] as string })).id,
+        );
+      await placeContactHold(ctxIn(tx) as unknown as ContactCtx, w.p[3] as string, {
+        reason: 'dispute',
+        reviewOn: '2027-01-01',
+      });
+    });
+    return { cookie, companies, leads, held: w.p[3] as string };
+  }
+  const rowsOf = async (tenantId: string, types: string[]) =>
+    JSON.stringify((await rootRows(tenantId)).filter((r) => types.includes(r.entity_type as string)));
+  const items = async (tenantId: string, kind: string) =>
+    (
+      await (
+        await t.raw('postgres')
+      ).query(`select * from platform.work_item where tenant_id = $1 and kind = $2 order by created_at`, [
+        tenantId,
+        kind,
+      ])
+    ).rows;
+  const drain = async () => {
+    for (let i = 0; i < 30; i++) {
+      const pool = () =>
+        new WorkerPool(t.db, registry, clock, { pool: 'd', workerId: 'a1-m8-x', concurrency: 1 });
+      if ((await pool().runOnce()).length === 0) {
+        clock.advance(2_000);
+        if ((await pool().runOnce()).length === 0) return;
+      }
+    }
+  };
+  let baseline: Record<string, unknown>;
+
+  it('control, then identical data in B changes nothing in A (company, lead, held and suggest search)', async () => {
+    XA = await seedExtra(A);
+    const qa = queriesOf(XA);
+    baseline = {
+      company: await qa.company(),
+      inquiry: await qa.inquiry(),
+      held: await qa.held(),
+      suggest: await qa.suggest(),
+    };
+    // control: A sees its own data in each, so "nothing of B" cannot pass by an empty answer
+    const ids = (pages: unknown) =>
+      (pages as { data: { id: string }[] }[]).flatMap((p) => p.data.map((r) => r.id));
+    expect(ids(baseline.company).sort()).toEqual([...XA.companies].sort());
+    expect(ids(baseline.inquiry).sort()).toEqual([...XA.leads].sort());
+    expect(ids(baseline.held)).toEqual([XA.held]);
+    expect((baseline.suggest as { data: { id: string }[] }).data.length).toBeGreaterThan(0);
+
+    XB = await seedExtra(B);
+    const after = {
+      company: await qa.company(),
+      inquiry: await qa.inquiry(),
+      held: await qa.held(),
+      suggest: await qa.suggest(),
+    };
+    expect(after).toEqual(baseline);
+    const bAll = new Set([...XB.companies, ...XB.leads, XB.held, ...B.all]);
+    expect(JSON.stringify(after)).not.toMatch(new RegExp([...bAll].join('|')));
+    // and B's own answers are B's, never A's
+    const qb = queriesOf(XB);
+    const bIds = [
+      ...ids(await qb.company()),
+      ...ids(await qb.inquiry()),
+      ...ids(await qb.held()),
+      ...(await qb.suggest()).data.map((r) => r.id),
+    ];
+    expect(bIds.length).toBeGreaterThan(0);
+    for (const id of bIds) expect(JSON.stringify(baseline)).not.toContain(id);
+  });
+
+  const ensureCompany = (w: World) =>
+    t.db.withTenant(w.tenant.tenantId, (tx) => ensureCompanySearchCurrent(tx, registry, clock, uuidv7()));
+  const ensureInquiry = (w: World) =>
+    t.db.withTenant(w.tenant.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7()));
+  const TYPES = ['company', 'inquiry'];
+  let bBefore = '';
+
+  it('company.search_rebuild and inquiry.search_rebuild: run for A, B rows are unchanged and nothing is enqueued for B', async () => {
+    bBefore = await rowsOf(B.tenant.tenantId, TYPES);
+    await t.db.withTenant(A.tenant.tenantId, async (tx) => {
+      await markSearchStale(tx, 'company');
+      await markSearchStale(tx, 'inquiry');
+    });
+    expect(await rowsOf(B.tenant.tenantId, TYPES)).toBe(bBefore); // marking in A touched nothing of B
+    expect(await ensureCompany(B)).toBe(false);
+    expect(await ensureInquiry(B)).toBe(false);
+    expect(await ensureCompany(A)).toBe(true);
+    expect(await ensureInquiry(A)).toBe(true);
+    for (const kind of [COMPANY_SEARCH_REBUILD_KIND, INQUIRY_SEARCH_REBUILD_KIND]) {
+      expect((await items(A.tenant.tenantId, kind)).length).toBe(1);
+      expect(await items(B.tenant.tenantId, kind)).toEqual([]);
+    }
+    await drain();
+    for (const kind of [COMPANY_SEARCH_REBUILD_KIND, INQUIRY_SEARCH_REBUILD_KIND]) {
+      expect((await items(A.tenant.tenantId, kind)).map((i) => i.state)).toEqual(['done']);
+      expect(await items(B.tenant.tenantId, kind)).toEqual([]);
+    }
+    const aRows = (await rootRows(A.tenant.tenantId)).filter((r) => TYPES.includes(r.entity_type as string));
+    expect(aRows.length).toBeGreaterThan(0);
+    expect(aRows.every((r) => r.index_version === INDEX_VERSION)).toBe(true);
+    expect(await rowsOf(B.tenant.tenantId, TYPES)).toBe(bBefore);
+    // A's answers after the rebuild are still exactly A's
+    const qa = queriesOf(XA);
+    expect({ company: await qa.company(), inquiry: await qa.inquiry() }).toEqual({
+      company: baseline.company,
+      inquiry: baseline.inquiry,
+    });
+  });
+
+  it('the work items carry no payload and no personal data', async () => {
+    for (const kind of [COMPANY_SEARCH_REBUILD_KIND, INQUIRY_SEARCH_REBUILD_KIND]) {
+      const [item] = await items(A.tenant.tenantId, kind);
+      expect(item).toBeDefined();
+      expect(item.ref_type).toBeNull();
+      expect(item.ref_id).toBeNull();
+      expect(item.membership_id).toBeNull();
+      const text = JSON.stringify(item).toLowerCase();
+      for (const word of ['quillmere', 'isolwyn', 'pagewyn']) expect(text).not.toContain(word);
+    }
+  });
+
+  it("with B stale and A fresh the checks enqueue nothing for A, and B's rebuild leaves A's rows alone", async () => {
+    const aBefore = await rowsOf(A.tenant.tenantId, TYPES);
+    await t.db.withTenant(B.tenant.tenantId, async (tx) => {
+      await markSearchStale(tx, 'company');
+      await markSearchStale(tx, 'inquiry');
+    });
+    expect(await ensureCompany(A)).toBe(false);
+    expect(await ensureInquiry(A)).toBe(false);
+    expect(await ensureCompany(B)).toBe(true);
+    expect(await ensureInquiry(B)).toBe(true);
+    await drain();
+    expect(await rowsOf(A.tenant.tenantId, TYPES)).toBe(aBefore);
+    for (const kind of [COMPANY_SEARCH_REBUILD_KIND, INQUIRY_SEARCH_REBUILD_KIND]) {
+      expect((await items(A.tenant.tenantId, kind)).length).toBe(1);
+    }
+    const bRows = (await rootRows(B.tenant.tenantId)).filter((r) => TYPES.includes(r.entity_type as string));
+    expect(bRows.every((r) => r.index_version === INDEX_VERSION)).toBe(true);
   });
 });

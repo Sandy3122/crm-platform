@@ -34,6 +34,8 @@ export interface SearchTelemetry {
   done(kind: SearchQueryKind, ms: number, count: number): void;
   /** One query that failed: `timeout` for the statement timeout, `error` otherwise. */
   failed(kind: SearchQueryKind, ms: number, outcome: 'timeout' | 'error'): void;
+  /** One page that stopped at the batch cap before the candidates ran out (its cursor is null): a count per kind. */
+  capped(kind: SearchQueryKind): void;
   /** the platform clock the latency is read with */
   readonly clock: Clock;
 }
@@ -42,6 +44,7 @@ export interface SearchTelemetry {
 export function searchTelemetry(metrics: MetricsRegistry, clock: Clock): SearchTelemetry {
   const latency = metrics.histogram('search_latency_ms', LATENCY_BOUNDS_MS, ['kind', 'outcome']);
   const timeouts = metrics.counter('search_timeout_total', ['kind']);
+  const capped = metrics.counter('search_page_cap_total', ['kind']);
   const results = metrics.counter('search_results_total', ['kind', 'result']);
   const kindOf = (k: string) => allowedLabel(SEARCH_QUERY_KINDS, k);
   return {
@@ -54,6 +57,9 @@ export function searchTelemetry(metrics: MetricsRegistry, clock: Clock): SearchT
       const o = allowedLabel(SEARCH_OUTCOMES, outcome);
       latency.observe(Math.max(0, ms), { kind: kindOf(kind), outcome: o });
       if (o === 'timeout') timeouts.inc({ kind: kindOf(kind) });
+    },
+    capped(kind) {
+      capped.inc({ kind: kindOf(kind) });
     },
   };
 }

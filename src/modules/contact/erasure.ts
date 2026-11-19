@@ -34,7 +34,7 @@ import {
   ledgerEntry,
   recordErasure,
 } from '../../platform/retention/index.ts';
-import { deleteSearchRows, nameSweep, viewerFor } from '../../platform/search/index.ts';
+import { deleteSearchRows, nameSweepReview, viewerFor } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
@@ -56,6 +56,8 @@ export interface ErasureResult {
   erasedIds: string[];
   /** other records whose text may mention the person, for a retention.manage holder to review (never edited) */
   reviewRecordIds: { recordId: string; entityType: string }[];
+  /** the review list was cut at one page: more records may mention the person (never silently dropped) */
+  reviewTruncated: boolean;
 }
 
 /** The Contact and every Contact merged into it, at any depth. */
@@ -144,7 +146,6 @@ export async function eraseContact(
   if (opts.checkedLocationId !== undefined && target.location_id !== opts.checkedLocationId)
     throw new ProblemError('not_found');
   if ((await heldAmong(c.tx, 'contact', ids)).size > 0) throw new ProblemError('record_held');
-  const idSet = new Set(ids);
   await lockPoints(c.tx, ids);
 
   // what the person used: linked points and every point they ever gave consent on
@@ -173,8 +174,14 @@ export async function eraseContact(
 
   // the erasure name sweep: names in memory only; the review list never includes the erased records themselves
   const names = locked.map((r) => r.name).filter((n) => n !== ERASED_NAME);
-  const sweep = await nameSweep(c.tx, viewerFor(opts.grants, 'contacts.view'), names);
-  const reviewRecordIds = sweep.filter((r) => !(r.entityType === 'contact' && idSet.has(r.recordId)));
+  // a Lead's row only repeats its Contact's name (its Contact's own row is in the list), so Leads are left out
+  const swept = await nameSweepReview(c.tx, viewerFor(opts.grants, 'contacts.view'), names, {
+    excludeEntityTypes: ['inquiry'],
+    // the erased Contacts' own rows (the person and the merged-away duplicates) are left out in SQL: they would use
+    // up slots of the 50 and are not "other records"
+    excludeRecords: { entityType: 'contact', recordIds: ids },
+  });
+  const reviewRecordIds = swept.records;
 
   // the objection survives on shared points: the person's newest marketing opt-out there becomes number-level
   const now = c.clock.now();
@@ -327,7 +334,7 @@ export async function eraseContact(
       entityId: first.id,
       data: Object.fromEntries(Object.entries(cleared).map(([k, n]) => [`cleared_${k}`, n])),
     });
-  return { erasedIds, reviewRecordIds };
+  return { erasedIds, reviewRecordIds, reviewTruncated: swept.truncated };
 }
 
 /** What the erasure role deletes for one erased Contact (idempotent). Exported for tests. */
@@ -555,6 +562,7 @@ export function registerErasureRoutes(
             required: ['erased_ids', 'review_record_ids'],
             properties: {
               erased_ids: { type: 'array', items: { type: 'string' } },
+              review_truncated: { type: 'boolean' },
               review_record_ids: {
                 type: 'array',
                 items: {
@@ -589,6 +597,7 @@ export function registerErasureRoutes(
               entity_type: x.entityType,
               record_id: x.recordId,
             })),
+            review_truncated: done.reviewTruncated,
           },
         };
       });
