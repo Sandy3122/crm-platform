@@ -20,7 +20,7 @@ for Gallabox, never an assumption. Synthetic or example values only.
 ## 3. Send (one endpoint for everything)
 - `POST /devapi/messages/whatsapp` with `{channelId, channelType:"whatsapp", recipient:{name, phone}, whatsapp:{type, ...}}`.
 - Types: text, contact, product (single, multiple), image, video, document, audio, sticker, button, list (session messages) and `template` (with `templateName`, `bodyValues`, header and button values; templates for catalog, multi-product, URL button, PDF, image, form, payment, coupon, authentication, location).
-- Optional `replyTo:{assigneeType:"bot"|"user"|"team", assigneeId, overrideAssignment}` decides who owns the reply; messages can be sent as a user, as a bot or as a "notification" (assigned to nobody, appears in Unassigned when the patient replies).
+- Ownership of the conversation: optional `replyTo:{assigneeType:"bot"|"user"|"team", assigneeId, overrideAssignment}` or `botId` assigns it; **notification mode is `context:{type:"notification"}`** (assigned to nobody, appears in Unassigned when the patient replies). Corrected in the second pass (section 11): the first pass named `replyTo` for notification mode.
 - Success: `202 {id, status:"ACCEPTED", message:"Message received and being sent to recipient"}`. Acceptance is not delivery.
 - Phone numbers go as digits with the country code (`917825877730`); contacts echo them as `+91...`.
 - **Not stated:** an idempotency key or a client-supplied message id on send (a repeated POST is a repeated message); maximum template variable length; the 24-hour service window (the docs show "session message" types but never state the rule); what happens to a template send that Meta rejects after acceptance (we learn it from the failed-status webhook).
@@ -68,3 +68,35 @@ Data storage region and sub-processors; health-data or medical stance; retention
 8. Are quality-rating, messaging-limit and template re-categorization changes delivered as events?
 9. Does Gallabox itself auto-reply, run bots or change `messageOptIn` on a keyword like STOP for our channel?
 10. Sandbox or test number for development; pricing per message and per API call; any minimum plan for API and webhook access.
+
+## 11. Second pass (2026-11-19): re-read of the full collection against sections 1 to 10
+Method: the whole Postman collection (62 endpoints, every folder description, every request body and every response example) was read again; nothing was called live. Section numbers refer to the sections above. Corrections first, then new facts, then new questions.
+
+### Corrections to the first pass
+- **Notification mode** is `context:{type:"notification"}` (section 3 fixed). `replyTo` and `botId` only assign.
+- **Status and template webhooks carry no `accountId` or `channelId`.** `Message.WA.Status.Received` and `.Failed` hold only `id`, `status`, `timestamp`, `errors[]`, `recipient_id` (also under `message.recipient_id`) and `localMessageId`. `Template.Status` holds only `name`, `new_status`, `language`, `rejected_reason`, `id`. Only `Message.Received` (and the conversation and contact events) carry `accountId` and `channelId`. Authenticity of status and template events therefore rests on the path token plus a match of the message id or template id to our own records (PADR-081 item 5, revised).
+- **The `secret` field appears only in the List Webhooks response**, not in create, get or update responses (section 5).
+- **Timestamp formats differ:** the status webhook gives `timestamp` as epoch seconds in a string (`"1722247579"`); the status GET gives an ISO 8601 string (`2024-07-11T10:19:11.157Z`).
+
+### New facts
+- **No error response is documented anywhere.** Every example in the collection is 200, 201 or 202; the only error body is the 429 text. The shapes of 400, 401, 403, 404 and 5xx are unknown, so the client must treat any non-2xx without relying on a body.
+- **The inbound text message shape is not shown.** The only `Message.Received` example is an `interactive` flow reply (`nfm_reply`). We assume `whatsapp.type:"text"` with `whatsapp.text.body` (the outbound shape), but it is **not documented**: an inbound message of a shape we do not recognise is parked, never dropped, never guessed.
+- **`List WhatsApp Templates` returns the whole channel record inside every template**, including the provider's `accessToken`, `apiKey`, `adminUsername`, `adminPassword`, `apiEndpoint`, `webhookUrl` (the docs example shows a 360dialog endpoint, so Gallabox runs on a BSP), `wabaId`, `whatsappNumber`, `mode`, `provider`. Rule for the client: parse only the whitelisted template fields (`id`, `name`, `language`, `category`, `status`, `components`, `channelId`), never log, store or forward a raw response, and never hold the object longer than the parse. Raise it with Gallabox as a security matter (question 15).
+- The same channel record shows **Gallabox-side settings that can act on our patients**: `autoReply`, `welcomeMessage`, `awayMessage`, `reEngagementMessage`, `workingHours`, `assignmentRules`, `botId`, `autoUpdateMsgOptin`, `optInBodyText`, `optOutBodyText`, `subscribeBackButtonText`. So Gallabox very likely has its own opt-in and opt-out keyword handling with an automatic reply, and flips `messageOptIn` itself. No API changes these; the tenant must switch them off in the Gallabox app (connection screen checklist, PADR-081 item 9).
+- The same record shows **`currentQualityRating`, `currentTier`, `broadcastLimit`, `fbAccountStatus`**, readable through the template list (a poll, not an event). Usable for the health check by reading those four fields only.
+- The **template send body has no `language` field**: a template is addressed by `templateName` alone. Whether two languages of one name can exist, and which one is sent, is **not stated** (question 13). `bodyValues` is an object keyed by variable name (`CustomerName`) or position.
+- **Mark as read** accepts `identifier` described as `phone_number_or_bsuid`: a sender can be identified by a WhatsApp business-scoped user id instead of a phone number. So an inbound sender may have **no phone number** (question 14); identity resolution must not assume one.
+- **Click-to-WhatsApp:** the only call is `POST .../ctwa/conversion` with `{phone, eventType:"lead"}`; Gallabox resolves the click id itself from its tracker. No inbound referral object appears in any example (the word "referral" is not in the collection), so first-touch attribution from a WhatsApp ad click is **unavailable** until Gallabox says otherwise.
+- The **status log shows repeated entries** (`sent` twice, then `delivered`), so duplicate and out-of-order status events are normal; the "never move backwards" rule is required, not optional.
+- **List Webhooks returns every webhook of the account**, including ones that are not ours. Reconcile must act only on a webhook whose URL carries one of our own tokens, never touch the others. A webhook's `requestUrl` is returned in clear in every response: **the webhook list response contains our path token**, so it is treated as a secret-bearing response (never logged or stored).
+- The introduction says request bodies are form-encoded, every example is JSON with `Content-Type: application/json`. We send JSON only.
+- The introduction refers to an "API Changelog" but gives no link; there is no version in the URL (`/devapi`), so a change can arrive without notice (question 11).
+
+### More questions for Gallabox (continue the list in section 10)
+11. Where is the API changelog; how are breaking changes announced; is there a versioned path?
+12. What response time and which status codes does a webhook receiver need to return to count as delivered; what are the full values of `Template.Status.new_status`?
+13. How is the language chosen when a template send names only `templateName`; can one name exist in more than one language?
+14. Will an inbound sender sometimes be identified by a business-scoped user id with no phone number? How does `Message.Received` show it?
+15. Why does `List WhatsApp Templates` return the provider's access token and password in each template's channel record? Can it be removed?
+16. Is the id in the send response (`202 {id}`) the same `id` as in the status webhook and the status GET? What is `localMessageId` for?
+17. What does a webhook call for `Message.Received` look like for a plain text message and for an image, a voice note, a location and a contact card?
