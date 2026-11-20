@@ -3,6 +3,25 @@
 
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
+export { parseGallaboxInbound } from './gallabox-inbound.ts';
+export type {
+  ConnectionFacts,
+  InboundEvent,
+  InboundVerdict,
+  ParkedEvent,
+  ParkReason,
+  SilenceAction,
+  UnrecognisedReason,
+} from './inbound.ts';
+export {
+  checkInbound,
+  DEFAULT_SILENCE_WINDOW_MS,
+  newWebhookToken,
+  parkedEvent,
+  silenceAction,
+  webhookTokenDigest,
+  webhookTokenMatches,
+} from './inbound.ts';
 export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
 export type { SimulatedChannel, SimulatorControls } from './simulator.ts';
 export { createSimulatedChannel } from './simulator.ts';
