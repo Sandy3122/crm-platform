@@ -100,3 +100,17 @@ Method: the whole Postman collection (62 endpoints, every folder description, ev
 15. Why does `List WhatsApp Templates` return the provider's access token and password in each template's channel record? Can it be removed?
 16. Is the id in the send response (`202 {id}`) the same `id` as in the status webhook and the status GET? What is `localMessageId` for?
 17. What does a webhook call for `Message.Received` look like for a plain text message and for an image, a voice note, a location and a contact card?
+
+## 12. Gallabox support reply (received 2026-11-20)
+
+Source: a written reply from the Gallabox team to our four-point email. They could not match our email to a registered account, so they answered in general terms. These are their statements; none is tested by us yet.
+
+1. **Test access.** No separate sandbox is offered. Use a real account (a subscription or a trial): Settings → API Key → Add New creates the key and secret. They suggest testing the Send Template API against our own test number. **Action for the owner:** create or confirm a Gallabox account (a trial is enough) and a test number. Until then M4-04 can only run against the local fake.
+2. **Automatic replies.** Nothing is triggered by default. Auto-replies, opt-in and opt-out messages happen only when a chatbot or automation is set up and assigned. We keep the connection-screen checklist (PADR-081 item 9) because the channel record still lists `autoReply`, `welcomeMessage`, `awayMessage`, `botId` and `autoUpdateMsgOptin`; the checklist now reads "confirm no chatbot or automation is assigned" and we verify it on the first test.
+3. **Data location and deletion.**
+   - Gallabox servers are in the **United States**. Our platform runs in India (Mumbai) and the first customer is in Dubai, so patient messages will be stored outside both. This is an **owner decision** (security and privacy risk, to be recorded before real patient data).
+   - A single contact can be deleted in the Gallabox account (the app; no delete endpoint is in the API collection). A single contact's message history **cannot** be deleted by hand.
+   - Message retention is one setting for the whole account (Settings → Data & Privacy): 3 months, 6 months, 1 year or forever. It deletes messages on all channels, not per person. Consequence for us: erasing one patient's messages in Gallabox is not possible before the retention period ends. Our own copy is the record; the tenant picks the shortest period that fits their rules.
+4. **Template list security.** Their test showed no access token, key or password in the response. This **contradicts** the collection's example (section 11). We keep the rule: parse only the allowed fields, never log or store a raw response. The check is cheap and the first real call will show which is true.
+
+Still not answered (settle by testing with a real account, not by asking): the inbound text message shape, which language a template name sends, the real rate limits (the response headers tell us), and whether an inbound sender can have no phone number.
