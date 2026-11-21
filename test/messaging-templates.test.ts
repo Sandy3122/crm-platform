@@ -73,6 +73,7 @@ import {
   type MessagingChannel,
   MessagingError,
   type MessagingErrorCode,
+  type ProviderTemplate,
   type SimulatedChannel,
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
@@ -509,11 +510,7 @@ const sendable = (w: World, id: string) =>
       metaStatus: r.meta_status,
     }).allowed;
   });
-const setProvider = (
-  sim: SimulatedChannel,
-  name: string,
-  over: Partial<{ category: never; status: never; providerTemplateId: string }> & Record<string, unknown>,
-) =>
+const setProvider = (sim: SimulatedChannel, name: string, over: Partial<ProviderTemplate>) =>
   sim.controls.setTemplate({
     providerTemplateId: `tp_${name}`,
     name,
@@ -521,7 +518,7 @@ const setProvider = (
     category: name === 'appointment_reminder' ? 'UTILITY' : 'MARKETING',
     status: 'APPROVED',
     ...over,
-  } as never);
+  });
 const reminderReq = (w: World, b: Booking, name: Tpl = 'appointment_reminder') =>
   inTx(w, (tx) =>
     send.requestSend(tx, {
