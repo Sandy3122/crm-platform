@@ -75,8 +75,10 @@ describe('sweep that keeps failing', () => {
     registry.register(inboundProcessKind(clock));
     registry.register(inboundSweepKind(clock, lister, () => registry, sweepAlert(log, metrics)));
     pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'sw', concurrency: 1 });
+    const id = await t.db.withConnector(A.tenantId, (tx) =>
+      connectRoute(tx, 'meta_leadgen', 'page-alerts-1'),
+    );
     routeId = await t.db.withTenant(A.tenantId, async (tx) => {
-      const id = await connectRoute(tx, 'meta_leadgen', 'page-alerts-1');
       await scheduleSweep(tx, registry, clock, id, uuidv7());
       return id;
     });

@@ -84,7 +84,7 @@ describe.each([
   beforeAll(async () => {
     const tn = await makeTenant(t.db, `Clinic ${_label}`, 'AE');
     tenantId = tn.tenantId;
-    await t.db.withTenant(tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page));
+    await t.db.withConnector(tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page));
     await setTenant(tenantId, state, mode);
   });
   afterAll(() => setTenant(tenantId, 'active', 'normal'));
@@ -112,14 +112,16 @@ describe('A10 (k) an opt-out stops marketing at once', () => {
   it('blocks marketing even though no revocation row was recorded; transactional stays allowed', async () => {
     const tn = await makeTenant(t.db, 'Clinic optout', 'AE');
     const contact = '+971550000001';
-    const result = await t.db.withTenant(tn.tenantId, async (tx) => {
+    const connId = await t.db.withConnector(tn.tenantId, async (tx) => {
       const routeId = await connectRoute(tx, 'whatsapp', 'wa-optout');
-      const connId = await createWhatsAppConnection(tx, {
+      return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_optout',
         displayPhone: '+971500000000',
         wabaId: 'waba_optout',
       });
+    });
+    const result = await t.db.withTenant(tn.tenantId, async (tx) => {
       await upsertConversation(tx, connId, contact, clock);
       for (const category of ['marketing', 'transactional'] as const)
         await recordConsent(tx, {
