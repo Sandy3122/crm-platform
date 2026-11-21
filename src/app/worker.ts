@@ -19,7 +19,12 @@ import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
-import { createSilenceAlert, registerMessagingKinds } from '../platform/messaging/index.ts';
+import {
+  assertMessagingKindsRegistered,
+  createSilenceAlert,
+  ensureMessagingChecks,
+  registerMessagingKinds,
+} from '../platform/messaging/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
@@ -63,14 +68,18 @@ registerSendPath(runtime, {
   ...(secrets ? { secrets } : {}),
   ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
 });
-// the connection checks (M4-06): template sync, health and reconcile, with real alerts (the API registers the same kinds)
+// the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
+// registers the same kinds); the rotation builds the webhook address from the public base URL
 registerMessagingCheckPorts(runtime, {
   db,
   clock: systemClock,
   logger: rootLogger,
   metrics: new MetricsRegistry(),
   ...(secrets ? { secrets } : {}),
+  ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
 });
+// a missing messaging kind would leave connections without their checks: a loud failure at start
+assertMessagingKindsRegistered(runtime.registry);
 // the Unite poll (the API registers the same kind to enqueue it)
 registerUniteKinds(runtime.registry, {
   clock: systemClock,
@@ -143,6 +152,12 @@ const armSweeps = async () => {
         .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
     }
   }
+  // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
+  await ensureMessagingChecks(db, runtime.registry, systemClock, (tenantId, e) =>
+    baseLog
+      .with({ tenantId, correlationId: uuidv7() })
+      .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
+  );
 };
 const armAll = () =>
   void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));

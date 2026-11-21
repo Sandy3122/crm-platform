@@ -12,6 +12,11 @@
 //    disabled webhook of ours then cannot be re-registered here: the reconcile marks the connection `needs_rotation`
 //    and alerts once; the asynchronous token rotation that can re-register it is M4-10.
 //  * pause: `setConnectionPaused` of the connection service (its own transactions, after the item's commit).
+//  * rotate (fix item 1): `rotateWebhookToken` of the connection service with connection dependencies built here: the
+//    public base URL (config `http.publicBaseUrl`, CRM_PUBLIC_BASE_URL), the secret store and the Gallabox channel of
+//    the stored secret. 'unavailable' without a base URL or a secret store, and when the connection service answers
+//    `not_found` (no stored webhook or no Gallabox connection: retrying would not help, staff must act); 'rotated' on
+//    success. Runs outside any transaction (the service opens its own); any other error is the handler's to retry.
 //  * status: the runtime's one send path (`applyDeliveryStatus`), so a repaired status follows the same rules.
 //  * alert: an event code with ids and a counter, the Unite and silence pattern (PADR-059).
 import { deadlineTasksForStricterTemplate, type TaskCtx } from '../modules/task/index.ts';
@@ -19,7 +24,13 @@ import type { Clock } from '../platform/clock/index.ts';
 import type { Database, TenantTx } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
-import { setConnectionPaused } from '../platform/messaging/connection.ts';
+import {
+  type ConnectDeps,
+  ConnectionError,
+  rotateWebhookToken,
+  setConnectionPaused,
+} from '../platform/messaging/connection.ts';
+import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
 import {
   type AffectedBooking,
   type MessagingCheckAlert,
@@ -46,6 +57,7 @@ const WARN: ReadonlySet<MessagingCheckAlert['event']> = new Set([
   'tier_fell',
   'connection_unhealthy',
   'webhook_needs_rotation',
+  'rotation_unavailable',
 ]);
 
 export function createCheckAlert(o: {
@@ -103,6 +115,8 @@ export interface CheckPortOptions {
   logger: Logger;
   metrics: MetricsRegistry;
   secrets?: SecretStore;
+  /** the public https base URL of this platform (config `http.publicBaseUrl`); absent = the rotate is unavailable */
+  publicBaseUrl?: string;
   /** the runtime's send path, read when a status is applied (registered before this) */
   send: () => Runtime['messaging']['send'];
 }
@@ -137,6 +151,31 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
           .where('id', '=', connectionId)
           .executeTakeFirst()
       )?.provider_webhook_id ?? undefined,
+    rotate: async ({ tenantId, connectionId }) => {
+      const base = o.publicBaseUrl;
+      const secrets = o.secrets;
+      if (!base || !secrets) return 'unavailable';
+      const deps: ConnectDeps = {
+        db: o.db,
+        secrets,
+        clock: o.clock,
+        registry: o.registry,
+        callbackBase: base,
+        // a rotation never connects new credentials
+        channelFromCredentials: () => {
+          throw new CheckPortError('not_a_connect');
+        },
+        openChannel: (secretRef, target) =>
+          gallaboxChannelFromSecret(secrets, secretRef, target, { clock: o.clock }),
+      };
+      try {
+        await rotateWebhookToken(deps, tenantId, connectionId);
+      } catch (e) {
+        if (e instanceof ConnectionError && e.code === 'not_found') return 'unavailable';
+        throw e;
+      }
+      return 'rotated';
+    },
     pauseConnection: ({ tenantId, connectionId }) =>
       setConnectionPaused({ db: o.db, registry: o.registry, clock: o.clock }, tenantId, connectionId, true),
     applyStatus: (tx, ev) => {
@@ -148,7 +187,7 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
   };
 }
 
-/** Registers the three connection checks with their ports (the API and the worker call this alike). */
+/** Registers the four connection kinds with their ports (the API and the worker call this alike). */
 export function registerMessagingCheckPorts(
   runtime: Runtime,
   o: Omit<CheckPortOptions, 'registry' | 'send'>,

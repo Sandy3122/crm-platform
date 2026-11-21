@@ -65,7 +65,7 @@ import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
-import { registerMessagingKinds } from '../platform/messaging/index.ts';
+import { assertMessagingKindsRegistered, registerMessagingKinds } from '../platform/messaging/index.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -162,7 +162,7 @@ export function composeRuntime(
   db: Database,
   clock: Clock,
   unite?: Pick<UniteKindOptions, 'secrets' | 'hosts' | 'fetch'>,
-  send?: { secrets?: SecretStore; recipientKey?: string; logger?: Logger },
+  send?: { secrets?: SecretStore; recipientKey?: string; logger?: Logger; publicBaseUrl?: string },
 ): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
@@ -178,15 +178,18 @@ export function composeRuntime(
     ...(send?.secrets ? { secrets: send.secrets } : {}),
     ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
   });
-  // the connection checks (M4-06): template sync, health, reconcile; the API enqueues them (a new connection, a
-  // Template.Status event), the worker runs them with the same ports
+  // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation; the API enqueues them (a
+  // new connection, a Template.Status event), the worker runs them with the same ports
   registerMessagingCheckPorts(runtime, {
     db,
     clock,
     logger: send?.logger ?? createLogger({ clock }),
     metrics: new MetricsRegistry(),
     ...(send?.secrets ? { secrets: send.secrets } : {}),
+    ...(send?.publicBaseUrl ? { publicBaseUrl: send.publicBaseUrl } : {}),
   });
+  // a missing messaging kind would leave connections without their checks: a loud failure at start
+  assertMessagingKindsRegistered(registry);
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
@@ -233,6 +236,7 @@ export function composeApi(deps: {
       ...(deps.secrets ? { secrets: deps.secrets } : {}),
       ...(recipientKey ? { recipientKey } : {}),
       ...(deps.logger ? { logger: deps.logger } : {}),
+      ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
     },
   );
   const { registry, bus, reporting } = runtime;
