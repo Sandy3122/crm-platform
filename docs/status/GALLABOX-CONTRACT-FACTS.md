@@ -114,3 +114,13 @@ Source: a written reply from the Gallabox team to our four-point email. They cou
 4. **Template list security.** Their test showed no access token, key or password in the response. This **contradicts** the collection's example (section 11). We keep the rule: parse only the allowed fields, never log or store a raw response. The check is cheap and the first real call will show which is true.
 
 Still not answered (settle by testing with a real account, not by asking): the inbound text message shape, which language a template name sends, the real rate limits (the response headers tell us), and whether an inbound sender can have no phone number.
+
+## 13. What the client (M4-04) assumes, to be confirmed on the first live call (when the owner supplies a test channel)
+
+Nothing was called live; the fake speaks the collection's literal wire names. Each item below is a choice made where the documentation is silent, and each fails safe.
+1. **Who owns a channel.** `health()` calls `GET /devapi/accounts/{accountId}/whatsappTemplates` and is `ok` only when a template of OUR channel id and OUR account id is in the answer. Keys that work but belong to another account (a 404 for the path) or a channel the account does not own are not ok. An account whose channel has no template at all would read as not ok (a real channel normally has at least the system templates). Confirm.
+2. **Consent mirror.** `POST /devapi/contacts/upsert` with `phone`, `messageOptIn` and `marketingOptIn` and no `name` (so a real name is never overwritten by a number). The collection's request example shows neither flag; the response shows both. Confirm that the request accepts them.
+3. **Re-enabling a webhook.** `PATCH /devapi/webhooks/{id}` with `requestUrl`, `events` and `disabled: false`. The record has a `disabled` field; whether the update accepts it is not stated. Confirm.
+4. **Sends** use `context: {type: "notification"}` always, the recipient name is the display name or the number, a template is sent by `templateName` and `bodyValues` with no language (the registry check is the send path's, M4-07).
+5. **Status read.** `GET .../messages/{id}/status`; `sent`, `delivered`, `read`, `failed` and `error` map to ours; `received`, `unknown`, `deleted` and the initial `queued` read as `accepted`, which never moves a status.
+6. **Quality words.** `currentQualityRating` is mapped from `GREEN`/`YELLOW`/`RED` (or high, medium, low); anything else is `unknown`. Confirm the real values.
