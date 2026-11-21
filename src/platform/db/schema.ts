@@ -1439,6 +1439,8 @@ export interface MessageStubTable {
   provider_message_id: ColumnType<string | null, string | null | undefined, null>;
   sent_at: ColumnType<Date, Date | string, never>;
   created_at: ColumnType<Date, Date | string | undefined, never>;
+  /** a staff reply's send attempt (inbound.message_attempt), set once on insert (M4-08 fix pass); null otherwise */
+  attempt_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 // M1-14: the Deal module (schema "deal"). inquiry_id and primary_contact_id are set once by the application (no

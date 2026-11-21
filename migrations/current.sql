@@ -1,6 +1,7 @@
 -- M4-05 (PADR-014, 048, 081 item 11): the platform's WhatsApp conversation row links to its staff thread and says what
 -- kind of sender it is keyed by. M4-07 (blocks 3 to 6): the send attempt record, the Location-to-connection map, the
--- send outbox and two template sync columns. M4-08 (block 10): the thread's assignee. Expand only (PADR-025). Written
+-- send outbox and two template sync columns. M4-08 (block 10): the thread's assignee; (block 11) a reply's send
+-- attempt. Expand only (PADR-025). Written
 -- to be safe to run twice (graphile-migrate re-runs current.sql while it is being developed).
 
 set local lock_timeout = '5s';
@@ -258,6 +259,40 @@ create index if not exists message_attempt_reconcile
   where status in ('accepted', 'sent') and provider_message_id is not null;
 create index if not exists message_outbox_expires
   on inbound.message_outbox (tenant_id, expires_at);
+
+----------------------------------------------------------------------------------------------
+-- 11. M4-08 fix pass (item 3): a staff reply names its send attempt, so the inbox can show the delivery state and put
+--     a thread whose reply failed back under "needs reply". Nullable, no default (inbound messages, manual logs and
+--     every existing row have none). Written once, on insert (the reply route asks the send path first and records the
+--     message with the attempt's id), so crm_app needs no new grant: 000026 grants select and insert on the whole
+--     table, and there is still no UPDATE of this column. The key is two-column against the attempt's primary key,
+--     so a message can never name another tenant's attempt (a foreign key check ignores RLS); an attempt row removed
+--     later (a future retention rule) clears the link only (`set null (attempt_id)`, PostgreSQL 15+), never the
+--     tenant. Added once (no drop and re-add, so a second run does not re-validate). One message per attempt; the
+--     second index reads a thread in arrival order (the inbox's "last message" and its newest-first page).
+----------------------------------------------------------------------------------------------
+alter table conversation.message_stub
+  add column if not exists attempt_id uuid;
+
+do $message_stub_attempt$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'conversation.message_stub'::regclass
+       and conname = 'message_stub_attempt_fkey'
+  ) then
+    alter table conversation.message_stub
+      add constraint message_stub_attempt_fkey
+      foreign key (tenant_id, attempt_id) references inbound.message_attempt (tenant_id, id)
+      on delete set null (attempt_id);
+  end if;
+end
+$message_stub_attempt$;
+
+create unique index if not exists message_stub_attempt_uq
+  on conversation.message_stub (tenant_id, attempt_id) where attempt_id is not null;
+create index if not exists message_stub_arrival_idx
+  on conversation.message_stub (tenant_id, conversation_id, created_at, id);
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
