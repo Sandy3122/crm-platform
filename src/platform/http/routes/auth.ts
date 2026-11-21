@@ -100,6 +100,8 @@ export function registerAuthRoutes(
       tenant_id: p.tenantId,
       expires_at: new Date(p.authenticatedAt.getTime() + SESSION_OVERALL_MS).toISOString(),
       csrf_token: csrfTokenOf(req),
+      // the caller's own Membership id (an id, no name): the staff client needs it for "assign to me"
+      membership_id: p.id,
     });
   });
 

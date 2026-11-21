@@ -169,7 +169,9 @@ describe('GET /v1/auth/session', () => {
     expect(r.status).toBe(200);
     expect(r.headers.get('cache-control')).toBe('no-store');
     const body = (await r.json()) as Record<string, string>;
-    expect(Object.keys(body).sort()).toEqual(['csrf_token', 'expires_at', 'tenant_id']);
+    // the caller's own Membership id (an id, never a name or an address) is there for "assign to me"
+    expect(Object.keys(body).sort()).toEqual(['csrf_token', 'expires_at', 'membership_id', 'tenant_id']);
+    expect(body.membership_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(body.tenant_id).toBe(A.tenantId);
     expect(body.expires_at).toBe(started.expires_at);
     expect(body.csrf_token).toBe(csrfOf(cookie));

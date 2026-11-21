@@ -2939,6 +2939,11 @@ export interface components {
              */
             expires_at: string;
             csrf_token: string;
+            /**
+             * Format: uuid
+             * @description The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
+             */
+            membership_id?: string;
         };
         Problem: {
             /** @constant */

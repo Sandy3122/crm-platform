@@ -6340,6 +6340,10 @@ components:
         tenant_id: { type: string, format: uuid }
         expires_at: { type: string, format: date-time, description: The 24 h overall limit; idle time also ends it. }
         csrf_token: { type: string }
+        membership_id:
+          type: string
+          format: uuid
+          description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
     Problem:
       type: object
       required: [type, title, status, code]
