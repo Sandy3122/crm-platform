@@ -145,6 +145,8 @@ export function deliveryWords(status: string | undefined): string | null {
 
 /** "5 h 20 min left", whole hours then minutes (minutes only under an hour). `minutes` is floored and never negative. */
 export function timeLeftWords(minutes: number): string {
+  // never "0 min left" while time remains: the last minute reads as less than a minute
+  if (minutes > 0 && minutes < 1) return t('inbox.window.left.lt1', 'less than a minute left');
   const total = Math.max(0, Math.floor(minutes));
   const h = Math.floor(total / 60);
   const m = total % 60;

@@ -797,6 +797,30 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender' })).toHaveCount(0);
   });
 
+  test('picking the patient from the Held tab: the row leaves that tab, the heading still gets the name', async ({ browser }) => {
+    const { page, s } = await load(browser, { rows: [heldConversation(9), conversation(2)] });
+    await page.getByRole('tab', { name: 'All', exact: true }).click(); // All is read once, so its rows are in memory
+    await page.getByRole('tab', { name: 'Held', exact: true }).click();
+    await row(page, 'Unknown sender').click();
+    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
+    const dlg = dialog(page, 'Pick the patient');
+    await dlg.getByLabel('Search patients').fill('Test Con');
+    await dlg.getByRole('option', { name: /Test Contact One/ }).click();
+    s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' });
+    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await expect(listPane(page).getByText('No held conversations.')).toBeVisible();
+    await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
+  });
+
+  test('the last minute of the window reads "less than a minute left", never "0 min left"', async ({ browser }) => {
+    const rows = [conversation(1, { window_expires_at: new Date(Date.parse(INBOX_NOW) + 30_000).toISOString() })];
+    const { page } = await load(browser, { rows });
+    await openThread(page);
+    const banner = threadPane(page).locator('[data-state="window-open"]');
+    await expect(banner).toContainText('less than a minute left');
+    await expect(banner).not.toContainText('0 min');
+  });
+
   test('the list and the open thread are read again every 20 seconds, and a new message is announced once', async ({ browser }) => {
     let calls = 0;
     const messages = (route: import('@playwright/test').Route) => {

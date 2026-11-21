@@ -24,7 +24,7 @@ import { msg } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
-import { useNow } from '../calendar/clock';
+import { nowMs, useNow } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
 import {
   isRefused,
@@ -102,13 +102,13 @@ function StatusLine({
  */
 function useWindowOpen(open: boolean, expiresAt: string | null | undefined): boolean {
   const expiry = expiresAt ? Date.parse(expiresAt) : Number.NaN;
-  const [expired, setExpired] = useState(() => open && !Number.isNaN(expiry) && expiry <= Date.now());
+  const [expired, setExpired] = useState(() => open && !Number.isNaN(expiry) && expiry <= nowMs());
   useEffect(() => {
     if (!open || Number.isNaN(expiry)) {
       setExpired(false);
       return;
     }
-    const wait = expiry - Date.now();
+    const wait = expiry - nowMs();
     if (wait <= 0) {
       setExpired(true);
       return;
@@ -305,6 +305,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   const [acting, setActing] = useState(false);
   const [templates, setTemplates] = useState<{ reason: string | null } | null>(null);
   const [picking, setPicking] = useState(false);
+  // the name of the person just picked for a held thread, until a list that has it is read
+  const [pickedName, setPickedName] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
   const sendLock = useRef(false);
   const actLock = useRef(false);
@@ -314,7 +316,9 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   const assignedLine = useRef<HTMLParagraphElement>(null);
   const reasonId = useId();
   // what a screen reader is told when something changes by itself or by a press; one polite line for the whole thread
-  const [announcement, setAnnouncement] = useState('');
+  const [announced, setAnnounced] = useState({ text: '', n: 0 });
+  // the same words twice are announced twice: the text sits in an element that is new each time (keyed by `n`)
+  const setAnnouncement = (text: string) => setAnnounced((a) => ({ text, n: a.n + 1 }));
   // after a press the button that was pressed may be gone or disabled: focus moves to the line that shows the result
   const [focusAfter, setFocusAfter] = useState<{ to: 'assigned' | 'heading'; n: number } | null>(null);
   const windowOpen = useWindowOpen(
@@ -523,7 +527,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               FOCUS,
             )}
           >
-            {name || unknownSender()}
+            {name || pickedName || unknownSender()}
           </h2>
           {thread.opted_out ? (
             <Badge variant="warning">{t('inbox.badge.optedOut', 'Opted out of marketing')}</Badge>
@@ -606,7 +610,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
 
       <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
       <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {announcement}
+        <span key={announced.n}>{announced.text}</span>
       </p>
 
       {held ? (
@@ -693,7 +697,12 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       ) : null}
       {picking ? (
         <Suspense fallback={null}>
-          <PickPatientDialog id={id} place={place} onClose={() => setPicking(false)} />
+          <PickPatientDialog
+            id={id}
+            place={place}
+            onPicked={(picked) => setPickedName(picked)}
+            onClose={() => setPicking(false)}
+          />
         </Suspense>
       ) : null}
       {booking && thread.contact_id ? (
