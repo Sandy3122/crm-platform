@@ -983,6 +983,8 @@ export interface WhatsAppConnectionTable {
   /** When WE last received an event on this connection (never a provider time). */
   last_event_at: Timestamp | null;
   silence_alert_open: Generated<boolean>;
+  /** While a token rotation is in progress: the old route, which still maps to this connection. */
+  previous_route_id: string | null;
 }
 
 export interface WhatsAppTemplateTable {

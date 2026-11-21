@@ -35,7 +35,9 @@ alter table inbound.whatsapp_connection
   add column if not exists secret_ref text,
   add column if not exists provider_webhook_id text,
   add column if not exists last_event_at timestamptz,
-  add column if not exists silence_alert_open boolean not null default false;
+  add column if not exists silence_alert_open boolean not null default false,
+  -- during a token rotation the old route still maps to this connection until the provider has moved
+  add column if not exists previous_route_id uuid;
 
 alter table inbound.whatsapp_connection drop constraint if exists whatsapp_connection_provider_check;
 alter table inbound.whatsapp_connection add constraint whatsapp_connection_provider_check
@@ -104,11 +106,15 @@ grant usage on schema platform, inbound to crm_connector;
 grant select, insert on inbound.route to crm_connector;
 grant update (status, disconnected_at) on inbound.route to crm_connector;
 grant select, insert on inbound.whatsapp_connection to crm_connector;
-grant update (route_id, status, webhook_token_digest, secret_ref, provider_webhook_id)
+grant update (route_id, previous_route_id, status, webhook_token_digest, secret_ref, provider_webhook_id)
   on inbound.whatsapp_connection to crm_connector;
 
 revoke insert on inbound.route from crm_app;
 revoke update (status, disconnected_at) on inbound.route from crm_app;
+
+-- The connection is written by crm_connector only: crm_app keeps its reads and the two bookkeeping columns below.
+revoke insert on inbound.whatsapp_connection from crm_app;
+revoke update (status) on inbound.whatsapp_connection from crm_app;
 
 -- Webhook bookkeeping stays with crm_app: the time of the last event and the silence alert flag.
 grant update (last_event_at, silence_alert_open) on inbound.whatsapp_connection to crm_app;

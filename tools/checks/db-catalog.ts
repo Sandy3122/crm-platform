@@ -415,6 +415,24 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
             fail(`${tableId}: crm_connector has ${priv} outside its approved list`);
         }
       }
+      // the messaging connection (PADR-081): crm_app may not insert, and may update only the two bookkeeping columns
+      if (tableId === 'inbound.whatsapp_connection') {
+        const ins = (
+          await db.query(`select has_any_column_privilege('crm_app', $1::regclass, 'INSERT') as h`, [tableId])
+        ).rows[0].h;
+        if (ins) fail(`${tableId}: crm_app has INSERT (only crm_connector may write connections)`);
+        const upd = (
+          await db.query<{ attname: string }>(
+            `select a.attname from pg_attribute a
+              where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped
+                and has_column_privilege('crm_app', a.attrelid, a.attnum, 'UPDATE')
+                and a.attname <> all($2)`,
+            [tableId, ['last_event_at', 'silence_alert_open']],
+          )
+        ).rows;
+        for (const c of upd)
+          fail(`${tableId}.${c.attname}: crm_app has UPDATE (only crm_connector may write connections)`);
+      }
       // dispatcher: nothing at table level; only the listed columns
       for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
         const acl = (
