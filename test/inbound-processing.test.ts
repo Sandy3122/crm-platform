@@ -164,9 +164,9 @@ const send = (tn: Tenant, m: Msg) =>
 const drain = async (p: WorkerPool = pool) => {
   let n = 0;
   for (let i = 0; i < 30; i++) {
-    const got = (await p.runOnce()).length;
-    if (got === 0) return n;
-    n += got;
+    const got = await p.runOnce();
+    if (got.length === 0) return n;
+    n += got.filter((x) => (x as { kind?: string }).kind === 'inbound.process_inbox').length;
   }
   return n;
 };
@@ -330,7 +330,11 @@ describe('(a) a message from a new number', () => {
         .where('entity_id', '=', contactId)
         .execute(),
     );
-    expect(feed).toEqual([{ op: 'created', origin: 'integration' }]);
+    // creating the Contact and adding its phone point write `created` then `updated`, as the contact route does
+    expect(feed).toEqual([
+      { op: 'created', origin: 'integration' },
+      { op: 'updated', origin: 'integration' },
+    ]);
 
     expect(await convCount(tn)).toBe(1);
     const row = await waRow(tn, from);
@@ -340,7 +344,7 @@ describe('(a) a message from a new number', () => {
     expect(extra(row).sender_kind).toBe('phone');
     expect(await conv(tn, convId)).toMatchObject({
       channel: 'whatsapp',
-      identityState: 'attached',
+      identityState: 'resolved',
       contactId,
     });
     expect(row?.window_expires_at.getTime()).toBe(sentAt.getTime() + 24 * HOUR);
@@ -386,7 +390,7 @@ describe('(b) identity: attach, hold, never guess', () => {
     expect(await contactsOn(tn, from)).toEqual([known.id]);
     expect(await contactCount(tn)).toBe(1);
     const convId = extra(await waRow(tn, from)).conversation_id as string;
-    expect(await conv(tn, convId)).toMatchObject({ contactId: known.id, identityState: 'attached' });
+    expect(await conv(tn, convId)).toMatchObject({ contactId: known.id, identityState: 'resolved' });
     // the existing Contact is not renamed by the provider's profile name
     expect((await t.db.withTenant(tn.tenantId, (tx) => getContact(tx, known.id)))?.name).toBe(
       'Known Synthetic',
@@ -400,6 +404,7 @@ describe('(b) identity: attach, hold, never guess', () => {
     const child = await person(tn, 'Child Synthetic');
     await withPoint(tn, child.id, from);
     expect((await contactsOn(tn, from)).sort()).toEqual([mother.id, child.id].sort());
+    await drain(); // the feed sequencer numbers the set-up's own entries first, so they are not counted as new
     const before = await snapshot(tn);
 
     const inboxId = await receive(tn, { from, name: 'Mother Synthetic', text: 'shared-line-marker-5521' });
@@ -460,7 +465,7 @@ describe('(b) identity: attach, hold, never guess', () => {
     // and the other way round: B's message attaches to B's own Contact, A's Contact is untouched
     await receive(B, { from });
     const bConv = await conv(B, extra(await waRow(B, from)).conversation_id as string);
-    expect(bConv).toMatchObject({ contactId: inB.id, identityState: 'attached' });
+    expect(bConv).toMatchObject({ contactId: inB.id, identityState: 'resolved' });
     expect(await convCount(A)).toBe(1);
     expect(await contactsOn(B, from)).toEqual([inB.id]);
   });
@@ -630,11 +635,12 @@ describe('(f) message.received', () => {
       expect(mentions(rows, needle), `"${needle}" found in event, work item, audit or feed rows`).toBe(false);
     }
     // the same entry arriving again (a vendor retry) is a duplicate: no second event
+    const vid = bodyId(await inboxState(tn, inboxId)); // read before the transaction: one transaction at a time
     await t.db.withTenant(tn.tenantId, async (tx) => {
       const dup = await storeInboxEntry(tx, {
         routeId: tn.routeId,
         system: 'gallabox',
-        vendorEventId: (await inboxState(tn, inboxId)).payload ? bodyId(await inboxState(tn, inboxId)) : 'x',
+        vendorEventId: vid,
         eventType: 'message',
         payload: {},
       });
