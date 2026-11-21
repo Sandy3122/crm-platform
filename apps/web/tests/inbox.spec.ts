@@ -459,9 +459,7 @@ test.describe('assignment, resolve and reopen', () => {
   });
 
   test('Assign to me sends the caller’s own membership id', async ({ browser }) => {
-    // CONTRACT GAP (see the report): no API tells the browser the caller's own Membership id (SessionInfo has none and
-    // /v1/members needs members.manage). The test states the intended behaviour with the id the session would carry.
-    test.fixme(true, 'No API source for the caller’s own membership id: the owner or builder must settle it (additive session field).');
+    // The session response now carries the caller's own Membership id (an additive field, M4-09 follow-up).
     const page = await openInbox(browser);
     await page.context().route('**/v1/auth/session', (route) => route.fulfill({ json: { ...SESSION, membership_id: ME } }));
     const s = inboxScene();
