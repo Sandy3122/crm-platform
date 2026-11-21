@@ -6,7 +6,8 @@
 //     `recipient_mismatch`; the consent port in turn checks the contact point whose number IS the recipient;
 //   * the connection comes from the Booking's Location only (`inbound.connection_location`, read under RLS), never a
 //     fallback to another connection or number; none is `no_connection` (and an alert, so the Booking can be put in
-//     needs_attention by its owner);
+//     needs_attention by its owner); a caller that names the connection it must use (a staff reply: the connection
+//     the patient wrote to) gets `no_connection` too when the Location's connection is another one;
 //   * a template is checked against the registry first (name, language, status, effective category): the adapter
 //     does not check it (M4-01 decision (a));
 //   * free text only inside the 24-hour window (the platform's rule);
@@ -38,11 +39,14 @@
 //
 // The sweep (`messaging.send_sweep`, hourly per tenant while an attempt is open) catches what the handler never saw:
 // an attempt still `queued` whose work item was dropped (its drop time passed before it ran) or dead-lettered, or is
-// gone and past its drop time plus one hour. It sets it `failed` with `expired`, deletes the outbox row and raises the
-// staff task for a transactional one. It never touches `pending`, `accepted` or `outcome_unknown`.
+// gone and past its drop time plus one hour; and an attempt still `pending` long after its drop time (plus the grace
+// hour) with no live work item (a worker that died between the two transactions). It sets it `failed` with
+// `expired`, deletes the outbox row, raises the alert and the staff task for a transactional one. It never touches
+// `accepted` or `outcome_unknown`, nor a `pending` attempt whose drop time is not that far past. It also deletes every
+// outbox row past its `expires_at` (the bound on how long a recipient and a text are kept there).
 //
 // Delivery status (`applyDeliveryStatus`) never moves backwards (`mergeStatus`), is matched by the provider's message
-// id inside the tenant (RLS), and a transactional message that fails becomes one staff task.
+// id inside the tenant (RLS), and a message that fails raises the alert (a transactional one also one staff task).
 //
 // No personal data (number, text, name, provider id, sender key) in any log line, error, work item, metric label,
 // alert or staff-task argument: ids and fixed codes only.
@@ -89,6 +93,11 @@ export interface OutboundSend {
   readonly category: SendCategory;
   /** the Booking's Location (the caller resolves it from the Booking); the connection comes from it only */
   readonly locationId: string;
+  /**
+   * the connection the send must leave from (a staff reply: the one the patient wrote to). When given, a Location whose
+   * connection is another one is `no_connection`: the send never leaves from a number the patient did not write to.
+   */
+  readonly connectionId?: string;
   readonly bookingId?: string;
   readonly contactPointId?: string;
   /** the Contact, when the caller knows it: the consent port then also checks its state and retention hold */
@@ -182,6 +191,8 @@ export interface SendDeps {
     load(tx: TenantTx, attemptId: string): Promise<OutboxLoaded>;
     /** removes the stored recipient and content once the call is over or the send is dropped */
     discard?(tx: TenantTx, attemptId: string): Promise<void>;
+    /** the sweep: deletes up to `limit` rows whose `expiresAt` is at or before `now`; answers how many */
+    purgeExpired?(tx: TenantTx, now: Date, limit: number): Promise<number>;
   };
   earliestSendTime(contactPointId: string | undefined, now: Date): Promise<Date>;
   staffTask(tx: TenantTx, a: StaffTaskRequest): Promise<void>;
@@ -392,6 +403,8 @@ export function createSendPath(deps: SendDeps): SendPath {
       if (req.contactPointId !== undefined && !isUuid(req.contactPointId))
         throw new SendError('bad_contact_point_id');
       if (req.contactId !== undefined && !isUuid(req.contactId)) throw new SendError('bad_contact_id');
+      if (req.connectionId !== undefined && !isUuid(req.connectionId))
+        throw new SendError('bad_connection_id');
       if (!validContent(req.content)) throw new SendError('bad_content');
       if (!validRecipient(req.to)) throw new SendError('bad_recipient');
       const key = req.idempotencyKey;
@@ -416,7 +429,11 @@ export function createSendPath(deps: SendDeps): SendPath {
       const connectionId = isUuid(req.locationId)
         ? await deps.locations.connectionForLocation(tx, req.locationId)
         : undefined;
-      if (connectionId === undefined || (await connectionUsable(tx, connectionId)) === undefined) {
+      if (
+        connectionId === undefined ||
+        (req.connectionId !== undefined && connectionId !== req.connectionId) ||
+        (await connectionUsable(tx, connectionId)) === undefined
+      ) {
         deps.alert({
           event: 'no_connection',
           tenantId: tx.tenantId,
@@ -542,7 +559,7 @@ export function createSendPath(deps: SendDeps): SendPath {
         })
         .where('id', '=', row.id)
         .execute();
-      // the transition to failed happens once, so a repeated failed event makes no second task
+      // the transition to failed happens once, so a repeated failed event makes no second task and no second alert
       if (next === 'failed' && row.category === 'transactional')
         await deps.staffTask(tx, {
           reason: 'transactional_message_failed',
@@ -550,6 +567,21 @@ export function createSendPath(deps: SendDeps): SendPath {
           connectionId: row.connection_id,
           locationId: row.location_id,
           bookingId: row.booking_id,
+        });
+      // The alert is raised here, inside the caller's transaction (the webhook's or the reconcile's): this function is
+      // handed a transaction and cannot wait for its commit. A rollback after it leaves an alert for a failure that is
+      // not stored; the next delivery event or reconcile read raises it again.
+      if (next === 'failed')
+        deps.alert({
+          event: 'send_failed',
+          tenantId: tx.tenantId,
+          attemptId: row.id,
+          connectionId: row.connection_id,
+          locationId: row.location_id,
+          bookingId: row.booking_id,
+          // no work item: the attempt's id, as a send without an explicit correlation id gets
+          correlationId: row.id,
+          reasonCode: 'delivery_failed',
         });
       return { changed: true };
     },
@@ -897,17 +929,20 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
     const graceCutoff = new Date(now.getTime() - SWEEP_GRACE_MS);
     const legacyCutoff = new Date(now.getTime() - DEFERRABLE_DROP_MS - SWEEP_GRACE_MS);
     // queued attempts with no live send item, whose item was dropped or dead-lettered, or is gone (or finished
-    // without resolving the attempt) and past the attempt's drop time plus the grace hour. Live items (ready or
-    // claimed) are the handler's; pending, accepted and outcome_unknown are never touched (status filter).
-    const rows = await sql<AttemptRow & { correlation_id: string | null }>`
-      select a.id, a.category, a.connection_id, a.location_id, a.booking_id, w.correlation_id
+    // without resolving the attempt) and past the attempt's drop time plus the grace hour; and pending attempts with
+    // no live item that are past their drop time plus the grace hour (long stale: the call's worker died between its
+    // two transactions; the message is useless by now). Live items (ready or claimed) are the handler's; accepted and
+    // outcome_unknown are never touched (status filter).
+    const pastDrop = sql<boolean>`((a.drop_after is not null and a.drop_after <= ${graceCutoff})
+              or (a.drop_after is null and a.created_at <= ${legacyCutoff}))`;
+    const rows = await sql<AttemptRow & { correlation_id: string | null; status: MessageAttemptStatus }>`
+      select a.id, a.category, a.connection_id, a.location_id, a.booking_id, a.status, w.correlation_id
         from inbound.message_attempt a
         left join platform.work_item w on w.id = a.work_item_id
-       where a.status = 'queued'
+       where a.status in ('queued', 'pending')
          and (w.id is null or w.state not in ('ready', 'claimed'))
-         and (w.state in ('dropped', 'dead', 'failed')
-              or (a.drop_after is not null and a.drop_after <= ${graceCutoff})
-              or (a.drop_after is null and a.created_at <= ${legacyCutoff}))
+         and ((a.status = 'queued' and (w.state in ('dropped', 'dead', 'failed') or ${pastDrop}))
+              or (a.status = 'pending' and ${pastDrop}))
        order by a.id
        limit ${SWEEP_BATCH}
        for update of a skip locked`.execute(tx.db);
@@ -917,11 +952,19 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
         tx,
         r,
         'expired',
-        ['queued'],
+        [r.status],
         r.correlation_id ?? d.correlationId,
       );
       if (alert) alerts.push(alert);
     }
+    // the outbox rows past their expiry (a recipient and a text are never kept longer than the send could still go)
+    const purged = (await deps.outbox.purgeExpired?.(tx, now, SWEEP_BATCH)) ?? 0;
+    if (purged > 0)
+      log.info('messaging.outbox_purged', {
+        ref_type: 'message_outbox',
+        count: purged,
+        reason_code: 'expired',
+      });
     if (rows.rows.length > 0)
       log.info('messaging.send_sweep', {
         ref_type: 'message_attempt',
@@ -935,12 +978,9 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
       .where('status', 'in', ['queued', 'pending'])
       .limit(1)
       .executeTakeFirst();
-    if (open || rows.rows.length === SWEEP_BATCH)
-      await scheduleSendSweep(
-        tx,
-        deps,
-        new Date(now.getTime() + (rows.rows.length === SWEEP_BATCH ? 60_000 : SEND_SWEEP_INTERVAL_MS)),
-      );
+    const full = rows.rows.length === SWEEP_BATCH || purged === SWEEP_BATCH;
+    if (open || full)
+      await scheduleSendSweep(tx, deps, new Date(now.getTime() + (full ? 60_000 : SEND_SWEEP_INTERVAL_MS)));
     await ctx.completeIn(tx);
   });
   // told only after the record is stored

@@ -20,8 +20,11 @@
 //  * outbox: a small tenant table `inbound.message_outbox` (RLS, crm_app only), one row per attempt, deleted when the
 //    provider call is over or the send is dropped. The recipient and the text are personal data the database already
 //    holds for the Conversation; keeping them in a table keeps them out of the work item, the attempt row and any
-//    log, and a tenant's erasure and backup rules cover them. The send path deletes the row when the attempt ends
-//    (sent, failed, unknown) and its sweep (`messaging.send_sweep`) deletes the row of an attempt whose item never ran.
+//    log. Erasure does NOT reach this table (`crm_eraser` has no access to it): for an erased Contact the send is
+//    dropped at run time (the consent port refuses an erased Contact) and the row is deleted with it, and whatever is
+//    left is bounded by time: the send path deletes the row when the attempt ends (sent, failed, unknown), and the
+//    sweep (`messaging.send_sweep`) deletes the row of an attempt whose item never ran and every row past its
+//    `expires_at` (the attempt's drop time, at most 7 days when none is given). Backups keep a row until they age out.
 //  * staff task: the existing `admin_alert` type (the task module's tenant-admin alert), one per failed attempt
 //    (execution key), scoped to the send's Location, with the Booking when it still exists. Title is a fixed code.
 //  * alert: an event code with ids and a counter, the Unite pattern (PADR-059).
@@ -282,6 +285,23 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
       },
       discard: async (tx, attemptId) => {
         await tx.db.deleteFrom('inbound.message_outbox').where('attempt_id', '=', attemptId).execute();
+      },
+      purgeExpired: async (tx, now, limit) => {
+        const gone = await tx.db
+          .deleteFrom('inbound.message_outbox')
+          .where(
+            'attempt_id',
+            'in',
+            tx.db
+              .selectFrom('inbound.message_outbox')
+              .select('attempt_id')
+              .where('expires_at', '<=', now)
+              .orderBy('expires_at')
+              .limit(limit),
+          )
+          .returning('attempt_id')
+          .execute();
+        return gone.length;
       },
     },
     earliestSendTime: async (_contactPointId, now) => now,
