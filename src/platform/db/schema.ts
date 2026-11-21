@@ -1086,6 +1086,8 @@ export interface MessageAttemptTable {
   drop_after: ColumnType<Date | null, Date | null | undefined, never>;
   /** the send work item (platform.work_item.id); no foreign key, finished items are pruned */
   work_item_id: ColumnType<string | null, string | null | undefined, string>;
+  /** when the reconcile last read this attempt's status back from the provider (M4-06 fix pass); never read: null */
+  last_status_read_at: ColumnType<Date | null, never, Date>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
 }

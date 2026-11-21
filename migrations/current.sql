@@ -211,5 +211,16 @@ grant select, insert on inbound.connection_health to crm_app;
 grant update (quality_rating, tier, broadcast_limit, error_streak, unhealthy, needs_rotation, last_checked_at, updated_at)
   on inbound.connection_health to crm_app;
 
+----------------------------------------------------------------------------------------------
+-- 9. M4-06 fix pass (item 6): when the reconcile last read an attempt's status back from the provider. The reconcile
+--    reads the least recently read first (never read first), so older stuck attempts are reached and one that stays
+--    `sent` is not read again every run. Written only by the reconcile; `updated_at` (the attempt's own last change)
+--    is left alone.
+----------------------------------------------------------------------------------------------
+alter table inbound.message_attempt
+  add column if not exists last_status_read_at timestamptz;
+
+grant update (last_status_read_at) on inbound.message_attempt to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
