@@ -1,7 +1,7 @@
 -- M4-05 (PADR-014, 048, 081 item 11): the platform's WhatsApp conversation row links to its staff thread and says what
 -- kind of sender it is keyed by. M4-07 (blocks 3 to 6): the send attempt record, the Location-to-connection map, the
--- send outbox and two template sync columns. Expand only (PADR-025). Written to be safe to run twice
--- (graphile-migrate re-runs current.sql while it is being developed).
+-- send outbox and two template sync columns. M4-08 (block 10): the thread's assignee. Expand only (PADR-025). Written
+-- to be safe to run twice (graphile-migrate re-runs current.sql while it is being developed).
 
 set local lock_timeout = '5s';
 
@@ -221,6 +221,34 @@ alter table inbound.message_attempt
   add column if not exists last_status_read_at timestamptz;
 
 grant update (last_status_read_at) on inbound.message_attempt to crm_app;
+
+----------------------------------------------------------------------------------------------
+-- 10. M4-08 (PADR-014, 028): the shared inbox assigns a thread to a staff member. Nullable, no default (existing
+--     threads stay unassigned). The key is two-column, so a thread can never name another tenant's Membership (a
+--     foreign key check ignores RLS). Added once (no drop and re-add, so a second run does not re-validate); the
+--     partial index serves the "mine" filter. crm_app may change only this column beyond the 000026 grant.
+----------------------------------------------------------------------------------------------
+alter table conversation.conversation
+  add column if not exists assignee_membership_id uuid;
+
+do $conversation_assignee$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'conversation.conversation'::regclass
+       and conname = 'conversation_assignee_membership_fkey'
+  ) then
+    alter table conversation.conversation
+      add constraint conversation_assignee_membership_fkey
+      foreign key (tenant_id, assignee_membership_id) references iam.membership (tenant_id, id);
+  end if;
+end
+$conversation_assignee$;
+
+create index if not exists conversation_assignee_idx on conversation.conversation (tenant_id, assignee_membership_id)
+  where assignee_membership_id is not null;
+
+grant update (assignee_membership_id) on conversation.conversation to crm_app;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';

@@ -1412,6 +1412,8 @@ export interface ConversationTable {
   first_touch: ColumnType<Record<string, unknown>, string | undefined, never>;
   flagged_for_staff: Generated<boolean>;
   status: Generated<ConversationStatus>;
+  /** the staff member the thread is assigned to (M4-08); composite key to iam.membership */
+  assignee_membership_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
