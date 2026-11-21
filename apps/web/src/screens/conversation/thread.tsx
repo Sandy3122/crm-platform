@@ -1,0 +1,600 @@
+// The thread pane of the inbox (M4-09): who, the 24-hour window, the messages (oldest on top), the composer, assignment,
+// resolve and reopen, the held-thread banner and the way into quick booking. Nothing here puts a name, a number or message
+// text in an address, a title or browser storage; the draft is React state of this component and goes with it.
+//
+// Writes (reply, assign, unassign, resolve, reopen) are sent here and not through useWrite: a refusal of the send path comes
+// as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
+// ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, CalendarPlus, Clock, Lock, Send, UserRoundSearch } from 'lucide-react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { api } from '@/api/client';
+import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
+import { FormErrorSummary } from '@/components/patterns/form-pattern';
+import { ErrorState } from '@/components/patterns/states';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Icon } from '@/components/ui/icon';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { msg } from '@/nav/labels';
+import { useLocations } from '@/records/lookups';
+import { t } from '@/records/t';
+import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
+import { useNow } from '../calendar/clock';
+import {
+  isRefused,
+  type Member,
+  type Message,
+  type ThreadRead,
+  threadKey,
+  useMessages,
+  useThread,
+} from './data';
+import { unknownSender } from './list';
+import {
+  deliveryWords,
+  isStale,
+  patientWord,
+  refusalCode,
+  refusalWords,
+  staleWords,
+  timeLeftWords,
+} from './words';
+
+// the three overlays are chunks of their own, loaded when their button is pressed
+const TemplateDialog = lazy(() => import('./template-dialog'));
+const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
+const BookVisit = lazy(() => import('./book-visit'));
+
+const FOCUS =
+  'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
+
+type Act = 'assign' | 'unassign' | 'resolve' | 'reopen';
+
+/** A status line in the look of the page's banners (the shared Banner is not exported: it is in the first load). */
+function StatusLine({
+  tone,
+  state,
+  icon,
+  iconName,
+  children,
+}: {
+  tone: 'success' | 'warning';
+  state: string;
+  icon: typeof Clock;
+  iconName: string;
+  children: React.ReactNode;
+}) {
+  const border = tone === 'success' ? 'border-[var(--color-success)]' : 'border-[var(--color-warning)]';
+  const tint =
+    tone === 'success'
+      ? 'bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))]'
+      : 'bg-[color-mix(in_srgb,var(--color-warning)_10%,var(--color-surface))]';
+  const iconTone = tone === 'success' ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]';
+  return (
+    <div
+      role="status"
+      data-state={state}
+      className={cn(
+        'flex items-start gap-3 border-b px-4 py-2 text-[length:var(--text-sm)] text-[color:var(--color-ink)]',
+        border,
+        tint,
+      )}
+    >
+      <Icon icon={icon} name={iconName} className={cn('mt-0.5 size-4 shrink-0', iconTone)} />
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | null | undefined }) {
+  const now = useNow();
+  if (!open) {
+    return (
+      <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
+        {t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}
+      </StatusLine>
+    );
+  }
+  const left = expiresAt ? (Date.parse(expiresAt) - now) / 60_000 : 0;
+  return (
+    <StatusLine tone="success" state="window-open" icon={Clock} iconName="Clock">
+      {t('inbox.window.open', 'Reply window open, {left}', { left: timeLeftWords(left) })}
+    </StatusLine>
+  );
+}
+
+function MessageItem({
+  message,
+  place,
+}: {
+  message: Message;
+  place: ReturnType<ReturnType<typeof useLocations>['placeFor']>;
+}) {
+  const out = message.direction === 'outbound';
+  const delivery = out ? deliveryWords(message.delivery_status) : null;
+  return (
+    <li
+      className={cn(
+        'flex max-w-[85%] flex-col gap-1 rounded-[var(--radius-panel)] border px-3 py-2',
+        out
+          ? 'self-end border-[color-mix(in_srgb,var(--color-accent)_30%,var(--color-line))] bg-[color-mix(in_srgb,var(--color-accent)_8%,var(--color-surface))]'
+          : 'self-start border-[var(--color-line)] bg-[var(--color-canvas)]',
+      )}
+    >
+      <p className="flex flex-wrap items-baseline gap-x-2 text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
+        <span className="font-medium">
+          {out
+            ? t('inbox.message.fromUs', 'From us')
+            : t('inbox.message.fromPatient', 'From the {patient}', { patient: patientWord() })}
+        </span>
+        <time dateTime={message.sent_at}>{formatDateTime(message.sent_at, place)}</time>
+      </p>
+      {typeof message.body === 'string' && message.body !== '' ? (
+        <p className="whitespace-pre-wrap break-words text-[length:var(--text-base)] text-[color:var(--color-ink)]">
+          {message.body}
+        </p>
+      ) : null}
+      {delivery ? (
+        <p
+          className={cn(
+            'text-[length:var(--text-xs)]',
+            message.delivery_status === 'failed'
+              ? 'text-[color:var(--color-danger)]'
+              : 'text-[color:var(--color-muted)]',
+          )}
+        >
+          {delivery}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function Messages({
+  id,
+  place,
+  first,
+}: {
+  id: string;
+  place: ReturnType<ReturnType<typeof useLocations>['placeFor']>;
+  /** shown above the messages inside the scrolling box, so a phone keeps its room for the thread */
+  first?: React.ReactNode;
+}) {
+  const messages = useMessages(id);
+  const scroller = useRef<HTMLDivElement>(null);
+  const newest = messages.rows.at(-1)?.id ?? null;
+  // the newest message is in view when the thread opens and when one arrives; paging back leaves the view where it is
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new newest message scrolls
+  useEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [newest]);
+  let body: React.ReactNode;
+  if (messages.isPending) {
+    body = (
+      <div aria-hidden="true" className="flex flex-col gap-3 p-4">
+        <Skeleton className="h-12 w-2/3" />
+        <Skeleton className="h-12 w-1/2 self-end" />
+        <Skeleton className="h-12 w-3/5" />
+      </div>
+    );
+  } else if (messages.isError) {
+    body = (
+      <ErrorState
+        title={t('inbox.messages.error', 'Messages could not be loaded.')}
+        description={messages.error instanceof ApiError ? problemMessage(messages.error) : undefined}
+        onRetry={() => void messages.refetch()}
+        className="m-4"
+      />
+    );
+  } else {
+    body = (
+      <div className="flex flex-col gap-3 p-4">
+        {messages.hasNextPage ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-center"
+            isDisabled={messages.isFetchingNextPage}
+            onPress={() => void messages.fetchNextPage()}
+          >
+            {t('inbox.messages.earlier', 'Load earlier messages')}
+          </Button>
+        ) : null}
+        {messages.rows.length === 0 ? (
+          <p className="text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.messages.none', 'No messages on this conversation yet.')}
+          </p>
+        ) : (
+          <ul aria-label={t('inbox.messages', 'Messages')} className="flex flex-col gap-3">
+            {messages.rows.map((m) => (
+              <MessageItem key={m.id} message={m} place={place} />
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+  return (
+    <section
+      ref={scroller}
+      // a scrolling box is reachable and scrollable from the keyboard
+      aria-label={t('inbox.history', 'Message history')}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must take focus so the keyboard can scroll it
+      tabIndex={0}
+      className={cn('min-h-0 flex-1 overflow-y-auto', FOCUS)}
+    >
+      {first}
+      {body}
+    </section>
+  );
+}
+
+export interface ThreadProps {
+  id: string;
+  /** the name of the row that was chosen (the thread read does not carry it); null when the API sent none */
+  name: string | null;
+  members: Member[];
+  membersAvailable: boolean;
+  me: string | null;
+  onBack: () => void;
+}
+
+export function Thread({ id, name, members, membersAvailable, me, onBack }: ThreadProps) {
+  const queryClient = useQueryClient();
+  const read = useThread(id);
+  const locations = useLocations();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hintId = useId();
+  const [text, setText] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [acting, setActing] = useState(false);
+  const [templates, setTemplates] = useState<{ reason: string | null } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const sendLock = useRef(false);
+  const actLock = useRef(false);
+  const replyKeys = useRef(createKeyKeeper());
+  const actKeys = useRef(createKeyKeeper());
+  const noticeRef = useRef<HTMLDivElement>(null);
+
+  // on a phone the list goes away when a thread is opened: focus follows to the thread's heading
+  useEffect(() => {
+    if (!window.matchMedia('(min-width: 48rem)').matches) heading.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus();
+  }, [notice]);
+
+  const reread = () => queryClient.invalidateQueries({ queryKey: ['conversations'] });
+
+  /** Sends one reply (text or template). Resolves with null when it was accepted, else the refusal. */
+  const reply = async (
+    body: { text: string } | { template_name: string; language: string; body_values: Record<string, string> },
+  ) => {
+    if (sendLock.current) return { error: null, skipped: true } as const;
+    sendLock.current = true;
+    setSending(true);
+    try {
+      const key = replyKeys.current.begin(body);
+      const result = await api().POST('/v1/conversations/{id}/reply', {
+        params: { path: { id }, header: { 'Idempotency-Key': key } },
+        body,
+      });
+      if (result.response.ok) {
+        replyKeys.current.settle('known');
+        await reread();
+        return { error: null, skipped: false } as const;
+      }
+      const error = await apiErrorFrom(result.response, result.error);
+      replyKeys.current.settle(isUnknownOutcome(error) ? 'unknown' : 'known');
+      return { error, skipped: false } as const;
+    } catch (error) {
+      replyKeys.current.settle('unknown');
+      return { error, skipped: false } as const;
+    } finally {
+      sendLock.current = false;
+      setSending(false);
+    }
+  };
+
+  const sendText = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || sendLock.current) return;
+    setNotice(null);
+    const out = await reply({ text: trimmed });
+    if (out.skipped) return;
+    if (!out.error) {
+      setText('');
+      return;
+    }
+    // the server says the window is closed (the clock here may differ): the way out is a template, and the text stays
+    if (refusalCode(out.error) === 'outside_window') {
+      setTemplates({ reason: refusalWords(out.error) });
+      return;
+    }
+    setNotice(refusalWords(out.error));
+  };
+
+  const act = async (kind: Act, membershipId?: string) => {
+    if (actLock.current) return;
+    actLock.current = true;
+    setActing(true);
+    setNotice(null);
+    try {
+      // the live version, read when the button is pressed: after a 412 the page has read the thread again
+      const etag = queryClient.getQueryData<ThreadRead>(threadKey(id))?.etag ?? null;
+      if (!etag) {
+        await queryClient.refetchQueries({ queryKey: threadKey(id), exact: true });
+        setNotice(staleWords());
+        return;
+      }
+      const body = { kind, membershipId: membershipId ?? null };
+      const key = actKeys.current.begin(body);
+      const header = { 'If-Match': etag, 'Idempotency-Key': key };
+      const path = { id };
+      let result: { response: Response; error?: unknown };
+      if (kind === 'assign')
+        result = await api().POST('/v1/conversations/{id}/assign', {
+          params: { path, header },
+          body: { membership_id: membershipId ?? '' },
+        });
+      else if (kind === 'unassign')
+        result = await api().POST('/v1/conversations/{id}/unassign', { params: { path, header } });
+      else if (kind === 'resolve')
+        result = await api().POST('/v1/conversations/{id}/resolve', { params: { path, header } });
+      else result = await api().POST('/v1/conversations/{id}/reopen', { params: { path, header } });
+      if (result.response.ok) {
+        actKeys.current.settle('known');
+        await reread();
+        return;
+      }
+      const error = await apiErrorFrom(result.response, result.error);
+      actKeys.current.settle(isUnknownOutcome(error) ? 'unknown' : 'known');
+      if (isStale(error)) {
+        await queryClient.refetchQueries({ queryKey: threadKey(id), exact: true });
+        setNotice(staleWords());
+      } else setNotice(refusalWords(error));
+    } catch (error) {
+      actKeys.current.settle('unknown');
+      setNotice(refusalWords(error));
+    } finally {
+      actLock.current = false;
+      setActing(false);
+    }
+  };
+
+  if (read.isPending) {
+    return (
+      <div aria-hidden="true" className="flex flex-col gap-4 p-4">
+        <Skeleton className="h-7 w-1/3" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
+  }
+  if (read.isError) {
+    return (
+      <div className="flex flex-col gap-3 p-4">
+        <Button variant="ghost" size="sm" className="self-start md:hidden" onPress={onBack}>
+          <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
+          {t('inbox.back', 'Back to conversations')}
+        </Button>
+        {isRefused(read.error) ? (
+          <p className="p-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.thread.refused', 'You cannot open this conversation, or it is not there any more.')}
+          </p>
+        ) : (
+          <ErrorState
+            title={t('inbox.thread.error', 'This conversation could not be loaded.')}
+            description={read.error instanceof ApiError ? problemMessage(read.error) : undefined}
+            onRetry={() => void read.refetch()}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const thread = read.data.record;
+  const place = locations.placeFor(thread.location_id);
+  const held = thread.identity_state === 'held_for_staff';
+  const assignee = thread.assignee_membership_id ?? null;
+  const closed = thread.status === 'closed';
+  const windowOpen = thread.window_open === true;
+  const canBook = !held && thread.contact_id !== null;
+  const assignedToMe = me !== null && assignee === me;
+  const assignedWord = assignedToMe
+    ? t('inbox.assigned.me', 'Assigned to you')
+    : assignee
+      ? t('inbox.assigned.other', 'Assigned to {who}', {
+          who: members.find((m) => m.id === assignee)?.email ?? t('inbox.assigned.colleague', 'a colleague'),
+        })
+      : t('inbox.assigned.nobody', 'Not assigned');
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-col gap-2 border-b border-[var(--color-line)] px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <Button variant="ghost" size="sm" className="md:hidden" onPress={onBack}>
+            <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
+            {t('inbox.back', 'Back to conversations')}
+          </Button>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className={cn(
+              'min-w-0 truncate text-[length:var(--text-lg)] font-semibold text-[color:var(--color-ink)]',
+              FOCUS,
+            )}
+          >
+            {name || unknownSender()}
+          </h2>
+          {thread.opted_out ? (
+            <Badge variant="warning">{t('inbox.badge.optedOut', 'Opted out of marketing')}</Badge>
+          ) : null}
+          {closed ? <Badge variant="secondary">{t('inbox.badge.resolved', 'Resolved')}</Badge> : null}
+        </div>
+        <p className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">{assignedWord}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {me !== null && !assignedToMe ? (
+            <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>
+              {t('inbox.assignMe', 'Assign to me')}
+            </Button>
+          ) : null}
+          {membersAvailable ? (
+            <DropdownMenu>
+              <Button size="sm" variant="outline" isDisabled={acting}>
+                {t('inbox.assignTo', 'Assign to…')}
+              </Button>
+              <DropdownMenuContent
+                aria-label={t('inbox.assignTo.menu', 'People')}
+                placement="bottom start"
+                onAction={(key) => void act('assign', String(key))}
+              >
+                {members.map((m) => (
+                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.email}>
+                    {m.email}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {assignee ? (
+            <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('unassign')}>
+              {t('inbox.unassign', 'Unassign')}
+            </Button>
+          ) : null}
+          {closed ? (
+            <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('reopen')}>
+              {t('inbox.reopen', 'Reopen')}
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('resolve')}>
+              {t('inbox.resolve', 'Resolve')}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            data-action="book-visit"
+            isDisabled={!canBook}
+            aria-describedby={canBook ? undefined : hintId}
+            onPress={() => setBooking(true)}
+          >
+            <Icon icon={CalendarPlus} name="CalendarPlus" className="size-4" />
+            {t('inbox.bookVisit', 'Book a visit')}
+          </Button>
+        </div>
+        {canBook ? null : (
+          <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
+            {t('inbox.bookVisit.hint', 'Pick the {patient} first', { patient: patientWord() })}
+          </p>
+        )}
+      </header>
+
+      {notice ? (
+        <div className="px-4 pt-3">
+          <FormErrorSummary ref={noticeRef} message={notice} />
+        </div>
+      ) : null}
+
+      <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+
+      {held ? (
+        <StatusLine tone="warning" state="held" icon={UserRoundSearch} iconName="UserRoundSearch">
+          <p>
+            {t(
+              'inbox.held',
+              'This number is shared, or the sender has no phone number. Pick the {patient} to continue.',
+              { patient: patientWord() },
+            )}
+          </p>
+          <Button size="sm" className="mt-2" data-action="pick-patient" onPress={() => setPicking(true)}>
+            {t('inbox.pickPatient', 'Pick the {patient}', { patient: patientWord() })}
+          </Button>
+        </StatusLine>
+      ) : null}
+
+      <Messages
+        id={id}
+        place={place}
+        first={thread.referral_headline ? <FirstContact headline={thread.referral_headline} /> : null}
+      />
+
+      <form
+        className="flex flex-col gap-2 border-t border-[var(--color-line)] p-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendText();
+        }}
+      >
+        <Textarea
+          aria-label={t('inbox.composer', 'Message')}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          disabled={!windowOpen}
+          rows={2}
+          className="min-h-16"
+        />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            data-action="send-template"
+            onPress={() => setTemplates({ reason: null })}
+          >
+            {t('inbox.sendTemplate', 'Send a template')}
+          </Button>
+          <Button type="submit" isDisabled={!windowOpen || sending || text.trim() === ''}>
+            <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
+            {t('inbox.send', 'Send')}
+          </Button>
+        </div>
+      </form>
+
+      {templates ? (
+        <Suspense fallback={null}>
+          <TemplateDialog
+            id={id}
+            reason={templates.reason}
+            optedOut={thread.opted_out === true}
+            send={(body) => reply(body)}
+            onClose={() => setTemplates(null)}
+          />
+        </Suspense>
+      ) : null}
+      {picking ? (
+        <Suspense fallback={null}>
+          <PickPatientDialog id={id} place={place} onClose={() => setPicking(false)} />
+        </Suspense>
+      ) : null}
+      {booking && thread.contact_id ? (
+        <Suspense fallback={null}>
+          <BookVisit
+            contactId={thread.contact_id}
+            locationId={thread.location_id}
+            name={name}
+            onClose={() => setBooking(false)}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+function FirstContact({ headline }: { headline: string }) {
+  const labelId = useId();
+  return (
+    <section aria-labelledby={labelId} className="border-b border-[var(--color-line)] px-4 py-2">
+      <h3 id={labelId} className="text-[length:var(--text-xs)] font-medium text-[color:var(--color-muted)]">
+        {msg({ id: 'inbox.firstContact', message: 'First contact' })}
+      </h3>
+      <p className="text-[length:var(--text-sm)] text-[color:var(--color-ink)]">{headline}</p>
+    </section>
+  );
+}
