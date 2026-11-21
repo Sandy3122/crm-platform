@@ -548,6 +548,31 @@ export async function findContactsByPoint(
   return rows.map((r) => r.id);
 }
 
+/** One contact point by id: its kind and stored value (E.164 for a phone). Another tenant's id answers undefined. */
+export async function getContactPoint(
+  tx: TenantTx,
+  id: string,
+): Promise<{ id: string; kind: 'phone' | 'email'; value: string } | undefined> {
+  if (!isUuid(id)) return undefined;
+  return tx.db
+    .selectFrom('contact.contact_point')
+    .select(['id', 'kind', 'value'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+}
+
+/** The id of the tenant's contact point with this phone number (E.164, already normalised), if one exists. */
+export async function findPhonePointId(tx: TenantTx, e164: string): Promise<string | undefined> {
+  if (!/^\+[1-9]\d{5,14}$/.test(e164)) return undefined;
+  const r = await tx.db
+    .selectFrom('contact.contact_point')
+    .select('id')
+    .where('kind', '=', 'phone')
+    .where('value', '=', e164)
+    .executeTakeFirst();
+  return r?.id;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Consent
 
