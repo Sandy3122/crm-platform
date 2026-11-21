@@ -50,6 +50,17 @@ export interface KeywordResult {
   readonly optedOut: boolean;
 }
 
+export interface MessageRecordRequest extends InboundCall {
+  /** The staff thread of the sender (the one `resolveThread` answered). */
+  readonly conversationId: string;
+  /** The text of a text message; null for every other message type. Health data: never logged. */
+  readonly body: string | null;
+  /** The provider's id for the message: the history is idempotent on it (one row per tenant and id). */
+  readonly providerMessageId: string;
+  /** When the patient sent it (the time the window runs from), never the processing time. */
+  readonly sentAt: Date;
+}
+
 export interface InboundIdentityPort {
   /**
    * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
@@ -59,4 +70,9 @@ export interface InboundIdentityPort {
   resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
   /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
   recordKeyword(req: KeywordRequest): Promise<KeywordResult | undefined>;
+  /**
+   * Writes the message on its staff thread (direction inbound), M4-08. A second call with the same provider id adds
+   * nothing and does not throw; a thread of another tenant or an unknown one is refused (throws) and writes nothing.
+   */
+  recordMessage(req: MessageRecordRequest): Promise<void>;
 }

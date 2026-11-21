@@ -4,8 +4,9 @@
 //
 // A Gallabox message becomes, in ONE transaction with the completion of the item: the platform conversation row (the
 // 24-hour window and the first-touch referral), the staff thread and the identity decision (through the injected
-// `InboundIdentityPort`: the platform never imports a module), the opt-out or opt-in keyword, a `message.received`
-// event (ids only, origin `integration`) and the entry marked processed. Any failure rolls all of it back and the item
+// `InboundIdentityPort`: the platform never imports a module), the opt-out or opt-in keyword, the message on the staff
+// thread (M4-08, through the same port), a `message.received` event (ids only, origin `integration`) and the entry
+// marked processed. Any failure rolls all of it back and the item
 // retries; a second run of a processed entry changes nothing. Other systems (Meta lead ads, hosted forms) are marked
 // processed, as before, until their own processing arrives.
 //
@@ -149,6 +150,16 @@ async function processGallabox(
     if (optedOut) await optOut(s.tx, connectionId, sender.key, clock);
     else await clearOptOut(s.tx, connectionId, sender.key, clock);
   }
+
+  // the message on its staff thread (M4-08): the text only for a text message (a button or list reply is a code the
+  // keyword rule reads, not a message body); the patient's time; a retried entry adds nothing (provider id)
+  await port.recordMessage({
+    ...call,
+    conversationId: thread.conversationId,
+    body: event.messageType === 'text' ? (event.text ?? null) : null,
+    providerMessageId: event.providerMessageId,
+    sentAt,
+  });
 
   await bus.emit(s.tx, {
     type: MESSAGE_RECEIVED,

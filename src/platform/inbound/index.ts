@@ -473,6 +473,78 @@ export async function getConversation(
   };
 }
 
+/** The WhatsApp side of a staff thread, for the inbox (M4-08). `contactWaId` is personal: never logged or returned. */
+export interface ThreadChannel {
+  conversationId: string;
+  connectionId: string;
+  contactWaId: string;
+  senderKind: 'phone' | 'provider_user';
+  windowExpiresAt: Date;
+  optedOut: boolean;
+}
+
+/**
+ * The platform rows linked to these staff threads (one query for a page). A thread linked from more than one row (two
+ * connections) answers the row whose window ends last.
+ */
+export async function threadChannelsOf(
+  tx: TenantTx,
+  conversationIds: readonly string[],
+): Promise<Map<string, ThreadChannel>> {
+  const out = new Map<string, ThreadChannel>();
+  if (conversationIds.length === 0) return out;
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select([
+      'conversation_id',
+      'connection_id',
+      'contact_wa_id',
+      'sender_kind',
+      'window_expires_at',
+      'opted_out',
+    ])
+    .where('conversation_id', 'in', [...conversationIds])
+    .orderBy('window_expires_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  for (const r of rows) {
+    if (r.conversation_id === null || out.has(r.conversation_id)) continue;
+    out.set(r.conversation_id, {
+      conversationId: r.conversation_id,
+      connectionId: r.connection_id,
+      contactWaId: r.contact_wa_id,
+      senderKind: r.sender_kind,
+      windowExpiresAt: r.window_expires_at,
+      optedOut: r.opted_out,
+    });
+  }
+  return out;
+}
+
+/** The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language. */
+export async function sendableTemplates(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<{ name: string; language: string; category: string }[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['template_name', 'language', 'effective_category', 'platform_category', 'meta_status'])
+    .where('connection_id', '=', connectionId)
+    .orderBy('template_name')
+    .orderBy('language')
+    .execute();
+  return rows
+    .filter(
+      (r) =>
+        canSendTemplate({
+          effectiveCategory: r.effective_category,
+          metaStatus: r.meta_status,
+          platformCategory: r.platform_category,
+        }).allowed,
+    )
+    .map((r) => ({ name: r.template_name, language: r.language, category: r.effective_category }));
+}
+
 // ---------------------------------------------------------------------------
 // WhatsApp connection management
 // ---------------------------------------------------------------------------

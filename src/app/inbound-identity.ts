@@ -11,6 +11,8 @@
 // Location of a new Contact or thread: the connection has no Location mapping yet, so the tenant's first Location
 // (oldest, then id), and an attached Contact's own Location when it has one.
 //
+// History (M4-08): every processed message is written on its thread (`recordMessage`), the text only for a text message.
+//
 // Keywords: the opt-out or opt-in is a record on the CONTACT POINT (no Contact), source `reply_stop` or `reply_start`.
 // A number-level record stops every Contact on a shared number, survives an erasure of one Contact (erasure removes
 // only a Contact's own records) and a later number-level opt-in is the only thing that clears it. Append-only.
@@ -24,7 +26,7 @@ import {
   listContactPoints,
   recordConsent,
 } from '../modules/contact/index.ts';
-import { createConversation, getConversation } from '../modules/conversation/index.ts';
+import { createConversation, getConversation, recordInboundMessage } from '../modules/conversation/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
 import type {
@@ -32,6 +34,7 @@ import type {
   InboundIdentityPort,
   KeywordRequest,
   KeywordResult,
+  MessageRecordRequest,
   ThreadAnswer,
   ThreadRequest,
 } from '../platform/inbound/port.ts';
@@ -191,9 +194,23 @@ async function recordKeyword(clock: Clock, req: KeywordRequest): Promise<Keyword
   return { optedOut: (await effectiveConsent(req.tx, pointId, 'whatsapp', 'marketing')) === 'opt_out' };
 }
 
+/**
+ * The message on its staff thread (M4-08), through the conversation module's history command: idempotent on the
+ * provider id, written on a closed thread too, skipped on a thread detached by an erasure; another tenant's thread is
+ * not found (RLS) and throws, so nothing is written.
+ */
+async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<void> {
+  await recordInboundMessage(ctxOf(clock, req), req.conversationId, {
+    body: req.body,
+    providerMessageId: req.providerMessageId,
+    sentAt: req.sentAt,
+  });
+}
+
 export function createInboundIdentity(deps: { clock: Clock }): InboundIdentityPort {
   return {
     resolveThread: (req) => resolveThread(deps.clock, req),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
+    recordMessage: (req) => recordMessage(deps.clock, req),
   };
 }
