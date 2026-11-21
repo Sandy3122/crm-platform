@@ -413,7 +413,7 @@ async function mkBooking(w: World, name: string, startsAt: Date): Promise<Bookin
     contactId: contact.id,
     startsAt,
     locationId: w.locA,
-    senderKey: `wa-${digits}`,
+    senderKey: digits, // the send path ties the sender key to the recipient's digits (M4-07)
     digits,
   };
 }
@@ -882,6 +882,8 @@ describe('M4-06 criterion 5: a held send after the repair goes out at most once 
       w,
       sql`select state, ref_id from platform.work_item where ref_id = any(${[sLate, sStop]}::uuid[])`,
     );
+    expect(states).toHaveLength(2); // a loop over zero rows would pass vacuously
+    expect(states.map((s) => s.ref_id).sort()).toEqual([sLate, sStop].sort());
     for (const s of states) expect(s.state).toBe('dropped');
   });
 });
@@ -961,6 +963,8 @@ describe('M4-06 criterion 6: connection health', () => {
     healthScript = ['rate_limited', 'rate_limited', 'ok', 'rate_limited', 'rate_limited', 'ok'];
     await start(w, 'health');
     for (let i = 0; i < 5; i++) await tick('health');
+    expect(calls.health).toHaveLength(6); // all six scripted readings really ran, so the empty lists below mean something
+    expect(healthScript).toEqual([]);
     expect(pauses).toEqual([]);
     expect(alerts).toEqual([]);
   });
@@ -1061,6 +1065,7 @@ describe('M4-06 isolation: tenant A never reads or writes tenant B', () => {
       last_synced_at: null,
     });
     await start(b, 'sync');
+    expect(channelCalls).toContain(b.connA); // the channel IS built for its own connection (so the negative above can fail)
     expect((await tmplRow(b, b.tpl.appointment_reminder))?.last_synced_at?.getTime()).toBe(
       clock.now().getTime(),
     );

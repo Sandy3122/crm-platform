@@ -7,8 +7,8 @@
 // named in TASKS-M4 M4-06 step 4 and design decision 6. Bad bookings sit in the MIDDLE of the batch (healthy, erased,
 // merged, healthy), so a stop at the first failure and a stop at the last are both caught.
 //
-// Not covered: what a bad booking gets (no task, or a task without the Contact) is not pinned; only that the healthy
-// ones are made and the call does not reject.
+// A bad booking (erased or merged Contact) still gets its deadline task, WITHOUT the Contact (the visit still needs its
+// check), and the call returns `withoutContact` with the booking id and a fixed code (M4-06 review item 7).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type ContactCtx,
@@ -140,8 +140,8 @@ describe('M4-06 criterion: one erased and one merged Contact in a batch do not s
         ],
       }),
     ).then(
-      () => 'resolved' as const,
-      (e: unknown) => `rejected: ${(e as Error).message}`,
+      (r) => ({ resolved: true as const, r }),
+      (e: unknown) => ({ resolved: false as const, message: (e as Error).message }),
     );
 
     // read back after commit, in a separate transaction: a rejected or aborted batch leaves nothing
@@ -156,7 +156,40 @@ describe('M4-06 criterion: one erased and one merged Contact in a batch do not s
     expect(deadlines.find((d) => d.booking_id === bLast)?.contact_id).toBe(last.id);
     // nothing is attached to the erased Contact
     expect(deadlines.filter((d) => d.contact_id === gone.id)).toEqual([]);
-    expect(outcome).toBe('resolved');
+    expect(outcome.resolved).toBe(true);
+    if (!outcome.resolved) return;
+    // the erased and the merged bookings still get a task, without a Contact (never the erased or merged one)
+    for (const b of [bGone, bDup]) {
+      const mine = deadlines.filter((d) => d.booking_id === b);
+      expect(mine, b).toHaveLength(1);
+      expect(mine[0]?.contact_id).toBeNull();
+    }
+    expect(deadlines.filter((d) => d.contact_id === dup.id)).toEqual([]);
+    expect(deadlines).toHaveLength(4);
+    // and the call says which bookings lost their Contact and why, with codes only
+    expect([...outcome.r.withoutContact].sort((x, y) => x.bookingId.localeCompare(y.bookingId))).toEqual(
+      [
+        { bookingId: bGone, code: 'contact_erased' },
+        { bookingId: bDup, code: 'contact_merged' },
+      ].sort((x, y) => x.bookingId.localeCompare(y.bookingId)),
+    );
+    expect(outcome.r.tasks).toHaveLength(4);
+  });
+
+  it('control: a batch of healthy Contacts returns an empty withoutContact', async () => {
+    const tenant = await makeTenant(t.db, 'Batch Isolation Empty');
+    const p = await person(tenant, 'Batch Empty Larch');
+    const at = new Date(clock.now().getTime() + 3 * DAY);
+    const bk = await booking(tenant, p.id, at);
+    const out = await run(tenant, (c) =>
+      deadlineTasksForStricterTemplate(c, {
+        templateId: uuidv7(),
+        becameStricter: true,
+        metaCategory: 'MARKETING',
+        bookings: [{ bookingId: bk, contactId: p.id, startsAt: at, locationId: loc(tenant) }],
+      }),
+    );
+    expect(out.withoutContact).toEqual([]);
   });
 
   it('control: the same batch with only healthy Contacts makes every task (the failure above is the bad Contacts, not the batch)', async () => {
