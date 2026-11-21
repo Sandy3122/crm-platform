@@ -18,6 +18,7 @@ import {
   addContactPoint,
   type ContactCtx,
   createContact,
+  effectiveConsent,
   findContactsByPoint,
   getContact,
   listContactPoints,
@@ -30,6 +31,7 @@ import type {
   InboundCall,
   InboundIdentityPort,
   KeywordRequest,
+  KeywordResult,
   ThreadAnswer,
   ThreadRequest,
 } from '../platform/inbound/port.ts';
@@ -69,30 +71,69 @@ async function firstLocation(tx: TenantTx): Promise<string> {
   return r.id;
 }
 
-const answer = (c: { id: string; version: number }): ThreadAnswer => ({
+const answer = (c: { id: string; version: number }, relink = false): ThreadAnswer => ({
   conversationId: c.id,
   conversationVersion: c.version,
+  relink,
 });
 
-async function heldThread(c: ContactCtx): Promise<ThreadAnswer> {
+const CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
+const code = (v: string | undefined): string | undefined => (v !== undefined && CODE.test(v) ? v : undefined);
+
+/**
+ * The click-to-WhatsApp referral as first touch of a new thread: codes in the first-touch record, and the click id,
+ * the ad address and the headline in the identifiers kept apart (erasable, never returned). A field the thread's own
+ * rules would refuse is left out, never cut: the platform row keeps the whole whitelisted referral.
+ */
+function touchOf(r: Readonly<Record<string, string>> | undefined) {
+  if (r === undefined) return {};
+  const firstTouch = {
+    ...(code(r.source_type) ? { waSourceType: r.source_type } : {}),
+    ...(code(r.source_id) ? { adId: r.source_id } : {}),
+  };
+  const identifiers = {
+    ...(r.ctwa_clid ? { ctwaClid: r.ctwa_clid } : {}),
+    ...(r.source_url ? { waSourceUrl: r.source_url } : {}),
+    ...(r.headline ? { waHeadline: r.headline } : {}),
+  };
+  return {
+    ...(Object.keys(firstTouch).length > 0 ? { firstTouch } : {}),
+    ...(Object.keys(identifiers).length > 0 ? { identifiers } : {}),
+  };
+}
+
+async function heldThread(
+  c: ContactCtx,
+  referral: Readonly<Record<string, string>> | undefined,
+  relink: boolean,
+): Promise<ThreadAnswer> {
   return answer(
     await createConversation(c, {
       channel: 'whatsapp',
       contactId: null,
       locationId: await firstLocation(c.tx),
       flaggedForStaff: true,
+      ...touchOf(referral),
     }),
+    relink,
   );
 }
 
-async function attachedThread(c: ContactCtx, contactId: string): Promise<ThreadAnswer> {
+async function attachedThread(
+  c: ContactCtx,
+  contactId: string,
+  referral: Readonly<Record<string, string>> | undefined,
+  relink: boolean,
+): Promise<ThreadAnswer> {
   const contact = await getContact(c.tx, contactId);
   return answer(
     await createConversation(c, {
       channel: 'whatsapp',
       contactId,
       locationId: contact?.locationId ?? (await firstLocation(c.tx)),
+      ...touchOf(referral),
     }),
+    relink,
   );
 }
 
@@ -107,19 +148,21 @@ async function newContact(c: ContactCtx, e164: string, profileName: string | und
 
 async function resolveThread(clock: Clock, req: ThreadRequest): Promise<ThreadAnswer> {
   const c = ctxOf(clock, req);
+  let relink = false;
   if (req.conversationId !== null) {
     const existing = await getConversation(req.tx, req.conversationId);
-    // the platform row names a thread that is not there: an error, never "make another" (PADR-019)
-    if (!existing) throw new InboundIdentityError('conversation_missing');
-    return answer(existing);
+    if (existing) return answer(existing);
+    // The linked thread is gone (an erased or merged Contact took it). Never let that block this sender for ever: a new
+    // thread is made as for a first message and the platform row's link is replaced.
+    relink = true;
   }
-  if (req.sender.kind !== 'phone') return heldThread(c);
+  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink);
   const e164 = e164Of(req.sender.digits);
-  if (e164 === undefined) return heldThread(c);
+  if (e164 === undefined) return heldThread(c, req.referral, relink);
   const ids = await findContactsByPoint(req.tx, { kind: 'phone', value: e164 });
-  if (ids.length > 1) return heldThread(c);
+  if (ids.length > 1) return heldThread(c, req.referral, relink);
   const contactId = ids[0] ?? (await newContact(c, e164, req.profileName));
-  return attachedThread(c, contactId);
+  return attachedThread(c, contactId, req.referral, relink);
 }
 
 /** The contact point of the number, found through a Contact that uses it; undefined when nobody uses it. */
@@ -130,18 +173,22 @@ async function pointOf(tx: TenantTx, e164: string): Promise<string | undefined> 
   return points.find((p) => p.kind === 'phone' && p.value === e164)?.id;
 }
 
-async function recordKeyword(clock: Clock, req: KeywordRequest): Promise<void> {
+async function recordKeyword(clock: Clock, req: KeywordRequest): Promise<KeywordResult | undefined> {
   const e164 = e164Of(req.sender.digits);
   const pointId = e164 === undefined ? undefined : await pointOf(req.tx, e164);
   // no contact point (an invalid number held for staff): the platform's own opt-out flag is the record
-  if (pointId === undefined) return;
-  await recordConsent(ctxOf(clock, req), {
+  if (pointId === undefined) return undefined;
+  // dated by when the patient sent it: if a STOP and a START are processed out of order (a retry, a pause), the later
+  // one by the patient's clock still wins
+  const sent: Clock = { now: () => req.at };
+  await recordConsent(ctxOf(sent, req), {
     contactPointId: pointId,
     channel: 'whatsapp',
     purpose: 'marketing',
     kind: req.keyword,
     source: req.keyword === 'opt_out' ? 'reply_stop' : 'reply_start',
   });
+  return { optedOut: (await effectiveConsent(req.tx, pointId, 'whatsapp', 'marketing')) === 'opt_out' };
 }
 
 export function createInboundIdentity(deps: { clock: Clock }): InboundIdentityPort {

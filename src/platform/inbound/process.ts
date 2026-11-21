@@ -120,8 +120,11 @@ async function processGallabox(
   if (!connectionId) return dead('connection_missing');
 
   // the platform row first: it serialises two messages of the same sender and opens the window
+  const sentAt =
+    event.at !== undefined && event.at.getTime() < clock.now().getTime() ? event.at : clock.now();
   const row = await upsertConversation(s.tx, connectionId, sender.key, clock, event.referral, {
     senderKind: sender.ref.kind,
+    at: sentAt,
   });
   const call = { tx: s.tx, registry: bus.registry, correlationId: s.correlationId };
   const thread = await port.resolveThread({
@@ -129,14 +132,21 @@ async function processGallabox(
     sender: sender.ref,
     profileName: event.profileName,
     conversationId: row.conversationId,
+    referral: event.referral,
   });
-  if (row.conversationId === null) await linkConversation(s.tx, row.id, thread.conversationId);
+  if (row.conversationId === null || thread.relink)
+    await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
 
   const keyword = keywordOf(event.text);
   if (keyword !== undefined) {
-    // a sender with no phone has no contact point: only the platform flag records it
-    if (sender.ref.kind === 'phone') await port.recordKeyword({ ...call, sender: sender.ref, keyword });
-    if (keyword === 'opt_out') await optOut(s.tx, connectionId, sender.key, clock);
+    // The platform flag follows the state of the number AFTER the dated record (so an out-of-order run cannot flip it);
+    // a sender with no phone, or no contact point, has only the flag, which follows the keyword as it arrives.
+    const result =
+      sender.ref.kind === 'phone'
+        ? await port.recordKeyword({ ...call, sender: sender.ref, keyword, at: sentAt })
+        : undefined;
+    const optedOut = result ? result.optedOut : keyword === 'opt_out';
+    if (optedOut) await optOut(s.tx, connectionId, sender.key, clock);
     else await clearOptOut(s.tx, connectionId, sender.key, clock);
   }
 

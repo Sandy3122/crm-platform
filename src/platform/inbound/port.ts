@@ -25,18 +25,29 @@ export interface ThreadRequest extends InboundCall {
   readonly profileName: string | undefined;
   /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
   readonly conversationId: string | null;
+  /** A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only. */
+  readonly referral: Readonly<Record<string, string>> | undefined;
 }
 
 export interface ThreadAnswer {
   /** The staff thread of this sender: attached to exactly one Contact, or held for staff. */
   readonly conversationId: string;
   readonly conversationVersion: number;
+  /** True when the linked thread was gone (an erased or merged Contact) and a new one was made: the link must be replaced. */
+  readonly relink: boolean;
 }
 
 export interface KeywordRequest extends InboundCall {
   /** Only a phone sender has a contact point to record consent on. */
   readonly sender: { readonly kind: 'phone'; readonly digits: string };
   readonly keyword: Keyword;
+  /** When the patient sent it: the record is dated by this, so a retry or a late run cannot reorder a STOP and a START. */
+  readonly at: Date;
+}
+
+/** The marketing state of the number after the record: the platform's flag follows it (undefined: no contact point). */
+export interface KeywordResult {
+  readonly optedOut: boolean;
 }
 
 export interface InboundIdentityPort {
@@ -47,5 +58,5 @@ export interface InboundIdentityPort {
    */
   resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
   /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
-  recordKeyword(req: KeywordRequest): Promise<void>;
+  recordKeyword(req: KeywordRequest): Promise<KeywordResult | undefined>;
 }

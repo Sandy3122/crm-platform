@@ -334,7 +334,7 @@ export async function upsertConversation(
   contactWaId: string,
   clock: Clock,
   referral?: unknown,
-  opts: { senderKind?: 'phone' | 'provider_user' } = {},
+  opts: { senderKind?: 'phone' | 'provider_user'; at?: Date } = {},
 ): Promise<{
   id: string;
   windowExpiresAt: Date;
@@ -343,7 +343,11 @@ export async function upsertConversation(
   senderKind: 'phone' | 'provider_user';
 }> {
   const now = clock.now();
-  const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  // The window runs from the patient's last message, as Meta counts it (PADR-035, 048), not from when we got to
+  // processing it: a message held in a maintenance pause must not open a window that is already closed at the provider.
+  // A time in the future is not believed, and a later message is never moved backwards by an earlier one.
+  const sent = opts.at !== undefined && opts.at.getTime() < now.getTime() ? opts.at : now;
+  const windowEnd = new Date(sent.getTime() + 24 * 60 * 60 * 1000);
 
   // One statement: two webhooks at once cannot collide (a unique-key error would carry the phone number).
   // The first touch is written once, with the sender's first message; a later message never changes it.
@@ -353,16 +357,18 @@ export async function upsertConversation(
       connection_id: connectionId,
       contact_wa_id: contactWaId,
       sender_kind: opts.senderKind ?? 'phone',
-      last_inbound_at: now,
+      last_inbound_at: sent,
       window_expires_at: windowEnd,
       created_at: now,
       updated_at: now,
       first_touch_referral: referral ? JSON.stringify(referral) : null,
     })
     .onConflict((oc) =>
-      oc
-        .columns(['tenant_id', 'connection_id', 'contact_wa_id'])
-        .doUpdateSet({ last_inbound_at: now, window_expires_at: windowEnd, updated_at: now }),
+      oc.columns(['tenant_id', 'connection_id', 'contact_wa_id']).doUpdateSet({
+        last_inbound_at: sql`greatest(${sql.ref('inbound.whatsapp_conversation.last_inbound_at')}, ${sent})`,
+        window_expires_at: sql`greatest(${sql.ref('inbound.whatsapp_conversation.window_expires_at')}, ${windowEnd})`,
+        updated_at: now,
+      }),
     )
     .returning([
       'id',
@@ -382,13 +388,19 @@ export async function upsertConversation(
 }
 
 /** Links the platform row to its staff thread (set once; a later call with another id changes nothing). */
-export async function linkConversation(tx: TenantTx, rowId: string, conversationId: string): Promise<void> {
-  await tx.db
+export async function linkConversation(
+  tx: TenantTx,
+  rowId: string,
+  conversationId: string,
+  opts: { replace?: boolean } = {},
+): Promise<void> {
+  // set once; `replace` is only for a link whose staff thread has gone (an erased or merged Contact), see the processor
+  let q = tx.db
     .updateTable('inbound.whatsapp_conversation')
     .set({ conversation_id: conversationId })
-    .where('id', '=', rowId)
-    .where('conversation_id', 'is', null)
-    .execute();
+    .where('id', '=', rowId);
+  if (!opts.replace) q = q.where('conversation_id', 'is', null);
+  await q.execute();
 }
 
 export function isWindowOpen(windowExpiresAt: Date, clock: Clock): boolean {
