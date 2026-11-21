@@ -12,6 +12,7 @@ import {
   listConnections,
   type MessagingChannel,
   MessagingError,
+  registerMessagingKinds,
   removeConnection,
   rotateWebhookToken,
   setConnectionPaused,
@@ -32,6 +33,11 @@ let api: ApiHarness;
 let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
 const clock = new TestClock();
+const connectRegistry = buildRuntime(new TestClock()).registry;
+registerMessagingKinds(connectRegistry, {
+  clock,
+  alert: { silent: () => undefined, recovered: () => undefined },
+});
 
 /** A secret store that remembers which references are alive, so the tests can see what is kept and what is removed. */
 class WatchedSecrets implements SecretStore {
@@ -85,7 +91,7 @@ function rig(opts: { registerFails?: boolean } = {}): Rig {
       db: t.db,
       secrets,
       clock,
-      registry: buildRuntime(new TestClock()).registry,
+      registry: connectRegistry,
       callbackBase: BASE,
       channelFromCredentials: () => channel,
       openChannel: () => channel,
