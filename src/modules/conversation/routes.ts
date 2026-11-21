@@ -34,9 +34,10 @@ import {
   threadChannelsOf,
 } from '../../platform/inbound/index.ts';
 import { normalizePhone } from '../../platform/locale/index.ts';
+import { type DeliveryStatus, deliveryStatusesOf } from '../../platform/messaging/delivery.ts';
 import type { SendPath } from '../../platform/messaging/send.ts';
 import type { OutboundContent } from '../../platform/messaging/types.ts';
-import type { Grants, PermissionCatalogue } from '../../platform/policy/index.ts';
+import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
@@ -61,6 +62,7 @@ import {
   listMessages,
   type MessageStubRecord,
   recordMessageStub,
+  recordReply,
   referralHeadlineOf,
   StaleConversationVersion,
   updateConversation,
@@ -152,6 +154,8 @@ const messageSchema = {
     provider_message_id: { type: ['string', 'null'] },
     sent_at: { type: 'string' },
     created_at: { type: 'string' },
+    // M4-08 fix pass: a staff reply's delivery state (omitted for inbound messages and without a linked attempt)
+    delivery_status: { type: 'string' },
   },
 } as const;
 
@@ -209,20 +213,27 @@ function decodeCursor(cursor: string): string {
 }
 const encodeCursor = (id: string) => Buffer.from(id).toString('hex');
 
-/** A message cursor: the last message's time and id (no text in it), hex like the thread cursor. */
-function decodeMessageCursor(cursor: string): { sentAt: Date; id: string } {
+/** ISO 8601 in UTC, up to microseconds: the only cursor time the database is ever asked to read. */
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+/**
+ * A message cursor: the last message's time and id (no text in it), hex like the thread cursor. The time is the
+ * patient's (`sent_at`) for `order=oldest` and the arrival time (microseconds kept) for `order=newest`.
+ */
+function decodeMessageCursor(cursor: string): { at: string; id: string } {
   const parse = (raw: string) => {
-    const [t, id] = raw.split('|');
-    const sentAt = new Date(t ?? '');
-    return id !== undefined && isUuid(id) && !Number.isNaN(sentAt.getTime()) ? { sentAt, id } : undefined;
+    const [at, id] = raw.split('|');
+    return at !== undefined && id !== undefined && isUuid(id) && CURSOR_TIME.test(at)
+      ? { at, id }
+      : undefined;
   };
   const hex = HEX_CURSOR.test(cursor) ? parse(Buffer.from(cursor, 'hex').toString('utf8')) : undefined;
   const found = hex ?? parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   if (!found) return bad('cursor', 'invalid');
   return found;
 }
-const encodeMessageCursor = (m: MessageStubRecord) =>
-  Buffer.from(`${m.sentAt.toISOString()}|${m.id}`).toString('hex');
+const encodeMessageCursor = (m: MessageStubRecord, order: 'oldest' | 'newest') =>
+  Buffer.from(`${order === 'newest' ? m.arrivalKey : m.sentAt.toISOString()}|${m.id}`).toString('hex');
 
 /** PADR-013: the version is a strong ETag and If-Match is required (428 when missing). */
 function ifMatch(req: FastifyRequest): number {
@@ -266,7 +277,10 @@ function firstTouchOut(ft: ConversationFirstTouch): Record<string, unknown> {
 
 /** The inbox facts of a thread (M4-08), looked up once per page. */
 interface InboxFacts {
+  /** the latest message by arrival */
   last: LastMessage | undefined;
+  /** the latest message is a staff reply whose send failed (refused, failed on delivery or expired) */
+  lastReplyFailed: boolean;
   channel: ThreadChannel | undefined;
   /** by the injected clock, never the database's */
   windowOpen: boolean;
@@ -295,7 +309,7 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
         window_open: f.windowOpen,
         window_expires_at: f.channel ? iso(f.channel.windowExpiresAt) : null,
         opted_out: f.channel?.optedOut ?? false,
-        needs_reply: r.status === 'open' && f.last?.direction === 'inbound',
+        needs_reply: r.status === 'open' && (f.last?.direction === 'inbound' || f.lastReplyFailed),
         ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
       }
     : {}),
@@ -306,7 +320,7 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
  * gets the same treatment, not just `body`: a WhatsApp wamid is an identifier that can embed the recipient's number,
  * and erasure treats it as personal data (the hook nulls it), so it is never shown to a caller without that permission.
  */
-const presentMessage = (m: MessageStubRecord, withBody: boolean) => ({
+const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: DeliveryStatus | undefined) => ({
   id: m.id,
   conversation_id: m.conversationId,
   direction: m.direction,
@@ -314,6 +328,7 @@ const presentMessage = (m: MessageStubRecord, withBody: boolean) => ({
   ...(withBody ? { body: m.body, provider_message_id: m.providerMessageId } : {}),
   sent_at: iso(m.sentAt),
   created_at: iso(m.createdAt),
+  ...(m.direction === 'outbound' && delivery !== undefined ? { delivery_status: delivery } : {}),
 });
 
 interface FirstTouchBody {
@@ -452,6 +467,10 @@ export function registerConversationRoutes(
     // one statement at a time on the request's transaction
     const last = await lastMessagesOf(p.tx, ids);
     const channels = await threadChannelsOf(p.tx, ids);
+    const delivery = await deliveryStatusesOf(
+      p.tx,
+      [...last.values()].flatMap((m) => (m.direction === 'outbound' && m.attemptId ? [m.attemptId] : [])),
+    );
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;
@@ -462,8 +481,11 @@ export function registerConversationRoutes(
           contactName = c.name;
       }
       const channel = channels.get(r.id);
+      const l = last.get(r.id);
       out.set(r.id, {
-        last: last.get(r.id),
+        last: l,
+        lastReplyFailed:
+          l?.direction === 'outbound' && l.attemptId !== null && delivery.get(l.attemptId) === 'failed',
         channel,
         windowOpen: channel ? isWindowOpen(channel.windowExpiresAt, clock) : false,
         contactName,
@@ -796,7 +818,12 @@ export function registerConversationRoutes(
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
+        const order = req.query.order ?? 'oldest';
         const withBody = bodiesVisibleTo(await p.access.grants(), rec.locationId);
+        const delivery = await deliveryStatusesOf(
+          p.tx,
+          page.flatMap((m) => (m.attemptId !== null ? [m.attemptId] : [])),
+        );
         // every read that shows bodies is audited once: the thread and how many messages, never the text (09:309)
         if (withBody && page.length > 0)
           await audit(p.tx, {
@@ -807,8 +834,10 @@ export function registerConversationRoutes(
             data: { count: page.length },
           });
         return {
-          data: page.map((m) => presentMessage(m, withBody)),
-          next_cursor: rows.length > limit && last ? encodeMessageCursor(last) : null,
+          data: page.map((m) =>
+            presentMessage(m, withBody, m.attemptId ? delivery.get(m.attemptId) : undefined),
+          ),
+          next_cursor: rows.length > limit && last ? encodeMessageCursor(last, order) : null,
         };
       }),
   );
@@ -916,12 +945,21 @@ export function registerConversationRoutes(
       if (typeof m !== 'string' || m.length === 0 || m.length > 200) return bad('membership_id', 'invalid');
       return m;
     },
-    (c, cur, v, membershipId) => assignConversation(c, cur.id, membershipId, v),
+    // the assignee must be able to see the thread: `conversations.view` in its Location, asked of the one permission
+    // point for that Membership's own grants (fix pass, item 4)
+    (c, cur, v, membershipId) =>
+      assignConversation(c, cur.id, membershipId, v, async (assignee, locationId) =>
+        (await loadGrants(c.tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
+          'conversations.view',
+          locationId,
+        ),
+      ),
   );
   versionedAction('/v1/conversations/:id/unassign', emptyBody, (c, cur, v) =>
     assignConversation(c, cur.id, null, v),
   );
-  // resolve = status closed; reopen = open (the thread stays; a later patient message is still recorded on it)
+  // resolve = status closed; reopen = open (the thread stays; a later patient message is recorded on it and opens it
+  // again, fix pass item 1)
   versionedAction('/v1/conversations/:id/resolve', emptyBody, (c, cur, v) =>
     updateConversation(c, cur.id, { status: 'closed', expectedVersion: v }),
   );
@@ -985,28 +1023,36 @@ export function registerConversationRoutes(
               language: b.language as string,
               bodyValues: b.body_values ?? {},
             };
-        // the outbound message on the thread: the text a staff member wrote (a template has no free text of ours);
-        // its provider id stays empty (the stored id can only ever be cleared, 000026)
-        const m = await recordMessageStub(ctxOf(req, p), cur.id, {
-          direction: 'outbound',
-          body: isText ? (b.text as string) : null,
-          sentAt: clock.now(),
-        });
-        const sent = await sendPath.requestSend(p.tx, {
-          category: isText ? 'reply' : 'transactional',
-          locationId: cur.locationId,
-          ...(cur.contactId !== null && cur.identityState === 'resolved' ? { contactId: cur.contactId } : {}),
-          senderKey: channel.contactWaId,
-          to:
-            channel.senderKind === 'phone'
-              ? { kind: 'phone', digits: channel.contactWaId }
-              : { kind: 'provider_user', id: channel.contactWaId },
-          content,
-          correlationId: String(req.id),
-          ...(p.principal.kind === 'membership' ? { membershipId: p.principal.id } : {}),
-        });
-        // a refusal: its code only, and the whole request (the recorded message too) rolls back
-        if (!sent.ok) bad(field, sent.code);
+        // the outbound message on the thread, recorded with its send attempt: the text a staff member wrote (a template
+        // has no free text of ours); its provider id stays empty (the stored id can only ever be cleared, 000026).
+        // The send leaves from the thread's OWN connection or not at all: a thread moved to a Location that another
+        // connection serves is refused `no_connection` (fix pass, item 5), never sent from the other number.
+        const m = await recordReply(
+          ctxOf(req, p),
+          cur.id,
+          { body: isText ? (b.text as string) : null, sentAt: clock.now() },
+          async () => {
+            const sent = await sendPath.requestSend(p.tx, {
+              category: isText ? 'reply' : 'transactional',
+              locationId: cur.locationId,
+              connectionId: channel.connectionId,
+              ...(cur.contactId !== null && cur.identityState === 'resolved'
+                ? { contactId: cur.contactId }
+                : {}),
+              senderKey: channel.contactWaId,
+              to:
+                channel.senderKind === 'phone'
+                  ? { kind: 'phone', digits: channel.contactWaId }
+                  : { kind: 'provider_user', id: channel.contactWaId },
+              content,
+              correlationId: String(req.id),
+              ...(p.principal.kind === 'membership' ? { membershipId: p.principal.id } : {}),
+            });
+            // a refusal: its code only, and the whole request (nothing recorded, nothing queued) rolls back
+            if (!sent.ok) return bad(field, sent.code);
+            return sent.attemptId;
+          },
+        );
         return { status: 202, body: { id: m.id } };
       });
       return reply200(reply, r);

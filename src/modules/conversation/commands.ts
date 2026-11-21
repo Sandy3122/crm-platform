@@ -16,8 +16,9 @@
 //    bodies, provider ids and identifiers; merge moves the loser's threads (`conversationErasureHook`,
 //    `conversationMergeMover`, composition root).
 //  * No business events in M1: there is no consumer yet. M4 adds them with the channel logic, here in `log`.
+import { createHash } from 'node:crypto';
 import { audit } from '../../platform/audit/index.ts';
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type {
   ConversationChannel,
   ConversationIdentityState,
@@ -28,6 +29,7 @@ import type {
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 
 /** Same shape as the Contact module's context, so one transaction context serves both modules' commands. */
@@ -112,6 +114,10 @@ export interface MessageStubRecord {
   providerMessageId: string | null;
   sentAt: Date;
   createdAt: Date;
+  /** a staff reply's send attempt (M4-08 fix pass), or null */
+  attemptId: string | null;
+  /** when the message was recorded, as ISO 8601 text with the database's microseconds (the arrival cursor) */
+  arrivalKey: string;
 }
 
 export class StaleConversationVersion extends Error {
@@ -182,6 +188,8 @@ interface MessageRow {
   provider_message_id: string | null;
   sent_at: Date;
   created_at: Date;
+  attempt_id: string | null;
+  arrival_key: string;
 }
 
 const toMessage = (r: MessageRow): MessageStubRecord => ({
@@ -192,7 +200,15 @@ const toMessage = (r: MessageRow): MessageStubRecord => ({
   providerMessageId: r.provider_message_id,
   sentAt: new Date(r.sent_at),
   createdAt: new Date(r.created_at),
+  attemptId: r.attempt_id,
+  arrivalKey: r.arrival_key,
 });
+
+/** `created_at` as UTC ISO 8601 text with microseconds: a JS Date would cut it to milliseconds and skip a row. */
+const ARRIVAL_KEY = sql<string>`to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+const selectMessage = (tx: TenantTx) =>
+  tx.db.selectFrom('conversation.message_stub').selectAll().select(ARRIVAL_KEY.as('arrival_key'));
 
 /** Feed entry (ids and version) and audit row (ids, codes and counts) for one change. No business event in M1. */
 async function log(
@@ -496,19 +512,36 @@ export async function updateConversation(
     })
     .where('id', '=', cur.id)
     .execute();
-  await log(c, 'conversation.updated', cur.id, version, 'updated', relinked ? { linked: 1 } : {});
+  // a link names the picked Contact by id (never a name or number): the audit shows who the thread was given to
+  await log(
+    c,
+    'conversation.updated',
+    cur.id,
+    version,
+    'updated',
+    relinked && contactId !== null ? { linked: 1, contact_id: contactId } : {},
+  );
   return (await getConversation(c.tx, cur.id)) as ConversationRecord;
 }
 
 /**
+ * May this Membership see threads of this Location? The caller's answer through the one permission point (the route
+ * asks the policy component); the command only decides when it is asked.
+ */
+export type AssigneeCheck = (membershipId: string, locationId: string) => Promise<boolean>;
+
+/**
  * Assigns the thread to a staff member, or clears it (null), under the caller's expected version (M4-08). The
  * Membership must be an active one of this tenant: another tenant's and an unknown one answer the same not_found.
+ * With `mayView`, a Membership that cannot see the thread's Location (checked after the lock, on the Location the thread
+ * has then) is refused 400 with `assignee_cannot_view` and nothing changes (fix pass, item 4).
  */
 export async function assignConversation(
   c: ConversationCtx,
   id: string,
   membershipId: string | null,
   expectedVersion: number,
+  mayView?: AssigneeCheck,
 ): Promise<ConversationRecord> {
   if (membershipId !== null) {
     const ok = isUuid(membershipId)
@@ -522,6 +555,8 @@ export async function assignConversation(
     if (!ok) throw new ProblemError('not_found');
   }
   const cur = await lockWithContact(c, id, expectedVersion);
+  if (membershipId !== null && mayView && !(await mayView(membershipId, cur.location_id)))
+    bad('membership_id', 'assignee_cannot_view');
   const version = cur.version + 1;
   await c.tx.db
     .updateTable('conversation.conversation')
@@ -563,6 +598,22 @@ function checkMessage(c: ConversationCtx, input: RecordMessageInput) {
   return { direction: input.direction, body, providerId, sentAt };
 }
 
+/** How a message is written: the inbound history skips a repeated provider id and reopens a resolved thread. */
+interface InsertOptions {
+  /** a provider id already stored writes nothing and answers undefined (no failed statement); else a stable 400 */
+  skipDuplicate: boolean;
+  /** a closed (resolved) thread is opened again in the same version bump (a patient wrote after "resolved") */
+  reopen?: boolean;
+  /** a staff reply's send attempt, set once here (there is no update of the column) */
+  attemptId?: string;
+}
+
+/** A message written, with the thread's version after it (the version `message.received` carries). */
+export interface RecordedMessage {
+  message: MessageStubRecord;
+  conversationVersion: number;
+}
+
 /**
  * The row, the thread's new version, its feed entry and its audit row (ids and the direction, never the body). With
  * `skipDuplicate` a provider id already stored in the tenant writes nothing and answers undefined (no failed statement,
@@ -572,8 +623,8 @@ async function insertMessage(
   c: ConversationCtx,
   cur: Row,
   m: ReturnType<typeof checkMessage>,
-  skipDuplicate: boolean,
-): Promise<MessageStubRecord | undefined> {
+  o: InsertOptions,
+): Promise<RecordedMessage | undefined> {
   const messageId = uuidv7();
   const values = {
     id: messageId,
@@ -582,8 +633,9 @@ async function insertMessage(
     body: m.body,
     provider_message_id: m.providerId,
     sent_at: m.sentAt,
+    attempt_id: o.attemptId ?? null,
   };
-  if (skipDuplicate) {
+  if (o.skipDuplicate) {
     const inserted = await c.tx.db
       .insertInto('conversation.message_stub')
       .values(values)
@@ -606,9 +658,10 @@ async function insertMessage(
     }
   }
   const version = cur.version + 1;
+  const reopened = o.reopen === true && cur.status === 'closed';
   await c.tx.db
     .updateTable('conversation.conversation')
-    .set({ version, updated_at: c.clock.now() })
+    .set({ version, updated_at: c.clock.now(), ...(reopened ? { status: 'open' as const } : {}) })
     .where('id', '=', cur.id)
     .execute();
   await recordChange(c.tx, c.registry, c.clock, {
@@ -624,21 +677,31 @@ async function insertMessage(
     action: 'conversation.message_recorded',
     entityType: 'conversation',
     entityId: cur.id,
-    data: { version, message_id: messageId, direction: m.direction },
+    data: {
+      version,
+      message_id: messageId,
+      direction: m.direction,
+      ...(o.attemptId !== undefined ? { attempt_id: o.attemptId } : {}),
+      ...(reopened ? { reopened: 1 } : {}),
+    },
   });
-  const row = await c.tx.db
-    .selectFrom('conversation.message_stub')
-    .selectAll()
-    .where('id', '=', messageId)
-    .executeTakeFirstOrThrow();
-  return toMessage(row as MessageRow);
+  const row = await selectMessage(c.tx).where('id', '=', messageId).executeTakeFirstOrThrow();
+  return { message: toMessage(row as MessageRow), conversationVersion: version };
+}
+
+/** A thread that takes no new staff message: resolved (closed) or an erased person's (detached). */
+async function lockWritable(c: ConversationCtx, id: string): Promise<Row> {
+  const cur = await lockWithContact(c, id);
+  // a detached thread belongs to an erased person: it takes no new body
+  if (cur.status === 'closed' || cur.identity_state === 'detached')
+    throw new ProblemError('conversation_closed');
+  return cur;
 }
 
 /**
- * Logs one message on a thread: a manual entry, or a staff reply the route has handed to the send path (M4-08). The
- * thread is locked with its Contact (so a running erasure blocks it, and an erased Contact's thread takes no new
- * body). A closed or detached thread is refused (409 conversation_closed). The audit row holds ids and the direction,
- * never the body.
+ * Logs one message on a thread (a manual entry). The thread is locked with its Contact (so a running erasure blocks
+ * it, and an erased Contact's thread takes no new body). A closed or detached thread is refused (409
+ * conversation_closed). The audit row holds ids and the direction, never the body.
  */
 export async function recordMessageStub(
   c: ConversationCtx,
@@ -646,11 +709,31 @@ export async function recordMessageStub(
   input: RecordMessageInput,
 ): Promise<MessageStubRecord> {
   const m = checkMessage(c, input);
-  const cur = await lockWithContact(c, id);
-  // a detached thread belongs to an erased person: it takes no new body
-  if (cur.status === 'closed' || cur.identity_state === 'detached')
-    throw new ProblemError('conversation_closed');
-  return (await insertMessage(c, cur, m, false)) as MessageStubRecord;
+  const cur = await lockWritable(c, id);
+  return ((await insertMessage(c, cur, m, { skipDuplicate: false })) as RecordedMessage).message;
+}
+
+/**
+ * A staff reply (M4-08): the thread is locked and checked as for `recordMessageStub` (409 conversation_closed first),
+ * then `send` hands the reply to the ONE send path in the same transaction and answers the attempt's id, and the
+ * outbound message is recorded with it. A refusal of the send path throws from `send`, so nothing is recorded (the
+ * caller's transaction rolls back). The text is the staff member's (a template has none of ours: `body` null).
+ */
+export async function recordReply(
+  c: ConversationCtx,
+  id: string,
+  input: { body: string | null; sentAt?: Date },
+  send: () => Promise<string>,
+): Promise<MessageStubRecord> {
+  const m = checkMessage(c, {
+    direction: 'outbound',
+    body: input.body,
+    ...(input.sentAt ? { sentAt: input.sentAt } : {}),
+  });
+  const cur = await lockWritable(c, id);
+  const attemptId = await send();
+  if (!isUuid(attemptId)) throw new Error('conversation reply: the send path gave no attempt id');
+  return ((await insertMessage(c, cur, m, { skipDuplicate: false, attemptId })) as RecordedMessage).message;
 }
 
 /** The longest prefix of a text within the body limit that does not end inside a surrogate pair. */
@@ -659,6 +742,16 @@ function withinBodyLimit(text: string): string {
   const cut = text.slice(0, BODY_MAX);
   const last = cut.charCodeAt(cut.length - 1);
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+/**
+ * The provider id as stored: as it is within the column's limit; longer, a SHA-256 of it (`sha256:` and 64 hex
+ * characters), so a retried entry still finds the row and adds nothing; empty or not a string, none.
+ */
+function storedProviderId(id: unknown): string | null {
+  if (typeof id !== 'string' || id.length === 0) return null;
+  if (id.length <= PROVIDER_ID_MAX) return id;
+  return `sha256:${createHash('sha256').update(id, 'utf8').digest('hex')}`;
 }
 
 export interface InboundMessageInput {
@@ -670,67 +763,70 @@ export interface InboundMessageInput {
 /**
  * The inbox processor's history write (M4-08, through the inbound identity port): one inbound message on its thread,
  * inside the processing transaction. It never poisons the entry for something the patient did:
- *  * a provider id already stored adds nothing (a retried entry);
- *  * a resolved (closed) thread still gets the message: the patient wrote, staff must see it (the thread stays closed;
- *    reopening is the staff's choice);
- *  * a thread detached by an erasure takes no body and no row (the erased person's thread is not written to);
- *  * a text over the body limit is cut at the limit; a provider id over its limit is not kept.
+ *  * a provider id already stored adds nothing (a retried entry) and answers undefined;
+ *  * a resolved (closed) thread gets the message and is opened again in the same version (a patient writing after
+ *    "resolved" must reach staff, fix pass item 1);
+ *  * a thread detached by an erasure takes no body and no row and answers undefined (the identity port never hands
+ *    one here: it treats a detached thread as gone and makes a new one);
+ *  * a text over the body limit is cut at the limit; a provider id over its limit is kept as its hash.
  * Another tenant's thread or an unknown one is refused (not_found): RLS hides it, and nothing is written.
  */
 export async function recordInboundMessage(
   c: ConversationCtx,
   id: string,
   input: InboundMessageInput,
-): Promise<MessageStubRecord | undefined> {
-  const providerId =
-    typeof input.providerMessageId === 'string' &&
-    input.providerMessageId.length > 0 &&
-    input.providerMessageId.length <= PROVIDER_ID_MAX
-      ? input.providerMessageId
-      : null;
+): Promise<RecordedMessage | undefined> {
   const m = checkMessage(c, {
     direction: 'inbound',
     body: typeof input.body === 'string' ? withinBodyLimit(input.body) : null,
-    providerMessageId: providerId,
+    providerMessageId: storedProviderId(input.providerMessageId),
     sentAt: input.sentAt,
   });
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return undefined;
-  return insertMessage(c, cur, m, true);
+  return insertMessage(c, cur, m, { skipDuplicate: true, reopen: true });
 }
 
 export interface MessageQuery {
-  /** cursor: the last message of the previous page */
-  after?: { sentAt: Date; id: string };
+  /**
+   * cursor: the last message of the previous page, its time as ISO 8601 UTC text (`...Z`, up to microseconds) and id:
+   * `sent_at` for `oldest`, the arrival key for `newest`
+   */
+  after?: { at: string; id: string };
   limit: number;
-  /** default `oldest` (time order); `newest` pages backwards from the latest message (M4-08 inbox) */
+  /**
+   * default `oldest`: the patient's time order (`sent_at`, then id), as since M1-13; `newest` pages backwards in
+   * ARRIVAL order (`created_at`, then id), the order the inbox's "last message" uses: a message the patient sent before
+   * a staff reply but that reached us after it is the newer one (fix pass, item 3)
+   */
   order?: 'oldest' | 'newest';
 }
 
-/** A page of a thread's messages by time (sent_at, then id). Never filtered or searched on the body. */
+/** A cursor time the database can read back: ISO 8601 in UTC, up to microseconds. Anything else matches nothing. */
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+/** A page of a thread's messages (see `MessageQuery.order`). Never filtered or searched on the body. */
 export async function listMessages(
   tx: TenantTx,
   conversationId: string,
   q: MessageQuery,
 ): Promise<MessageStubRecord[]> {
   if (!isUuid(conversationId)) return [];
-  const dir = q.order === 'newest' ? 'desc' : 'asc';
-  const cmp = q.order === 'newest' ? '<' : '>';
-  let query = tx.db
-    .selectFrom('conversation.message_stub')
-    .selectAll()
+  const newest = q.order === 'newest';
+  const dir = newest ? 'desc' : 'asc';
+  const cmp = newest ? '<' : '>';
+  const col = newest ? 'created_at' : 'sent_at';
+  let query = selectMessage(tx)
     .where('conversation_id', '=', conversationId)
-    .orderBy('sent_at', dir)
+    .orderBy(col, dir)
     .orderBy('id', dir)
     .limit(q.limit);
   const after = q.after;
   if (after) {
-    if (!isUuid(after.id)) return [];
+    if (!isUuid(after.id) || !CURSOR_TIME.test(after.at)) return [];
+    const at = sql<Date>`${after.at}::timestamptz`;
     query = query.where((eb) =>
-      eb.or([
-        eb('sent_at', cmp, after.sentAt),
-        eb.and([eb('sent_at', '=', after.sentAt), eb('id', cmp, after.id)]),
-      ]),
+      eb.or([eb(col, cmp, at), eb.and([eb(col, '=', at), eb('id', cmp, after.id)])]),
     );
   }
   return (await query.execute()).map((r) => toMessage(r as MessageRow));
@@ -739,9 +835,14 @@ export async function listMessages(
 export interface LastMessage {
   direction: MessageDirection;
   sentAt: Date;
+  /** the reply's send attempt, when the last message is a staff reply with one */
+  attemptId: string | null;
 }
 
-/** The latest message of each thread (one query for a page of threads); a thread with none is absent. */
+/**
+ * The latest message of each thread by ARRIVAL (`created_at`, then id; one query for a page of threads); a thread with
+ * none is absent.
+ */
 export async function lastMessagesOf(
   tx: TenantTx,
   conversationIds: string[],
@@ -752,13 +853,18 @@ export async function lastMessagesOf(
   const rows = await tx.db
     .selectFrom('conversation.message_stub')
     .distinctOn('conversation_id')
-    .select(['conversation_id', 'direction', 'sent_at'])
+    .select(['conversation_id', 'direction', 'sent_at', 'attempt_id'])
     .where('conversation_id', 'in', ids)
     .orderBy('conversation_id')
-    .orderBy('sent_at', 'desc')
+    .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
-  for (const r of rows) out.set(r.conversation_id, { direction: r.direction, sentAt: new Date(r.sent_at) });
+  for (const r of rows)
+    out.set(r.conversation_id, {
+      direction: r.direction,
+      sentAt: new Date(r.sent_at),
+      attemptId: r.attempt_id,
+    });
   return out;
 }
 
@@ -771,7 +877,10 @@ export interface ConversationQuery {
   status?: ConversationStatus;
   identityState?: ConversationIdentityState;
   channel?: ConversationChannel;
-  /** M4-08 inbox filters: the assignee (a Membership id), unassigned only, and "last message inbound, thread open" */
+  /**
+   * M4-08 inbox filters: the assignee (a Membership id); unassigned (nobody, or a Membership no longer active); needs
+   * a reply (open, and the last message by arrival is inbound or a reply whose send failed or expired)
+   */
   assigneeMembershipId?: string;
   unassigned?: boolean;
   needsReply?: boolean;
@@ -795,22 +904,36 @@ export async function listConversations(tx: TenantTx, q: ConversationQuery): Pro
     if (!isUuid(q.assigneeMembershipId)) return [];
     query = query.where('assignee_membership_id', '=', q.assigneeMembershipId);
   }
-  if (q.unassigned) query = query.where('assignee_membership_id', 'is', null);
+  // unassigned: nobody, or a Membership that is no longer active (a leaver's threads go back to the team)
+  if (q.unassigned)
+    query = query.where((eb) =>
+      eb.or([
+        eb('assignee_membership_id', 'is', null),
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('iam.membership as am')
+              .select('am.id')
+              .whereRef('am.id', '=', 'conversation.conversation.assignee_membership_id')
+              .where('am.status', '=', 'active'),
+          ),
+        ),
+      ]),
+    );
+  // needs a reply: open, and the last message by arrival is the person's, or is a staff reply whose send failed
+  // (refused, failed on delivery, or expired)
   if (q.needsReply)
-    query = query
-      .where('status', '=', 'open')
-      .where(
-        (eb) =>
-          eb
-            .selectFrom('conversation.message_stub as m')
-            .select('m.direction')
-            .whereRef('m.conversation_id', '=', 'conversation.conversation.id')
-            .orderBy('m.sent_at', 'desc')
-            .orderBy('m.id', 'desc')
-            .limit(1),
-        '=',
-        'inbound',
-      );
+    query = query.where('status', '=', 'open').where(
+      sql<boolean>`exists (
+        select 1 from (
+          select m.direction, m.attempt_id from conversation.message_stub m
+           where m.conversation_id = conversation.conversation.id
+           order by m.created_at desc, m.id desc
+           limit 1
+        ) l
+        where l.direction = 'inbound' or ${attemptFailedSql('l.attempt_id')}
+      )`,
+    );
   return (await query.execute()).map((r) => toRecord(r as Row));
 }
 

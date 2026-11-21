@@ -2,6 +2,7 @@
 // person (linked to a Contact, held for staff, or detached by an erasure) and their logged message stubs. No channel
 // logic and no sending (M4). Other modules use these, never the tables.
 export {
+  type AssigneeCheck,
   assignConversation,
   type ConversationCtx,
   type ConversationFirstTouch,
@@ -21,9 +22,11 @@ export {
   listMessages,
   type MessageQuery,
   type MessageStubRecord,
+  type RecordedMessage,
   type RecordMessageInput,
   recordInboundMessage,
   recordMessageStub,
+  recordReply,
   StaleConversationVersion,
   type UpdateConversationInput,
   updateConversation,
