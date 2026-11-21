@@ -30,7 +30,7 @@ import type { RateLimiter } from '../rate-limit.ts';
 
 export const GALLABOX_WEBHOOK_PATH = '/webhooks/gallabox/:token';
 const MIN_KEY_LENGTH = 16;
-const MAX_PAYLOAD_CHARS = 60_000; // the inbox payload limit is 64 KiB
+const MAX_PAYLOAD_BYTES = 60_000; // the inbox payload limit is 64 KiB of stored bytes, not characters
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/; // 256 bits, base64url: anything else cannot be one of ours
 
 interface Resolved {
@@ -67,6 +67,8 @@ export function registerGallaboxWebhookRoute(
     // 1. the token, before any body is read
     scope.addHook('onRequest', async (req) => {
       const token = (req.params as { token?: unknown } | undefined)?.token;
+      // a stranger's guesses cost a database read each: one bucket per source address, before the lookup
+      limiter.preAuth(req.ip, 'gallabox_token');
       const digest =
         typeof token === 'string' && TOKEN_SHAPE.test(token) ? webhookTokenDigest(token) : undefined;
       const route = digest ? await db.withRouter((tx) => resolveRoute(tx, 'gallabox', digest)) : null;
@@ -106,7 +108,7 @@ export function registerGallaboxWebhookRoute(
         const conn = await tx.db
           .selectFrom('inbound.whatsapp_connection')
           .select(['id', 'status', 'provider_account_id', 'provider_channel_id'])
-          .where('route_id', '=', ctx.routeId)
+          .where((eb) => eb.or([eb('route_id', '=', ctx.routeId), eb('previous_route_id', '=', ctx.routeId)]))
           .executeTakeFirst();
         if (!conn || conn.status === 'removed') return { kind: 'gone' as const };
         const facts: ConnectionFacts = {
@@ -122,7 +124,8 @@ export function registerGallaboxWebhookRoute(
         if (event.kind !== 'message_received')
           return { kind: 'park' as const, reason: 'unrecognised' as const };
 
-        const payload = JSON.stringify(body).length > MAX_PAYLOAD_CHARS ? { oversize: true } : body;
+        const payload =
+          Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_PAYLOAD_BYTES ? { oversize: true } : body;
         const entry = await storeInboxEntry(tx, {
           routeId: ctx.routeId,
           system: 'gallabox',

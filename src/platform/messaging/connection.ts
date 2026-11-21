@@ -16,7 +16,9 @@
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { connectRoute, disconnectRoute } from '../inbound/index.ts';
+import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { SecretStore } from '../secrets/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
 import type { MessagingChannel } from './types.ts';
 import { WEBHOOK_EVENTS } from './types.ts';
@@ -41,6 +43,8 @@ export interface ConnectDeps {
   readonly db: Database;
   readonly secrets: SecretStore;
   readonly clock: Clock;
+  /** The work registry: resuming a connection queues the processing of what was stored while it was paused. */
+  readonly registry: WorkRegistry;
   /** The public base URL of this platform, without a trailing slash (for example `https://api.example.test`). */
   readonly callbackBase: string;
   /** A channel built from credentials in hand (a connect). */
@@ -146,7 +150,11 @@ export async function connectGallabox(
     });
   } catch (e) {
     await deps.secrets.remove(secretRef).catch(() => undefined);
-    throw isUniqueViolation(e) ? new ConnectionError('channel_unavailable') : e;
+    if (isUniqueViolation(e)) throw new ConnectionError('channel_unavailable');
+    // a value the database refuses (class 22 or 23): one fixed code, never the database's own message, which can quote a row
+    if (/^2[23]/.test((e as { code?: string } | null)?.code ?? ''))
+      throw new ConnectionError('invalid_input');
+    throw e;
   }
 
   // 4 and 5. the webhook, then its id
@@ -311,9 +319,27 @@ async function loadStored(
   };
 }
 
-/** Pause or resume a connection. A paused tenant connection still stores events; it does not process them (M4-05). */
+/**
+ * Lock the connection row for the rest of the transaction and check it is still the one the caller loaded: a
+ * rotation racing a removal, or two rotations at once, queue behind each other instead of leaving an orphan route.
+ */
+async function lockConnection(tx: TenantTx, connectionId: string, routeId: string): Promise<void> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['route_id', 'status'])
+    .where('id', '=', connectionId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!row || row.status === 'removed' || row.route_id !== routeId) throw new ConnectionError('not_found');
+}
+
+/**
+ * Pause or resume a connection. A paused connection still stores events; it does not process them. On resume,
+ * everything stored while it was paused is queued for processing (a provider's redelivery would count as a duplicate
+ * and so never queue it again).
+ */
 export async function setConnectionPaused(
-  deps: Pick<ConnectDeps, 'db'>,
+  deps: Pick<ConnectDeps, 'db' | 'registry' | 'clock'>,
   tenantId: string,
   connectionId: string,
   paused: boolean,
@@ -327,12 +353,23 @@ export async function setConnectionPaused(
       .where('id', '=', connectionId)
       .execute(),
   );
+  if (paused) return;
+  await deps.db.withTenant(tenantId, async (tx) => {
+    const waiting = await tx.db
+      .selectFrom('inbound.inbox')
+      .select('id')
+      .where('route_id', 'in', [stored.routeId])
+      .where('processed', '=', false)
+      .execute();
+    for (const e of waiting) await enqueueInboxProcessing(tx, deps.registry, deps.clock, e.id, connectionId);
+  });
 }
 
 /**
- * Rotate the webhook token. A new route is claimed first (the old one still works), the provider's webhook is
- * moved to the new URL, and only then is the old route disconnected, so no event is lost in between. A failure
- * puts everything back.
+ * Rotate the webhook token. The new route is claimed and the connection answers to BOTH routes (the old one is kept in
+ * `previous_route_id`), the provider's webhook is moved to the new URL, and only then is the old route disconnected, so
+ * no event is refused in between. If the provider refuses, the new route is released and the old token stays. (If the
+ * provider applied the change but the answer was lost, the reconcile of M4-06 puts the webhook right.)
  */
 export async function rotateWebhookToken(
   deps: ConnectDeps,
@@ -349,10 +386,11 @@ export async function rotateWebhookToken(
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
   const next = await deps.db.withConnector(tenantId, async (tx) => {
+    await lockConnection(tx, connectionId, stored.routeId);
     const routeId = await connectRoute(tx, 'gallabox', digest);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
-      .set({ route_id: routeId, webhook_token_digest: digest })
+      .set({ route_id: routeId, previous_route_id: stored.routeId, webhook_token_digest: digest })
       .where('id', '=', connectionId)
       .execute();
     return routeId;
@@ -364,7 +402,7 @@ export async function rotateWebhookToken(
       events: WEBHOOK_EVENTS,
     });
   } catch {
-    // put the old token back: the connection points at the old route again, the new route is released
+    // back to the old token: the connection points at the old route again, the new route is released
     await deps.db
       .withConnector(tenantId, async (tx) => {
         const old = await tx.db
@@ -374,7 +412,7 @@ export async function rotateWebhookToken(
           .executeTakeFirstOrThrow();
         await tx.db
           .updateTable('inbound.whatsapp_connection')
-          .set({ route_id: stored.routeId, webhook_token_digest: old.external_id })
+          .set({ route_id: stored.routeId, previous_route_id: null, webhook_token_digest: old.external_id })
           .where('id', '=', connectionId)
           .execute();
         await disconnectRoute(tx, next, deps.clock);
@@ -383,11 +421,18 @@ export async function rotateWebhookToken(
     throw new ConnectionError('provider_failed');
   }
 
-  await deps.db.withConnector(tenantId, (tx) => disconnectRoute(tx, stored.routeId, deps.clock));
+  await deps.db.withConnector(tenantId, async (tx) => {
+    await disconnectRoute(tx, stored.routeId, deps.clock);
+    await tx.db
+      .updateTable('inbound.whatsapp_connection')
+      .set({ previous_route_id: null })
+      .where('id', '=', connectionId)
+      .execute();
+  });
 }
 
 /**
- * Remove a connection for good (offboarding, PADR-031): the provider's webhook is deleted, the route is released,
+ * Remove a connection for good (offboarding, PADR-031): the provider's webhook is deleted, the routes are released,
  * the connection is marked removed and the secret is deleted. A webhook the provider no longer knows is fine.
  */
 export async function removeConnection(
@@ -407,11 +452,12 @@ export async function removeConnection(
     }
   }
   await deps.db.withConnector(tenantId, async (tx) => {
+    await lockConnection(tx, connectionId, stored.routeId);
     await disconnectRoute(tx, stored.routeId, deps.clock);
     await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
-      .set({ status: 'removed' })
+      .set({ status: 'removed', previous_route_id: null })
       .where('id', '=', connectionId)
       .execute();
   });
