@@ -17,7 +17,17 @@ export type InboundEvent =
       readonly channelId: string;
       /** The provider's id for the message (the dedupe key). */
       readonly providerMessageId: string;
+      /** A phone sender. Undefined for a sender with no phone number (then see `providerUserId`). */
       readonly from: ContactRef | undefined;
+      /**
+       * The provider's own id for a sender that has no phone number (a business-scoped user id), exactly as sent.
+       * Set only when `from` is undefined. Personal data; never logged.
+       */
+      readonly providerUserId: string | undefined;
+      /** The sender's WhatsApp profile name, trimmed and capped; personal data, never logged. */
+      readonly profileName: string | undefined;
+      /** A click-to-WhatsApp ad referral: whitelisted string fields only, or undefined. */
+      readonly referral: Readonly<Record<string, string>> | undefined;
       /** The provider's own message type, for example `text`. Anything but text is handled by M4-05. */
       readonly messageType: string;
       readonly text: string | undefined;

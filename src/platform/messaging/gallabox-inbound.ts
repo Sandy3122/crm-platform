@@ -8,7 +8,9 @@
 //   message status    `id`, `status`, `recipient_id`, no `whatsapp` object (`Message.WA.Status.Received` and `.Failed`)
 //   template status   `new_status` plus `name` (`Template.Status`)
 // Assumptions to confirm on the first real call, and the reason each parse is strict: the received message's top-level
-// `id` is the id a later status event names; the text of a plain message is `whatsapp.text.body`.
+// `id` is the id a later status event names; the text of a plain message is `whatsapp.text.body`; the sender's profile
+// name is the top-level `contact.name`; a click-to-WhatsApp referral is `whatsapp.referral` (Meta's field names; no
+// documented Gallabox example carries one, M4-05).
 //
 // This function never throws and never copies a body into an error: a bad body gives `unrecognised` with a fixed code.
 import type { InboundEvent } from './inbound.ts';
@@ -66,6 +68,51 @@ function sender(from: unknown): ContactRef | undefined {
   return raw !== undefined && DIGITS.test(raw) ? { kind: 'phone', digits: raw } : undefined;
 }
 
+/**
+ * A sender with no phone number carries the provider's business-scoped user id instead (facts file section 11). It is
+ * kept exactly as sent when it looks like an id: letters, digits and `._:-`, at most 50 characters (the length the
+ * conversation key allows), with at least one character that is not a digit. A bare string of digits that is not a
+ * valid number is neither: it is not guessed at.
+ */
+const PROVIDER_USER = /^[A-Za-z0-9._:-]{1,50}$/;
+function providerUser(from: unknown, phone: ContactRef | undefined): string | undefined {
+  if (phone !== undefined) return undefined;
+  const raw = str(from);
+  return raw !== undefined && PROVIDER_USER.test(raw) && /[^0-9]/.test(raw) ? raw : undefined;
+}
+
+/** The profile name from the top-level `contact.name`: trimmed, control characters removed, at most 200 characters. */
+const NAME_MAX = 200;
+function profileName(contact: unknown): string | undefined {
+  if (!isObj(contact) || typeof contact.name !== 'string') return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
+  const clean = contact.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  return clean.length > 0 && clean.length <= NAME_MAX ? clean : undefined;
+}
+
+/**
+ * The click-to-WhatsApp referral (`whatsapp.referral`), whitelisted: only these string fields, each capped. Media
+ * links and anything else are dropped. None of the kept fields names the person; they describe the ad.
+ */
+const REFERRAL_FIELDS: ReadonlyMap<string, number> = new Map([
+  ['source_id', 255],
+  ['source_type', 64],
+  ['source_url', 2048],
+  ['headline', 1024],
+  ['body', 2048],
+  ['media_type', 64],
+  ['ctwa_clid', 1024],
+]);
+function referral(v: unknown): Readonly<Record<string, string>> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [field, max] of REFERRAL_FIELDS) {
+    const value = str(v[field], max);
+    if (value !== undefined) out[field] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function parseGallaboxInbound(body: unknown): InboundEvent {
   if (!isObj(body)) return { kind: 'unrecognised', reason: 'not_an_object' };
 
@@ -81,12 +128,16 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
     if (messageType === undefined || !MESSAGE_TYPES.has(messageType))
       return { kind: 'unrecognised', reason: 'unsupported_type' };
     const text = messageType === 'text' && isObj(wa.text) ? str(wa.text.body, TEXT_MAX) : undefined;
+    const from = sender(wa.from);
     return {
       kind: 'message_received',
       accountId,
       channelId,
       providerMessageId,
-      from: sender(wa.from),
+      from,
+      providerUserId: providerUser(wa.from, from),
+      profileName: profileName(body.contact),
+      referral: referral(wa.referral),
       messageType,
       text,
       at: parseGallaboxTime(wa.time),
