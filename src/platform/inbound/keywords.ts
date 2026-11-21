@@ -15,7 +15,11 @@ const OPT_IN: ReadonlySet<string> = new Set(['start', 'unstop', 'subscribe']);
 /** The keyword a whole message is, or undefined. Locale-independent case folding, so a Turkish locale reads it alike. */
 export function keywordOf(text: string | undefined): Keyword | undefined {
   if (text === undefined) return undefined;
-  const word = text.trim().toLowerCase();
+  // whole message only, but ordinary punctuation around it does not change what was said ("STOP!", "Stop.")
+  const word = text
+    .trim()
+    .replace(/^[\s.!?,;:'"“”‘’¡¿-]+|[\s.!?,;:'"“”‘’¡¿-]+$/g, '')
+    .toLowerCase();
   if (OPT_OUT.has(word)) return 'opt_out';
   if (OPT_IN.has(word)) return 'opt_in';
   return undefined;
