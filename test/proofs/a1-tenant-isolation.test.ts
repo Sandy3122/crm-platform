@@ -294,6 +294,31 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /audit_log: crm_eraser DELETE=true/,
     ],
     [
+      'the app role regains the right to insert a route',
+      `grant insert on inbound.route to crm_app`,
+      /inbound\.route: crm_app has INSERT \(only crm_connector may write routes\)/,
+    ],
+    [
+      'the app role regains the right to update a route status',
+      `grant update (status) on inbound.route to crm_app`,
+      /inbound\.route: crm_app has UPDATE \(only crm_connector may write routes\)/,
+    ],
+    [
+      'the router role may write a route',
+      `grant insert on inbound.route to crm_router`,
+      /inbound\.route: crm_router has INSERT \(only crm_connector may write routes\)/,
+    ],
+    [
+      'the setup role reaches beyond its tables',
+      `grant insert on inbound.inbox to crm_connector`,
+      /inbound\.inbox: crm_connector has INSERT outside its approved list/,
+    ],
+    [
+      'the setup role may delete a route',
+      `grant delete on inbound.route to crm_connector`,
+      /inbound\.route: crm_connector has DELETE/,
+    ],
+    [
       'eraser loses a delete it needs',
       `revoke delete on contact.consent from crm_eraser`,
       /consent: crm_eraser DELETE=false/,
