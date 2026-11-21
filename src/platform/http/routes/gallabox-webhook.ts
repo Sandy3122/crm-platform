@@ -24,6 +24,7 @@ import {
   webhookTokenDigest,
 } from '../../messaging/index.ts';
 import { parkedIdentifier } from '../../messaging/limits.ts';
+import { hasMessagingChecks, scheduleTemplateSync } from '../../messaging/templates.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
@@ -55,6 +56,9 @@ export function registerGallaboxWebhookRoute(
   const { db, log, clock, registry, limiter, parkKey } = deps;
   if (parkKey.length < MIN_KEY_LENGTH) throw new Error('gallabox webhook park key is missing or too short');
   registry.get(INBOUND_PROCESS_KIND);
+  // a Template.Status event is a reason to read the templates back at once (M4-06); a registry without the connection
+  // checks (they are registered at the composition root with their ports) keeps parking it, as before
+  const syncOnTemplateEvent = hasMessagingChecks(registry);
 
   // A child scope, so the raw-body parser and the smaller cap apply to this route only.
   void app.register(async (scope) => {
@@ -114,13 +118,30 @@ export function registerGallaboxWebhookRoute(
         const facts: ConnectionFacts = {
           accountId: conn.provider_account_id ?? '',
           channelId: conn.provider_channel_id ?? '',
-          // Our own sent messages and listed templates arrive with M4-06 and M4-07; until then none is ours, so a
-          // status or a template event is parked (and re-read later), never trusted.
+          // A status event is not trusted from the webhook yet (the reconcile reads statuses back), so it is parked.
           hasMessage: async () => false,
-          hasTemplate: async () => false,
+          // a template event must name a template this connection has listed (the sync stores the provider's id)
+          hasTemplate: async (providerTemplateId) =>
+            syncOnTemplateEvent &&
+            (await tx.db
+              .selectFrom('inbound.whatsapp_template')
+              .select('id')
+              .where('connection_id', '=', conn.id)
+              .where('provider_template_id', '=', providerTemplateId)
+              .executeTakeFirst()) !== undefined,
         };
         const verdict = await checkInbound(event, facts);
         if (!verdict.accept) return { kind: 'park' as const, reason: verdict.reason };
+        if (event.kind === 'template_status') {
+          // never trusted as it stands (readBack): the sync reads the template list back, at once, and applies that
+          await scheduleTemplateSync(tx, registry, clock, conn.id, req.id, clock.now());
+          await tx.db
+            .updateTable('inbound.whatsapp_connection')
+            .set({ last_event_at: clock.now() })
+            .where('id', '=', conn.id)
+            .execute();
+          return { kind: 'stored' as const, duplicate: false };
+        }
         if (event.kind !== 'message_received')
           return { kind: 'park' as const, reason: 'unrecognised' as const };
 

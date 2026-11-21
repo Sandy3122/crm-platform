@@ -22,6 +22,7 @@ import type { SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
 import { scheduleSilenceCheck } from './silence.ts';
+import { scheduleConnectionChecks } from './templates.ts';
 import type { MessagingChannel } from './types.ts';
 import { WEBHOOK_EVENTS } from './types.ts';
 
@@ -161,8 +162,8 @@ export async function connectGallabox(
     throw e;
   }
 
-  // 4 to 6. the webhook, its id, and the hourly silence check. A failure at any of them undoes everything, including a
-  // webhook the provider has already registered.
+  // 4 to 6. the webhook, its id, the hourly silence check and the connection checks. A failure at any of them undoes
+  // everything, including a webhook the provider has already registered.
   let registeredWebhookId: string | undefined;
   try {
     const { providerWebhookId } = await channel.registerWebhook({
@@ -177,9 +178,12 @@ export async function connectGallabox(
         .where('id', '=', claim.connectionId)
         .execute(),
     );
-    await deps.db.withTenant(tenantId, (tx) =>
-      scheduleSilenceCheck(tx, deps.registry, deps.clock, claim.connectionId, uuidv7()),
-    );
+    await deps.db.withTenant(tenantId, async (tx) => {
+      const correlationId = uuidv7();
+      await scheduleSilenceCheck(tx, deps.registry, deps.clock, claim.connectionId, correlationId);
+      // the template sync (at once), the health check and the reconcile (M4-06), where this registry runs them
+      await scheduleConnectionChecks(tx, deps.registry, deps.clock, claim.connectionId, correlationId);
+    });
   } catch {
     if (registeredWebhookId !== undefined)
       await channel.removeWebhook(registeredWebhookId).catch(() => undefined);
