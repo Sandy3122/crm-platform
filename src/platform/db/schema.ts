@@ -1005,6 +1005,8 @@ export interface WhatsAppTemplateTable {
   provider_template_id: string | null;
   /** when the template was last read from the provider (000039) */
   last_synced_at: Timestamp | null;
+  /** registered by the sync, blocked until staff set its platform category (000039, M4-06) */
+  awaiting_platform_category: Generated<boolean>;
 }
 
 export interface WhatsAppConversationTable {
@@ -1089,6 +1091,20 @@ export interface MessageOutboxTable {
   payload: unknown;
   expires_at: Timestamp;
   created_at: Generated<Date>;
+}
+
+/** The health state of a messaging connection (000039, M4-06): provider labels and codes only. */
+export interface ConnectionHealthTable {
+  tenant_id: TenantId;
+  connection_id: string;
+  quality_rating: 'high' | 'medium' | 'low' | null;
+  tier: string | null;
+  broadcast_limit: number | null;
+  error_streak: Generated<number>;
+  unhealthy: Generated<boolean>;
+  needs_rotation: Generated<boolean>;
+  last_checked_at: Timestamp | null;
+  updated_at: Timestamp;
 }
 
 export interface HostedFormTable {
@@ -1583,5 +1599,6 @@ export interface DB {
   'inbound.connection_location': ConnectionLocationTable;
   'inbound.message_attempt': MessageAttemptTable;
   'inbound.message_outbox': MessageOutboxTable;
+  'inbound.connection_health': ConnectionHealthTable;
   'inbound.hosted_form': HostedFormTable;
 }

@@ -143,5 +143,49 @@ $message_outbox$;
 
 grant select, insert, delete on inbound.message_outbox to crm_app;
 
+----------------------------------------------------------------------------------------------
+-- 7. M4-06 (PADR-081 items 7 and 8, 048): a template the provider has and the registry does not is registered by the
+--    sync as blocked until staff set its platform category. While this flag is set the sync keeps it blocked (it
+--    never writes the provider's category or status onto it), so a later sync cannot make it sendable by itself.
+--    Set only on insert (crm_app already inserts); clearing it is the staff action of M4-10, which adds its grant.
+----------------------------------------------------------------------------------------------
+alter table inbound.whatsapp_template
+  add column if not exists awaiting_platform_category boolean not null default false;
+
+----------------------------------------------------------------------------------------------
+-- 8. M4-06 (design decision 5): the health state of a messaging connection (tenant table), one row per connection:
+--    the last quality and tier reading (a fall alerts once), the streak of failed health reads (three in a row is
+--    unhealthy), the unhealthy flag (alert and pause once; cleared on the first good read) and `needs_rotation` (our
+--    webhook is disabled and the platform cannot re-register it without the token: the asynchronous rotate of M4-10).
+--    A table of its own because crm_app may update only two bookkeeping columns of the connection (catalog gate).
+--    Provider labels and codes only: no number, no name, no URL, no provider id.
+----------------------------------------------------------------------------------------------
+do $connection_health$
+begin
+  if to_regclass('inbound.connection_health') is not null then
+    return;
+  end if;
+  create table inbound.connection_health (
+    tenant_id        uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    connection_id    uuid not null,
+    quality_rating   text check (quality_rating in ('high', 'medium', 'low')),
+    tier             text check (tier is null or tier ~ '^[A-Za-z0-9_.-]{1,64}$'),
+    broadcast_limit  integer check (broadcast_limit is null or broadcast_limit >= 0),
+    error_streak     integer not null default 0 check (error_streak >= 0),
+    unhealthy        boolean not null default false,
+    needs_rotation   boolean not null default false,
+    last_checked_at  timestamptz,
+    updated_at       timestamptz not null,
+    primary key (tenant_id, connection_id),
+    foreign key (tenant_id, connection_id) references inbound.whatsapp_connection (tenant_id, id)
+  );
+  call platform.protect_tenant_table('inbound.connection_health');
+end
+$connection_health$;
+
+grant select, insert on inbound.connection_health to crm_app;
+grant update (quality_rating, tier, broadcast_limit, error_streak, unhealthy, needs_rotation, last_checked_at, updated_at)
+  on inbound.connection_health to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
