@@ -1,0 +1,419 @@
+// Connecting a tenant's WhatsApp number through a messaging provider (PADR-081 items 2, 3, 5 and 9; M4-03).
+//
+// This is the only code that opens a crm_connector transaction (repo rule connector-only-in-connection-setup): the one
+// role that may write the routing table and the messaging connection. It never reveals a stored secret: a channel for
+// a new connection is built from the credentials in hand, a channel for an existing one comes from the caller's
+// `openChannel` (the provider client, which is the only reader of the secret store besides the Unite client).
+//
+// Order of a connect, chosen so a failure at any step leaves nothing behind that a patient or another tenant could use:
+//   1 the keys are checked with one provider call (`health`), nothing is stored yet;
+//   2 the key pair goes into the secret store as ONE secret;
+//   3 the claim: route and connection in one connector transaction (a channel another tenant holds is refused with the
+//     same answer as any other unavailable channel, so the refusal never says whose it is);
+//   4 the webhook is registered at the provider with the new token in its URL;
+//   5 the provider's webhook id is recorded.
+// A failure after step 2 undoes what was done (secret removed, claim released), then reports one fixed code.
+import type { Clock } from '../clock/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
+import { connectRoute, disconnectRoute } from '../inbound/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
+import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
+import type { MessagingChannel } from './types.ts';
+import { WEBHOOK_EVENTS } from './types.ts';
+
+export type ConnectionErrorCode =
+  | 'invalid_input' // a field is missing or the wrong shape
+  | 'keys_refused' // the provider did not accept the key pair
+  | 'channel_unavailable' // the channel is already connected (here or to another tenant): one answer for both
+  | 'provider_failed' // the provider could not register the webhook
+  | 'not_found'; // no such connection in this tenant (another tenant's id answers the same)
+
+export class ConnectionError extends Error {
+  readonly code: ConnectionErrorCode;
+  constructor(code: ConnectionErrorCode) {
+    super(`connection: ${code}`);
+    this.name = 'ConnectionError';
+    this.code = code;
+  }
+}
+
+export interface ConnectDeps {
+  readonly db: Database;
+  readonly secrets: SecretStore;
+  readonly clock: Clock;
+  /** The public base URL of this platform, without a trailing slash (for example `https://api.example.test`). */
+  readonly callbackBase: string;
+  /** A channel built from credentials in hand (a connect). */
+  channelFromCredentials(creds: {
+    apiKey: string;
+    apiSecret: string;
+    accountId: string;
+    channelId: string;
+  }): MessagingChannel;
+  /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
+  openChannel(secretRef: string, target: { accountId: string; channelId: string }): MessagingChannel;
+}
+
+export interface ConnectRequest {
+  readonly accountId: string;
+  readonly channelId: string;
+  readonly apiKey: string;
+  readonly apiSecret: string;
+  /** The number as the clinic shows it; for display only. */
+  readonly displayPhone: string;
+}
+
+/** What a list or a connect returns: nothing secret, no token, no key, no secret reference. */
+export interface ConnectionView {
+  readonly id: string;
+  readonly provider: 'gallabox';
+  readonly status: 'active' | 'disabled' | 'removed';
+  readonly displayPhone: string;
+  readonly accountId: string;
+  readonly channelId: string;
+  readonly lastEventAt: Date | undefined;
+  readonly createdAt: Date;
+}
+
+const ID = /^[A-Za-z0-9_-]{1,255}$/;
+const isUniqueViolation = (e: unknown): boolean => (e as { code?: string } | null)?.code === '23505';
+
+function validate(req: ConnectRequest): void {
+  const ok =
+    ID.test(req.accountId) &&
+    ID.test(req.channelId) &&
+    typeof req.apiKey === 'string' &&
+    req.apiKey.length > 0 &&
+    req.apiKey.length <= 500 &&
+    typeof req.apiSecret === 'string' &&
+    req.apiSecret.length > 0 &&
+    req.apiSecret.length <= 500 &&
+    typeof req.displayPhone === 'string' &&
+    req.displayPhone.length > 0 &&
+    req.displayPhone.length <= 50;
+  if (!ok) throw new ConnectionError('invalid_input');
+}
+
+const callbackUrl = (base: string, token: string): string => `${base}/webhooks/gallabox/${token}`;
+
+/** Connect a Gallabox channel to a tenant. Returns the view of the new connection. */
+export async function connectGallabox(
+  deps: ConnectDeps,
+  tenantId: string,
+  req: ConnectRequest,
+): Promise<ConnectionView> {
+  validate(req);
+
+  // 1. the keys, checked once; nothing is stored yet
+  const channel = deps.channelFromCredentials({
+    apiKey: req.apiKey,
+    apiSecret: req.apiSecret,
+    accountId: req.accountId,
+    channelId: req.channelId,
+  });
+  if (!(await channel.health()).ok) throw new ConnectionError('keys_refused');
+
+  // 2. the key pair goes into the secret store as one secret; only its reference is kept
+  const secretRef = await deps.secrets.put(
+    'gallabox_keys',
+    JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret }),
+  );
+
+  const token = newWebhookToken();
+  const digest = webhookTokenDigest(token);
+
+  // 3. the claim
+  let claim: { connectionId: string; routeId: string };
+  try {
+    claim = await deps.db.withConnector(tenantId, async (tx) => {
+      // the channel first: a channel another tenant holds clashes here, and only here
+      await connectRoute(tx, 'gallabox_channel', req.channelId);
+      const routeId = await connectRoute(tx, 'gallabox', digest);
+      const row = await tx.db
+        .insertInto('inbound.whatsapp_connection')
+        .values({
+          route_id: routeId,
+          provider: 'gallabox',
+          display_phone: req.displayPhone,
+          provider_account_id: req.accountId,
+          provider_channel_id: req.channelId,
+          webhook_token_digest: digest,
+          secret_ref: secretRef,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return { connectionId: row.id, routeId };
+    });
+  } catch (e) {
+    await deps.secrets.remove(secretRef).catch(() => undefined);
+    throw isUniqueViolation(e) ? new ConnectionError('channel_unavailable') : e;
+  }
+
+  // 4 and 5. the webhook, then its id
+  try {
+    const { providerWebhookId } = await channel.registerWebhook({
+      callbackUrl: callbackUrl(deps.callbackBase, token),
+      events: WEBHOOK_EVENTS,
+    });
+    await deps.db.withConnector(tenantId, (tx) =>
+      tx.db
+        .updateTable('inbound.whatsapp_connection')
+        .set({ provider_webhook_id: providerWebhookId })
+        .where('id', '=', claim.connectionId)
+        .execute(),
+    );
+  } catch {
+    await release(deps, tenantId, claim, secretRef, req.channelId);
+    throw new ConnectionError('provider_failed');
+  }
+
+  const view = await getConnection(deps.db, tenantId, claim.connectionId);
+  if (!view) throw new ConnectionError('not_found');
+  return view;
+}
+
+/** Undo a claim: the route is disconnected, the connection is marked removed, the secret is deleted. */
+async function release(
+  deps: ConnectDeps,
+  tenantId: string,
+  claim: { connectionId: string; routeId: string },
+  secretRef: string,
+  channelId: string,
+): Promise<void> {
+  await deps.db
+    .withConnector(tenantId, async (tx) => {
+      await disconnectRoute(tx, claim.routeId, deps.clock);
+      await disconnectChannelRoute(tx, channelId, deps.clock);
+      await tx.db
+        .updateTable('inbound.whatsapp_connection')
+        .set({ status: 'removed' })
+        .where('id', '=', claim.connectionId)
+        .execute();
+    })
+    .catch(() => undefined);
+  await deps.secrets.remove(secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
+}
+
+/** Release the channel route of a connection (this tenant's own, by the tenant context), so the channel is free again. */
+async function disconnectChannelRoute(tx: TenantTx, channelId: string, clock: Clock): Promise<void> {
+  const r = await tx.db
+    .selectFrom('inbound.route')
+    .select('id')
+    .where('system', '=', 'gallabox_channel')
+    .where('external_id', '=', channelId)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (r) await disconnectRoute(tx, r.id, clock);
+}
+
+const VIEW_COLUMNS = [
+  'id',
+  'provider',
+  'status',
+  'display_phone',
+  'provider_account_id',
+  'provider_channel_id',
+  'last_event_at',
+  'created_at',
+] as const;
+
+type Row = {
+  id: string;
+  provider: 'meta_cloud' | 'gallabox';
+  status: 'active' | 'disabled' | 'removed';
+  display_phone: string;
+  provider_account_id: string | null;
+  provider_channel_id: string | null;
+  last_event_at: Date | null;
+  created_at: Date;
+};
+
+function view(r: Row): ConnectionView {
+  return {
+    id: r.id,
+    provider: 'gallabox',
+    status: r.status,
+    displayPhone: r.display_phone,
+    accountId: r.provider_account_id ?? '',
+    channelId: r.provider_channel_id ?? '',
+    lastEventAt: r.last_event_at ?? undefined,
+    createdAt: r.created_at,
+  };
+}
+
+/** One connection of this tenant, or undefined. Another tenant's id selects nothing: it answers like an unknown one. */
+export async function getConnection(
+  db: Database,
+  tenantId: string,
+  connectionId: string,
+): Promise<ConnectionView | undefined> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('inbound.whatsapp_connection')
+      .select([...VIEW_COLUMNS])
+      .where('id', '=', connectionId)
+      .where('provider', '=', 'gallabox')
+      .executeTakeFirst(),
+  );
+  return r ? view(r as Row) : undefined;
+}
+
+/** This tenant's Gallabox connections that are not removed. */
+export async function listConnections(db: Database, tenantId: string): Promise<ConnectionView[]> {
+  const rows = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('inbound.whatsapp_connection')
+      .select([...VIEW_COLUMNS])
+      .where('provider', '=', 'gallabox')
+      .where('status', '<>', 'removed')
+      .orderBy('created_at')
+      .execute(),
+  );
+  return rows.map((r) => view(r as Row));
+}
+
+/** The facts the removal and the rotation need; read as the application role, inside the tenant. */
+async function loadStored(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<
+  | {
+      routeId: string;
+      secretRef: string;
+      webhookId: string | null;
+      status: string;
+      channelId: string;
+      accountId: string;
+    }
+  | undefined
+> {
+  const r = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select([
+      'route_id',
+      'secret_ref',
+      'provider_webhook_id',
+      'status',
+      'provider_channel_id',
+      'provider_account_id',
+    ])
+    .where('id', '=', connectionId)
+    .where('provider', '=', 'gallabox')
+    .executeTakeFirst();
+  if (!r || r.secret_ref === null || r.status === 'removed') return undefined;
+  return {
+    routeId: r.route_id,
+    secretRef: r.secret_ref,
+    webhookId: r.provider_webhook_id,
+    status: r.status,
+    channelId: r.provider_channel_id ?? '',
+    accountId: r.provider_account_id ?? '',
+  };
+}
+
+/** Pause or resume a connection. A paused tenant connection still stores events; it does not process them (M4-05). */
+export async function setConnectionPaused(
+  deps: Pick<ConnectDeps, 'db'>,
+  tenantId: string,
+  connectionId: string,
+  paused: boolean,
+): Promise<void> {
+  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
+  if (!stored) throw new ConnectionError('not_found');
+  await deps.db.withConnector(tenantId, (tx) =>
+    tx.db
+      .updateTable('inbound.whatsapp_connection')
+      .set({ status: paused ? 'disabled' : 'active' })
+      .where('id', '=', connectionId)
+      .execute(),
+  );
+}
+
+/**
+ * Rotate the webhook token. A new route is claimed first (the old one still works), the provider's webhook is
+ * moved to the new URL, and only then is the old route disconnected, so no event is lost in between. A failure
+ * puts everything back.
+ */
+export async function rotateWebhookToken(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+): Promise<void> {
+  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
+  if (!stored || stored.webhookId === null) throw new ConnectionError('not_found');
+  const channel = deps.openChannel(stored.secretRef, {
+    accountId: stored.accountId,
+    channelId: stored.channelId,
+  });
+
+  const token = newWebhookToken();
+  const digest = webhookTokenDigest(token);
+  const next = await deps.db.withConnector(tenantId, async (tx) => {
+    const routeId = await connectRoute(tx, 'gallabox', digest);
+    await tx.db
+      .updateTable('inbound.whatsapp_connection')
+      .set({ route_id: routeId, webhook_token_digest: digest })
+      .where('id', '=', connectionId)
+      .execute();
+    return routeId;
+  });
+
+  try {
+    await channel.reRegisterWebhook(stored.webhookId, {
+      callbackUrl: callbackUrl(deps.callbackBase, token),
+      events: WEBHOOK_EVENTS,
+    });
+  } catch {
+    // put the old token back: the connection points at the old route again, the new route is released
+    await deps.db
+      .withConnector(tenantId, async (tx) => {
+        const old = await tx.db
+          .selectFrom('inbound.route')
+          .select(['external_id'])
+          .where('id', '=', stored.routeId)
+          .executeTakeFirstOrThrow();
+        await tx.db
+          .updateTable('inbound.whatsapp_connection')
+          .set({ route_id: stored.routeId, webhook_token_digest: old.external_id })
+          .where('id', '=', connectionId)
+          .execute();
+        await disconnectRoute(tx, next, deps.clock);
+      })
+      .catch(() => undefined);
+    throw new ConnectionError('provider_failed');
+  }
+
+  await deps.db.withConnector(tenantId, (tx) => disconnectRoute(tx, stored.routeId, deps.clock));
+}
+
+/**
+ * Remove a connection for good (offboarding, PADR-031): the provider's webhook is deleted, the route is released,
+ * the connection is marked removed and the secret is deleted. A webhook the provider no longer knows is fine.
+ */
+export async function removeConnection(
+  deps: ConnectDeps,
+  tenantId: string,
+  connectionId: string,
+): Promise<void> {
+  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
+  if (!stored) throw new ConnectionError('not_found');
+  if (stored.webhookId !== null) {
+    try {
+      await deps
+        .openChannel(stored.secretRef, { accountId: stored.accountId, channelId: stored.channelId })
+        .removeWebhook(stored.webhookId);
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== 'not_found') throw new ConnectionError('provider_failed');
+    }
+  }
+  await deps.db.withConnector(tenantId, async (tx) => {
+    await disconnectRoute(tx, stored.routeId, deps.clock);
+    await disconnectChannelRoute(tx, stored.channelId, deps.clock);
+    await tx.db
+      .updateTable('inbound.whatsapp_connection')
+      .set({ status: 'removed' })
+      .where('id', '=', connectionId)
+      .execute();
+  });
+  await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+}

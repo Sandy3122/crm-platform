@@ -1,6 +1,16 @@
 // The messaging channel component (PADR-081; M4-01). The interface, the typed errors and the simulator.
 // The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
 
+export type { ConnectDeps, ConnectionErrorCode, ConnectionView, ConnectRequest } from './connection.ts';
+export {
+  ConnectionError,
+  connectGallabox,
+  getConnection,
+  listConnections,
+  removeConnection,
+  rotateWebhookToken,
+  setConnectionPaused,
+} from './connection.ts';
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
 export { parseGallaboxInbound } from './gallabox-inbound.ts';
