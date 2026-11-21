@@ -40,6 +40,7 @@ import type {
 export const GALLABOX_BASE_URL = 'https://server.gallabox.com';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DIGITS = /^[1-9][0-9]{6,14}$/;
+const MAX_ANSWER_BYTES = 1_048_576; // no documented answer is larger; a bigger one is refused
 const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
 
 export interface GallaboxCredentials {
@@ -114,15 +115,26 @@ interface CallOptions {
 
 export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
   const base = (opts.baseUrl ?? GALLABOX_BASE_URL).replace(/\/+$/, '');
+  // the key headers go to this address only: https, or plain http to the local machine for tests; never named in an error
+  if (!/^https:\/\/[^/]+$/.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base))
+    throw new Error('gallabox: the base address must be https');
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const account = encodeURIComponent(opts.accountId);
+  /** A path segment; a value that cannot be encoded (a lone surrogate) is a refused call, never a thrown URIError. */
+  const enc = (v: string): string => {
+    try {
+      return encodeURIComponent(v);
+    } catch {
+      throw new MessagingError('invalid_request');
+    }
+  };
 
   const capabilities: ChannelCapabilities = { providerUserRecipients: false };
 
   /** One HTTP call. Returns the parsed JSON (never kept by the caller) or throws a MessagingError. */
   async function call(method: string, path: string, o: CallOptions = {}): Promise<unknown> {
     const isSend = o.isSend === true;
+    const unclear = (): MessagingError => new MessagingError(isSend ? 'outcome_unknown' : 'unavailable');
     let creds: GallaboxCredentials;
     try {
       creds = await opts.credentials();
@@ -130,7 +142,12 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       // the stored key pair could not be read: nothing was sent
       throw new MessagingError('auth_failed');
     }
-    const url = new URL(base + path);
+    let url: URL;
+    try {
+      url = new URL(base + path);
+    } catch {
+      throw new MessagingError('invalid_request'); // nothing was sent
+    }
     for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v);
     const headers: Record<string, string> = {
       apiKey: creds.apiKey,
@@ -139,54 +156,78 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     };
     if (o.body !== undefined) headers['content-type'] = 'application/json';
 
-    let res: Response;
+    // ONE deadline for the whole exchange, the reading of the answer included: a provider that sends its headers and
+    // then stalls must not leave a send "pending" for ever (the worker's lease would run out and the job would run again)
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      res = await doFetch(url, {
-        method,
-        headers,
-        ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
-        signal: ctl.signal,
-        redirect: 'error', // a redirect could carry the key headers elsewhere
-      });
-    } catch {
-      // a timeout, a refused or a dropped connection: for a send the message may have gone, for a read nothing is lost
-      throw new MessagingError(isSend ? 'outcome_unknown' : 'unavailable');
+      let res: Response;
+      try {
+        res = await doFetch(url, {
+          method,
+          headers,
+          ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
+          signal: ctl.signal,
+          redirect: 'error', // a redirect could carry the key headers elsewhere
+        });
+      } catch {
+        // a timeout, a refused or a dropped connection: for a send the message may have gone, for a read nothing is lost
+        throw unclear();
+      }
+
+      observe(res.headers);
+      const status = res.status;
+      if (status === 401 || status === 403) {
+        await drain(res);
+        throw new MessagingError('auth_failed');
+      }
+      if (status === 429) {
+        await drain(res);
+        throw new MessagingError('rate_limited', { retryAt: retryAt(res.headers) });
+      }
+      if (status === 404) {
+        await drain(res);
+        throw new MessagingError(isSend ? 'invalid_request' : 'not_found');
+      }
+      if (status >= 400 && status < 500) {
+        await drain(res);
+        throw new MessagingError('invalid_request');
+      }
+      // 5xx: the request left, so a server error on a send does not say whether the message was queued.
+      // 1xx and 3xx are not answers this API gives: a redirect is never followed, and is not an acceptance either.
+      if (status >= 500 || status < 200 || status >= 300) {
+        await drain(res);
+        throw unclear();
+      }
+      if (status === 204) return undefined;
+      try {
+        return JSON.parse(await readCapped(res, MAX_ANSWER_BYTES)) as unknown;
+      } catch {
+        // an accepted send whose answer cannot be read in time or in size is an unknown outcome, never "nothing was sent"
+        throw unclear();
+      }
     } finally {
       clearTimeout(timer);
     }
+  }
 
-    observe(res.headers);
-    const status = res.status;
-    if (status === 401 || status === 403) {
-      await drain(res);
-      throw new MessagingError('auth_failed');
+  /** The answer's text, read in pieces under the deadline, refused above a size cap. */
+  async function readCapped(res: Response, max: number): Promise<string> {
+    const reader = res.body?.getReader();
+    if (!reader) return '';
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('answer too large');
+      }
+      chunks.push(value);
     }
-    if (status === 429) {
-      await drain(res);
-      throw new MessagingError('rate_limited', { retryAt: retryAt(res.headers) });
-    }
-    if (status === 404) {
-      await drain(res);
-      throw new MessagingError(isSend ? 'invalid_request' : 'not_found');
-    }
-    if (status >= 400 && status < 500) {
-      await drain(res);
-      throw new MessagingError('invalid_request');
-    }
-    if (status >= 500) {
-      await drain(res);
-      // the request left; a server error on a send does not say whether the message was queued
-      throw new MessagingError(isSend ? 'outcome_unknown' : 'unavailable');
-    }
-    if (status === 204) return undefined;
-    try {
-      return (await res.json()) as unknown;
-    } catch {
-      // an accepted send whose answer cannot be read is an unknown outcome, never "nothing was sent"
-      throw new MessagingError(isSend ? 'outcome_unknown' : 'unavailable');
-    }
+    return Buffer.concat(chunks).toString('utf8');
   }
 
   const drain = async (res: Response): Promise<void> => {
@@ -199,8 +240,13 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const limit = Number(h.get('x-ratelimit-limit'));
     const remaining = Number(h.get('x-ratelimit-remaining'));
     const reset = Number(h.get('x-ratelimit-reset'));
-    if ([limit, remaining, reset].every((n) => Number.isFinite(n)) && h.get('x-ratelimit-limit') !== null)
-      opts.onRateLimit({ limit, remaining, resetAt: new Date(reset * 1000) });
+    if ([limit, remaining, reset].every((n) => Number.isFinite(n)) && h.get('x-ratelimit-limit') !== null) {
+      try {
+        opts.onRateLimit({ limit, remaining, resetAt: new Date(reset * 1000) });
+      } catch {
+        // an observer that fails must never turn an answer we already have (a 202!) into an error
+      }
+    }
   }
 
   function retryAt(h: Headers): Date {
@@ -241,15 +287,25 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     templates: ProviderTemplate[];
     health: ChannelHealth | undefined;
   }> {
-    const body = await call('GET', `/devapi/accounts/${account}/whatsappTemplates`);
-    const items = Array.isArray(body) ? body : [];
+    const body = await call('GET', `/devapi/accounts/${enc(opts.accountId)}/whatsappTemplates`);
+    // an answer that is not a list is not an empty list: reading it as empty would shrink the templates silently
+    if (!Array.isArray(body)) throw new MessagingError('unavailable');
+    const items = body;
     const templates: ProviderTemplate[] = [];
     let health: ChannelHealth | undefined;
     for (const raw of items) {
       const t = parseTemplate(raw);
       if (!t || t.channelId !== opts.channelId || t.accountId !== opts.accountId) continue;
       templates.push(t.template);
-      if (!health && isObj(raw) && isObj(raw.channel) && isObj(raw.channel.whatsapp)) {
+      const recordId =
+        isObj(raw) && isObj(raw.channel) ? (str(raw.channel.id) ?? str(raw.channel._id)) : undefined;
+      if (
+        !health &&
+        isObj(raw) &&
+        isObj(raw.channel) &&
+        isObj(raw.channel.whatsapp) &&
+        (recordId === undefined || recordId === opts.channelId)
+      ) {
         const w = raw.channel.whatsapp;
         health = {
           ok: true,
@@ -288,7 +344,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
 
   const webhookId = (id: string): string => {
     if (id.length === 0 || id.length > 255) throw new MessagingError('not_found');
-    return encodeURIComponent(id);
+    return enc(id);
   };
 
   return {
@@ -318,7 +374,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         body: {
           channelId: opts.channelId,
           channelType: 'whatsapp',
-          recipient: { name: request.displayName ?? phone, phone },
+          recipient: { name: request.displayName ?? 'WhatsApp contact', phone },
           // notification mode: assigned to nobody, so no Gallabox bot or agent takes the conversation (PADR-081 item 9)
           context: { type: 'notification' },
           whatsapp,
@@ -339,7 +395,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         throw new MessagingError('not_found');
       const a = await call(
         'GET',
-        `/devapi/accounts/${account}/messages/${encodeURIComponent(providerMessageId)}/status`,
+        `/devapi/accounts/${enc(opts.accountId)}/messages/${enc(providerMessageId)}/status`,
       );
       if (!isObj(a)) throw new MessagingError('unavailable');
       // `received`, `unknown` and `deleted` are not delivery states: they read as `accepted`, which never moves a status
@@ -380,7 +436,8 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       const a = await call('GET', '/devapi/webhooks');
       const own = new Set(ownCallbackUrls);
       const out: WebhookInfo[] = [];
-      for (const raw of Array.isArray(a) ? a : []) {
+      if (!Array.isArray(a)) throw new MessagingError('unavailable'); // see the template list: never read as empty
+      for (const raw of a) {
         if (!isObj(raw)) continue;
         const id = str(raw.id) ?? str(raw._id);
         if (!id) continue;
