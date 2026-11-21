@@ -1311,7 +1311,7 @@ Build for launch: the two-stage scan and the telemetry. Design the seam now: the
 
 ## 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (AMENDMENT, PROPOSED, awaiting the owner)
 
-Status: ACCEPTED by the owner 2026-11-21 ("Go Head", in answer to "Do you accept PADR-081, and do you approve this plan?"), with the Gallabox answers of 2026-11-20 (facts file section 12) recorded below. Was: PROPOSED, awaiting the owner (drafted 2026-11-19). Amends PADR-048 (05c lines 374-399; ACCEPTED, "prefer direct Cloud API as a Meta technology partner") and PADR-045 (05c lines 285-312, vendor signature check) for WhatsApp only. The owner's direction of 2026-11-19: the Gallabox native integration is built first. PADR-035, 014, 028, 031 and 052 keep their rules; only the provider-specific sentences listed below change. Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` (Gallabox API documentation read 2026-11-19; nothing was called live).
+Status: ACCEPTED by the owner 2026-11-21 ("Go Head", in answer to "Do you accept PADR-081, and do you approve this plan?"), with the Gallabox answers of 2026-11-20 recorded in the facts file (section 12). Was: PROPOSED, awaiting the owner (drafted 2026-11-19). Amends PADR-048 (05c lines 374-399; ACCEPTED, "prefer direct Cloud API as a Meta technology partner") and PADR-045 (05c lines 285-312, vendor signature check) for WhatsApp only. The owner's direction of 2026-11-19: the Gallabox native integration is built first. PADR-035, 014, 028, 031 and 052 keep their rules; only the provider-specific sentences listed below change. Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` (Gallabox API documentation read 2026-11-19; nothing was called live).
 
 ### Decision
 
@@ -1349,7 +1349,6 @@ Less control than direct Cloud API: no click-to-WhatsApp referral, health events
 
 ### Risks
 
-- **Message data is stored in the United States (Gallabox's answer of 2026-11-20).** The platform runs in India and the first customer is in Dubai, so a patient's WhatsApp messages sit outside both countries. A single contact can be deleted in the Gallabox app, but a single contact's messages cannot; retention is one account-wide setting (3 months, 6 months, 1 year or forever). Accepted by the owner with the plan; the residual risk is recorded for the owner's team, and each tenant should choose the shortest retention its rules allow. Our own database stays the record.
 - A forged inbound call if the path token leaks: tokens are hashed, rotatable; `Message.Received` must also match the connection's account and channel, status events must name one of our own attempts, template events one of our own templates.
 - Gallabox's API returns the BSP credential in the template list: only whitelisted fields are kept; a test feeds a response with a planted token and shows it reaches no log, error, database row or return value.
 - Gallabox may auto-reply to STOP and flip its own opt-in flag: the platform records the opt-out from the inbound message itself and never depends on Gallabox's flag.
