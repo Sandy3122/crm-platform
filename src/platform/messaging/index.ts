@@ -33,6 +33,15 @@ export {
   webhookTokenMatches,
 } from './inbound.ts';
 export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
+export {
+  connectionSilenceKind,
+  createSilenceAlert,
+  MESSAGING_SILENCE_KIND,
+  registerMessagingKinds,
+  SILENCE_CHECK_INTERVAL_MS,
+  type SilenceAlert,
+  scheduleSilenceCheck,
+} from './silence.ts';
 export type { SimulatedChannel, SimulatorControls } from './simulator.ts';
 export { createSimulatedChannel } from './simulator.ts';
 export type {
