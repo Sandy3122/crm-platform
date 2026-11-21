@@ -114,14 +114,14 @@ export class GallaboxFake {
       s.on('close', () => this.#sockets.delete(s));
     });
     await new Promise<void>((resolve) => this.#server?.listen(0, '127.0.0.1', resolve));
-    this.baseUrl = `http://127.0.0.1:${(this.#server?.address() as AddressInfo).port}`;
+    this.baseUrl = `http://127.0.0.1:${(this.#server?.address() as AddressInfo | null)?.port}`;
   }
   async stop(): Promise<void> {
     for (const s of this.#sockets) s.destroy();
     await new Promise<void>((resolve) => this.#server?.close(() => resolve()));
   }
 
-  #json(res: http.ServerResponse, status: number, body?: unknown): void {
+  #json(res: http.ServerResponse, status: number, body?: unknown): undefined {
     res.writeHead(status, {
       'content-type': 'application/json',
       'x-ratelimit-limit': String(this.rateLimit.limit),
@@ -129,6 +129,7 @@ export class GallaboxFake {
       'x-ratelimit-reset': String(this.rateLimit.reset),
     });
     res.end(body === undefined ? undefined : JSON.stringify(body));
+    return undefined;
   }
 
   /** The provider's channel record, with the secrets it really carries (docs example) */
@@ -270,7 +271,7 @@ export class GallaboxFake {
     return this.#json(res, 404);
   }
 
-  #send(res: http.ServerResponse, req: http.IncomingMessage, b: Record<string, any>): void {
+  #send(res: http.ServerResponse, req: http.IncomingMessage, b: Record<string, any>): undefined {
     if (this.failNextWith !== undefined) {
       const s = this.failNextWith;
       this.failNextWith = undefined;

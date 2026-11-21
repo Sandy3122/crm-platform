@@ -106,8 +106,8 @@ function profileName(contact: unknown): string | undefined {
   // Control characters, the invisible characters that reorder or hide text (bidi marks and overrides, zero-width, line
   // and paragraph separators, byte order mark) become spaces, and a leading =, +, - or @ is dropped so the name can never
   // be read as a formula when it is exported to a spreadsheet.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
   const spaced = contact.name.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
     /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
     ' ',
   );
