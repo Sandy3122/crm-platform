@@ -115,6 +115,14 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
   return { dir, nodeEnv: env.NODE_ENV };
 }
 
+/**
+ * Whether this process runs as production (NODE_ENV, read at call time). For wiring that must fail closed there, such
+ * as a development-only fallback key.
+ */
+export function isProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'production';
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {

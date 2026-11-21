@@ -4,17 +4,24 @@
 // enqueues is a kind the worker runs with the same ports.
 //
 // Choices (where the plan was silent):
-//  * consent: marketing with a Contact uses `canSendMarketing` (active Contact, no retention hold, an opted-in WhatsApp
-//    point, and the send's point among them); with only a contact point, the point's marketing opt-in
-//    (`effectiveConsent`, which ignores records of erased or merged Contacts; a hold is NOT seen without the Contact);
-//    neither is no consent.
-//    Transactional passes unless the platform's own opt-out flag (the Conversation's, set by STOP) is set or the
-//    contact point has a WhatsApp transactional opt-out. A reply needs no consent (the send path does not ask).
+//  * consent, always on the contact point whose number IS the recipient (`to`):
+//    - a named Contact must be active and not on a retention hold, for every category (an erased, merged-away or held
+//      Contact gets nothing, not even a reminder or a reply);
+//    - a named contact point must have the recipient's number, and when a Contact is named too it must be one of the
+//      Contact's points; with only a Contact, its point with that number is used; otherwise `recipient_mismatch`;
+//    - marketing: with a Contact, `canSendMarketing` (an opted-in WhatsApp point) AND the recipient's point among the
+//      opted-in ones (consent on one number does not cover another); with only a point, its marketing opt-in
+//      (`effectiveConsent`, which ignores records of erased or merged Contacts; a hold is NOT seen without the
+//      Contact); neither is no consent;
+//    - transactional (and a reply with a template): refused only by an explicit WhatsApp transactional opt-out on the
+//      recipient's point (with no ids given, the tenant's point with that number). A STOP is a marketing opt-out
+//      (PADR-048): it does not stop reminders, so the Conversation's opt-out flag is not read here;
+//    - `none` (a free-text reply that names its Contact or point): only the two checks above.
 //  * outbox: a small tenant table `inbound.message_outbox` (RLS, crm_app only), one row per attempt, deleted when the
 //    provider call is over or the send is dropped. The recipient and the text are personal data the database already
 //    holds for the Conversation; keeping them in a table keeps them out of the work item, the attempt row and any
-//    log, and a tenant's erasure and backup rules cover them. `expires_at` lets a later sweep remove a row whose item
-//    expired before it ran (not built yet).
+//    log, and a tenant's erasure and backup rules cover them. The send path deletes the row when the attempt ends
+//    (sent, failed, unknown) and its sweep (`messaging.send_sweep`) deletes the row of an attempt whose item never ran.
 //  * staff task: the existing `admin_alert` type (the task module's tenant-admin alert), one per failed attempt
 //    (execution key), scoped to the send's Location, with the Booking when it still exists. Title is a fixed code.
 //  * alert: an event code with ids and a counter, the Unite pattern (PADR-059).
@@ -22,23 +29,33 @@
 //  * the recipient hash key: derived from the platform's fingerprint root key with a fixed label, so the API and the
 //    worker hash alike; with no root key configured (development), a random key per process.
 import { createHmac } from 'node:crypto';
-import { canSendMarketing, effectiveConsent } from '../modules/contact/index.ts';
+import {
+  canSendMarketing,
+  effectiveConsent,
+  findPhonePointId,
+  getContact,
+  getContactPoint,
+  listContactPoints,
+} from '../modules/contact/index.ts';
 import { ADMIN_ALERT_TASK_TYPE, createTask, type TaskCtx } from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
+import { isProductionEnv } from '../platform/config/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
-import { isUuid, uuidv7 } from '../platform/ids.ts';
-import { getConversation } from '../platform/inbound/index.ts';
+import { isUuid } from '../platform/ids.ts';
 import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
 import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
 import {
+  type ConsentCategory,
   createSendPath,
   type OutboxLoaded,
   type SendAlert,
   type SendDeps,
   type StaffTaskRequest,
   sendKind,
+  sendSweepKind,
 } from '../platform/messaging/send.ts';
 import type { ContactRef, MessagingChannel, OutboundContent } from '../platform/messaging/types.ts';
+import { activeHold } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
@@ -65,12 +82,19 @@ export function createSendAlert(o: { logger: Logger; metrics: MetricsRegistry })
   const counter = o.metrics.counter('messaging_send_alerts_total', ['kind']);
   return (a) => {
     counter.inc({ kind: a.event });
-    const log = o.logger.with({ tenantId: a.tenantId, correlationId: uuidv7() });
+    // the work item's correlation id (or the request's), so the alert joins the item's other log lines
+    const log = o.logger.with({ tenantId: a.tenantId, correlationId: a.correlationId });
     if (a.event === 'outcome_unknown')
       log.error('messaging.send_outcome_unknown', {
         ref_type: 'message_attempt',
         ref_id: a.attemptId,
         reason_code: 'outcome_unknown',
+      });
+    else if (a.event === 'send_failed')
+      log.warn('messaging.send_failed', {
+        ref_type: 'message_attempt',
+        ref_id: a.attemptId,
+        reason_code: a.reasonCode ?? 'send_failed',
       });
     else
       log.warn('messaging.send_no_connection', {
@@ -86,25 +110,51 @@ async function canSend(
   a: {
     contactPointId?: string;
     contactId?: string;
-    category: 'transactional' | 'marketing';
+    category: ConsentCategory;
     connectionId: string;
     senderKey: string;
+    to?: ContactRef;
   },
-): Promise<boolean> {
-  const point = a.contactPointId !== undefined && isUuid(a.contactPointId) ? a.contactPointId : undefined;
+): Promise<boolean | 'recipient_mismatch'> {
+  const contactId = a.contactId;
+  if (contactId !== undefined) {
+    // the Contact may be messaged at all: active (not erased, not merged away) and not held (PADR-042)
+    if (!isUuid(contactId)) return false;
+    const k = await getContact(tx, contactId);
+    if (k?.status !== 'active') return false;
+    if (await activeHold(tx, 'contact', contactId)) return false;
+  }
+  // the recipient's number (E.164); a provider user has none, so no point can be tied to it
+  const e164 = a.to?.kind === 'phone' ? `+${a.to.digits}` : undefined;
+  // the point the send is checked on: the one whose number is the recipient
+  let point: string | undefined;
+  if (a.contactPointId !== undefined) {
+    const p = isUuid(a.contactPointId) ? await getContactPoint(tx, a.contactPointId) : undefined;
+    if (p?.kind !== 'phone' || e164 === undefined || p.value !== e164) return 'recipient_mismatch';
+    if (contactId !== undefined && !(await listContactPoints(tx, contactId)).some((x) => x.id === p.id))
+      return 'recipient_mismatch';
+    point = p.id;
+  } else if (contactId !== undefined && e164 !== undefined) {
+    const mine = (await listContactPoints(tx, contactId)).find((x) => x.kind === 'phone' && x.value === e164);
+    if (!mine) return 'recipient_mismatch';
+    point = mine.id;
+  }
+  if (a.category === 'none') return true;
   if (a.category === 'marketing') {
-    if (a.contactId !== undefined && isUuid(a.contactId)) {
-      // the Contact's own decision: active, no retention hold, an opted-in WhatsApp point (PADR-042, 048)
-      const d = await canSendMarketing(tx, a.contactId, 'whatsapp');
-      if (!d.allowed) return false;
-      return point === undefined || d.pointIds.includes(point);
-    }
     if (point === undefined) return false;
+    if (contactId !== undefined) {
+      // the Contact's own decision (an opted-in WhatsApp point), and the recipient's point is one of the opted-in ones
+      const d = await canSendMarketing(tx, contactId, 'whatsapp');
+      return d.allowed && d.pointIds.includes(point);
+    }
     return (await effectiveConsent(tx, point, 'whatsapp', 'marketing')) === 'opt_in';
   }
-  const conversation = await getConversation(tx, a.connectionId, a.senderKey);
-  if (conversation?.optedOut) return false;
-  if (point !== undefined && (await effectiveConsent(tx, point, 'whatsapp', 'transactional')) === 'opt_out')
+  // transactional: refused only by an explicit transactional opt-out on the recipient's point
+  const checked = point ?? (e164 !== undefined ? await findPhonePointId(tx, e164) : undefined);
+  if (
+    checked !== undefined &&
+    (await effectiveConsent(tx, checked, 'whatsapp', 'transactional')) === 'opt_out'
+  )
     return false;
   return true;
 }
@@ -241,9 +291,16 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
   };
 }
 
-/** Registers the send work kind and sets the runtime's send path (the API and the worker call this alike). */
+/**
+ * Registers the send work kind and its cleanup sweep and sets the runtime's send path (the API and the worker call this
+ * alike). In production a recipient key is required: the random per-process fallback would give the API and the worker
+ * different hashes, so it is refused before anything is registered (development and tests keep the fallback).
+ */
 export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'registry'>): void {
+  if (o.recipientKey === undefined && isProductionEnv())
+    throw new SendPortError('recipient_key_required_in_production');
   const deps = createSendDeps({ ...o, registry: runtime.registry });
   runtime.registry.register(sendKind(deps));
+  runtime.registry.register(sendSweepKind(deps));
   runtime.messaging.send = createSendPath(deps);
 }
