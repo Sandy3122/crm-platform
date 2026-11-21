@@ -27,6 +27,7 @@ import {
 } from '../platform/messaging/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
+import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -108,9 +109,8 @@ const errorCode = (e: unknown): string => {
   return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
 };
 const armSweeps = async () => {
-  const tenants = await db.withPlatform(({ db: d }) =>
-    d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
-  );
+  // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+  const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
   for (const t of tenants) {
     const correlationId = uuidv7();
     try {
