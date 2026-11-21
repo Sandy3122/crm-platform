@@ -403,7 +403,7 @@ describe('h. template re-categorization blocks sends', () => {
     const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-500');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_500',
@@ -480,7 +480,7 @@ describe('i. consent on effective category', () => {
     const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-600');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_600',
@@ -615,7 +615,7 @@ describe('j. 24h conversation window', () => {
     const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-700');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_700',
@@ -675,7 +675,7 @@ describe('k. opt-out stops marketing', () => {
     const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-800');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_800',
@@ -763,7 +763,7 @@ describe('l. click-to-WhatsApp referral', () => {
     const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-900');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_900',
@@ -825,7 +825,7 @@ describe('isolation: roles, links and routes', () => {
   beforeAll(async () => {
     routeA = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-A'));
     routeB = await t.db.withConnector(B.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-B'));
-    connA = await t.db.withTenant(A.tenantId, (tx) =>
+    connA = await t.db.withConnector(A.tenantId, (tx) =>
       createWhatsAppConnection(tx, {
         routeId: routeA,
         phoneNumberId: 'pn_iso_A',
@@ -850,7 +850,7 @@ describe('isolation: roles, links and routes', () => {
 
   it("a connection cannot point at another tenant's route", async () => {
     await expect(
-      t.db.withTenant(A.tenantId, (tx) =>
+      t.db.withConnector(A.tenantId, (tx) =>
         createWhatsAppConnection(tx, {
           routeId: routeB,
           phoneNumberId: 'pn_x',

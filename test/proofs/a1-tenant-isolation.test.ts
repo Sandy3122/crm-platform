@@ -304,6 +304,16 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /inbound\.route: crm_app has UPDATE \(only crm_connector may write routes\)/,
     ],
     [
+      'the app role regains the right to insert a connection',
+      `grant insert on inbound.whatsapp_connection to crm_app`,
+      /inbound\.whatsapp_connection: crm_app has INSERT/,
+    ],
+    [
+      'the app role regains the right to change a connection status',
+      `grant update (status) on inbound.whatsapp_connection to crm_app`,
+      /whatsapp_connection\.status: crm_app has UPDATE/,
+    ],
+    [
       'the router role may write a route',
       `grant insert on inbound.route to crm_router`,
       /inbound\.route: crm_router has INSERT \(only crm_connector may write routes\)/,

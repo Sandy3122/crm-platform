@@ -85,6 +85,7 @@ function rig(opts: { registerFails?: boolean } = {}): Rig {
       db: t.db,
       secrets,
       clock,
+      registry: buildRuntime(new TestClock()).registry,
       callbackBase: BASE,
       channelFromCredentials: () => channel,
       openChannel: () => channel,
@@ -328,8 +329,10 @@ describe('the webhook route', () => {
     expect((await inbox(A.tenantId)).some((e) => e.vendor_event_id === 'gb-msg-paused')).toBe(true);
     expect(await work(A.tenantId)).toBe(workBefore);
     await setConnectionPaused(r.deps, A.tenantId, connectionId, false);
-    expect((await post(token, messageBody({}, 'gb-msg-resumed'))).status).toBe(200);
+    // what was stored while paused is queued now (a redelivery would count as a duplicate and never queue it)
     expect(await work(A.tenantId)).toBe(workBefore + 1);
+    expect((await post(token, messageBody({}, 'gb-msg-resumed'))).status).toBe(200);
+    expect(await work(A.tenantId)).toBe(workBefore + 2);
   });
 
   it('rotates the token: the old one answers 401 at once, the new one works', async () => {
@@ -340,6 +343,50 @@ describe('the webhook route', () => {
     expect((await post(next, messageBody({}, 'gb-msg-new'))).status).toBe(200);
     expect((await inbox(A.tenantId)).some((e) => e.vendor_event_id === 'gb-msg-new')).toBe(true);
     token = next;
+  });
+
+  it('keeps the old token working while the provider is being moved to the new one', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow = rig();
+    const view = await connectGallabox(slow.deps, A.tenantId, request('chan-rotate-window'));
+    const oldToken = tokenOf(slow.urls[0] as string);
+    const original = slow.deps.openChannel;
+    slow.deps.openChannel = (ref, target) => {
+      const ch = original(ref, target);
+      return {
+        ...ch,
+        reRegisterWebhook: async (id, reg) => {
+          await gate; // the provider is slow
+          return ch.reRegisterWebhook(id, reg);
+        },
+      };
+    };
+    const rotating = rotateWebhookToken(slow.deps, A.tenantId, view.id);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const hook = (tok: string, id: string) =>
+      post(tok, { ...messageBody({}, id), channelId: 'chan-rotate-window' });
+    expect((await hook(oldToken, 'gb-window-old')).status).toBe(200); // the old token still works mid-rotation
+    release();
+    await rotating;
+    expect((await hook(oldToken, 'gb-window-late')).status).toBe(401); // and stops at once when the move is done
+    expect((await hook(tokenOf(slow.urls[slow.urls.length - 1] as string), 'gb-window-new')).status).toBe(
+      200,
+    );
+  });
+
+  it('stores a large message made of multi-byte characters and does not fail', async () => {
+    const res = await post(
+      token,
+      messageBody(
+        { whatsapp: { id: 'w', from: '919000000099', type: 'text', text: { body: 'é'.repeat(40_000) } } },
+        'gb-msg-bytes',
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect((await inbox(A.tenantId)).some((e) => e.vendor_event_id === 'gb-msg-bytes')).toBe(true);
   });
 
   it('removes a connection for good: 401 for its token, secret and webhook gone, the channel free again', async () => {
@@ -392,6 +439,54 @@ describe('who may write a route', () => {
         tx.db.updateTable('inbound.route').set({ status: 'disconnected' }).execute(),
       ),
     ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('crm_app cannot write a connection except the two bookkeeping columns', async () => {
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db.updateTable('inbound.whatsapp_connection').set({ status: 'removed' }).execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .insertInto('inbound.whatsapp_connection')
+          .values({
+            route_id: '00000000-0000-7000-8000-000000000000',
+            display_phone: 'x',
+            provider: 'gallabox',
+          })
+          .execute(),
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
+
+  it('the setup role of one tenant cannot change another tenant’s route or connection', async () => {
+    const aRoute = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db.selectFrom('inbound.route').select('id').where('status', '=', 'active').executeTakeFirstOrThrow(),
+    );
+    const touched = await t.db.withConnector(B.tenantId, async (tx) => {
+      const r = await tx.db
+        .updateTable('inbound.route')
+        .set({ status: 'disconnected', disconnected_at: new Date() })
+        .where('id', '=', aRoute.id)
+        .executeTakeFirst();
+      const c = await tx.db
+        .updateTable('inbound.whatsapp_connection')
+        .set({ status: 'removed' })
+        .where('tenant_id', '=', A.tenantId)
+        .executeTakeFirst();
+      return Number(r.numUpdatedRows) + Number(c.numUpdatedRows);
+    });
+    expect(touched).toBe(0);
+    const still = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.route')
+        .select('status')
+        .where('id', '=', aRoute.id)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(still.status).toBe('active');
   });
 
   it('crm_connector cannot touch anything but the route and the connection', async () => {
