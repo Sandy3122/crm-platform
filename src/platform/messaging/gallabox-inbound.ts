@@ -53,7 +53,7 @@ const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{
  * A time as epoch seconds in a string (the status webhook) or ISO 8601 with a zone. Anything looser is unknown: a
  * string without a zone would read differently on a server in another time zone.
  */
-function parseTime(v: unknown): Date | undefined {
+export function parseGallaboxTime(v: unknown): Date | undefined {
   if (typeof v !== 'string') return undefined;
   if (/^[0-9]{9,11}$/.test(v)) return new Date(Number(v) * 1000);
   if (!ISO_WITH_ZONE.test(v)) return undefined;
@@ -89,7 +89,7 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
       from: sender(wa.from),
       messageType,
       text,
-      at: parseTime(wa.time),
+      at: parseGallaboxTime(wa.time),
     };
   }
 
@@ -116,7 +116,13 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
           .map((e) => (isObj(e) && Number.isInteger(e.code) ? (e.code as number) : undefined))
           .filter((c): c is number => c !== undefined)
       : [];
-    return { kind: 'message_status', providerMessageId, status, at: parseTime(body.timestamp), failureCodes };
+    return {
+      kind: 'message_status',
+      providerMessageId,
+      status,
+      at: parseGallaboxTime(body.timestamp),
+      failureCodes,
+    };
   }
 
   return { kind: 'unrecognised', reason: 'unknown_shape' };

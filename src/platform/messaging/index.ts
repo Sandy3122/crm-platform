@@ -13,6 +13,8 @@ export {
 } from './connection.ts';
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
+export type { GallaboxCredentials, GallaboxOptions } from './gallabox.ts';
+export { createGallaboxChannel, GALLABOX_BASE_URL, gallaboxChannelFromSecret } from './gallabox.ts';
 export { parseGallaboxInbound } from './gallabox-inbound.ts';
 export type {
   ConnectionFacts,
