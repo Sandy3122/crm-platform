@@ -1080,6 +1080,12 @@ export interface MessageAttemptTable {
   failure_codes: Generated<number[]>;
   error_code: string | null;
   status_at: Timestamp | null;
+  /** the caller's key: a repeated request returns the same attempt (unique per tenant when given) */
+  idempotency_key: ColumnType<string | null, string | null | undefined, never>;
+  /** after this (plus a grace hour) the sweep expires a queued attempt whose work item is gone */
+  drop_after: ColumnType<Date | null, Date | null | undefined, never>;
+  /** the send work item (platform.work_item.id); no foreign key, finished items are pruned */
+  work_item_id: ColumnType<string | null, string | null | undefined, string>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
 }

@@ -118,6 +118,30 @@ grant select, insert on inbound.message_attempt to crm_app;
 grant update (status, provider_message_id, attempt_no, failure_codes, error_code, status_at, updated_at)
   on inbound.message_attempt to crm_app;
 
+-- 5b. M4-07 fix pass: the caller's idempotency key (a repeated request returns the same attempt; unique per tenant,
+--     only when given), the attempt's own drop time and the id of its send work item. The cleanup sweep reads the
+--     item by its primary key (no foreign key: finished work items are pruned) and expires a queued attempt whose
+--     item was dropped or dead-lettered, or is gone once the drop time plus one hour has passed. The key and the
+--     drop time are written on insert only; the item id right after it, in the same transaction (the item is
+--     enqueued only once the insert has won against a duplicate key). The partial index keeps the sweep's scan to the
+--     open attempts.
+alter table inbound.message_attempt
+  add column if not exists idempotency_key text,
+  add column if not exists drop_after timestamptz,
+  add column if not exists work_item_id uuid;
+
+grant update (work_item_id) on inbound.message_attempt to crm_app;
+
+create index if not exists message_attempt_open
+  on inbound.message_attempt (tenant_id, id) where status in ('queued', 'pending');
+
+alter table inbound.message_attempt drop constraint if exists message_attempt_idempotency_key_check;
+alter table inbound.message_attempt add constraint message_attempt_idempotency_key_check
+  check (idempotency_key is null or length(idempotency_key) between 1 and 255);
+
+create unique index if not exists message_attempt_idempotency
+  on inbound.message_attempt (tenant_id, idempotency_key) where idempotency_key is not null;
+
 ----------------------------------------------------------------------------------------------
 -- 6. The outbox of a send (tenant table): the recipient and the content of a queued attempt, so neither is ever in a
 --    work item or in the attempt row. One row per attempt, deleted as soon as the provider call is over (or the send
