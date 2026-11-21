@@ -19,6 +19,7 @@ import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
+import { createSilenceAlert, registerMessagingKinds } from '../platform/messaging/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
@@ -39,6 +40,11 @@ registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runti
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
 registerCompanyKinds(runtime.registry);
+// messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
+registerMessagingKinds(runtime.registry, {
+  clock: systemClock,
+  alert: createSilenceAlert({ logger: log, metrics: new MetricsRegistry() }),
+});
 // the Unite poll (the API registers the same kind to enqueue it); the credential store is the same one the API uses
 registerUniteKinds(runtime.registry, {
   clock: systemClock,

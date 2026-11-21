@@ -65,6 +65,7 @@ import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import { registerMessagingKinds } from '../platform/messaging/index.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -161,6 +162,8 @@ export function composeRuntime(
 ): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
+  // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
+  registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);

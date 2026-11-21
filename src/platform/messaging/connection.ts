@@ -15,11 +15,13 @@
 // A failure after step 2 undoes what was done (secret removed, claim released), then reports one fixed code.
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
+import { uuidv7 } from '../ids.ts';
 import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
+import { scheduleSilenceCheck } from './silence.ts';
 import type { MessagingChannel } from './types.ts';
 import { WEBHOOK_EVENTS } from './types.ts';
 
@@ -143,6 +145,8 @@ export async function connectGallabox(
           provider_channel_id: req.channelId,
           webhook_token_digest: digest,
           secret_ref: secretRef,
+          // counted from the platform clock: a new connection is not silent before its first window has passed
+          last_event_at: deps.clock.now(),
         })
         .returning('id')
         .executeTakeFirstOrThrow();
@@ -157,12 +161,15 @@ export async function connectGallabox(
     throw e;
   }
 
-  // 4 and 5. the webhook, then its id
+  // 4 to 6. the webhook, its id, and the hourly silence check. A failure at any of them undoes everything, including a
+  // webhook the provider has already registered.
+  let registeredWebhookId: string | undefined;
   try {
     const { providerWebhookId } = await channel.registerWebhook({
       callbackUrl: callbackUrl(deps.callbackBase, token),
       events: WEBHOOK_EVENTS,
     });
+    registeredWebhookId = providerWebhookId;
     await deps.db.withConnector(tenantId, (tx) =>
       tx.db
         .updateTable('inbound.whatsapp_connection')
@@ -170,7 +177,12 @@ export async function connectGallabox(
         .where('id', '=', claim.connectionId)
         .execute(),
     );
+    await deps.db.withTenant(tenantId, (tx) =>
+      scheduleSilenceCheck(tx, deps.registry, deps.clock, claim.connectionId, uuidv7()),
+    );
   } catch {
+    if (registeredWebhookId !== undefined)
+      await channel.removeWebhook(registeredWebhookId).catch(() => undefined);
     await release(deps, tenantId, claim, secretRef, req.channelId);
     throw new ConnectionError('provider_failed');
   }
