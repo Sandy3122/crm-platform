@@ -105,7 +105,7 @@ export interface InboxEntry {
   /** Exactly one of routeId and hostedFormId. */
   routeId?: string;
   hostedFormId?: string;
-  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendorEventId: string;
   eventType: string;
   payload?: unknown;

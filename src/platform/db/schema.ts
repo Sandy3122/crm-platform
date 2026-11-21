@@ -929,7 +929,7 @@ export interface ResourceOccupancyTable {
 
 export interface InboundRouteTable {
   id: Generated<string>;
-  system: 'meta_leadgen' | 'whatsapp';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'gallabox_channel';
   external_id: string;
   tenant_id: TenantId;
   status: Generated<'active' | 'disconnected'>;
@@ -939,7 +939,7 @@ export interface InboundRouteTable {
 
 export interface ParkedNotificationTable {
   id: Generated<string>;
-  system: 'meta_leadgen' | 'whatsapp';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox';
   external_id: string;
   vendor_event_id: string;
   received_at: Generated<Date>;
@@ -953,7 +953,7 @@ export interface InboxTable {
   /** Exactly one of route_id and hosted_form_id is set. */
   route_id: string | null;
   hosted_form_id: string | null;
-  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendor_event_id: string;
   event_type: string;
   payload: Generated<unknown>;
@@ -967,11 +967,22 @@ export interface WhatsAppConnectionTable {
   tenant_id: TenantId;
   id: Generated<string>;
   route_id: string;
-  phone_number_id: string;
+  phone_number_id: string | null;
   display_phone: string;
-  waba_id: string;
-  status: Generated<'active' | 'disabled'>;
+  waba_id: string | null;
+  status: Generated<'active' | 'disabled' | 'removed'>;
   created_at: Generated<Date>;
+  provider: Generated<'meta_cloud' | 'gallabox'>;
+  provider_account_id: string | null;
+  provider_channel_id: string | null;
+  /** SHA-256 of the webhook path token (hex). The token itself is never stored. */
+  webhook_token_digest: string | null;
+  /** A reference into the secret store for the provider key pair; never the key itself. */
+  secret_ref: string | null;
+  provider_webhook_id: string | null;
+  /** When WE last received an event on this connection (never a provider time). */
+  last_event_at: Timestamp | null;
+  silence_alert_open: Generated<boolean>;
 }
 
 export interface WhatsAppTemplateTable {
