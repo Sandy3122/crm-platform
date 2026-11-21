@@ -74,7 +74,10 @@ export interface ConversationFirstTouch {
   firstTouchAt?: Date;
 }
 
-/** Click ids, lead ids and raw values: stored apart, erasable, never returned. */
+/**
+ * Click ids, lead ids and raw values: stored apart, erasable, never returned; the one exception is the ad's headline on
+ * the read of one thread, for staff who work it (`referralHeadlineOf`, M4-08).
+ */
 export interface ConversationIdentifiers {
   ctwaClid?: string;
   metaLeadId?: string;
@@ -93,6 +96,8 @@ export interface ConversationRecord {
   firstTouch: ConversationFirstTouch;
   flaggedForStaff: boolean;
   status: ConversationStatus;
+  /** the staff member the thread is assigned to (M4-08), or null */
+  assigneeMembershipId: string | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -131,6 +136,7 @@ interface Row {
   first_touch: unknown;
   flagged_for_staff: boolean;
   status: ConversationStatus;
+  assignee_membership_id: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -162,6 +168,7 @@ const toRecord = (r: Row): ConversationRecord => ({
   firstTouch: firstTouchOf(r.first_touch),
   flaggedForStaff: r.flagged_for_staff,
   status: r.status,
+  assigneeMembershipId: r.assignee_membership_id,
   version: r.version,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
@@ -222,6 +229,17 @@ export async function getConversation(tx: TenantTx, id: string): Promise<Convers
     .where('id', '=', id)
     .executeTakeFirst();
   return r ? toRecord(r as Row) : undefined;
+}
+
+/** The click-to-WhatsApp ad's headline kept with the thread's identifiers (erasable), or undefined. */
+export async function referralHeadlineOf(tx: TenantTx, id: string): Promise<string | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('conversation.conversation_identifier')
+    .select('wa_headline')
+    .where('conversation_id', '=', id)
+    .executeTakeFirst();
+  return r?.wa_headline ?? undefined;
 }
 
 async function assertLocation(c: ConversationCtx, locationId: unknown): Promise<string> {
@@ -482,6 +500,45 @@ export async function updateConversation(
   return (await getConversation(c.tx, cur.id)) as ConversationRecord;
 }
 
+/**
+ * Assigns the thread to a staff member, or clears it (null), under the caller's expected version (M4-08). The
+ * Membership must be an active one of this tenant: another tenant's and an unknown one answer the same not_found.
+ */
+export async function assignConversation(
+  c: ConversationCtx,
+  id: string,
+  membershipId: string | null,
+  expectedVersion: number,
+): Promise<ConversationRecord> {
+  if (membershipId !== null) {
+    const ok = isUuid(membershipId)
+      ? await c.tx.db
+          .selectFrom('iam.membership')
+          .select('id')
+          .where('id', '=', membershipId)
+          .where('status', '=', 'active')
+          .executeTakeFirst()
+      : undefined;
+    if (!ok) throw new ProblemError('not_found');
+  }
+  const cur = await lockWithContact(c, id, expectedVersion);
+  const version = cur.version + 1;
+  await c.tx.db
+    .updateTable('conversation.conversation')
+    .set({ assignee_membership_id: membershipId, version, updated_at: c.clock.now() })
+    .where('id', '=', cur.id)
+    .execute();
+  await log(
+    c,
+    membershipId === null ? 'conversation.unassigned' : 'conversation.assigned',
+    cur.id,
+    version,
+    'updated',
+    membershipId === null ? {} : { assignee_membership_id: membershipId },
+  );
+  return (await getConversation(c.tx, cur.id)) as ConversationRecord;
+}
+
 export interface RecordMessageInput {
   direction: MessageDirection;
   body?: string | null;
@@ -490,16 +547,8 @@ export interface RecordMessageInput {
   sentAt?: Date;
 }
 
-/**
- * Logs one message on a thread: a manual entry only, NO sending and no channel call (M4). The thread is locked with
- * its Contact (so a running erasure blocks it, and an erased Contact's thread takes no new body). A closed or
- * detached thread is refused (409 conversation_closed). The audit row holds ids and the direction, never the body.
- */
-export async function recordMessageStub(
-  c: ConversationCtx,
-  id: string,
-  input: RecordMessageInput,
-): Promise<MessageStubRecord> {
+/** Checks a message's fields the same way for the manual log and the inbound history. */
+function checkMessage(c: ConversationCtx, input: RecordMessageInput) {
   if (!DIRECTIONS.includes(input.direction)) bad('direction', 'invalid');
   const body = input.body ?? null;
   if (body !== null && (typeof body !== 'string' || body.length > BODY_MAX)) bad('body', 'invalid');
@@ -511,27 +560,50 @@ export async function recordMessageStub(
     bad('provider_message_id', 'invalid');
   const sentAt = input.sentAt ?? c.clock.now();
   if (!(sentAt instanceof Date) || Number.isNaN(sentAt.getTime())) bad('sent_at', 'invalid');
-  const cur = await lockWithContact(c, id);
-  // a detached thread belongs to an erased person: it takes no new body
-  if (cur.status === 'closed' || cur.identity_state === 'detached')
-    throw new ProblemError('conversation_closed');
+  return { direction: input.direction, body, providerId, sentAt };
+}
+
+/**
+ * The row, the thread's new version, its feed entry and its audit row (ids and the direction, never the body). With
+ * `skipDuplicate` a provider id already stored in the tenant writes nothing and answers undefined (no failed statement,
+ * so the caller's transaction stays usable); without it the same id is a stable 400.
+ */
+async function insertMessage(
+  c: ConversationCtx,
+  cur: Row,
+  m: ReturnType<typeof checkMessage>,
+  skipDuplicate: boolean,
+): Promise<MessageStubRecord | undefined> {
   const messageId = uuidv7();
-  try {
-    await c.tx.db
+  const values = {
+    id: messageId,
+    conversation_id: cur.id,
+    direction: m.direction,
+    body: m.body,
+    provider_message_id: m.providerId,
+    sent_at: m.sentAt,
+  };
+  if (skipDuplicate) {
+    const inserted = await c.tx.db
       .insertInto('conversation.message_stub')
-      .values({
-        id: messageId,
-        conversation_id: cur.id,
-        direction: input.direction,
-        body,
-        provider_message_id: providerId,
-        sent_at: sentAt,
-      })
-      .execute();
-  } catch (e) {
-    // a retried webhook (M4) sends the same provider id twice: a stable 400, never the raw 23505 as a 500
-    if ((e as { code?: string }).code === '23505') return bad('provider_message_id', 'already_used');
-    throw e;
+      .values(values)
+      .onConflict((oc) =>
+        oc
+          .columns(['tenant_id', 'provider_message_id'])
+          .where('provider_message_id', 'is not', null)
+          .doNothing(),
+      )
+      .returning('id')
+      .executeTakeFirst();
+    if (!inserted) return undefined;
+  } else {
+    try {
+      await c.tx.db.insertInto('conversation.message_stub').values(values).execute();
+    } catch (e) {
+      // a repeated provider id: a stable 400, never the raw 23505 as a 500
+      if ((e as { code?: string }).code === '23505') return bad('provider_message_id', 'already_used');
+      throw e;
+    }
   }
   const version = cur.version + 1;
   await c.tx.db
@@ -552,47 +624,142 @@ export async function recordMessageStub(
     action: 'conversation.message_recorded',
     entityType: 'conversation',
     entityId: cur.id,
-    data: { version, message_id: messageId, direction: input.direction },
+    data: { version, message_id: messageId, direction: m.direction },
   });
-  const m = await c.tx.db
+  const row = await c.tx.db
     .selectFrom('conversation.message_stub')
     .selectAll()
     .where('id', '=', messageId)
     .executeTakeFirstOrThrow();
-  return toMessage(m as MessageRow);
+  return toMessage(row as MessageRow);
+}
+
+/**
+ * Logs one message on a thread: a manual entry, or a staff reply the route has handed to the send path (M4-08). The
+ * thread is locked with its Contact (so a running erasure blocks it, and an erased Contact's thread takes no new
+ * body). A closed or detached thread is refused (409 conversation_closed). The audit row holds ids and the direction,
+ * never the body.
+ */
+export async function recordMessageStub(
+  c: ConversationCtx,
+  id: string,
+  input: RecordMessageInput,
+): Promise<MessageStubRecord> {
+  const m = checkMessage(c, input);
+  const cur = await lockWithContact(c, id);
+  // a detached thread belongs to an erased person: it takes no new body
+  if (cur.status === 'closed' || cur.identity_state === 'detached')
+    throw new ProblemError('conversation_closed');
+  return (await insertMessage(c, cur, m, false)) as MessageStubRecord;
+}
+
+/** The longest prefix of a text within the body limit that does not end inside a surrogate pair. */
+function withinBodyLimit(text: string): string {
+  if (text.length <= BODY_MAX) return text;
+  const cut = text.slice(0, BODY_MAX);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+export interface InboundMessageInput {
+  body: string | null;
+  providerMessageId: string;
+  sentAt: Date;
+}
+
+/**
+ * The inbox processor's history write (M4-08, through the inbound identity port): one inbound message on its thread,
+ * inside the processing transaction. It never poisons the entry for something the patient did:
+ *  * a provider id already stored adds nothing (a retried entry);
+ *  * a resolved (closed) thread still gets the message: the patient wrote, staff must see it (the thread stays closed;
+ *    reopening is the staff's choice);
+ *  * a thread detached by an erasure takes no body and no row (the erased person's thread is not written to);
+ *  * a text over the body limit is cut at the limit; a provider id over its limit is not kept.
+ * Another tenant's thread or an unknown one is refused (not_found): RLS hides it, and nothing is written.
+ */
+export async function recordInboundMessage(
+  c: ConversationCtx,
+  id: string,
+  input: InboundMessageInput,
+): Promise<MessageStubRecord | undefined> {
+  const providerId =
+    typeof input.providerMessageId === 'string' &&
+    input.providerMessageId.length > 0 &&
+    input.providerMessageId.length <= PROVIDER_ID_MAX
+      ? input.providerMessageId
+      : null;
+  const m = checkMessage(c, {
+    direction: 'inbound',
+    body: typeof input.body === 'string' ? withinBodyLimit(input.body) : null,
+    providerMessageId: providerId,
+    sentAt: input.sentAt,
+  });
+  const cur = await lockWithContact(c, id);
+  if (cur.identity_state === 'detached') return undefined;
+  return insertMessage(c, cur, m, true);
 }
 
 export interface MessageQuery {
   /** cursor: the last message of the previous page */
   after?: { sentAt: Date; id: string };
   limit: number;
+  /** default `oldest` (time order); `newest` pages backwards from the latest message (M4-08 inbox) */
+  order?: 'oldest' | 'newest';
 }
 
-/** A page of a thread's messages in time order (sent_at, then id). Never filtered or searched on the body. */
+/** A page of a thread's messages by time (sent_at, then id). Never filtered or searched on the body. */
 export async function listMessages(
   tx: TenantTx,
   conversationId: string,
   q: MessageQuery,
 ): Promise<MessageStubRecord[]> {
   if (!isUuid(conversationId)) return [];
+  const dir = q.order === 'newest' ? 'desc' : 'asc';
+  const cmp = q.order === 'newest' ? '<' : '>';
   let query = tx.db
     .selectFrom('conversation.message_stub')
     .selectAll()
     .where('conversation_id', '=', conversationId)
-    .orderBy('sent_at')
-    .orderBy('id')
+    .orderBy('sent_at', dir)
+    .orderBy('id', dir)
     .limit(q.limit);
   const after = q.after;
   if (after) {
     if (!isUuid(after.id)) return [];
     query = query.where((eb) =>
       eb.or([
-        eb('sent_at', '>', after.sentAt),
-        eb.and([eb('sent_at', '=', after.sentAt), eb('id', '>', after.id)]),
+        eb('sent_at', cmp, after.sentAt),
+        eb.and([eb('sent_at', '=', after.sentAt), eb('id', cmp, after.id)]),
       ]),
     );
   }
   return (await query.execute()).map((r) => toMessage(r as MessageRow));
+}
+
+export interface LastMessage {
+  direction: MessageDirection;
+  sentAt: Date;
+}
+
+/** The latest message of each thread (one query for a page of threads); a thread with none is absent. */
+export async function lastMessagesOf(
+  tx: TenantTx,
+  conversationIds: string[],
+): Promise<Map<string, LastMessage>> {
+  const ids = conversationIds.filter(isUuid);
+  const out = new Map<string, LastMessage>();
+  if (ids.length === 0) return out;
+  const rows = await tx.db
+    .selectFrom('conversation.message_stub')
+    .distinctOn('conversation_id')
+    .select(['conversation_id', 'direction', 'sent_at'])
+    .where('conversation_id', 'in', ids)
+    .orderBy('conversation_id')
+    .orderBy('sent_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  for (const r of rows) out.set(r.conversation_id, { direction: r.direction, sentAt: new Date(r.sent_at) });
+  return out;
 }
 
 export interface ConversationQuery {
@@ -604,6 +771,10 @@ export interface ConversationQuery {
   status?: ConversationStatus;
   identityState?: ConversationIdentityState;
   channel?: ConversationChannel;
+  /** M4-08 inbox filters: the assignee (a Membership id), unassigned only, and "last message inbound, thread open" */
+  assigneeMembershipId?: string;
+  unassigned?: boolean;
+  needsReply?: boolean;
 }
 
 /**
@@ -620,6 +791,26 @@ export async function listConversations(tx: TenantTx, q: ConversationQuery): Pro
   if (q.status) query = query.where('status', '=', q.status);
   if (q.identityState) query = query.where('identity_state', '=', q.identityState);
   if (q.channel) query = query.where('channel', '=', q.channel);
+  if (q.assigneeMembershipId !== undefined) {
+    if (!isUuid(q.assigneeMembershipId)) return [];
+    query = query.where('assignee_membership_id', '=', q.assigneeMembershipId);
+  }
+  if (q.unassigned) query = query.where('assignee_membership_id', 'is', null);
+  if (q.needsReply)
+    query = query
+      .where('status', '=', 'open')
+      .where(
+        (eb) =>
+          eb
+            .selectFrom('conversation.message_stub as m')
+            .select('m.direction')
+            .whereRef('m.conversation_id', '=', 'conversation.conversation.id')
+            .orderBy('m.sent_at', 'desc')
+            .orderBy('m.id', 'desc')
+            .limit(1),
+        '=',
+        'inbound',
+      );
   return (await query.execute()).map((r) => toRecord(r as Row));
 }
 
