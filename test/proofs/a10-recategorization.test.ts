@@ -35,14 +35,16 @@ beforeAll(async () => {
   t = await createTestDb();
   A = await makeTenant(t.db, 'Clinic A', 'AE');
   B = await makeTenant(t.db, 'Clinic B', 'IN');
-  await t.db.withTenant(A.tenantId, async (tx) => {
+  connId = await t.db.withConnector(A.tenantId, async (tx) => {
     const routeId = await connectRoute(tx, 'whatsapp', 'wa-recat');
-    connId = await createWhatsAppConnection(tx, {
+    return createWhatsAppConnection(tx, {
       routeId,
       phoneNumberId: 'pn_recat',
       displayPhone: '+971500000009',
       wabaId: 'waba_recat',
     });
+  });
+  await t.db.withTenant(A.tenantId, async (tx) => {
     const base = { connection_id: connId, meta_status: 'APPROVED', language: 'en' } as const;
     reminder = await registerTemplate(
       tx,
