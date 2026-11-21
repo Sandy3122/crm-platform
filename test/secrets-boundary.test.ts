@@ -13,7 +13,9 @@ const walk = (dir: string): string[] =>
   });
 
 const ALLOWED = (rel: string) =>
-  rel.startsWith('src/platform/secrets/') || /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel);
+  rel.startsWith('src/platform/secrets/') ||
+  /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel) ||
+  rel === 'src/platform/messaging/gallabox.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
   return Object.entries(files)
@@ -35,6 +37,14 @@ describe('who may reveal a secret', () => {
       'src/modules/contact/routes.ts',
     ]);
     expect(revealCallers({ 'src/platform/unite/http.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    // the Gallabox client is the third place; no other messaging file may reveal a secret
+    expect(revealCallers({ 'src/platform/messaging/gallabox.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    expect(revealCallers({ 'src/platform/messaging/connection.ts': 'await secrets.reveal(ref)' })).toEqual([
+      'src/platform/messaging/connection.ts',
+    ]);
+    expect(revealCallers({ 'src/platform/messaging/simulator.ts': 'x.reveal(ref)' })).toEqual([
+      'src/platform/messaging/simulator.ts',
+    ]);
     expect(revealCallers({ 'src/platform/unite/simulator.ts': 'x.reveal (ref)' })).toEqual([
       'src/platform/unite/simulator.ts',
     ]);
