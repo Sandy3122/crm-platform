@@ -290,8 +290,14 @@ export function composeApi(deps: {
     inactivity,
   });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions });
-  // Conversations: no business events in M1 (no consumer yet); M4 wires the bus here with the channel logic
-  registerConversationRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
+  // registerSendPath set above, so the API's attempts are the kind the worker runs)
+  registerConversationRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    permissions,
+    ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
+  });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });

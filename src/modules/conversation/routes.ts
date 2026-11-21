@@ -12,6 +12,14 @@
 // same tier permissions the field registry maps health to. Without them the `body` key is omitted (not null); every
 // read that includes bodies writes one audit row `conversation.messages_read` (ids and a count). Bodies are never a
 // filter, never in a URL, a log, an error or the idempotency store.
+//
+// Shared inbox (M4-08; PADR-014, 028, 035, 048): list filters (mine, unassigned, held, needs reply) and inbox fields on
+// every thread (assignee, last message time and direction, the 24-hour window, opt-out, needs reply, the Contact's
+// name with `contacts.view` only), messages newest first on request, assign and unassign, resolve and reopen (If-Match),
+// reply through the ONE send path inside the request's transaction (`reply` for text, `transactional` for a template;
+// a refusal is 400 `bad_request` with the refusal code in errors[] and nothing is recorded), the sendable templates of
+// the thread's connection, and resolving a hold by picking the Contact that uses the number (the API never lists
+// candidates). Every write answers ids only; no text or number in a URL, an error, a log or the idempotency store.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
@@ -19,6 +27,15 @@ import type { ConversationChannel, ConversationIdentityState } from '../../platf
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
+import {
+  isWindowOpen,
+  sendableTemplates,
+  type ThreadChannel,
+  threadChannelsOf,
+} from '../../platform/inbound/index.ts';
+import { normalizePhone } from '../../platform/locale/index.ts';
+import type { SendPath } from '../../platform/messaging/send.ts';
+import type { OutboundContent } from '../../platform/messaging/types.ts';
 import type { Grants, PermissionCatalogue } from '../../platform/policy/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
@@ -28,18 +45,23 @@ import {
   erasedProblem,
   getContact,
   heldVisibleTo,
+  listContactPoints,
 } from '../contact/index.ts';
 import {
+  assignConversation,
   CHANNELS,
   type ConversationCtx,
   type ConversationFirstTouch,
   type ConversationRecord,
   createConversation,
   getConversation,
+  type LastMessage,
+  lastMessagesOf,
   listConversations,
   listMessages,
   type MessageStubRecord,
   recordMessageStub,
+  referralHeadlineOf,
   StaleConversationVersion,
   updateConversation,
 } from './commands.ts';
@@ -105,6 +127,16 @@ const conversationSchema = {
     version: { type: 'integer' },
     created_at: { type: 'string' },
     updated_at: { type: 'string' },
+    // M4-08 inbox fields (optional: an omitted key is not readable for the caller)
+    assignee_membership_id: { type: ['string', 'null'] },
+    last_message_at: { type: ['string', 'null'] },
+    last_message_direction: { type: ['string', 'null'] },
+    window_open: { type: 'boolean' },
+    window_expires_at: { type: ['string', 'null'] },
+    opted_out: { type: 'boolean' },
+    needs_reply: { type: 'boolean' },
+    contact_display_name: { type: 'string' },
+    referral_headline: { type: 'string' },
   },
 } as const;
 
@@ -136,26 +168,61 @@ const writtenSchema = {
   properties: { id: { type: 'string' }, version: { type: 'integer' } },
 } as const;
 
+const replySchema = {
+  type: 'object',
+  required: ['id'],
+  properties: { id: { type: 'string' } },
+} as const;
+
+/**
+ * `additionalProperties: false` would be silently stripped by Fastify's validator (removeAdditional); a schema nothing
+ * matches refuses an unknown field (a `category` on a reply, for one) with 400 instead.
+ */
+const NOTHING = { not: {} } as const;
+
+/** A JSON object body with only these keys (an absent body is an empty one); anything else is 400. */
+function objectBody(body: unknown, allowed: readonly string[]): Record<string, unknown> {
+  if (body === undefined || body === null) return {};
+  if (typeof body !== 'object' || Array.isArray(body)) return bad('body', 'invalid');
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) bad(k, 'not_allowed');
+  return body as Record<string, unknown>;
+}
+const emptyBody = (body: unknown): null => {
+  objectBody(body, []);
+  return null;
+};
+/** WhatsApp's own limit for a text message */
+const REPLY_TEXT_MAX = 4096;
+
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
+/** Cursors are hex (M4-08): only digits and a-f in a URL, never a word. A base64url cursor from before still reads. */
+const HEX_CURSOR = /^(?:[0-9a-f]{2})+$/;
+
 function decodeCursor(cursor: string): string {
-  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  const hex = HEX_CURSOR.test(cursor) ? Buffer.from(cursor, 'hex').toString('utf8') : undefined;
+  const id = hex !== undefined && isUuid(hex) ? hex : Buffer.from(cursor, 'base64url').toString('utf8');
   if (!isUuid(id)) return bad('cursor', 'invalid');
   return id;
 }
-const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
+const encodeCursor = (id: string) => Buffer.from(id).toString('hex');
 
-/** A message cursor: the last message's time and id (no text in it). */
+/** A message cursor: the last message's time and id (no text in it), hex like the thread cursor. */
 function decodeMessageCursor(cursor: string): { sentAt: Date; id: string } {
-  const [t, id] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
-  const sentAt = new Date(t ?? '');
-  if (id === undefined || !isUuid(id) || Number.isNaN(sentAt.getTime())) return bad('cursor', 'invalid');
-  return { sentAt, id };
+  const parse = (raw: string) => {
+    const [t, id] = raw.split('|');
+    const sentAt = new Date(t ?? '');
+    return id !== undefined && isUuid(id) && !Number.isNaN(sentAt.getTime()) ? { sentAt, id } : undefined;
+  };
+  const hex = HEX_CURSOR.test(cursor) ? parse(Buffer.from(cursor, 'hex').toString('utf8')) : undefined;
+  const found = hex ?? parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  if (!found) return bad('cursor', 'invalid');
+  return found;
 }
 const encodeMessageCursor = (m: MessageStubRecord) =>
-  Buffer.from(`${m.sentAt.toISOString()}|${m.id}`).toString('base64url');
+  Buffer.from(`${m.sentAt.toISOString()}|${m.id}`).toString('hex');
 
 /** PADR-013: the version is a strong ETag and If-Match is required (428 when missing). */
 function ifMatch(req: FastifyRequest): number {
@@ -197,7 +264,17 @@ function firstTouchOut(ft: ConversationFirstTouch): Record<string, unknown> {
   return out;
 }
 
-const present = (r: ConversationRecord) => ({
+/** The inbox facts of a thread (M4-08), looked up once per page. */
+interface InboxFacts {
+  last: LastMessage | undefined;
+  channel: ThreadChannel | undefined;
+  /** by the injected clock, never the database's */
+  windowOpen: boolean;
+  /** present only when the caller may read the Contact's name */
+  contactName: string | undefined;
+}
+
+const present = (r: ConversationRecord, f?: InboxFacts) => ({
   id: r.id,
   channel: r.channel,
   contact_id: r.contactId,
@@ -210,6 +287,18 @@ const present = (r: ConversationRecord) => ({
   version: r.version,
   created_at: iso(r.createdAt),
   updated_at: iso(r.updatedAt),
+  assignee_membership_id: r.assigneeMembershipId,
+  ...(f
+    ? {
+        last_message_at: f.last ? iso(f.last.sentAt) : null,
+        last_message_direction: f.last ? f.last.direction : null,
+        window_open: f.windowOpen,
+        window_expires_at: f.channel ? iso(f.channel.windowExpiresAt) : null,
+        opted_out: f.channel?.optedOut ?? false,
+        needs_reply: r.status === 'open' && f.last?.direction === 'inbound',
+        ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
+      }
+    : {}),
 });
 
 /**
@@ -262,6 +351,11 @@ export interface ConversationRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   permissions: PermissionCatalogue;
+  /**
+   * The ONE outbound send path (src/platform/messaging/send.ts), the same instance the runtime uses. Without it a reply
+   * fails loudly (500): it is never sent another way.
+   */
+  sendPath?: SendPath;
 }
 
 export function registerConversationRoutes(
@@ -321,10 +415,10 @@ export function registerConversationRoutes(
     p: PipelineContext,
     req: FastifyRequest,
     rows: ConversationRecord[],
+    contacts = new Map<string, ContactRecord | undefined>(),
   ): Promise<ConversationRecord[]> {
     const grants = await p.access.grants();
     const out: ConversationRecord[] = [];
-    const contacts = new Map<string, ContactRecord | undefined>();
     const held = new Map<string, number>();
     for (const r of rows) {
       if (r.contactId === null) {
@@ -340,6 +434,54 @@ export function registerConversationRoutes(
     for (const [contactId, n] of held) await auditHeldList(p, req, n, contactId);
     return out;
   }
+
+  /**
+   * The inbox facts of a page of threads: the latest message, the WhatsApp window and opt-out, and, for a list, the
+   * Contact's name (only with `contacts.view` in the Contact's Location; an erased or merged Contact has none). The
+   * read of one thread leaves the name out (the Contact is one read away by `contact_id`; M1-13's rule that a thread
+   * read names nobody stays). Batched per page.
+   */
+  async function factsOf(
+    p: PipelineContext,
+    rows: ConversationRecord[],
+    contacts: Map<string, ContactRecord | undefined> | undefined,
+    withNames: boolean,
+  ): Promise<Map<string, InboxFacts>> {
+    const grants = await p.access.grants();
+    const ids = rows.map((r) => r.id);
+    // one statement at a time on the request's transaction
+    const last = await lastMessagesOf(p.tx, ids);
+    const channels = await threadChannelsOf(p.tx, ids);
+    const out = new Map<string, InboxFacts>();
+    for (const r of rows) {
+      let contactName: string | undefined;
+      if (withNames && contacts && r.contactId !== null) {
+        if (!contacts.has(r.contactId)) contacts.set(r.contactId, await getContact(p.tx, r.contactId));
+        const c = contacts.get(r.contactId);
+        if (c && c.status === 'active' && grants.has('contacts.view', c.locationId ?? undefined))
+          contactName = c.name;
+      }
+      const channel = channels.get(r.id);
+      out.set(r.id, {
+        last: last.get(r.id),
+        channel,
+        windowOpen: channel ? isWindowOpen(channel.windowExpiresAt, clock) : false,
+        contactName,
+      });
+    }
+    return out;
+  }
+
+  /** A list's rows (with the Contact's name where readable), or one thread's read (`withNames` false). */
+  const presentAll = async (
+    p: PipelineContext,
+    rows: ConversationRecord[],
+    withNames = true,
+    contacts = new Map<string, ContactRecord | undefined>(),
+  ) => {
+    const facts = await factsOf(p, rows, contacts, withNames);
+    return rows.map((r) => present(r, facts.get(r.id)));
+  };
 
   const locationsOf = async (p: PipelineContext): Promise<'all' | string[]> => {
     const f = (await p.access.grants()).locations('conversations.view');
@@ -392,6 +534,10 @@ export function registerConversationRoutes(
       status?: Status;
       identity_state?: ConversationIdentityState;
       channel?: ConversationChannel;
+      mine?: boolean;
+      unassigned?: boolean;
+      held?: boolean;
+      needs_reply?: boolean;
     };
   }>(
     '/v1/conversations',
@@ -406,6 +552,11 @@ export function registerConversationRoutes(
             status: { type: 'string', enum: STATUSES },
             identity_state: { type: 'string', enum: IDENTITY_STATES },
             channel: { type: 'string', enum: CHANNELS },
+            // M4-08 inbox filters: true applies the filter, false (or absent) does not; they combine with AND
+            mine: { type: 'boolean' },
+            unassigned: { type: 'boolean' },
+            held: { type: 'boolean' },
+            needs_reply: { type: 'boolean' },
           },
         },
         response: { 200: pageOf(conversationSchema) },
@@ -417,19 +568,28 @@ export function registerConversationRoutes(
         const limit = req.query.limit ?? DEFAULT_LIMIT;
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const qy = req.query;
+        const none = { data: [], next_cursor: null };
+        // "mine" is a person's: a service client has no threads of its own
+        if (qy.mine && p.principal.kind !== 'membership') return none;
+        if (qy.held && qy.identity_state !== undefined && qy.identity_state !== 'held_for_staff') return none;
+        const identityState = qy.held ? 'held_for_staff' : qy.identity_state;
         const rows = await listConversations(p.tx, {
           limit: limit + 1,
           locations: await locationsOf(p),
           ...(after ? { after } : {}),
           ...(qy.contact_id ? { contactId: qy.contact_id } : {}),
           ...(qy.status ? { status: qy.status } : {}),
-          ...(qy.identity_state ? { identityState: qy.identity_state } : {}),
+          ...(identityState ? { identityState } : {}),
           ...(qy.channel ? { channel: qy.channel } : {}),
+          ...(qy.mine ? { assigneeMembershipId: p.principal.id } : {}),
+          ...(qy.unassigned ? { unassigned: true } : {}),
+          ...(qy.needs_reply ? { needsReply: true } : {}),
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
+        const contacts = new Map<string, ContactRecord | undefined>();
         return {
-          data: (await seeable(p, req, page)).map(present),
+          data: await presentAll(p, await seeable(p, req, page, contacts), true, contacts),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
         };
       }),
@@ -536,7 +696,14 @@ export function registerConversationRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         reply.header('etag', `"${rec.version}"`);
-        return present(rec);
+        const [out] = await presentAll(p, [rec], false);
+        // the click-to-WhatsApp ad's headline: kept with the thread's identifiers (erasable), shown only to staff who
+        // work the thread (`conversations.manage` in its Location), never to a reader with conversations.view alone
+        const grants = await p.access.grants();
+        const headline = grants.has('conversations.manage', rec.locationId)
+          ? await referralHeadlineOf(p.tx, rec.id)
+          : undefined;
+        return { ...out, ...(headline ? { referral_headline: headline } : {}) };
       }),
   );
 
@@ -601,11 +768,19 @@ export function registerConversationRoutes(
 
   // ---- messages -----------------------------------------------------------------------------------------------------
 
-  app.get<{ Params: { id: string }; Querystring: { limit?: number; cursor?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { limit?: number; cursor?: string; order?: 'oldest' | 'newest' };
+  }>(
     '/v1/conversations/:id/messages',
     {
       schema: {
-        querystring: { type: 'object', additionalProperties: false, properties: { ...PAGING } },
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          // order: `oldest` (the default, time order, as before M4-08) or `newest` (the inbox: latest first)
+          properties: { ...PAGING, order: { type: 'string', enum: ['oldest', 'newest'] } },
+        },
         response: { 200: pageOf(messageSchema) },
       },
     },
@@ -614,7 +789,11 @@ export function registerConversationRoutes(
         const rec = await visible(p, req, req.params.id);
         const limit = req.query.limit ?? DEFAULT_LIMIT;
         const after = req.query.cursor === undefined ? undefined : decodeMessageCursor(req.query.cursor);
-        const rows = await listMessages(p.tx, rec.id, { limit: limit + 1, ...(after ? { after } : {}) });
+        const rows = await listMessages(p.tx, rec.id, {
+          limit: limit + 1,
+          order: req.query.order ?? 'oldest',
+          ...(after ? { after } : {}),
+        });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         const withBody = bodiesVisibleTo(await p.access.grants(), rec.locationId);
@@ -684,6 +863,236 @@ export function registerConversationRoutes(
     },
   );
 
+  // ---- shared inbox actions (M4-08) --------------------------------------------------------------------------------
+
+  /** A thread the caller may see AND change: 404 like an unknown one, then 403 without `conversations.manage` there. */
+  async function manageable(
+    p: PipelineContext,
+    req: FastifyRequest,
+    id: string,
+  ): Promise<ConversationRecord> {
+    const cur = await visible(p, req, id);
+    await p.access.require('conversations.manage', cur.locationId);
+    return cur;
+  }
+
+  /**
+   * assign / unassign / resolve / reopen: If-Match (428 without, 412 when stale), {id, version} only. The body is
+   * checked by `read` AFTER the thread and the permission (a caller without the right gets 403 or 404 whatever it
+   * sent), so no Fastify body schema here.
+   */
+  function versionedAction<B>(
+    path: string,
+    read: (body: unknown) => B,
+    act: (
+      c: ConversationCtx,
+      cur: ConversationRecord,
+      expectedVersion: number,
+      body: B,
+    ) => Promise<ConversationRecord>,
+  ): void {
+    app.post<{ Params: { id: string } }>(
+      path,
+      { schema: { response: { 200: writtenSchema } } },
+      async (req, reply) =>
+        staleAs412(reply, async () => {
+          const r = await pipeline.runWrite(req, async (p) => {
+            const cur = await manageable(p, req, req.params.id);
+            const body = read(req.body);
+            const expectedVersion = ifMatch(req);
+            const rec = await act(ctxOf(req, p), cur, expectedVersion, body);
+            return { status: 200, body: { id: rec.id, version: rec.version } };
+          });
+          return reply200(reply, r);
+        }),
+    );
+  }
+
+  versionedAction(
+    '/v1/conversations/:id/assign',
+    (body) => {
+      const b = objectBody(body, ['membership_id']);
+      const m = b.membership_id;
+      if (typeof m !== 'string' || m.length === 0 || m.length > 200) return bad('membership_id', 'invalid');
+      return m;
+    },
+    (c, cur, v, membershipId) => assignConversation(c, cur.id, membershipId, v),
+  );
+  versionedAction('/v1/conversations/:id/unassign', emptyBody, (c, cur, v) =>
+    assignConversation(c, cur.id, null, v),
+  );
+  // resolve = status closed; reopen = open (the thread stays; a later patient message is still recorded on it)
+  versionedAction('/v1/conversations/:id/resolve', emptyBody, (c, cur, v) =>
+    updateConversation(c, cur.id, { status: 'closed', expectedVersion: v }),
+  );
+  versionedAction('/v1/conversations/:id/reopen', emptyBody, (c, cur, v) =>
+    updateConversation(c, cur.id, { status: 'open', expectedVersion: v }),
+  );
+
+  // Reply through the ONE send path, in this request's transaction: the outbound message is recorded on the thread and
+  // the attempt queued together, or neither (a refusal rolls both back). Text is a `reply` (inside the window only); a
+  // template is `transactional` (the send path then applies the template's effective category: a marketing template
+  // needs marketing consent and is refused after a STOP). Marketing never goes through here as its own category.
+  interface ReplyBody {
+    text?: string;
+    template_name?: string;
+    language?: string;
+    body_values?: Record<string, string>;
+  }
+  app.post<{ Params: { id: string }; Body: ReplyBody }>(
+    '/v1/conversations/:id/reply',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: NOTHING,
+          properties: {
+            text: { type: 'string', minLength: 1, maxLength: REPLY_TEXT_MAX },
+            template_name: { type: 'string', minLength: 1, maxLength: 512 },
+            language: { type: 'string', minLength: 1, maxLength: 20 },
+            body_values: {
+              type: 'object',
+              maxProperties: 50,
+              additionalProperties: { type: 'string', maxLength: 1024 },
+            },
+          },
+        },
+        response: { 202: replySchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const cur = await manageable(p, req, req.params.id);
+        const b = req.body ?? {};
+        const isText = b.text !== undefined;
+        const isTemplate =
+          b.template_name !== undefined || b.language !== undefined || b.body_values !== undefined;
+        if (isText === isTemplate) bad('body', 'text_or_template');
+        if (isText && (b.text ?? '').trim().length === 0) bad('text', 'required');
+        if (isTemplate && (b.template_name === undefined || b.language === undefined))
+          bad(b.template_name === undefined ? 'template_name' : 'language', 'required');
+        const field = isText ? 'text' : 'template_name';
+        const sendPath = deps.sendPath;
+        if (!sendPath) throw new Error('conversation reply: no send path wired');
+        const ch = (await threadChannelsOf(p.tx, [cur.id])).get(cur.id);
+        if (!ch) bad(field, 'no_connection');
+        const channel = ch as ThreadChannel;
+        const content: OutboundContent = isText
+          ? { kind: 'text', body: b.text as string }
+          : {
+              kind: 'template',
+              templateName: b.template_name as string,
+              language: b.language as string,
+              bodyValues: b.body_values ?? {},
+            };
+        // the outbound message on the thread: the text a staff member wrote (a template has no free text of ours);
+        // its provider id stays empty (the stored id can only ever be cleared, 000026)
+        const m = await recordMessageStub(ctxOf(req, p), cur.id, {
+          direction: 'outbound',
+          body: isText ? (b.text as string) : null,
+          sentAt: clock.now(),
+        });
+        const sent = await sendPath.requestSend(p.tx, {
+          category: isText ? 'reply' : 'transactional',
+          locationId: cur.locationId,
+          ...(cur.contactId !== null && cur.identityState === 'resolved' ? { contactId: cur.contactId } : {}),
+          senderKey: channel.contactWaId,
+          to:
+            channel.senderKind === 'phone'
+              ? { kind: 'phone', digits: channel.contactWaId }
+              : { kind: 'provider_user', id: channel.contactWaId },
+          content,
+          correlationId: String(req.id),
+          ...(p.principal.kind === 'membership' ? { membershipId: p.principal.id } : {}),
+        });
+        // a refusal: its code only, and the whole request (the recorded message too) rolls back
+        if (!sent.ok) bad(field, sent.code);
+        return { status: 202, body: { id: m.id } };
+      });
+      return reply200(reply, r);
+    },
+  );
+
+  // The templates a reply may use on this thread: the sendable ones of the thread's connection, with the effective
+  // category (so the screen can say which need marketing consent). Ids and codes only.
+  app.get<{ Params: { id: string } }>(
+    '/v1/conversations/:id/templates',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['data'],
+            properties: {
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['name', 'language', 'category'],
+                  properties: {
+                    name: { type: 'string' },
+                    language: { type: 'string' },
+                    category: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req) =>
+      pipeline.run(req, async (p) => {
+        const rec = await visible(p, req, req.params.id);
+        const ch = (await threadChannelsOf(p.tx, [rec.id])).get(rec.id);
+        return { data: ch ? await sendableTemplates(p.tx, ch.connectionId) : [] };
+      }),
+  );
+
+  // Resolve a hold: staff pick the Contact of a thread held for staff (a shared number). Only a held thread (any other
+  // answers 409 conversation_already_linked); the Contact must be visible and active (404 like an unknown one) and use
+  // the thread's number (400 contact_does_not_use_number). The API never lists candidates: staff find the Contact
+  // through search. Idempotency-Key; no If-Match (the hold resolves once; a second pick is 409).
+  app.post<{ Params: { id: string }; Body: { contact_id: string } }>(
+    '/v1/conversations/:id/resolve-hold',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['contact_id'],
+          additionalProperties: NOTHING,
+          properties: { contact_id: BODY_ID },
+        },
+        response: { 200: writtenSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const cur = await manageable(p, req, req.params.id);
+        if (!(await p.access.grants()).hasAny('contacts.view')) throw new ProblemError('forbidden');
+        if (cur.identityState !== 'held_for_staff' || cur.contactId !== null)
+          throw new ProblemError('conversation_already_linked');
+        const contact = await activeContact(p, req, req.body.contact_id);
+        const ch = (await threadChannelsOf(p.tx, [cur.id])).get(cur.id);
+        const e164 = ch?.senderKind === 'phone' ? normalizePhone(`+${ch.contactWaId}`, '')?.e164 : undefined;
+        const uses =
+          e164 !== undefined &&
+          (await listContactPoints(p.tx, contact.id)).some((x) => x.kind === 'phone' && x.value === e164);
+        if (!uses) bad('contact_id', 'contact_does_not_use_number');
+        // linking moves the thread to the Contact's Location: the right is needed there too
+        const target = contact.locationId ?? undefined;
+        if (target !== undefined && target !== cur.locationId)
+          await p.access.require('conversations.manage', target);
+        const rec = await updateConversation(ctxOf(req, p), cur.id, {
+          contactId: contact.id,
+          flaggedForStaff: false,
+        });
+        return { status: 200, body: { id: rec.id, version: rec.version } };
+      });
+      return reply200(reply, r);
+    },
+  );
+
   // The threads of a Contact: merged answers 301 to the survivor's list, erased 410 during the lag, then 404.
   app.get<{ Params: { id: string }; Querystring: { limit?: number; cursor?: string; status?: Status } }>(
     '/v1/contacts/:id/conversations',
@@ -729,7 +1138,7 @@ export function registerConversationRoutes(
         if (await activeHold(p.tx, 'contact', rec.id)) await auditHeldList(p, req, page.length, rec.id);
         return {
           body: {
-            data: page.map(present),
+            data: await presentAll(p, page),
             next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
           },
         };
