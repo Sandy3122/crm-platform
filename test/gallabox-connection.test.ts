@@ -259,7 +259,13 @@ describe('the webhook route', () => {
   it('answers a wrong, malformed or empty token with one 401 and stores nothing, before any body is read', async () => {
     const before = (await inbox(A.tenantId)).length;
     const answers = new Set<string>();
-    for (const bad of ['x'.repeat(43), 'short', `${token.slice(0, -1)}A`, `${token}x`, '-'.repeat(43)]) {
+    for (const bad of [
+      'x'.repeat(43),
+      'short',
+      `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`,
+      `${token}x`,
+      '-'.repeat(43),
+    ]) {
       const res = await post(bad, messageBody());
       expect(res.status).toBe(401);
       answers.add(await res.text());
