@@ -14,6 +14,7 @@ import { uuidv7 } from '../ids.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
+import type { SendPath } from '../messaging/send.ts';
 import {
   createReporting,
   createReportingRegistry,
@@ -35,6 +36,11 @@ export interface Runtime {
    * with `no_identity_port` and nothing is created.
    */
   inbound: { port: InboundIdentityPort | undefined };
+  /**
+   * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
+   * from compose.ts and worker.ts); the kind is not in this registry by itself because its ports are the modules'.
+   */
+  messaging: { send: SendPath | undefined };
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -65,7 +71,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation, inbound };
+  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined } };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };

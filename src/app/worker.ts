@@ -25,6 +25,7 @@ import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 
 const config = loadConfig();
 const rootLogger = createLogger({ clock: systemClock });
@@ -48,13 +49,24 @@ registerMessagingKinds(runtime.registry, {
   clock: systemClock,
   alert: createSilenceAlert({ logger: log, metrics: new MetricsRegistry() }),
 });
-// the Unite poll (the API registers the same kind to enqueue it); the credential store is the same one the API uses
+// the credential store is the same one the API uses (development file store only; the real one is a go-live item)
+const secrets = config.devSecrets
+  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+  : undefined;
+// the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
+const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
+registerSendPath(runtime, {
+  clock: systemClock,
+  logger: rootLogger,
+  metrics: new MetricsRegistry(),
+  ...(secrets ? { secrets } : {}),
+  ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
+});
+// the Unite poll (the API registers the same kind to enqueue it)
 registerUniteKinds(runtime.registry, {
   clock: systemClock,
   bus: runtime.bus,
-  secrets: config.devSecrets
-    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-    : undefined,
+  secrets,
   hosts: config.unite,
   // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
   alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),

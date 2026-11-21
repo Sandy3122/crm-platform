@@ -80,6 +80,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -160,6 +161,7 @@ export function composeRuntime(
   db: Database,
   clock: Clock,
   unite?: Pick<UniteKindOptions, 'secrets' | 'hosts' | 'fetch'>,
+  send?: { secrets?: SecretStore; recipientKey?: string; logger?: Logger },
 ): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
@@ -167,6 +169,14 @@ export function composeRuntime(
   runtime.inbound.port = createInboundIdentity({ clock });
   // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
+  // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
+  registerSendPath(runtime, {
+    clock,
+    logger: send?.logger ?? createLogger({ clock }),
+    metrics: new MetricsRegistry(),
+    ...(send?.secrets ? { secrets: send.secrets } : {}),
+    ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
+  });
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
@@ -204,7 +214,17 @@ export function composeApi(deps: {
   secrets?: SecretStore;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
-  const runtime = composeRuntime(db, clock, { secrets: deps.secrets, hosts: deps.config.unite });
+  const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
+  const runtime = composeRuntime(
+    db,
+    clock,
+    { secrets: deps.secrets, hosts: deps.config.unite },
+    {
+      ...(deps.secrets ? { secrets: deps.secrets } : {}),
+      ...(recipientKey ? { recipientKey } : {}),
+      ...(deps.logger ? { logger: deps.logger } : {}),
+    },
+  );
   const { registry, bus, reporting } = runtime;
   const permissions = buildPermissionCatalogue();
   const server = buildServer({
