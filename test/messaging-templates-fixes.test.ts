@@ -1444,10 +1444,10 @@ describe('item 7: the real ports of src/app/template-ports.ts', () => {
     const w = await newWorld('Real Own');
     const real = makeReal();
     expect(await inTx(w, (tx) => real.ownCallbackUrls(tx, w.connA))).toEqual([]);
-    expect(await inTx(w, (tx) => real.ownWebhookId?.(tx, w.connA))).toBeUndefined();
+    expect(await inTx(w, async (tx) => real.ownWebhookId?.(tx, w.connA))).toBeUndefined();
     await setStoredWebhookId(w, w.connA, 'hook-synthetic-1');
-    expect(await inTx(w, (tx) => real.ownWebhookId?.(tx, w.connA))).toBe('hook-synthetic-1');
-    expect(await inTx(w, (tx) => real.ownWebhookId?.(tx, w.connB))).toBeUndefined();
+    expect(await inTx(w, async (tx) => real.ownWebhookId?.(tx, w.connA))).toBe('hook-synthetic-1');
+    expect(await inTx(w, async (tx) => real.ownWebhookId?.(tx, w.connB))).toBeUndefined();
   });
 
   it('channelFor: a Gallabox channel from the secret store; a removed connection, a missing store or a connection of another tenant is refused', async () => {
