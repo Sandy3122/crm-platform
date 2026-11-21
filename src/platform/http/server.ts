@@ -20,6 +20,7 @@ import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
+import { registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
@@ -167,6 +168,15 @@ export function buildServer(deps: {
       registry: deps.registry,
       appSecret: deps.webhooks.appSecret,
       limiter: new RateLimiter(clock, config.rateLimit),
+    });
+    // Gallabox (PADR-081): one path token per connection; the platform's webhook secret also keys the hashes of parked events
+    registerGallaboxWebhookRoute(app, {
+      db,
+      log,
+      clock,
+      registry: deps.registry,
+      limiter: new RateLimiter(clock, config.rateLimit),
+      parkKey: deps.webhooks.appSecret,
     });
   }
 
