@@ -40,9 +40,11 @@
 // The sweep (`messaging.send_sweep`, hourly per tenant while an attempt is open) catches what the handler never saw:
 // an attempt still `queued` whose work item was dropped (its drop time passed before it ran) or dead-lettered, or is
 // gone and past its drop time plus one hour; and an attempt still `pending` long after its drop time (plus the grace
-// hour) with no live work item (a worker that died between the two transactions). It sets it `failed` with
-// `expired`, deletes the outbox row, raises the alert and the staff task for a transactional one. It never touches
-// `accepted` or `outcome_unknown`, nor a `pending` attempt whose drop time is not that far past. It also deletes every
+// hour) with no live work item (a worker that died between the two transactions). A `queued` one never left: it is
+// set `failed` with `expired`, its outbox row deleted, the alert raised and the staff task for a transactional one. A
+// `pending` one may have reached the patient: it becomes `outcome_unknown` (one alert, outbox row deleted, never failed,
+// never sent again). It never touches `accepted` or `outcome_unknown`, nor a `pending` attempt whose drop time is not
+// that far past. It also deletes every
 // outbox row past its `expires_at` (the bound on how long a recipient and a text are kept there).
 //
 // Delivery status (`applyDeliveryStatus`) never moves backwards (`mergeStatus`), is matched by the provider's message
@@ -931,7 +933,7 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
     // queued attempts with no live send item, whose item was dropped or dead-lettered, or is gone (or finished
     // without resolving the attempt) and past the attempt's drop time plus the grace hour; and pending attempts with
     // no live item that are past their drop time plus the grace hour (long stale: the call's worker died between its
-    // two transactions; the message is useless by now). Live items (ready or claimed) are the handler's; accepted and
+    // two transactions; they become `outcome_unknown`, never `failed`, because the call may have gone). Live items (ready or claimed) are the handler's; accepted and
     // outcome_unknown are never touched (status filter).
     const pastDrop = sql<boolean>`((a.drop_after is not null and a.drop_after <= ${graceCutoff})
               or (a.drop_after is null and a.created_at <= ${legacyCutoff}))`;
@@ -947,14 +949,30 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
        limit ${SWEEP_BATCH}
        for update of a skip locked`.execute(tx.db);
     for (const r of rows.rows) {
-      const alert = await failAttempt(
-        deps,
-        tx,
-        r,
-        'expired',
-        [r.status],
-        r.correlation_id ?? d.correlationId,
-      );
+      const correlationId = r.correlation_id ?? d.correlationId;
+      if (r.status === 'pending') {
+        // The worker died between its two transactions: the call may have reached the patient. Never `failed` (that
+        // would put the thread back under "needs reply" and invite a duplicate): `outcome_unknown`, one alert, the
+        // outbox row discarded, and the send is never called again.
+        const moved = await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now })
+          .where('id', '=', r.id)
+          .where('status', '=', 'pending')
+          .executeTakeFirst();
+        if (moved.numUpdatedRows === 1n) {
+          await deps.outbox.discard?.(tx, r.id);
+          alerts.push({
+            event: 'outcome_unknown',
+            tenantId: tx.tenantId,
+            attemptId: r.id,
+            ...idsOf(r),
+            correlationId,
+          });
+        }
+        continue;
+      }
+      const alert = await failAttempt(deps, tx, r, 'expired', [r.status], correlationId);
       if (alert) alerts.push(alert);
     }
     // the outbox rows past their expiry (a recipient and a text are never kept longer than the send could still go)
