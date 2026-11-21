@@ -1,12 +1,27 @@
-// Inbox processing (PADR-045, 049): the webhook route only STORES; processing is a work item enqueued in the same
-// transaction. While the tenant is suspended or in maintenance the item is held (the retry clock stops) and it
+// Inbox processing (PADR-045, 049; M4-05): the webhook route only STORES; processing is a work item enqueued in the
+// same transaction. While the tenant is suspended or in maintenance the item is held (the retry clock stops) and it
 // runs when the pause ends, so a paused tenant's notifications are accepted, never lost and never processed early.
-// For now processing marks the entry processed; creating the lead or message record arrives with M1/M11.
+//
+// A Gallabox message becomes, in ONE transaction with the completion of the item: the platform conversation row (the
+// 24-hour window and the first-touch referral), the staff thread and the identity decision (through the injected
+// `InboundIdentityPort`: the platform never imports a module), the opt-out or opt-in keyword, a `message.received`
+// event (ids only, origin `integration`) and the entry marked processed. Any failure rolls all of it back and the item
+// retries; a second run of a processed entry changes nothing. Other systems (Meta lead ads, hosted forms) are marked
+// processed, as before, until their own processing arrives.
+//
+// Nothing here logs, and no error carries a value from the payload: the sender, the name and the text are personal.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import type { EventBus } from '../events/index.ts';
+import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
+import type { ContactRef } from '../messaging/types.ts';
+import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
+import { keywordOf } from './keywords.ts';
+import type { InboundIdentityPort } from './port.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
+export const MESSAGE_RECEIVED = 'message.received';
 
 /** Call in the same transaction that stored the entry (skip it for a duplicate). */
 export async function enqueueInboxProcessing(
@@ -25,7 +40,123 @@ export async function enqueueInboxProcessing(
   });
 }
 
-export function inboundProcessKind(clock: Clock): WorkKind {
+/** Late-bound, because the port is made by the composition root after the modules exist. */
+export interface InboundWiring {
+  port: () => InboundIdentityPort | undefined;
+  bus: () => EventBus;
+}
+
+interface Entry {
+  id: string;
+  system: string;
+  routeId: string | null;
+  processed: boolean;
+  payload: unknown;
+}
+
+interface Step {
+  tx: TenantTx;
+  entry: Entry;
+  correlationId: string;
+}
+
+type Finish = (tx: TenantTx) => Promise<Outcome>;
+
+const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
+
+/** The entry, locked: a second item for the same entry waits for the first and then sees it processed. */
+async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.inbox')
+    .select(['id', 'system', 'route_id', 'processed', 'payload'])
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+  return r && { id: r.id, system: r.system, routeId: r.route_id, processed: r.processed, payload: r.payload };
+}
+
+async function markProcessed(tx: TenantTx, clock: Clock, id: string): Promise<void> {
+  await tx.db
+    .updateTable('inbound.inbox')
+    .set({ processed: true, processed_at: clock.now() })
+    .where('id', '=', id)
+    .where('processed', '=', false)
+    .execute();
+}
+
+/** The connection that owns the entry's route (during a token rotation the old route still maps to it). */
+async function connectionOf(tx: TenantTx, routeId: string): Promise<string | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select('id')
+    .where((eb) => eb.or([eb('route_id', '=', routeId), eb('previous_route_id', '=', routeId)]))
+    .executeTakeFirst();
+  return r?.id;
+}
+
+/** The key of the platform row: the digits of a phone (no "+"), or the provider's user id exactly. */
+function senderOf(
+  from: ContactRef | undefined,
+  providerUserId: string | undefined,
+): { ref: ContactRef; key: string } | undefined {
+  if (from?.kind === 'phone') return { ref: from, key: from.digits };
+  if (providerUserId !== undefined)
+    return { ref: { kind: 'provider_user', id: providerUserId }, key: providerUserId };
+  return undefined;
+}
+
+async function processGallabox(
+  s: Step,
+  clock: Clock,
+  port: InboundIdentityPort,
+  bus: EventBus,
+): Promise<Outcome | undefined> {
+  const event = parseGallaboxInbound(s.entry.payload);
+  // the route stores only accepted messages; anything else here is a stored entry we cannot read (fixed codes only)
+  if (event.kind !== 'message_received') return dead('payload_unreadable');
+  const sender = senderOf(event.from, event.providerUserId);
+  if (!sender) return dead('sender_unreadable');
+  const connectionId = s.entry.routeId ? await connectionOf(s.tx, s.entry.routeId) : undefined;
+  if (!connectionId) return dead('connection_missing');
+
+  // the platform row first: it serialises two messages of the same sender and opens the window
+  const row = await upsertConversation(s.tx, connectionId, sender.key, clock, event.referral, {
+    senderKind: sender.ref.kind,
+  });
+  const call = { tx: s.tx, registry: bus.registry, correlationId: s.correlationId };
+  const thread = await port.resolveThread({
+    ...call,
+    sender: sender.ref,
+    profileName: event.profileName,
+    conversationId: row.conversationId,
+  });
+  if (row.conversationId === null) await linkConversation(s.tx, row.id, thread.conversationId);
+
+  const keyword = keywordOf(event.text);
+  if (keyword !== undefined) {
+    // a sender with no phone has no contact point: only the platform flag records it
+    if (sender.ref.kind === 'phone') await port.recordKeyword({ ...call, sender: sender.ref, keyword });
+    if (keyword === 'opt_out') await optOut(s.tx, connectionId, sender.key, clock);
+    else await clearOptOut(s.tx, connectionId, sender.key, clock);
+  }
+
+  await bus.emit(s.tx, {
+    type: MESSAGE_RECEIVED,
+    origin: 'integration',
+    entityType: 'conversation',
+    entityId: thread.conversationId,
+    entityVersion: thread.conversationVersion,
+    correlationId: s.correlationId,
+  });
+  return undefined;
+}
+
+/**
+ * The wiring is optional only for registries that never see a Gallabox entry (the sweep and alert tests): without it a
+ * Gallabox entry goes to the dead letters with `no_identity_port`, exactly as with an unset port. Production passes it
+ * (src/platform/runtime). No default value, so the declared arity stays two.
+ */
+export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKind {
   return {
     name: INBOUND_PROCESS_KIND,
     pool: 'b',
@@ -39,28 +170,30 @@ export function inboundProcessKind(clock: Clock): WorkKind {
     deadLetterOwner: 'clinic_needs_attention',
     handler: async (ctx) => {
       const details = await ctx.details();
-      if (details.refType !== 'inbox_entry' || !details.refId)
-        return { status: 'dead', errorCode: 'bad_work_item' };
+      if (details.refType !== 'inbox_entry' || !details.refId) return dead('bad_work_item');
       const id = details.refId;
-      return ctx.inTenant(async (tx) => {
-        const r = await tx.db
-          .updateTable('inbound.inbox')
-          .set({ processed: true, processed_at: clock.now() })
-          .where('id', '=', id)
-          .where('processed', '=', false)
-          .returning('id')
-          .executeTakeFirst();
-        if (!r) {
-          // "record not found" is an error, not "nothing to do" (PADR-019); already processed is fine
-          const exists = await tx.db
-            .selectFrom('inbound.inbox')
-            .select('id')
-            .where('id', '=', id)
-            .executeTakeFirst();
-          if (!exists) return { status: 'dead' as const, errorCode: 'inbox_entry_missing' };
-        }
+      const finish: Finish = async (tx) => {
         await ctx.completeIn(tx);
-        return { status: 'done' as const };
+        return { status: 'done' };
+      };
+      return ctx.inTenant(async (tx) => {
+        const entry = await lockEntry(tx, id);
+        // "record not found" is an error, not "nothing to do" (PADR-019); already processed is fine
+        if (!entry) return dead('inbox_entry_missing');
+        if (entry.processed) return finish(tx);
+        if (entry.system === 'gallabox') {
+          const port = wiring?.port();
+          if (!wiring || !port) return dead('no_identity_port');
+          const stop = await processGallabox(
+            { tx, entry, correlationId: details.correlationId },
+            clock,
+            port,
+            wiring.bus(),
+          );
+          if (stop) return stop;
+        }
+        await markProcessed(tx, clock, id);
+        return finish(tx);
       });
     },
   };

@@ -11,6 +11,7 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
 import {
@@ -28,6 +29,12 @@ export interface Runtime {
   reporting: Reporting;
   /** the trigger, action and guard catalogue; modules add theirs at the composition root (looked up at run time) */
   automation: AutomationRegistry;
+  /**
+   * The inbox processor's identity port (M4-05). The composition root sets it once the modules exist (src/app
+   * compose.ts and worker.ts); the processor reads it at run time. Unset, a Gallabox entry goes to the dead letters
+   * with `no_identity_port` and nothing is created.
+   */
+  inbound: { port: InboundIdentityPort | undefined };
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -37,7 +44,8 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(idempotencyExpireKind(clock, () => registry));
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
-  registry.register(inboundProcessKind(clock));
+  const inbound: Runtime['inbound'] = { port: undefined };
+  registry.register(inboundProcessKind(clock, { port: () => inbound.port, bus: () => bus }));
   const reporting = createReporting({
     clock,
     registry,
@@ -57,7 +65,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation };
+  return { registry, bus, reporting, automation, inbound };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };
