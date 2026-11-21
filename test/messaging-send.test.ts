@@ -155,7 +155,6 @@ let send: SendPath;
 let pool: WorkerPool;
 let sendKindName: string;
 let nextPhone = 1000;
-let nextWa = 0;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -282,7 +281,8 @@ async function newWorld(label: string): Promise<World> {
 
 const person = () => {
   const digits = `97150000${nextPhone++}`;
-  return { digits, wa: `wa-${nextWa++}-${digits}` };
+  // the contact's key on the connection is the recipient's digits: requestSend refuses any other key (recipient_mismatch)
+  return { digits, wa: digits };
 };
 const tmpl = (name = 'appointment_reminder'): OutboundContent => ({
   kind: 'template',
@@ -789,16 +789,20 @@ describe("M4-07 isolation: tenant B cannot reach tenant A's attempts, connection
     const r = req(wa);
     consent(r, 'transactional');
     const a = ok(await request(wa, r));
-    // tamper as the owner: the composite foreign key on (tenant_id, connection_id) may refuse it outright
+    // tamper as the owner: the composite foreign key on (tenant_id, connection_id) must REFUSE it, not just be ignored
     const pg = await t.raw('postgres');
-    await pg
-      .query('update inbound.message_attempt set connection_id = $2 where id = $1', [a, wb.connB])
-      .catch(() => undefined);
+    await expect(
+      pg.query('update inbound.message_attempt set connection_id = $2 where id = $1', [a, wb.connB]),
+    ).rejects.toThrow(/foreign key|violates/);
     await drain();
     expect(wb.simA.controls.messages).toHaveLength(0);
     expect(wb.simB.controls.messages).toHaveLength(0);
     expect(channelCalls).not.toContain(wb.connA);
     expect(channelCalls).not.toContain(wb.connB);
+    // the ordinary send still goes through, with the right connection
+    expect((await attempt(wa, a))?.status).toBe('accepted');
+    expect((await attempt(wa, a))?.connection_id).toBe(wa.connA);
+    expect(wa.simA.controls.messages).toHaveLength(1);
   });
 
   it('an attempt row and a status event of tenant A are unknown to tenant B; B sees its own rows', async () => {
