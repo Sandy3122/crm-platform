@@ -1789,8 +1789,9 @@ paths:
         Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit`
         entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes
         only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller),
-        `unassigned`, `held` (held for staff) and `needs_reply` (the last message is from the person and the thread
-        is open); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
+        `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply`
+        (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired);
+        `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
       parameters:
         - name: limit
           in: query
@@ -1974,8 +1975,10 @@ paths:
         Needs `conversations.view` in the thread's Location. A message body is health data: it is included only
         with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted;
         `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text).
-        `order=oldest` (the default) pages in time order; `order=newest` pages from the latest message backwards
-        (the shared inbox). Cursor paging, no totals; a message that arrives between pages does not move a page.
+        `order=oldest` (the default) pages in the person's time order (`sent_at`); `order=newest` pages from the
+        latest message backwards in arrival order (the shared inbox: a message sent before a staff reply but received
+        after it is the newer one). Cursor paging, no totals; a message that arrives between pages does not move a
+        page. A staff reply carries its `delivery_status`.
       parameters:
         - name: id
           in: path
@@ -2053,7 +2056,8 @@ paths:
       description: >
         Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The
         Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404.
-        The answer holds the id and version only.
+        A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with
+        `errors[].code` `assignee_cannot_view` and nothing changes. The answer holds the id and version only.
       parameters:
         - name: id
           in: path
@@ -2145,6 +2149,8 @@ paths:
         transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code`
         (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`,
         `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead.
+        A reply leaves only from the connection the person wrote to: when the thread's Location is served by another
+        connection (a thread moved between Locations) it is `no_connection`.
         202: the recorded message's id only (no text, no number); accepted is not delivered.
       parameters:
         - name: id
@@ -6883,7 +6889,11 @@ components:
           description: The 24-hour window the person's last message opened is still open (a text reply is allowed).
         window_expires_at: { type: [string, 'null'], format: date-time }
         opted_out: { type: boolean, description: The person sent STOP (marketing is refused). }
-        needs_reply: { type: boolean, description: The last message is from the person and the thread is open. }
+        needs_reply:
+          type: boolean
+          description: >
+            The thread is open and its last message (by arrival, not by the person's send time) is from the person, or
+            is a staff reply whose send failed or expired.
         contact_display_name:
           type: string
           description: >
@@ -6921,6 +6931,14 @@ components:
         provider_message_id: { type: [string, 'null'], maxLength: 200 }
         sent_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+        delivery_status:
+          type: string
+          enum: [queued, accepted, sent, delivered, read, failed]
+          description: >
+            A staff reply's delivery state (M4-08): `queued` (waiting for or in its send), `accepted` (the provider
+            took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused,
+            failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and
+            while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
     MessageStubPage:
       type: object
       required: [data, next_cursor]

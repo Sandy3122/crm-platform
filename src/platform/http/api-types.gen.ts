@@ -771,7 +771,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller), `unassigned`, `held` (held for staff) and `needs_reply` (the last message is from the person and the thread is open); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
          */
         get: operations["listConversations"];
         put?: never;
@@ -819,7 +819,7 @@ export interface paths {
         };
         /**
          * The messages of a conversation
-         * @description Needs `conversations.view` in the thread's Location. A message body is health data: it is included only with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted; `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text). `order=oldest` (the default) pages in time order; `order=newest` pages from the latest message backwards (the shared inbox). Cursor paging, no totals; a message that arrives between pages does not move a page.
+         * @description Needs `conversations.view` in the thread's Location. A message body is health data: it is included only with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted; `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text). `order=oldest` (the default) pages in the person's time order (`sent_at`); `order=newest` pages from the latest message backwards in arrival order (the shared inbox: a message sent before a staff reply but received after it is the newer one). Cursor paging, no totals; a message that arrives between pages does not move a page. A staff reply carries its `delivery_status`.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -845,7 +845,7 @@ export interface paths {
         put?: never;
         /**
          * Assign a conversation to a staff member
-         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404. The answer holds the id and version only.
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404. A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with `errors[].code` `assignee_cannot_view` and nothing changes. The answer holds the id and version only.
          */
         post: operations["assignConversation"];
         delete?: never;
@@ -885,7 +885,7 @@ export interface paths {
         put?: never;
         /**
          * Reply on a conversation through the send path
-         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. 202: the recorded message's id only (no text, no number); accepted is not delivered.
+         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. A reply leaves only from the connection the person wrote to: when the thread's Location is served by another connection (a thread moved between Locations) it is `no_connection`. 202: the recorded message's id only (no text, no number); accepted is not delivered.
          */
         post: operations["replyToConversation"];
         delete?: never;
@@ -3378,7 +3378,7 @@ export interface components {
             window_expires_at?: string | null;
             /** @description The person sent STOP (marketing is refused). */
             opted_out?: boolean;
-            /** @description The last message is from the person and the thread is open. */
+            /** @description The thread is open and its last message (by arrival, not by the person's send time) is from the person, or is a staff reply whose send failed or expired. */
             needs_reply?: boolean;
             /** @description The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the thread has no Contact, and on the read of one conversation (follow `contact_id`). */
             contact_display_name?: string;
@@ -3404,6 +3404,11 @@ export interface components {
             sent_at: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description A staff reply's delivery state (M4-08): `queued` (waiting for or in its send), `accepted` (the provider took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused, failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
+             * @enum {string}
+             */
+            delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
         };
         MessageStubPage: {
             data: components["schemas"]["ConversationMessage"][];
