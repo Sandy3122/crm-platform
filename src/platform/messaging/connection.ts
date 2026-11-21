@@ -20,6 +20,7 @@ import { connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
 import { scheduleSilenceCheck } from './silence.ts';
 import { scheduleConnectionChecks } from './templates.ts';
@@ -362,13 +363,17 @@ export async function setConnectionPaused(
 ): Promise<void> {
   const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
   if (!stored) throw new ConnectionError('not_found');
-  await deps.db.withConnector(tenantId, (tx) =>
+  // the status guard: a removal that lands between the read above and this update is never turned into a pause or
+  // a resume; it answers like an unknown connection
+  const updated = await deps.db.withConnector(tenantId, (tx) =>
     tx.db
       .updateTable('inbound.whatsapp_connection')
       .set({ status: paused ? 'disabled' : 'active' })
       .where('id', '=', connectionId)
-      .execute(),
+      .where('status', '<>', 'removed')
+      .executeTakeFirst(),
   );
+  if (updated.numUpdatedRows !== 1n) throw new ConnectionError('not_found');
   if (paused) return;
   await deps.db.withTenant(tenantId, async (tx) => {
     const waiting = await tx.db
@@ -385,7 +390,9 @@ export async function setConnectionPaused(
  * Rotate the webhook token. The new route is claimed and the connection answers to BOTH routes (the old one is kept in
  * `previous_route_id`), the provider's webhook is moved to the new URL, and only then is the old route disconnected, so
  * no event is refused in between. If the provider refuses, the new route is released and the old token stays. (If the
- * provider applied the change but the answer was lost, the reconcile of M4-06 puts the webhook right.)
+ * provider applied the change but the answer was lost, the reconcile of M4-06 puts the webhook right.) A webhook the
+ * provider no longer knows (`not_found`: deleted in the provider's own screen) is replaced by a new one for the new
+ * token, and its id is stored.
  */
 export async function rotateWebhookToken(
   deps: ConnectDeps,
@@ -412,11 +419,17 @@ export async function rotateWebhookToken(
     return routeId;
   });
 
+  const registration = { callbackUrl: callbackUrl(deps.callbackBase, token), events: WEBHOOK_EVENTS };
+  let webhookId = stored.webhookId;
   try {
-    await channel.reRegisterWebhook(stored.webhookId, {
-      callbackUrl: callbackUrl(deps.callbackBase, token),
-      events: WEBHOOK_EVENTS,
-    });
+    try {
+      await channel.reRegisterWebhook(stored.webhookId, registration);
+    } catch (e) {
+      // the provider no longer knows our webhook (deleted in its own screen): a new one is registered for the new
+      // token and its id is stored below. Any other provider error is not a deleted webhook: the old token stays.
+      if (!isMessagingError(e) || e.code !== 'not_found') throw e;
+      webhookId = (await channel.registerWebhook(registration)).providerWebhookId;
+    }
   } catch {
     // back to the old token: the connection points at the old route again, the new route is released
     await deps.db
@@ -441,7 +454,7 @@ export async function rotateWebhookToken(
     await disconnectRoute(tx, stored.routeId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
-      .set({ previous_route_id: null })
+      .set({ previous_route_id: null, provider_webhook_id: webhookId })
       .where('id', '=', connectionId)
       .execute();
   });

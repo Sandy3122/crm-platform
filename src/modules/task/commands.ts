@@ -520,6 +520,12 @@ export interface StricterTemplateInput {
   /** names the change the one admin alert is for (the new meta category or the template version) */
   metaCategory?: string;
   version?: number;
+  /**
+   * When true, each change (the `metaCategory` or `version` above) gets its own deadline task per booking, so a second
+   * genuine change of the same template creates new tasks (M4-06 fix item 3: the template sync sets it). Without it a
+   * visit gets one deadline task per template, whatever the number of changes (the M1-12 behaviour other callers keep).
+   */
+  deadlinePerChange?: boolean;
   bookings: { bookingId: string; contactId?: string | null; startsAt: Date; locationId: string }[];
 }
 
@@ -571,7 +577,10 @@ export async function deadlineTasksForStricterTemplate(
         locationId: b.locationId,
         bookingId: b.bookingId,
         dueAt: due,
-        executionKey: `deadline:${input.templateId}:${b.bookingId}`,
+        executionKey:
+          input.deadlinePerChange === true
+            ? `deadline:${input.templateId}:${change}:${b.bookingId}`
+            : `deadline:${input.templateId}:${b.bookingId}`,
       });
     const contactId = b.contactId ?? null;
     if (contactId === null) {
