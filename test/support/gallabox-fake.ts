@@ -23,6 +23,8 @@ export const PLANTED = {
   accessToken: 'PLANTED-ACCESS-TOKEN-xyz-1111',
   adminPassword: 'PLANTED-ADMIN-PASSWORD-xyz-2222',
   adminUsername: 'PLANTED-ADMIN-USER-xyz-3333',
+  apiKey: 'PLANTED-CHANNEL-API-KEY-xyz-6666',
+  webhookSecret: 'PLANTED-WEBHOOK-SECRET-xyz-7777',
   apiEndpoint: 'https://PLANTED-ENDPOINT.example.invalid/xyz-4444',
 } as const;
 
@@ -70,6 +72,16 @@ export class GallaboxFake {
   loseNext: { reached: boolean } | undefined;
   /** the next send is accepted and then never answered (a hang) */
   hangNext = false;
+  /** the next send is accepted, its headers are sent, and its body stalls half way */
+  hangBodyNext = false;
+  /** the next send is answered with a body far over any sane size */
+  bigNext = false;
+  /** the list endpoints answer an object instead of a list */
+  listsAsObject = false;
+  /** the records (not the path) of the template list belong to this account */
+  recordsAccountId: string | undefined;
+  /** where a 'redirect' fault points */
+  redirectTo = 'https://elsewhere.example.invalid/steal';
   rateLimit = { limit: 60, remaining: 59, reset: Math.floor(Date.now() / 1000) + 60 };
   #seq = 0;
 
@@ -133,6 +145,7 @@ export class GallaboxFake {
         adminUsername: PLANTED.adminUsername,
         adminPassword: PLANTED.adminPassword,
         accessToken: PLANTED.accessToken,
+        apiKey: PLANTED.apiKey,
         wabaId: 'waba-synthetic',
         provider: 'dialog360',
         mode: 'live',
@@ -161,7 +174,7 @@ export class GallaboxFake {
     // faults first
     if (this.failAllWith === 'drop') return void req.socket.destroy();
     if (this.failAllWith === 'redirect') {
-      res.writeHead(302, { location: 'https://elsewhere.example.invalid/steal' });
+      res.writeHead(302, { location: this.redirectTo });
       return void res.end();
     }
     if (this.failAllWith === 'html') {
@@ -173,6 +186,8 @@ export class GallaboxFake {
 
     const path = url.pathname;
     const m = req.method;
+    if (this.listsAsObject && m === 'GET' && /(whatsappTemplates|\/webhooks)$/.test(path))
+      return this.#json(res, 200, { data: [] });
     const b = (body ?? {}) as Record<string, any>; // biome-ignore lint/suspicious/noExplicitAny: loose JSON
 
     if (m === 'POST' && path === '/devapi/messages/whatsapp') return this.#send(res, req, b);
@@ -199,6 +214,7 @@ export class GallaboxFake {
         200,
         this.#templates.map((t) => ({
           ...t,
+          ...(this.recordsAccountId ? { accountId: this.recordsAccountId } : {}),
           account: { id: this.accountId, name: 'Synthetic' },
           channel: this.#channelRecord(),
         })),
@@ -231,6 +247,7 @@ export class GallaboxFake {
           disabled: w.disabled,
           requestUrl: w.requestUrl, // carries our path token: the client must drop it
           requestMethod: 'POST',
+          secret: PLANTED.webhookSecret,
           requestFailedCount: 0,
         })),
       );
@@ -280,6 +297,16 @@ export class GallaboxFake {
       this.hangNext = false;
       if (lose?.reached) req.socket.destroy(); // accepted, then the answer was lost
       return; // a hang: no answer at all
+    }
+    if (this.hangBodyNext) {
+      this.hangBodyNext = false;
+      res.writeHead(202, { 'content-type': 'application/json' });
+      res.write('{"id":'); // and never ends
+      return;
+    }
+    if (this.bigNext) {
+      this.bigNext = false;
+      return this.#json(res, 202, { id, status: 'ACCEPTED', message: 'x'.repeat(2_000_000) });
     }
     this.#json(res, 202, { id, status: 'ACCEPTED', message: 'Message received and being sent to recipient' });
   }

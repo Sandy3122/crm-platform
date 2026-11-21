@@ -2,6 +2,8 @@
 // simulator runs here ("one contract suite, two implementations"), plus what only a real HTTP client can get wrong:
 // the headers, the keys never in a URL, no raw body anywhere, no hidden retry, timeouts, redirects, and the health check
 // scoped to our own channel and account.
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -179,11 +181,34 @@ describe('errors are classified by status code and never quote anything', () => 
     expect(((await errorOf(client().listTemplates())) as { code: string }).code).toBe('unavailable');
   });
 
-  it('a redirect is refused and never followed, so the key headers cannot be sent elsewhere', async () => {
-    fake.failAllWith = 'redirect';
-    const e = await errorOf(client().listTemplates());
-    expect((e as { code: string }).code).toBe('unavailable');
-    expect(fake.requests).toHaveLength(1);
+  it('a redirect is refused and never followed: a reachable target receives nothing, not even the key headers', async () => {
+    const seen: http.IncomingHttpHeaders[] = [];
+    const target = http.createServer((req, res) => {
+      seen.push(req.headers);
+      res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+    });
+    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+    try {
+      fake.redirectTo = `http://127.0.0.1:${(target.address() as AddressInfo).port}/steal`;
+      fake.failAllWith = 'redirect';
+      // a control: a client that does follow redirects WOULD reach the target, so the test can fail
+      await fetch(`${fake.baseUrl}/devapi/webhooks`, { headers: { apiKey: FAKE_KEY } }).catch(
+        () => undefined,
+      );
+      expect(seen.length).toBe(1);
+      seen.length = 0;
+      const e = await errorOf(client().listTemplates());
+      expect((e as { code: string }).code).toBe('unavailable');
+      expect(seen).toEqual([]); // nothing reached the target
+    } finally {
+      await new Promise<void>((resolve) => target.close(() => resolve()));
+    }
+  });
+
+  it('a 3xx without a Location is not an acceptance, even with an id in its body', async () => {
+    fake.failAllWith = 300;
+    const e = await errorOf(client().send(text()));
+    expect((e as { code: string }).code).toBe('outcome_unknown');
   });
 
   it('a timeout after sending is an unknown outcome and the send is made exactly once', async () => {
@@ -205,6 +230,92 @@ describe('errors are classified by status code and never quote anything', () => 
     expect((e as { code: string }).code).toBe('auth_failed');
     expect(JSON.stringify(e, Object.getOwnPropertyNames(e as object))).not.toContain('PLANTED-KEY-LEAK');
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe('review findings (2026-11-21)', () => {
+  it('a body that stalls after the headers is cut by the same deadline: one POST, an unknown outcome, no hang', async () => {
+    fake.hangBodyNext = true;
+    const t0 = Date.now();
+    const e = await errorOf(client({ timeoutMs: 300 }).send(text()));
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(e as { code: string; sent: string }).toMatchObject({ code: 'outcome_unknown', sent: 'unknown' });
+    expect(
+      fake.requests.filter((r) => r.method === 'POST' && r.url === '/devapi/messages/whatsapp'),
+    ).toHaveLength(1);
+  });
+
+  it('an answer far over the size cap is refused: an unknown outcome on a send', async () => {
+    fake.bigNext = true;
+    expect(((await errorOf(client().send(text()))) as { code: string }).code).toBe('outcome_unknown');
+  });
+
+  it('a rate-limit observer that throws changes nothing: the accepted send still returns its receipt, health still answers', async () => {
+    const ch = client({
+      onRateLimit: () => {
+        throw new Error('limiter down: PLANTED-OBSERVER-LEAK');
+      },
+    });
+    const r = await ch.send(text());
+    expect(r.providerMessageId.length).toBeGreaterThan(0);
+    expect((await ch.health()).ok).toBe(true);
+  });
+
+  it('a list answer that is not a list is unavailable, never an empty list (which would register a duplicate webhook)', async () => {
+    fake.listsAsObject = true;
+    const ch = client();
+    expect(((await errorOf(ch.listTemplates())) as { code: string }).code).toBe('unavailable');
+    expect(((await errorOf(ch.listWebhooks([]))) as { code: string }).code).toBe('unavailable');
+    expect((await ch.health()).ok).toBe(false);
+  });
+
+  it('a lone surrogate in an id is a refused call, never a thrown URIError, and the client is still usable', async () => {
+    const ch = client();
+    for (const bad of [
+      ch.readStatus('\uD800'),
+      ch.removeWebhook('\uD800'),
+      ch.reRegisterWebhook('\uD800', {
+        callbackUrl: 'https://crm.example.invalid/x',
+        events: ['message_status'],
+      }),
+    ]) {
+      const e = await errorOf(bad);
+      expect(isMessagingError(e), String(e)).toBe(true);
+    }
+    const weird = client({ accountId: '\uD800' });
+    expect(isMessagingError(await errorOf(weird.listTemplates()))).toBe(true);
+    expect((await weird.health()).ok).toBe(false);
+  });
+
+  it('refuses a base address that is not https (or the local machine), without naming it', () => {
+    for (const bad of [
+      'http://server.gallabox.com',
+      'ftp://x',
+      'https://',
+      'not a url',
+      'https://a.example/b/c',
+    ]) {
+      expect(() => client({ baseUrl: bad })).toThrow('gallabox: the base address must be https');
+    }
+  });
+
+  it('records of another account in a 200 answer are not ours: not ok, and no template of theirs is listed', async () => {
+    fake.recordsAccountId = 'acct-someone-else'; // the path is ours, the records are not: the filter is the only defence
+    const ch = client();
+    expect((await ch.health()).ok).toBe(false);
+    expect(await ch.listTemplates()).toEqual([]);
+  });
+
+  it('ignores a channel record that belongs to another channel id for the health fields', async () => {
+    const h = await client({ channelId: FAKE_CHANNEL }).health();
+    expect(h.ok).toBe(true);
+  });
+
+  it('a non-integer failure code is ignored', async () => {
+    const ch = client();
+    const r = await ch.send(text());
+    fake.applyStatus(r.providerMessageId, 'failed', [131026]);
+    expect((await ch.readStatus(r.providerMessageId)).failureCodes).toEqual([131026]);
   });
 });
 
@@ -231,6 +342,9 @@ describe('nothing secret leaves the client (planted-secret and log-capture tests
     PLANTED.adminPassword,
     PLANTED.adminUsername,
     PLANTED.apiEndpoint,
+    PLANTED.apiKey,
+    PLANTED.webhookSecret,
+    '+971500000000', // the channel's own number in the record
     FAKE_KEY,
     FAKE_SECRET,
     'planted-webhook.example.invalid',
@@ -415,6 +529,6 @@ describe('mutation checks on the client', () => {
         await f.stop();
       }
     }
-    expect(broken.length).toBeGreaterThan(0);
+    expect(broken).toContain('no error message or property carries a number, text or id from the request');
   });
 });
