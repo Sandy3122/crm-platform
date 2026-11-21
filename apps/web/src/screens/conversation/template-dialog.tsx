@@ -20,7 +20,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { t } from '@/records/t';
 import { useTemplates } from './data';
-import { refusalWords } from './words';
+import { languageName, refusalWords, templateTitle } from './words';
 
 type Body = { template_name: string; language: string; body_values: Record<string, string> };
 
@@ -30,6 +30,7 @@ export default function TemplateDialog({
   id,
   reason,
   optedOut,
+  detached = false,
   send,
   onClose,
 }: {
@@ -37,6 +38,8 @@ export default function TemplateDialog({
   /** why the dialog opened by itself (the window closed), or null when the person pressed the button */
   reason: string | null;
   optedOut: boolean;
+  /** the thread has no person any more: a refusal of a closed thread is then said in the detached words */
+  detached?: boolean;
   send: (body: Body) => Promise<{ error: unknown; skipped: boolean }>;
   onClose: () => void;
 }) {
@@ -55,7 +58,7 @@ export default function TemplateDialog({
       const out = await send({ template_name: chosen.name, language: chosen.language, body_values: {} });
       if (out.skipped) return;
       if (out.error) {
-        setMessage(refusalWords(out.error));
+        setMessage(refusalWords(out.error, { detached }));
         return;
       }
       toast(t('inbox.template.queued', 'Template queued to send'));
@@ -125,10 +128,10 @@ export default function TemplateDialog({
                   className="rounded-[var(--radius-control)] border border-[var(--color-line)] p-2"
                 >
                   <span className="flex min-w-0 flex-col">
-                    <span className="break-all font-medium">{r.name}</span>
+                    <span className="break-words font-medium">{templateTitle(r.name)}</span>
                     <span className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
                       {[
-                        r.language,
+                        languageName(r.language),
                         marketing
                           ? t('inbox.template.marketing', 'Marketing')
                           : t('inbox.template.transactional', 'Transactional'),

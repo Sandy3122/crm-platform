@@ -132,10 +132,15 @@ export function ConversationList({
     >
       <TabList
         aria-label={t('inbox.tabs', 'Conversation filters')}
-        className="overflow-x-auto rounded-none border-b border-[var(--color-line)] bg-transparent p-1"
+        className="overflow-x-auto rounded-none border-b border-[var(--color-line)] p-1"
       >
         {FILTERS.map((f) => (
-          <Tab key={f} id={f} className="shrink-0 whitespace-nowrap">
+          <Tab
+            key={f}
+            id={f}
+            // the track stays; the open tab also carries an accent underline, so it is not told by colour alone
+            className="shrink-0 whitespace-nowrap [border-block-end:2px_solid_transparent] data-[selected]:[border-block-end-color:var(--color-accent)]"
+          >
             {TAB_WORDS[f]()}
           </Tab>
         ))}

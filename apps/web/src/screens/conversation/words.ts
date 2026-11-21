@@ -24,8 +24,41 @@ export function refusalCode(error: unknown): string {
 export const outsideWindowWord = (): string =>
   t('inbox.refusal.outside_window', 'The 24-hour window has closed, so only a template can be sent.');
 
+/** A thread with no person behind it any more (erased or detached): nothing can be sent on it. */
+export const detachedWords = (): string =>
+  t('inbox.detached', 'This conversation is no longer linked to a {patient}, so nothing can be sent on it.', {
+    patient: patientWord(),
+  });
+
+/** What to do after a message did not reach the person. */
+export const failedNextWords = (): string => t('inbox.delivery.failed.next', 'Try again or send a template.');
+
+/** "{count} new message(s)" for the polite announcement of messages that arrived while the thread was open. */
+export const newMessagesWords = (count: number): string =>
+  count === 1
+    ? t('inbox.newMessages.one', '1 new message')
+    : t('inbox.newMessages.many', '{count} new messages', { count: num(count) });
+
+/** A template's name as a title: the machine name "visit_reminder" reads "Visit reminder". */
+export function templateTitle(name: string): string {
+  const spaced = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return upperFirst(spaced || name);
+}
+
+/** A language code ("en", "en_US") as the language's name in the active language; the code itself when it is unknown. */
+export function languageName(code: string): string {
+  try {
+    const name = new Intl.DisplayNames([i18n.locale || 'en'], { type: 'language', fallback: 'none' }).of(
+      code.replace(/_/g, '-'),
+    );
+    return name || code;
+  } catch {
+    return code;
+  }
+}
+
 /** A refusal in words. Unknown codes fall back to the generic wording of the API client, never to the code. */
-export function refusalWords(error: unknown): string {
+export function refusalWords(error: unknown, opts: { detached?: boolean } = {}): string {
   if (!(error instanceof ApiError))
     return t(
       'form.offline',
@@ -79,6 +112,8 @@ export function refusalWords(error: unknown): string {
         { patient: patientWord() },
       );
     case 'conversation_closed':
+      // a thread whose person was erased or detached cannot be reopened: it has words of its own
+      if (opts.detached) return detachedWords();
       return t('inbox.refusal.conversation_closed', 'This conversation is resolved. Reopen it first.');
     default:
       return problemMessage(error);
