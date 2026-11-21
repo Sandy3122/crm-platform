@@ -154,7 +154,8 @@ function staffTaskPort(clock: Clock, registry: WorkRegistry) {
   };
 }
 
-function channelForPort(clock: Clock, secrets: SecretStore | undefined) {
+/** The channel of a stored connection, from the secret store (the Gallabox client is the only reader of the secret). */
+export function channelForPort(clock: Clock, secrets: SecretStore | undefined) {
   return async (connectionId: string, tx: TenantTx): Promise<MessagingChannel> => {
     const c = await tx.db
       .selectFrom('inbound.whatsapp_connection')

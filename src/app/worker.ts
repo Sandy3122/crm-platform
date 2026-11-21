@@ -26,6 +26,7 @@ import { createUniteAlerts } from '../platform/unite/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
+import { registerMessagingCheckPorts } from './template-ports.ts';
 
 const config = loadConfig();
 const rootLogger = createLogger({ clock: systemClock });
@@ -61,6 +62,14 @@ registerSendPath(runtime, {
   metrics: new MetricsRegistry(),
   ...(secrets ? { secrets } : {}),
   ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
+});
+// the connection checks (M4-06): template sync, health and reconcile, with real alerts (the API registers the same kinds)
+registerMessagingCheckPorts(runtime, {
+  db,
+  clock: systemClock,
+  logger: rootLogger,
+  metrics: new MetricsRegistry(),
+  ...(secrets ? { secrets } : {}),
 });
 // the Unite poll (the API registers the same kind to enqueue it)
 registerUniteKinds(runtime.registry, {

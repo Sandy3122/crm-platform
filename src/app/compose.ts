@@ -81,6 +81,7 @@ import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/view
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
+import { registerMessagingCheckPorts } from './template-ports.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -176,6 +177,15 @@ export function composeRuntime(
     metrics: new MetricsRegistry(),
     ...(send?.secrets ? { secrets: send.secrets } : {}),
     ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
+  });
+  // the connection checks (M4-06): template sync, health, reconcile; the API enqueues them (a new connection, a
+  // Template.Status event), the worker runs them with the same ports
+  registerMessagingCheckPorts(runtime, {
+    db,
+    clock,
+    logger: send?.logger ?? createLogger({ clock }),
+    metrics: new MetricsRegistry(),
+    ...(send?.secrets ? { secrets: send.secrets } : {}),
   });
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
