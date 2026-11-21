@@ -334,16 +334,25 @@ export async function upsertConversation(
   contactWaId: string,
   clock: Clock,
   referral?: unknown,
-): Promise<{ id: string; windowExpiresAt: Date; isNew: boolean }> {
+  opts: { senderKind?: 'phone' | 'provider_user' } = {},
+): Promise<{
+  id: string;
+  windowExpiresAt: Date;
+  isNew: boolean;
+  conversationId: string | null;
+  senderKind: 'phone' | 'provider_user';
+}> {
   const now = clock.now();
   const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
   // One statement: two webhooks at once cannot collide (a unique-key error would carry the phone number).
+  // The first touch is written once, with the sender's first message; a later message never changes it.
   const row = await tx.db
     .insertInto('inbound.whatsapp_conversation')
     .values({
       connection_id: connectionId,
       contact_wa_id: contactWaId,
+      sender_kind: opts.senderKind ?? 'phone',
       last_inbound_at: now,
       window_expires_at: windowEnd,
       created_at: now,
@@ -355,9 +364,31 @@ export async function upsertConversation(
         .columns(['tenant_id', 'connection_id', 'contact_wa_id'])
         .doUpdateSet({ last_inbound_at: now, window_expires_at: windowEnd, updated_at: now }),
     )
-    .returning(['id', 'window_expires_at', sql<boolean>`(xmax = 0)`.as('inserted')])
+    .returning([
+      'id',
+      'window_expires_at',
+      'conversation_id',
+      'sender_kind',
+      sql<boolean>`(xmax = 0)`.as('inserted'),
+    ])
     .executeTakeFirstOrThrow();
-  return { id: row.id, windowExpiresAt: row.window_expires_at, isNew: row.inserted };
+  return {
+    id: row.id,
+    windowExpiresAt: row.window_expires_at,
+    isNew: row.inserted,
+    conversationId: row.conversation_id,
+    senderKind: row.sender_kind,
+  };
+}
+
+/** Links the platform row to its staff thread (set once; a later call with another id changes nothing). */
+export async function linkConversation(tx: TenantTx, rowId: string, conversationId: string): Promise<void> {
+  await tx.db
+    .updateTable('inbound.whatsapp_conversation')
+    .set({ conversation_id: conversationId })
+    .where('id', '=', rowId)
+    .where('conversation_id', 'is', null)
+    .execute();
 }
 
 export function isWindowOpen(windowExpiresAt: Date, clock: Clock): boolean {
@@ -376,6 +407,22 @@ export async function optOut(
     .set({ opted_out: true, opted_out_at: now, updated_at: now })
     .where('connection_id', '=', connectionId)
     .where('contact_wa_id', '=', contactWaId)
+    .execute();
+}
+
+/** An opt-in keyword after an opt-out: the flag follows the newest keyword (the consent records themselves are kept). */
+export async function clearOptOut(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+  clock: Clock,
+): Promise<void> {
+  await tx.db
+    .updateTable('inbound.whatsapp_conversation')
+    .set({ opted_out: false, opted_out_at: null, updated_at: clock.now() })
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .where('opted_out', '=', true)
     .execute();
 }
 

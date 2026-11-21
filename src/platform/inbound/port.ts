@@ -1,0 +1,51 @@
+// The seam between the inbox processor (platform) and the people and threads it needs (feature modules), M4-05.
+// The platform never imports a module (.dependency-cruiser.cjs), so the processor calls this port and the composition
+// root (src/app/inbound-identity.ts) implements it with the contact and conversation modules, as the erasure hook and
+// the merge movers are joined.
+//
+// Every call runs INSIDE the processing transaction (the one that also completes the work item): it receives that
+// transaction and never opens its own. A throw rolls back everything of the entry and the item retries.
+// Nothing passed here or returned may be logged: the sender and the profile name are personal data.
+import type { TenantTx } from '../db/index.ts';
+import type { ContactRef } from '../messaging/types.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import type { Keyword } from './keywords.ts';
+
+/** What every call carries: the processing transaction, the registry (for feed entries) and the correlation id. */
+export interface InboundCall {
+  readonly tx: TenantTx;
+  readonly registry: WorkRegistry;
+  readonly correlationId: string;
+}
+
+export interface ThreadRequest extends InboundCall {
+  /** A phone sender (digits, no "+") or a provider user id for a sender with no phone number. */
+  readonly sender: ContactRef;
+  /** The provider's profile name, for a Contact that has to be created. Personal data. */
+  readonly profileName: string | undefined;
+  /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
+  readonly conversationId: string | null;
+}
+
+export interface ThreadAnswer {
+  /** The staff thread of this sender: attached to exactly one Contact, or held for staff. */
+  readonly conversationId: string;
+  readonly conversationVersion: number;
+}
+
+export interface KeywordRequest extends InboundCall {
+  /** Only a phone sender has a contact point to record consent on. */
+  readonly sender: { readonly kind: 'phone'; readonly digits: string };
+  readonly keyword: Keyword;
+}
+
+export interface InboundIdentityPort {
+  /**
+   * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
+   * `integration`) with the phone; two or more, or a sender with no phone, give a thread held for staff that names
+   * no candidate anywhere. An existing link is returned as it is.
+   */
+  resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
+  /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
+  recordKeyword(req: KeywordRequest): Promise<void>;
+}
