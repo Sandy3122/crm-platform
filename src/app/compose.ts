@@ -78,6 +78,7 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
@@ -162,6 +163,8 @@ export function composeRuntime(
 ): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
+  // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
+  runtime.inbound.port = createInboundIdentity({ clock });
   // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // module work kinds: the API enqueues them, the worker runs them

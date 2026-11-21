@@ -23,6 +23,7 @@ import { createSilenceAlert, registerMessagingKinds } from '../platform/messagin
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 
 const config = loadConfig();
@@ -33,6 +34,8 @@ const log = rootLogger.with({
 });
 const db = new Database(config.db);
 const runtime = buildRuntime(systemClock);
+// the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
+runtime.inbound.port = createInboundIdentity({ clock: systemClock });
 // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
 registerContactGuards(runtime.automation);
 // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
