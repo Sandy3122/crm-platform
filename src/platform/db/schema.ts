@@ -1007,6 +1007,7 @@ export interface WhatsAppConversationTable {
   tenant_id: TenantId;
   id: Generated<string>;
   connection_id: string;
+  /** digits without "+" for a phone sender; the provider's user id exactly for a sender with no phone (000039) */
   contact_wa_id: string;
   last_inbound_at: Timestamp;
   window_expires_at: Timestamp;
@@ -1015,6 +1016,9 @@ export interface WhatsAppConversationTable {
   first_touch_referral: unknown | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** the staff thread (conversation.conversation) of this sender, once processed (000039); no foreign key */
+  conversation_id: string | null;
+  sender_kind: Generated<'phone' | 'provider_user'>;
 }
 
 export interface WhatsAppConsentTable {
