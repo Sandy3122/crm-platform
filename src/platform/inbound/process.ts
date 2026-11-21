@@ -5,8 +5,9 @@
 // A Gallabox message becomes, in ONE transaction with the completion of the item: the platform conversation row (the
 // 24-hour window and the first-touch referral), the staff thread and the identity decision (through the injected
 // `InboundIdentityPort`: the platform never imports a module), the opt-out or opt-in keyword, the message on the staff
-// thread (M4-08, through the same port), a `message.received` event (ids only, origin `integration`) and the entry
-// marked processed. Any failure rolls all of it back and the item
+// thread (M4-08, through the same port), a `message.received` event (ids only, origin `integration`, the thread's
+// version after the message; only when a message was recorded) and the entry marked processed. Any failure rolls all
+// of it back and the item
 // retries; a second run of a processed entry changes nothing. Other systems (Meta lead ads, hosted forms) are marked
 // processed, as before, until their own processing arrives.
 //
@@ -153,7 +154,7 @@ async function processGallabox(
 
   // the message on its staff thread (M4-08): the text only for a text message (a button or list reply is a code the
   // keyword rule reads, not a message body); the patient's time; a retried entry adds nothing (provider id)
-  await port.recordMessage({
+  const recorded = await port.recordMessage({
     ...call,
     conversationId: thread.conversationId,
     body: event.messageType === 'text' ? (event.text ?? null) : null,
@@ -161,14 +162,17 @@ async function processGallabox(
     sentAt,
   });
 
-  await bus.emit(s.tx, {
-    type: MESSAGE_RECEIVED,
-    origin: 'integration',
-    entityType: 'conversation',
-    entityId: thread.conversationId,
-    entityVersion: thread.conversationVersion,
-    correlationId: s.correlationId,
-  });
+  // the event says a message is on the thread, at the version that holds it; nothing recorded (a provider id already
+  // stored), no event
+  if (recorded !== undefined)
+    await bus.emit(s.tx, {
+      type: MESSAGE_RECEIVED,
+      origin: 'integration',
+      entityType: 'conversation',
+      entityId: thread.conversationId,
+      entityVersion: recorded.conversationVersion,
+      correlationId: s.correlationId,
+    });
   return undefined;
 }
 

@@ -11,7 +11,9 @@
 // Location of a new Contact or thread: the connection has no Location mapping yet, so the tenant's first Location
 // (oldest, then id), and an attached Contact's own Location when it has one.
 //
-// History (M4-08): every processed message is written on its thread (`recordMessage`), the text only for a text message.
+// History (M4-08): every processed message is written on its thread (`recordMessage`), the text only for a text message;
+// a resolved thread is opened again by it. A thread detached by an erasure counts as gone: the sender gets a new thread
+// (attached or held, as for a first message) and the platform row is relinked, so a message is never dropped.
 //
 // Keywords: the opt-out or opt-in is a record on the CONTACT POINT (no Contact), source `reply_stop` or `reply_start`.
 // A number-level record stops every Contact on a shared number, survives an erasure of one Contact (erasure removes
@@ -34,6 +36,7 @@ import type {
   InboundIdentityPort,
   KeywordRequest,
   KeywordResult,
+  MessageRecorded,
   MessageRecordRequest,
   ThreadAnswer,
   ThreadRequest,
@@ -154,9 +157,10 @@ async function resolveThread(clock: Clock, req: ThreadRequest): Promise<ThreadAn
   let relink = false;
   if (req.conversationId !== null) {
     const existing = await getConversation(req.tx, req.conversationId);
-    if (existing) return answer(existing);
-    // The linked thread is gone (an erased or merged Contact took it). Never let that block this sender for ever: a new
-    // thread is made as for a first message and the platform row's link is replaced.
+    if (existing && existing.identityState !== 'detached') return answer(existing);
+    // The linked thread is gone, or detached by an erasure (an erased person's thread takes no new message). Never let
+    // that block this sender for ever or drop the message: a new thread is made as for a first message and the
+    // platform row's link is replaced.
     relink = true;
   }
   if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink);
@@ -196,15 +200,16 @@ async function recordKeyword(clock: Clock, req: KeywordRequest): Promise<Keyword
 
 /**
  * The message on its staff thread (M4-08), through the conversation module's history command: idempotent on the
- * provider id, written on a closed thread too, skipped on a thread detached by an erasure; another tenant's thread is
- * not found (RLS) and throws, so nothing is written.
+ * provider id (a repeat answers undefined), written on a closed thread too (which opens it again), skipped on a thread
+ * detached by an erasure; another tenant's thread is not found (RLS) and throws, so nothing is written.
  */
-async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<void> {
-  await recordInboundMessage(ctxOf(clock, req), req.conversationId, {
+async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<MessageRecorded | undefined> {
+  const r = await recordInboundMessage(ctxOf(clock, req), req.conversationId, {
     body: req.body,
     providerMessageId: req.providerMessageId,
     sentAt: req.sentAt,
   });
+  return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }
 
 export function createInboundIdentity(deps: { clock: Clock }): InboundIdentityPort {

@@ -33,7 +33,10 @@ export interface ThreadAnswer {
   /** The staff thread of this sender: attached to exactly one Contact, or held for staff. */
   readonly conversationId: string;
   readonly conversationVersion: number;
-  /** True when the linked thread was gone (an erased or merged Contact) and a new one was made: the link must be replaced. */
+  /**
+   * True when the linked thread was gone (missing, or detached by an erasure: an erased person's thread takes no new
+   * message) and a new one was made: the link must be replaced.
+   */
   readonly relink: boolean;
 }
 
@@ -61,18 +64,25 @@ export interface MessageRecordRequest extends InboundCall {
   readonly sentAt: Date;
 }
 
+/** A message written on its thread: the thread's version AFTER it (the version `message.received` carries). */
+export interface MessageRecorded {
+  readonly conversationVersion: number;
+}
+
 export interface InboundIdentityPort {
   /**
    * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
    * `integration`) with the phone; two or more, or a sender with no phone, give a thread held for staff that names
-   * no candidate anywhere. An existing link is returned as it is.
+   * no candidate anywhere. An existing link is returned as it is, unless its thread is gone or detached by an erasure:
+   * then a new thread is made as for a first message and `relink` is true.
    */
   resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
   /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
   recordKeyword(req: KeywordRequest): Promise<KeywordResult | undefined>;
   /**
-   * Writes the message on its staff thread (direction inbound), M4-08. A second call with the same provider id adds
-   * nothing and does not throw; a thread of another tenant or an unknown one is refused (throws) and writes nothing.
+   * Writes the message on its staff thread (direction inbound), M4-08, and opens a resolved thread again. A second
+   * call with the same provider id adds nothing, does not throw and answers undefined; a thread of another tenant or an
+   * unknown one is refused (throws) and writes nothing.
    */
-  recordMessage(req: MessageRecordRequest): Promise<void>;
+  recordMessage(req: MessageRecordRequest): Promise<MessageRecorded | undefined>;
 }
