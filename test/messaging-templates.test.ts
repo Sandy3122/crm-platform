@@ -855,7 +855,7 @@ describe('M4-06 criterion 5: a held send after the repair goes out at most once 
       dropAfter: new Date(t0 + 20 * HOUR),
     });
 
-    w.simA.controls.setHealth({ ok: false }); // the provider refuses the key
+    w.simA.controls.failAll('auth_failed'); // the provider refuses the key: fatal at once
     await start(w, 'health');
     expect(pauses).toHaveLength(1);
     clock.advance(30 * MIN);
@@ -863,7 +863,7 @@ describe('M4-06 criterion 5: a held send after the repair goes out at most once 
     expect(w.simA.controls.messages).toHaveLength(0);
 
     // staff repair and resume; a patient withdraws consent while the send is held
-    w.simA.controls.setHealth({ ok: true });
+    w.simA.controls.failAll(undefined);
     await t.db.withConnector(w.tenantId, (tx) =>
       sql`update inbound.whatsapp_connection set status = 'active' where id = ${w.connA}`.execute(tx.db),
     );
@@ -933,12 +933,12 @@ describe('M4-06 criterion 6: connection health', () => {
     expect(pauses).toHaveLength(1);
   });
 
-  it('a health read with ok false (setHealth) is unhealthy too', async () => {
+  it('a single health read with ok false is inconclusive: no pause and no alert (the adapter answers ok false for a 429 or an outage too)', async () => {
     const w = await newWorld('Health NotOk');
     w.simA.controls.setHealth({ ok: false });
     await start(w, 'health');
-    expect(pauses).toHaveLength(1);
-    expect(alerts.filter((a) => a.event === 'connection_unhealthy')).toHaveLength(1);
+    expect(pauses).toHaveLength(0);
+    expect(alerts.filter((a) => a.event === 'connection_unhealthy')).toHaveLength(0);
   });
 
   it('a 429 storm (three rate_limited answers in a row) marks it unhealthy on the third, once', async () => {
