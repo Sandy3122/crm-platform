@@ -250,5 +250,14 @@ create index if not exists conversation_assignee_idx on conversation.conversatio
 
 grant update (assignee_membership_id) on conversation.conversation to crm_app;
 
+-- Indexes the migration review asked for now (each would need a migration of its own once there is data):
+-- the reconcile reads attempts of one connection that are still `accepted` or `sent` within a time window, least
+-- recently read first; and the send sweep deletes outbox rows that passed their expiry.
+create index if not exists message_attempt_reconcile
+  on inbound.message_attempt (tenant_id, connection_id, updated_at)
+  where status in ('accepted', 'sent') and provider_message_id is not null;
+create index if not exists message_outbox_expires
+  on inbound.message_outbox (tenant_id, expires_at);
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
