@@ -63,6 +63,8 @@ export interface Config {
     router: DbRoleConfig;
     /** the erasure role (crm_eraser): only the erasure work uses it */
     eraser: DbRoleConfig;
+    /** the connection-setup role (crm_connector): only the connect-WhatsApp command uses it (PADR-081) */
+    connector: DbRoleConfig;
   };
 }
 
@@ -150,6 +152,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       provisioner: { user: 'crm_provisioner', password, poolSize: int(env.CRM_DB_PROVISIONER_POOL, 1) },
       router: { user: 'crm_router', password, poolSize: int(env.CRM_DB_ROUTER_POOL, 2) },
       eraser: { user: 'crm_eraser', password, poolSize: int(env.CRM_DB_ERASER_POOL, 1) },
+      connector: { user: 'crm_connector', password, poolSize: int(env.CRM_DB_CONNECTOR_POOL, 1) },
     },
   };
 }

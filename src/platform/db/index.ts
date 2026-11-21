@@ -110,6 +110,7 @@ export class Database {
   readonly #provisioner: Kysely<DB>;
   readonly #router: Kysely<DB>;
   readonly #eraser: Kysely<DB>;
+  readonly #connector: Kysely<DB>;
 
   constructor(cfg: Config['db']) {
     this.#app = makePool(cfg, cfg.app, 'app');
@@ -117,6 +118,7 @@ export class Database {
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
     this.#router = makePool(cfg, cfg.router, 'router');
     this.#eraser = makePool(cfg, cfg.eraser, 'eraser');
+    this.#connector = makePool(cfg, cfg.connector, 'connector');
   }
 
   /** BEGIN → tenant context (local to this transaction) → fn → COMMIT; ROLLBACK on error. */
@@ -164,9 +166,23 @@ export class Database {
     });
   }
 
+  /**
+   * Connection-setup role (crm_connector): the only role that writes the routing table and the messaging connection
+   * (PADR-081, 05f 514). Inside the tenant's own context. Only the connect-WhatsApp command uses it (repo rule
+   * connector-only-in-connection-setup); its grants are the short list in tools/checks/db-catalog.ts.
+   */
+  withConnector<T>(tenantId: string, fn: (tx: TenantTx) => Promise<T>, opts?: TxOptions): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#connector, opts, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      return fn({ tenantId, db: trx });
+    });
+  }
+
   async close(): Promise<void> {
     await Promise.all([
       this.#eraser.destroy(),
+      this.#connector.destroy(),
       this.#app.destroy(),
       this.#dispatcher.destroy(),
       this.#provisioner.destroy(),
