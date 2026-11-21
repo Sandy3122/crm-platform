@@ -47,6 +47,31 @@ export {
 export type { SimulatedChannel, SimulatorControls } from './simulator.ts';
 export { createSimulatedChannel } from './simulator.ts';
 export type {
+  AffectedBooking,
+  MessagingCheckAlert,
+  MessagingCheckDeps,
+  MessagingCheckEvent,
+  StricterTemplateTasks,
+} from './templates.ts';
+export {
+  HEALTH_INTERVAL_MS,
+  HEALTH_KIND,
+  hasMessagingChecks,
+  healthKind,
+  RECONCILE_INTERVAL_MS,
+  RECONCILE_KIND,
+  RECONCILE_MIN_AGE_MS,
+  reconcileKind,
+  registerMessagingChecks,
+  scheduleConnectionChecks,
+  scheduleHealthCheck,
+  scheduleReconcile,
+  scheduleTemplateSync,
+  TEMPLATE_SYNC_INTERVAL_MS,
+  TEMPLATE_SYNC_KIND,
+  templateSyncKind,
+} from './templates.ts';
+export type {
   ChannelCapabilities,
   ChannelHealth,
   ConsentMirror,
