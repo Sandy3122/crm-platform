@@ -302,3 +302,77 @@ export function task(n = 1, over: Partial<S['Task']> = {}): S['Task'] {
     ...over,
   };
 }
+
+/* ---- the shared inbox (M4-09): conversations, messages, templates. Invented names; phones 97150001xxxx are never shown ---- */
+
+const INBOX_PREFIX = { conversation: 'e1', message: 'e2', membership: 'e3' } as const;
+
+/** A valid UUID: `inboxId('conversation', 2)` is `01900000-0000-7000-8000-e10000000002`. */
+export const inboxId = (kind: keyof typeof INBOX_PREFIX, n = 1): string =>
+  `01900000-0000-7000-8000-${INBOX_PREFIX[kind]}${String(n).padStart(10, '0')}`;
+
+/** The platform clock of the inbox specs (Monday 11 March 2030, 12:00 in Dubai); the window times are relative to it. */
+export const INBOX_NOW = '2030-03-11T08:00:00.000Z';
+const minutes = (from: string, n: number): string => new Date(Date.parse(from) + n * 60_000).toISOString();
+
+/**
+ * One row of GET /v1/conversations (and the thread read, which omits `contact_display_name`). Default: an open thread of
+ * Test Contact n, the person wrote 40 minutes ago, the 24-hour window has 5 h 20 min left, assigned to nobody.
+ */
+export function conversation(n = 1, over: Partial<components['schemas']['Conversation']> = {}): components['schemas']['Conversation'] {
+  return {
+    id: inboxId('conversation', n),
+    channel: 'whatsapp',
+    contact_id: id('contact', n),
+    identity_state: 'resolved',
+    location_id: id('location', 1),
+    inquiry_id: null,
+    first_touch: {},
+    flagged_for_staff: false,
+    status: 'open',
+    version: 1,
+    created_at: '2030-03-10T08:00:00.000Z',
+    updated_at: minutes(INBOX_NOW, -40),
+    assignee_membership_id: null,
+    last_message_at: minutes(INBOX_NOW, -40),
+    last_message_direction: 'inbound',
+    window_open: true,
+    window_expires_at: minutes(INBOX_NOW, 320),
+    opted_out: false,
+    needs_reply: true,
+    contact_display_name: `Test Contact ${['One', 'Two', 'Three', 'Four', 'Five', 'Six'][n - 1] ?? n}`,
+    ...over,
+  };
+}
+
+/** A thread whose number is shared or whose sender has no phone: nobody known yet (`held_for_staff`, no Contact). */
+export function heldConversation(n = 9, over: Partial<components['schemas']['Conversation']> = {}) {
+  const { contact_display_name: _omitted, ...row } = conversation(n, { contact_id: null, identity_state: 'held_for_staff', ...over });
+  return row as components['schemas']['Conversation'];
+}
+
+/** One message; `body` omitted (never null) when the caller may not read it, `has_body` always given. */
+export function message(
+  n = 1,
+  over: Partial<components['schemas']['ConversationMessage']> = {},
+  conversationN = 1,
+): components['schemas']['ConversationMessage'] {
+  return {
+    id: inboxId('message', conversationN * 100 + n),
+    conversation_id: inboxId('conversation', conversationN),
+    direction: 'inbound',
+    has_body: true,
+    body: `Test message ${n}`,
+    sent_at: minutes(INBOX_NOW, -100 + n * 10),
+    created_at: minutes(INBOX_NOW, -100 + n * 10),
+    ...over,
+  };
+}
+
+/** One row of GET /v1/conversations/{id}/templates (the sendable ones only). */
+export function template(
+  name = 'test_visit_reminder',
+  over: Partial<components['schemas']['ConversationTemplateList']['data'][number]> = {},
+): components['schemas']['ConversationTemplateList']['data'][number] {
+  return { name, language: 'en', category: 'transactional', ...over };
+}
