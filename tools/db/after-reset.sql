@@ -18,5 +18,5 @@ create extension if not exists pgcrypto;
 revoke all on schema public from public;
 do $$ begin
   execute format('revoke all on database %I from public', current_database());
-  execute format('grant connect on database %I to crm_app, crm_dispatcher, crm_router, crm_provisioner', current_database());
+  execute format('grant connect on database %I to crm_app, crm_dispatcher, crm_router, crm_provisioner, crm_connector', current_database());
 end $$;
