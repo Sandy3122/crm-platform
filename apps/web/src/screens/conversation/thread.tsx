@@ -25,6 +25,7 @@ import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { useNow } from '../calendar/clock';
+import { bookTitle } from '../lead/book-words';
 import {
   isRefused,
   type Member,
@@ -37,7 +38,10 @@ import {
 import { unknownSender } from './list';
 import {
   deliveryWords,
+  detachedWords,
+  failedNextWords,
   isStale,
+  newMessagesWords,
   patientWord,
   refusalCode,
   refusalWords,
@@ -77,7 +81,8 @@ function StatusLine({
   const iconTone = tone === 'success' ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]';
   return (
     <div
-      role="status"
+      // not a live region: a ticking or standing line is read when the person reaches it; changes are announced once
+      // through the thread's own polite line (data-announce)
       data-state={state}
       className={cn(
         'flex items-start gap-3 border-b px-4 py-2 text-[length:var(--text-sm)] text-[color:var(--color-ink)]',
@@ -89,6 +94,31 @@ function StatusLine({
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
+}
+
+/**
+ * True while the 24-hour window is open. The server's answer is the start; once `expiresAt` passes here it is closed at
+ * once (never "open, 0 min left"), and the next read of the thread agrees.
+ */
+function useWindowOpen(open: boolean, expiresAt: string | null | undefined): boolean {
+  const expiry = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const [expired, setExpired] = useState(() => open && !Number.isNaN(expiry) && expiry <= Date.now());
+  useEffect(() => {
+    if (!open || Number.isNaN(expiry)) {
+      setExpired(false);
+      return;
+    }
+    const wait = expiry - Date.now();
+    if (wait <= 0) {
+      setExpired(true);
+      return;
+    }
+    setExpired(false);
+    // setTimeout cannot wait longer than 2^31 ms; the window is far shorter, the cap only guards a bad value
+    const id = window.setTimeout(() => setExpired(true), Math.min(wait, 2 ** 31 - 1));
+    return () => window.clearTimeout(id);
+  }, [open, expiry]);
+  return open && !expired;
 }
 
 function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | null | undefined }) {
@@ -149,6 +179,7 @@ function MessageItem({
           )}
         >
           {delivery}
+          {message.delivery_status === 'failed' ? ` ${failedNextWords()}` : null}
         </p>
       ) : null}
     </li>
@@ -159,7 +190,10 @@ function Messages({
   id,
   place,
   first,
+  onNew,
 }: {
+  /** told once with the number of messages from the person that arrived after the ones already shown */
+  onNew: (count: number) => void;
   id: string;
   place: ReturnType<ReturnType<typeof useLocations>['placeFor']>;
   /** shown above the messages inside the scrolling box, so a phone keeps its room for the thread */
@@ -168,6 +202,20 @@ function Messages({
   const messages = useMessages(id);
   const scroller = useRef<HTMLDivElement>(null);
   const newest = messages.rows.at(-1)?.id ?? null;
+  // new messages are counted against the newest one already shown; the first read and paging back count nothing
+  const shown = useRef<string | null>(null);
+  const told = useRef(onNew);
+  told.current = onNew;
+  useEffect(() => {
+    if (messages.isPending || messages.isError) return;
+    const before = shown.current;
+    shown.current = newest;
+    if (before === null || before === newest) return;
+    const at = messages.rows.findIndex((m) => m.id === before);
+    if (at < 0) return;
+    const fresh = messages.rows.slice(at + 1).filter((m) => m.direction === 'inbound').length;
+    if (fresh > 0) told.current(fresh);
+  }, [newest, messages.isPending, messages.isError, messages.rows]);
   // the newest message is in view when the thread opens and when one arrives; paging back leaves the view where it is
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new newest message scrolls
   useEffect(() => {
@@ -263,6 +311,17 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   const replyKeys = useRef(createKeyKeeper());
   const actKeys = useRef(createKeyKeeper());
   const noticeRef = useRef<HTMLDivElement>(null);
+  const assignedLine = useRef<HTMLParagraphElement>(null);
+  const reasonId = useId();
+  // what a screen reader is told when something changes by itself or by a press; one polite line for the whole thread
+  const [announcement, setAnnouncement] = useState('');
+  // after a press the button that was pressed may be gone or disabled: focus moves to the line that shows the result
+  const [focusAfter, setFocusAfter] = useState<{ to: 'assigned' | 'heading'; n: number } | null>(null);
+  const windowOpen = useWindowOpen(
+    read.data?.record.window_open === true,
+    read.data?.record.window_expires_at,
+  );
+  const wasOpen = useRef<boolean | null>(null);
 
   // on a phone the list goes away when a thread is opened: focus follows to the thread's heading
   useEffect(() => {
@@ -271,6 +330,17 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   useEffect(() => {
     if (notice) noticeRef.current?.focus();
   }, [notice]);
+  // announced on the change only (open to closed), never on the ticking of the time left
+  useEffect(() => {
+    if (read.data === undefined) return;
+    if (wasOpen.current === true && !windowOpen)
+      setAnnouncement(t('inbox.window.closedNow', 'The reply window has closed.'));
+    wasOpen.current = windowOpen;
+  }, [windowOpen, read.data]);
+  useEffect(() => {
+    if (!focusAfter) return;
+    (focusAfter.to === 'assigned' ? assignedLine.current : heading.current)?.focus();
+  }, [focusAfter]);
 
   const reread = () => queryClient.invalidateQueries({ queryKey: ['conversations'] });
 
@@ -304,6 +374,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     }
   };
 
+  const detached = read.data?.record.identity_state === 'detached';
+
   const sendText = async () => {
     const trimmed = text.trim();
     if (!trimmed || sendLock.current) return;
@@ -319,7 +391,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       setTemplates({ reason: refusalWords(out.error) });
       return;
     }
-    setNotice(refusalWords(out.error));
+    setNotice(refusalWords(out.error, { detached }));
   };
 
   const act = async (kind: Act, membershipId?: string) => {
@@ -353,6 +425,24 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (result.response.ok) {
         actKeys.current.settle('known');
         await reread();
+        if (kind === 'assign')
+          setAnnouncement(
+            membershipId === me
+              ? t('inbox.announce.assignedMe', 'Conversation assigned to you')
+              : t('inbox.announce.assigned', 'Conversation assigned to {who}', {
+                  who:
+                    members.find((m) => m.id === membershipId)?.email ??
+                    t('inbox.assigned.colleague', 'a colleague'),
+                }),
+          );
+        else if (kind === 'unassign')
+          setAnnouncement(t('inbox.announce.unassigned', 'Conversation unassigned'));
+        else if (kind === 'resolve') setAnnouncement(t('inbox.announce.resolved', 'Conversation resolved'));
+        else setAnnouncement(t('inbox.announce.reopened', 'Conversation reopened'));
+        setFocusAfter((f) => ({
+          to: kind === 'assign' || kind === 'unassign' ? 'assigned' : 'heading',
+          n: (f?.n ?? 0) + 1,
+        }));
         return;
       }
       const error = await apiErrorFrom(result.response, result.error);
@@ -406,8 +496,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   const held = thread.identity_state === 'held_for_staff';
   const assignee = thread.assignee_membership_id ?? null;
   const closed = thread.status === 'closed';
-  const windowOpen = thread.window_open === true;
-  const canBook = !held && thread.contact_id !== null;
+  const canBook = !held && !detached && thread.contact_id !== null;
+  const canSend = windowOpen && !detached;
   const assignedToMe = me !== null && assignee === me;
   const assignedWord = assignedToMe
     ? t('inbox.assigned.me', 'Assigned to you')
@@ -440,7 +530,13 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           ) : null}
           {closed ? <Badge variant="secondary">{t('inbox.badge.resolved', 'Resolved')}</Badge> : null}
         </div>
-        <p className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">{assignedWord}</p>
+        <p
+          ref={assignedLine}
+          tabIndex={-1}
+          className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
+        >
+          {assignedWord}
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>
@@ -488,12 +584,16 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             onPress={() => setBooking(true)}
           >
             <Icon icon={CalendarPlus} name="CalendarPlus" className="size-4" />
-            {t('inbox.bookVisit', 'Book a visit')}
+            {bookTitle()}
           </Button>
         </div>
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
-            {t('inbox.bookVisit.hint', 'Pick the {patient} first', { patient: patientWord() })}
+            {detached
+              ? t('inbox.bookVisit.detached', 'Not available: this conversation has no {patient}', {
+                  patient: patientWord(),
+                })
+              : t('inbox.bookVisit.hint', 'Pick the {patient} first', { patient: patientWord() })}
           </p>
         )}
       </header>
@@ -505,13 +605,16 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       ) : null}
 
       <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+      <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </p>
 
       {held ? (
         <StatusLine tone="warning" state="held" icon={UserRoundSearch} iconName="UserRoundSearch">
           <p>
             {t(
               'inbox.held',
-              'This number is shared, or the sender has no phone number. Pick the {patient} to continue.',
+              'This number is shared, or the sender has no phone number. Pick the {patient} to link this conversation.',
               { patient: patientWord() },
             )}
           </p>
@@ -521,9 +624,16 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         </StatusLine>
       ) : null}
 
+      {detached ? (
+        <StatusLine tone="warning" state="detached" icon={UserRoundSearch} iconName="UserRoundSearch">
+          <p>{detachedWords()}</p>
+        </StatusLine>
+      ) : null}
+
       <Messages
         id={id}
         place={place}
+        onNew={(count) => setAnnouncement(newMessagesWords(count))}
         first={thread.referral_headline ? <FirstContact headline={thread.referral_headline} /> : null}
       />
 
@@ -538,19 +648,31 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           aria-label={t('inbox.composer', 'Message')}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          disabled={!windowOpen}
+          disabled={!canSend}
+          aria-describedby={windowOpen || detached ? undefined : reasonId}
           rows={2}
           className="min-h-16"
         />
+        {windowOpen || detached ? null : (
+          <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
-            variant="outline"
+            // with the window closed a template is the only way to write: it is the main button then
+            variant={windowOpen ? 'outline' : 'default'}
             data-action="send-template"
+            isDisabled={detached}
             onPress={() => setTemplates({ reason: null })}
           >
             {t('inbox.sendTemplate', 'Send a template')}
           </Button>
-          <Button type="submit" isDisabled={!windowOpen || sending || text.trim() === ''}>
+          <Button
+            type="submit"
+            variant={windowOpen ? 'default' : 'outline'}
+            isDisabled={!canSend || sending || text.trim() === ''}
+          >
             <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
             {t('inbox.send', 'Send')}
           </Button>
@@ -563,6 +685,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             id={id}
             reason={templates.reason}
             optedOut={thread.opted_out === true}
+            detached={detached}
             send={(body) => reply(body)}
             onClose={() => setTemplates(null)}
           />

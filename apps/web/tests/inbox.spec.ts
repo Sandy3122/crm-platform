@@ -49,7 +49,7 @@
 //            something is typed: never a candidate list), button "Use this patient" (disabled until one is chosen),
 //            "Cancel". Resolve-hold body {contact_id}; 409 "already has a patient"; 400 contact_does_not_use_number
 //            "does not use this phone number".
-//  Booking   button "Book a visit" (hook data-action="book-visit"), disabled on a held thread with the visible reason "Pick
+//  Booking   button "Book appointment" (hook data-action="book-visit"), disabled on a held thread with the visible reason "Pick
 //            the patient first" as its accessible description. It opens dialog "Book appointment" (the M2-11 sheet: Service
 //            and Resource selects, Date, time buttons, button "Book appointment") for the thread's Contact (their name is
 //            in the sheet) and Location. It posts /v1/bookings with contact_ids [contact] and never links an attendee.
@@ -72,7 +72,7 @@ import {
   type SceneOpts,
 } from './support/inbox';
 import { scenarioWindowText } from './support/inbox-text';
-import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, paged, refuse, slow } from './support/synthetic';
+import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, paged, refuse, slow, template } from './support/synthetic';
 
 const C1 = inboxId('conversation', 1);
 const THREAD = `/v1/conversations/${C1}`;
@@ -367,11 +367,11 @@ test.describe('the thread: reading, the window, the composer', () => {
     const group = dlg.getByRole('radiogroup', { name: 'Templates' });
     await expect(group.getByRole('radio')).toHaveCount(2);
     expect(s.templates.urls[0]?.pathname).toBe(`${THREAD}/templates`);
-    await expect(group.getByRole('radio', { name: /test_visit_reminder.*Transactional/ })).toBeVisible();
-    await expect(group.getByRole('radio', { name: /test_offer.*Marketing/ })).toBeVisible();
+    await expect(group.getByRole('radio', { name: /Test visit reminder.*English.*Transactional/ })).toBeVisible();
+    await expect(group.getByRole('radio', { name: /Test offer.*English.*Marketing/ })).toBeVisible();
     await expect(dlg.getByRole('button', { name: 'Send template' })).toBeDisabled(); // none chosen yet
     const before = s.messages.urls.length;
-    await group.locator('label').filter({ hasText: 'test_visit_reminder' }).click();
+    await group.locator('label').filter({ hasText: 'Test visit reminder' }).click();
     await dlg.getByRole('button', { name: 'Send template' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.reply.sent).toHaveLength(1);
@@ -417,7 +417,7 @@ test.describe('the thread: reading, the window, the composer', () => {
       await openThread(page);
       await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
       const dlg = dialog(page, 'Send a template');
-      await dlg.getByRole('radiogroup', { name: 'Templates' }).locator('label').filter({ hasText: 'test_offer' }).click();
+      await dlg.getByRole('radiogroup', { name: 'Templates' }).locator('label').filter({ hasText: 'Test offer' }).click();
       await dlg.getByRole('button', { name: 'Send template' }).click();
       await expect(dlg.getByRole('alert')).toContainText(words);
       await expect(dlg.getByRole('alert')).not.toContainText(code);
@@ -537,7 +537,7 @@ test.describe('a held thread: pick the patient', () => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
     await expect(threadPane(page).locator('[data-state="held"]')).toContainText(
-      'This number is shared, or the sender has no phone number. Pick the patient to continue.',
+      'This number is shared, or the sender has no phone number. Pick the patient to link this conversation.',
     );
     await expect(threadPane(page)).not.toContainText('Test Contact One'); // never a candidate in the banner
     await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
@@ -629,7 +629,7 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
   };
   async function openSheet(page: Page) {
     await openThread(page);
-    await threadPane(page).getByRole('button', { name: 'Book a visit' }).click();
+    await threadPane(page).getByRole('button', { name: 'Book appointment' }).click();
     await expect(sheetOf(page).getByRole('button', { name: /Service$/ })).toBeVisible();
     await expect(sheetOf(page).getByText('Loading free times…')).toHaveCount(0);
   }
@@ -693,7 +693,7 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
   test('on a held thread the button is disabled and says why; pressing it opens nothing', async ({ browser }) => {
     const { page, s } = await load(browser, { rows: [heldConversation(9), conversation(1)] });
     await row(page, 'Unknown sender').click();
-    const button = threadPane(page).getByRole('button', { name: 'Book a visit' });
+    const button = threadPane(page).getByRole('button', { name: 'Book appointment' });
     await expect(button).toBeDisabled();
     await expect(button).toHaveAccessibleDescription(/Pick the patient first/);
     await expect(threadPane(page).getByText('Pick the patient first')).toBeVisible();
@@ -702,7 +702,7 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
     expect(s.bookings.sent).toHaveLength(0);
     // negative: the same button on a resolved thread is enabled
     await row(page, 'Test Contact One').click();
-    await expect(threadPane(page).getByRole('button', { name: 'Book a visit' })).toBeEnabled();
+    await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeEnabled();
   });
 });
 
@@ -766,5 +766,187 @@ test.describe('privacy: nothing about a person is in the address, the title or t
     await openThread(page);
     await expect(composer(page)).toHaveValue(''); // the draft did not survive
     expect(await page.content()).not.toContain(DRAFT);
+  });
+});
+
+// ---- review fixes (M4-09 design review) -----------------------------------------------------------------------------
+const announce = (page: Page) => threadPane(page).locator('[data-announce]');
+
+async function openClocked(browser: Parameters<typeof openInbox>[0], o: SceneOpts = {}) {
+  const page = await openInbox(browser);
+  await page.clock.install({ time: new Date(INBOX_NOW) });
+  const s = inboxScene(o);
+  await s.install(page);
+  await page.goto('/inbox');
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
+  return { page, s };
+}
+
+test.describe('review fixes: the name, the refresh, the window, detached threads', () => {
+  test('after the patient is picked the thread heading shows the name from the re-read list', async ({ browser }) => {
+    const { page, s } = await load(browser, { rows: [heldConversation(9)] });
+    await row(page, 'Unknown sender').click();
+    await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender', level: 2 })).toBeVisible();
+    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
+    const dlg = dialog(page, 'Pick the patient');
+    await dlg.getByLabel('Search patients').fill('Test Con');
+    await dlg.getByRole('option', { name: /Test Contact One/ }).click();
+    s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' }); // what the server answers next
+    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
+    await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender' })).toHaveCount(0);
+  });
+
+  test('the list and the open thread are read again every 20 seconds, and a new message is announced once', async ({ browser }) => {
+    let calls = 0;
+    const messages = (route: import('@playwright/test').Route) => {
+      calls += 1;
+      const data = calls === 1 ? newestFirst() : [message(4, { direction: 'inbound' }), ...newestFirst()];
+      return json({ data, next_cursor: null })(route);
+    };
+    const { page, s } = await openClocked(browser, { messages });
+    await row(page, 'Test Contact One').click();
+    await expect(threadPane(page).getByRole('list', { name: 'Messages' }).getByRole('listitem')).toHaveCount(3);
+    await expect(announce(page)).toHaveText('');
+    const lists = s.list.urls.length;
+    const reads = s.detailReads.length;
+    await page.clock.runFor(21_000);
+    await expect(threadPane(page).getByRole('list', { name: 'Messages' }).getByRole('listitem')).toHaveCount(4);
+    expect(s.list.urls.length).toBeGreaterThan(lists);
+    expect(s.detailReads.length).toBeGreaterThan(reads);
+    await expect(announce(page)).toHaveText('1 new message');
+    await expect(announce(page)).toHaveAttribute('aria-live', 'polite');
+    await page.clock.runFor(21_000); // nothing new: the text is not announced again
+    await expect(announce(page)).toHaveText('1 new message');
+  });
+
+  test('the window line is not a live region while it ticks; at expiry it closes by itself and the composer follows', async ({ browser }) => {
+    const rows = [conversation(1, { window_expires_at: minutes(2) })];
+    const { page } = await openClocked(browser, { rows });
+    await row(page, 'Test Contact One').click();
+    const open = threadPane(page).locator('[data-state="window-open"]');
+    await expect(open).toBeVisible();
+    await expect(open).not.toHaveAttribute('role', 'status');
+    await expect(composer(page)).toBeEnabled();
+    await page.clock.runFor(125_000);
+    await expect(threadPane(page).locator('[data-state="window-closed"]')).toBeVisible();
+    await expect(threadPane(page).locator('[data-state="window-open"]')).toHaveCount(0);
+    await expect(composer(page)).toBeDisabled();
+    await expect(announce(page)).toHaveText('The reply window has closed.');
+  });
+
+  test('a closed window says why next to the composer, and Send a template is the main button', async ({ browser }) => {
+    const rows = [conversation(1, { window_open: false, window_expires_at: minutes(-60) })];
+    const { page } = await load(browser, { rows });
+    await openThread(page);
+    await expect(composer(page)).toHaveAccessibleDescription(/reply window has closed/i);
+    const tpl = threadPane(page).getByRole('button', { name: 'Send a template' });
+    const sendBtn = send(page);
+    const fill = (l: import('@playwright/test').Locator) => l.evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(await fill(tpl)).not.toBe('none'); // the template button is the filled one
+    expect(await fill(sendBtn)).toBe('none'); // Send is the quiet one
+  });
+
+  test('a detached thread has its own words, nothing can be sent, and it does not ask to pick a patient', async ({ browser }) => {
+    const rows = [conversation(1, { identity_state: 'detached', contact_id: null, contact_display_name: undefined })];
+    const { page } = await load(browser, { rows });
+    await row(page, 'Unknown sender').click();
+    await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender', level: 2 })).toBeVisible();
+    await expect(composer(page)).toBeDisabled();
+    await expect(send(page)).toBeDisabled();
+    await expect(threadPane(page).getByRole('button', { name: 'Send a template' })).toBeDisabled();
+    await expect(threadPane(page).locator('[data-state="detached"]')).toContainText('no longer linked');
+    await expect(threadPane(page)).not.toContainText('Pick the patient first');
+    await expect(threadPane(page)).not.toContainText('Reopen it first');
+    await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeDisabled();
+  });
+
+  test('the selected filter tab is clearly marked beyond its colour', async ({ browser }) => {
+    const { page } = await load(browser);
+    const all = page.getByRole('tab', { name: 'All', exact: true });
+    const mine = page.getByRole('tab', { name: 'Mine', exact: true });
+    const edge = (l: import('@playwright/test').Locator) =>
+      l.evaluate((el) => {
+        const c = getComputedStyle(el);
+        return `${c.borderBottomWidth} ${c.borderBottomColor}`;
+      });
+    expect(await edge(all)).toMatch(/^2px rgb/); // the open tab has an accent underline
+    expect(await edge(mine)).toMatch(/^2px rgba\(0, 0, 0, 0\)/); // the others keep the room but draw nothing
+    const track = await page.getByRole('tablist', { name: 'Conversation filters' }).evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(track).not.toBe('rgba(0, 0, 0, 0)'); // the track stays
+  });
+
+  test('the book button and the sheet title are the same words', async ({ browser }) => {
+    const { page } = await load(browser);
+    await openThread(page);
+    await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeVisible();
+    await expect(threadPane(page).getByRole('button', { name: 'Book a visit' })).toHaveCount(0);
+  });
+
+  test('a held banner does not promise that text is blocked: it says what picking the patient does', async ({ browser }) => {
+    const { page } = await load(browser, { rows: [heldConversation(9)] });
+    await row(page, 'Unknown sender').click();
+    await expect(threadPane(page).locator('[data-state="held"]')).not.toContainText('to continue');
+    await expect(composer(page)).toBeEnabled();
+  });
+
+  test('a failed delivery says what to do next', async ({ browser }) => {
+    const out = { ...message(2, { direction: 'outbound' }), delivery_status: 'failed' };
+    const { page } = await load(browser, { messages: json({ data: [message(3), out, message(1)], next_cursor: null }) });
+    await openThread(page);
+    const item = threadPane(page).getByRole('list', { name: 'Messages' }).getByRole('listitem').nth(1);
+    await expect(item).toContainText('Delivery: Failed');
+    await expect(item).toContainText('Try again or send a template.');
+  });
+
+  test('templates are shown by a plain title and the language by name, never the machine name', async ({ browser }) => {
+    const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar' }), template('test_offer', { language: 'xx' })] });
+    await openThread(page);
+    await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
+    const group = dialog(page, 'Send a template').getByRole('radiogroup', { name: 'Templates' });
+    await expect(group).toContainText('Test visit reminder');
+    await expect(group).toContainText('Arabic');
+    await expect(group).toContainText('xx'); // an unknown code falls back to the code
+    await expect(group).not.toContainText('test_visit_reminder');
+  });
+});
+
+test.describe('review fixes: after an action focus stays and the change is announced', () => {
+  const meScene = async (browser: Parameters<typeof openInbox>[0], o: SceneOpts = {}) => {
+    const page = await openInbox(browser);
+    await page.context().route('**/v1/auth/session', (route) => route.fulfill({ json: { ...SESSION, membership_id: ME } }));
+    const s = inboxScene(o);
+    await s.install(page);
+    await page.goto('/inbox');
+    await openThread(page);
+    return { page, s };
+  };
+
+  test('Assign to me keeps focus on the Assigned to line and announces it', async ({ browser }) => {
+    const { page, s } = await meScene(browser);
+    s.rows[0] = conversation(1, { assignee_membership_id: ME });
+    await threadPane(page).getByRole('button', { name: 'Assign to me' }).click();
+    await expect(threadPane(page).getByText('Assigned to you', { exact: true })).toBeFocused();
+    await expect(announce(page)).toHaveText('Conversation assigned to you');
+  });
+
+  test('Unassign keeps focus on the Assigned to line and announces it', async ({ browser }) => {
+    const { page, s } = await meScene(browser, { rows: [conversation(1, { assignee_membership_id: COLLEAGUE })] });
+    s.rows[0] = conversation(1);
+    await threadPane(page).getByRole('button', { name: 'Unassign' }).click();
+    await expect(threadPane(page).getByText('Not assigned', { exact: true })).toBeFocused();
+    await expect(announce(page)).toHaveText('Conversation unassigned');
+  });
+
+  test('Resolve and Reopen keep focus on the heading and announce the new state', async ({ browser }) => {
+    const { page, s } = await meScene(browser);
+    s.rows[0] = conversation(1, { status: 'closed' });
+    await threadPane(page).getByRole('button', { name: 'Resolve' }).click();
+    await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeFocused();
+    await expect(announce(page)).toHaveText('Conversation resolved');
+    s.rows[0] = conversation(1);
+    await threadPane(page).getByRole('button', { name: 'Reopen' }).click();
+    await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeFocused();
+    await expect(announce(page)).toHaveText('Conversation reopened');
   });
 });
