@@ -16,11 +16,14 @@ export const FILTERS = ['mine', 'unassigned', 'held', 'needs_reply', 'all'] as c
 export type Filter = (typeof FILTERS)[number];
 
 const PAGE = 30;
+/** The inbox is a live view: the list and the open thread are read again this often (ms) while the tab is visible. */
+export const POLL_MS = 20_000;
 
 /** The list of one tab. The cursor stays in memory; `all` sends no filter and the others send exactly one boolean. */
 export function useConversations(filter: Filter) {
   return useCursorList<Conversation>({
     key: ['conversations', 'list', filter],
+    poll: POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/conversations', {
         params: {
@@ -48,6 +51,8 @@ export function useThread(id: string | null) {
     queryKey: threadKey(id ?? ''),
     enabled: id !== null,
     staleTime: 0,
+    refetchInterval: POLL_MS,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const result = await api().GET('/v1/conversations/{id}', { params: { path: { id: id ?? '' } } });
       return { record: await unwrap(result), etag: etagOf(result.response) };
@@ -63,6 +68,7 @@ export function useMessages(id: string | null) {
   const list = useCursorList<Message>({
     key: ['conversations', 'messages', id ?? ''],
     enabled: id !== null,
+    poll: POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/conversations/{id}/messages', {
         params: {

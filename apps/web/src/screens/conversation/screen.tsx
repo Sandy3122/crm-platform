@@ -56,6 +56,7 @@ function OfflineLine() {
 
 function Inbox() {
   const [filter, setFilter] = useState<Filter>('all');
+  // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
   const list = useConversations(filter);
@@ -83,6 +84,10 @@ function Inbox() {
         document.querySelector<HTMLElement>(`[data-row-id="${id}"]`)?.focus();
       }, 0);
   }, [chosen]);
+
+  const chosenRow = chosen ? list.rows.find((r) => r.id === chosen.id) : undefined;
+  // the row's name when the row is in the list now; else the name it had when it was opened
+  const chosenName = chosenRow ? (chosenRow.contact_display_name ?? null) : (chosen?.name ?? null);
 
   const title = label({ id: 'nav.inbox', message: 'Inbox' });
   const refused = list.isError && isRefused(list.error);
@@ -138,7 +143,7 @@ function Inbox() {
             <Thread
               key={chosen.id}
               id={chosen.id}
-              name={chosen.name}
+              name={chosenName}
               members={members}
               membersAvailable={available}
               me={me.data ?? null}

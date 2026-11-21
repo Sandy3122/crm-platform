@@ -70,10 +70,15 @@ export function useCursorList<T>(opts: {
   key: readonly unknown[];
   fetcher: (cursor: string | null) => Promise<ApiResult<CursorPage<T>>>;
   enabled?: boolean;
+  /** read the list again this often (ms) while the tab is visible; a hidden tab waits and a focus reads it again */
+  poll?: number;
 }) {
   const query = useInfiniteQuery({
     queryKey: opts.key,
     enabled: opts.enabled ?? true,
+    ...(opts.poll
+      ? { refetchInterval: opts.poll, refetchIntervalInBackground: false, staleTime: opts.poll / 2 }
+      : {}),
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
       const result = await opts.fetcher(pageParam);
