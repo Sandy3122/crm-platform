@@ -7,7 +7,7 @@
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CalendarPlus, Clock, Lock, Send, UserRoundSearch } from 'lucide-react';
-import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
@@ -318,7 +318,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   // what a screen reader is told when something changes by itself or by a press; one polite line for the whole thread
   const [announced, setAnnounced] = useState({ text: '', n: 0 });
   // the same words twice are announced twice: the text sits in an element that is new each time (keyed by `n`)
-  const setAnnouncement = (text: string) => setAnnounced((a) => ({ text, n: a.n + 1 }));
+  const setAnnouncement = useCallback((text: string) => setAnnounced((a) => ({ text, n: a.n + 1 })), []);
   // after a press the button that was pressed may be gone or disabled: focus moves to the line that shows the result
   const [focusAfter, setFocusAfter] = useState<{ to: 'assigned' | 'heading'; n: number } | null>(null);
   const windowOpen = useWindowOpen(
@@ -340,7 +340,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     if (wasOpen.current === true && !windowOpen)
       setAnnouncement(t('inbox.window.closedNow', 'The reply window has closed.'));
     wasOpen.current = windowOpen;
-  }, [windowOpen, read.data]);
+  }, [windowOpen, read.data, setAnnouncement]);
   useEffect(() => {
     if (!focusAfter) return;
     (focusAfter.to === 'assigned' ? assignedLine.current : heading.current)?.focus();
