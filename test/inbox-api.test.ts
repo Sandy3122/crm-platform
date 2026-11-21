@@ -762,7 +762,7 @@ describe('reply, templates and the 24-hour window', () => {
     const th = await freshThread(w, { text: 'Reply-in-window' });
     const text = 'Reply-answer-Amber-1';
     needles.add(text);
-    const before = (await attempts(w)).length;
+    const before = new Set((await attempts(w)).map((r) => r.id));
     const c = await reply(w.agent, th.id, { text });
     const body = json(c, 202);
     validate('ConversationReply', body);
@@ -773,7 +773,7 @@ describe('reply, templates and the 24-hour window', () => {
     expect(out).toHaveLength(1);
     expect(out[0]?.body).toBe(text);
     expect(out[0]?.provider_message_id).toBeNull(); // until the provider accepts it
-    const rows = (await attempts(w)).slice(before);
+    const rows = (await attempts(w)).filter((r) => !before.has(r.id));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'queued', category: 'reply', booking_id: null });
     await drain(sendPool);
@@ -808,14 +808,14 @@ describe('reply, templates and the 24-hour window', () => {
 
   it('the template reply then goes out through the send path: queued attempt, transactional, no booking, template recorded', async () => {
     const th = await freshThread(w, { text: 'Reply-old-2', at: new Date(clock.now().getTime() - 26 * HOUR) });
-    const before = (await attempts(w)).length;
+    const before = new Set((await attempts(w)).map((r) => r.id));
     const c = await reply(w.agent, th.id, {
       template_name: 'appointment_reminder',
       language: 'en',
       body_values: { name: 'Test Person', time: '10:30' },
     });
     validate('ConversationReply', json(c, 202));
-    const rows = (await attempts(w)).slice(before);
+    const rows = (await attempts(w)).filter((r) => !before.has(r.id));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'queued', category: 'transactional', booking_id: null });
     expect(rows[0]?.template_id).toBe(w.templates.reminder);
@@ -835,7 +835,7 @@ describe('reply, templates and the 24-hour window', () => {
       language: 'en',
       body_values: { name: 'Test Person' },
     };
-    const before = (await attempts(w)).length;
+    const before = new Set((await attempts(w)).map((r) => r.id));
     expect(problem(await reply(w.agent, th.id, promo), 'bad_request').errors?.[0]?.code).toBe(
       'consent_missing',
     );
@@ -848,7 +848,7 @@ describe('reply, templates and the 24-hour window', () => {
     expect(problem(await reply(w.agent, opt.id, promo), 'bad_request').errors?.[0]?.code).toBe('opted_out');
     json(await reply(w.agent, opt.id, { text: 'Reply-human-answer-Dune' }), 202);
     // nothing of the refused ones was queued, and no category but reply and transactional ever appears
-    const rows = (await attempts(w)).slice(before);
+    const rows = (await attempts(w)).filter((r) => !before.has(r.id));
     expect(rows.map((r) => r.category)).toEqual(['reply']);
     expect((await attempts(w)).filter((r) => r.category === 'deferrable')).toEqual([]);
   });
@@ -1367,7 +1367,8 @@ describe('no personal data in URLs, logs, audit, change feed or work items', () 
     await get(w.agent, '/v1/conversations?mine=true');
     await drain(sendPool);
     needles.add('Privacy-answer-Walnut');
-    const list = [...needles].map((n) => n.toLowerCase());
+    // needles shorter than 6 characters match inside any encoded cursor by chance: they are not strong evidence
+    const list = [...needles].filter((n) => n.length >= 6).map((n) => n.toLowerCase());
     expect(list.length).toBeGreaterThan(5);
     for (const u of urls) for (const n of list) expect(u.toLowerCase(), 'a URL').not.toContain(n);
     for (const line of logLines)
