@@ -3,7 +3,7 @@
 //
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
-import { useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { Lock, WifiOff } from 'lucide-react';
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import { useSession } from '@/api/session';
@@ -54,6 +54,24 @@ function OfflineLine() {
   );
 }
 
+/** The name of one conversation by id: the current tab's rows first, then every other list that is held in memory. */
+function nameFromLists(
+  queryClient: QueryClient,
+  id: string,
+  opened: string | null,
+  current: Conversation[],
+): string | null {
+  const own = current.find((r) => r.id === id);
+  if (own) return own.contact_display_name ?? null;
+  for (const [, data] of queryClient.getQueriesData<InfiniteData<{ data: Conversation[] }>>({
+    queryKey: ['conversations', 'list'],
+  })) {
+    const row = data?.pages.flatMap((p) => p.data).find((r) => r.id === id);
+    if (row?.contact_display_name) return row.contact_display_name;
+  }
+  return opened;
+}
+
 function Inbox() {
   const [filter, setFilter] = useState<Filter>('all');
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
@@ -85,9 +103,9 @@ function Inbox() {
       }, 0);
   }, [chosen]);
 
-  const chosenRow = chosen ? list.rows.find((r) => r.id === chosen.id) : undefined;
-  // the row's name when the row is in the list now; else the name it had when it was opened
-  const chosenName = chosenRow ? (chosenRow.contact_display_name ?? null) : (chosen?.name ?? null);
+  // the name comes from the rows as they are now, in any tab read so far (a picked patient leaves the Held tab but is in
+  // All); the name the row had when it was opened is the last resort
+  const chosenName = chosen ? nameFromLists(queryClient, chosen.id, chosen.name, list.rows) : null;
 
   const title = label({ id: 'nav.inbox', message: 'Inbox' });
   const refused = list.isError && isRefused(list.error);

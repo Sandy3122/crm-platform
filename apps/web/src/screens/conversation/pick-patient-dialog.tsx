@@ -37,10 +37,13 @@ const SEARCH_MAX = 200;
 export default function PickPatientDialog({
   id,
   place,
+  onPicked,
   onClose,
 }: {
   id: string;
   place: Place;
+  /** told with the chosen person's name once the hold is resolved, so the heading has it before any list is read again */
+  onPicked: (name: string | null) => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -90,6 +93,7 @@ export default function PickPatientDialog({
       if (result.response.ok) {
         keys.current.settle('known');
         await queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        onPicked(shown.find((r) => r.id === picked)?.name ?? null);
         toast(t('inbox.pick.done', '{patient} chosen', { patient: Patient() }));
         onClose();
         return;
