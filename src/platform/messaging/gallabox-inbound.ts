@@ -64,7 +64,8 @@ export function parseGallaboxTime(v: unknown): Date | undefined {
 }
 
 function sender(from: unknown): ContactRef | undefined {
-  const raw = str(from)?.replace(/[+ ]/g, '');
+  // a number as people write it: plus sign, spaces, dashes, dots and brackets are formatting, not part of it
+  const raw = str(from)?.replace(/[+ \-().]/g, '');
   return raw !== undefined && DIGITS.test(raw) ? { kind: 'phone', digits: raw } : undefined;
 }
 
@@ -83,10 +84,37 @@ function providerUser(from: unknown, phone: ContactRef | undefined): string | un
 
 /** The profile name from the top-level `contact.name`: trimmed, control characters removed, at most 200 characters. */
 const NAME_MAX = 200;
+/**
+ * The words the patient sent, for the keyword check and nothing else: the body of a text, the label of a quick-reply
+ * button or of an interactive reply (Meta's shapes: `button.text`, `interactive.button_reply.title`,
+ * `interactive.list_reply.title`). A person who taps "Stop promotions" has said it as plainly as one who types it.
+ */
+function textOf(messageType: string, wa: Obj): string | undefined {
+  if (messageType === 'text') return isObj(wa.text) ? str(wa.text.body, TEXT_MAX) : undefined;
+  if (messageType === 'button')
+    return isObj(wa.button) ? (str(wa.button.text, 255) ?? str(wa.button.payload, 255)) : undefined;
+  if (messageType === 'interactive' && isObj(wa.interactive)) {
+    const i = wa.interactive;
+    const reply = isObj(i.button_reply) ? i.button_reply : isObj(i.list_reply) ? i.list_reply : undefined;
+    return reply ? str(reply.title, 255) : undefined;
+  }
+  return undefined;
+}
+
 function profileName(contact: unknown): string | undefined {
   if (!isObj(contact) || typeof contact.name !== 'string') return undefined;
+  // Control characters, the invisible characters that reorder or hide text (bidi marks and overrides, zero-width, line
+  // and paragraph separators, byte order mark) become spaces, and a leading =, +, - or @ is dropped so the name can never
+  // be read as a formula when it is exported to a spreadsheet.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
-  const clean = contact.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const spaced = contact.name.replace(
+    /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+    ' ',
+  );
+  const clean = spaced
+    .replace(/^[\s=+\-@]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return clean.length > 0 && clean.length <= NAME_MAX ? clean : undefined;
 }
 
@@ -108,7 +136,9 @@ function referral(v: unknown): Readonly<Record<string, string>> | undefined {
   const out: Record<string, string> = {};
   for (const [field, max] of REFERRAL_FIELDS) {
     const value = str(v[field], max);
-    if (value !== undefined) out[field] = value;
+    if (value === undefined) continue;
+    if (field === 'source_url' && !/^https?:\/\//i.test(value)) continue; // no javascript: or data: address
+    out[field] = value;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -127,7 +157,7 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
     // A reaction, flow reply, cart or payment has the same outer shape; they are not messages and are not guessed at
     if (messageType === undefined || !MESSAGE_TYPES.has(messageType))
       return { kind: 'unrecognised', reason: 'unsupported_type' };
-    const text = messageType === 'text' && isObj(wa.text) ? str(wa.text.body, TEXT_MAX) : undefined;
+    const text = textOf(messageType, wa);
     const from = sender(wa.from);
     return {
       kind: 'message_received',
