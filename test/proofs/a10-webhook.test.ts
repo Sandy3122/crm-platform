@@ -23,8 +23,8 @@ beforeAll(async () => {
     registry: buildRuntime(new TestClock()).registry,
   });
   A = await makeTenant(t.db, 'Clinic Alpha', 'AE');
-  await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', PAGE));
-  await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', PHONE));
+  await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', PAGE));
+  await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', PHONE));
 });
 afterAll(async () => {
   await api?.stop();

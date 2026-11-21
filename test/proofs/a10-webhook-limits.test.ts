@@ -21,7 +21,7 @@ const harnesses: ApiHarness[] = [];
 beforeAll(async () => {
   t = await createTestDb();
   A = await makeTenant(t.db, 'Clinic Limits', 'AE');
-  await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', PAGE));
+  await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', PAGE));
 });
 afterAll(async () => {
   for (const h of harnesses) await h.stop();
