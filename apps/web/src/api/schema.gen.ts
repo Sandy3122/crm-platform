@@ -771,13 +771,13 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller), `unassigned`, `held` (held for staff) and `needs_reply` (the last message is from the person and the thread is open); `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
          */
         get: operations["listConversations"];
         put?: never;
         /**
          * Create a conversation
-         * @description Needs `conversations.manage` in the thread's Location: the given one, else the Contact's. With a Contact the thread is `resolved` (the Contact must be visible and active: 409 `record_merged`, 410 `record_erased`); without one it is `held_for_staff` and `location_id` is required. An Inquiry must belong to the Contact (422 `conversation_subject_mismatch`). The first touch holds codes only and is written once; identifiers are stored apart, erasable and never returned. No message is sent. The answer holds the id and version only.
+         * @description Needs `conversations.manage` in the thread's Location: the given one, else the Contact's. With a Contact the thread is `resolved` (the Contact must be visible and active: 409 `record_merged`, 410 `record_erased`); without one it is `held_for_staff` and `location_id` is required. An Inquiry must belong to the Contact (422 `conversation_subject_mismatch`). The first touch holds codes only and is written once; identifiers are stored apart, erasable and never returned (except the ad's headline on the read of one conversation, for `conversations.manage`). No message is sent. The answer holds the id and version only.
          */
         post: operations["createConversation"];
         delete?: never;
@@ -819,7 +819,7 @@ export interface paths {
         };
         /**
          * The messages of a conversation
-         * @description Needs `conversations.view` in the thread's Location. A message body is health data: it is included only with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted; `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text).
+         * @description Needs `conversations.view` in the thread's Location. A message body is health data: it is included only with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted; `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text). `order=oldest` (the default) pages in time order; `order=newest` pages from the latest message backwards (the shared inbox). Cursor paging, no totals; a message that arrives between pages does not move a page.
          */
         get: operations["listConversationMessages"];
         put?: never;
@@ -828,6 +828,146 @@ export interface paths {
          * @description Needs `conversations.manage` in the thread's Location. A manual log entry only: nothing is sent (sending and `messages.send` come later). A closed thread, or one detached by an erasure, answers 409 `conversation_closed`. The answer holds the message id and the thread's new version only, never the body.
          */
         post: operations["recordConversationMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a conversation to a staff member
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404. The answer holds the id and version only.
+         */
+        post: operations["assignConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/unassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the assignee of a conversation
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale).
+         */
+        post: operations["unassignConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply on a conversation through the send path
+         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. 202: the recorded message's id only (no text, no number); accepted is not delivered.
+         */
+        post: operations["replyToConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The templates a reply on this conversation may use
+         * @description Needs `conversations.view` in the thread's Location. The sendable templates (approved, not made stricter by Meta) of the thread's own connection only, with the effective category. Empty for a thread with no WhatsApp connection.
+         */
+        get: operations["listConversationTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a conversation resolved
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Sets `status` to `closed`; the thread no longer needs a reply. A later message from the person is still recorded on it.
+         */
+        post: operations["resolveConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a conversation
+         * @description Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Sets `status` to `open`.
+         */
+        post: operations["reopenConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/resolve-hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pick the Contact of a conversation held for staff
+         * @description Needs `conversations.manage` in the thread's Location (and in the Contact's) and `contacts.view`. Only a thread held for staff (any other answers 409 `conversation_already_linked`, as does a second pick). The Contact must be visible and active (another tenant's, an unknown and a malformed id answer the same 404) and use the thread's number (400 `bad_request`, `errors[].code` `contact_does_not_use_number`). The API never lists candidates. No If-Match: the hold resolves once.
+         */
+        post: operations["resolveConversationHold"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3223,6 +3363,27 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: uuid
+             * @description The staff member the thread is assigned to (M4-08).
+             */
+            assignee_membership_id?: string | null;
+            /** Format: date-time */
+            last_message_at?: string | null;
+            /** @enum {string|null} */
+            last_message_direction?: "inbound" | "outbound" | null;
+            /** @description The 24-hour window the person's last message opened is still open (a text reply is allowed). */
+            window_open?: boolean;
+            /** Format: date-time */
+            window_expires_at?: string | null;
+            /** @description The person sent STOP (marketing is refused). */
+            opted_out?: boolean;
+            /** @description The last message is from the person and the thread is open. */
+            needs_reply?: boolean;
+            /** @description The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the thread has no Contact, and on the read of one conversation (follow `contact_id`). */
+            contact_display_name?: string;
+            /** @description The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without `conversations.manage` in the thread's Location or when there is none. */
+            referral_headline?: string;
         };
         ConversationPage: {
             data: components["schemas"]["Conversation"][];
@@ -3245,8 +3406,25 @@ export interface components {
             created_at: string;
         };
         MessageStubPage: {
-            data: components["schemas"]["MessageStub"][];
+            data: components["schemas"]["ConversationMessage"][];
             next_cursor: string | null;
+        };
+        /** @description A message of a conversation (the shared inbox name of `MessageStub`; the same shape). */
+        ConversationMessage: components["schemas"]["MessageStub"];
+        /** @description A page of messages (the shared inbox name of `MessageStubPage`; the same shape). */
+        ConversationMessagePage: components["schemas"]["MessageStubPage"];
+        /** @description The recorded outbound message's id. Never the text or the number. */
+        ConversationReply: {
+            /** Format: uuid */
+            id: string;
+        };
+        ConversationTemplateList: {
+            data: {
+                name: string;
+                language: string;
+                /** @enum {string} */
+                category: "transactional" | "marketing";
+            }[];
         };
         Deal: {
             /** Format: uuid */
@@ -5886,6 +6064,10 @@ export interface operations {
                 status?: "open" | "closed";
                 identity_state?: "resolved" | "held_for_staff" | "detached";
                 channel?: "whatsapp" | "sms" | "email" | "voice" | "webchat" | "other";
+                mine?: boolean;
+                unassigned?: boolean;
+                held?: boolean;
+                needs_reply?: boolean;
             };
             header?: never;
             path?: never;
@@ -6045,6 +6227,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string;
+                order?: "oldest" | "newest";
             };
             header?: never;
             path: {
@@ -6054,13 +6237,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of messages in time order. */
+            /** @description A page of messages in the requested order. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageStubPage"];
+                    "application/json": components["schemas"]["ConversationMessagePage"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -6114,6 +6297,296 @@ export interface operations {
             409: components["responses"]["Problem"];
             410: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    assignConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    membership_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    unassignConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    replyToConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text?: string;
+                    template_name?: string;
+                    language?: string;
+                    body_values?: {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The recorded outbound message's id. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationReply"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listConversationTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sendable templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationTemplateList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    resolveConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    reopenConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    resolveConversationHold: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    contact_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The conversation's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
