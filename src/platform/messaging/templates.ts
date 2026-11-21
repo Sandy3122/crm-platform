@@ -21,11 +21,17 @@
 // Alerts and the pause are told only after that commit. A provider error never ends a chain: it is logged with a code
 // and the item re-arms. Logs, alerts, work items and task arguments carry ids and fixed codes only.
 import type { Clock } from '../clock/index.ts';
-import type { Selectable, TenantTx } from '../db/index.ts';
+import type { Database, Selectable, TenantTx } from '../db/index.ts';
 import type { WhatsAppTemplateTable } from '../db/schema.ts';
-import { isUuid } from '../ids.ts';
-import { applyMetaCategory, registerTemplate, updateTemplateStatus } from '../inbound/index.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import {
+  applyMetaCategory,
+  canSendTemplate,
+  registerTemplate,
+  updateTemplateStatus,
+} from '../inbound/index.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
+import { runnableTenantIds } from '../tenancy/index.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import {
@@ -43,6 +49,8 @@ const HOUR = 60 * MIN;
 export const TEMPLATE_SYNC_KIND = 'messaging.template_sync';
 export const HEALTH_KIND = 'messaging.connection_health_check';
 export const RECONCILE_KIND = 'messaging.connection_reconcile';
+/** The asynchronous webhook rotation (M4-06 fix item 1; the settings screen's rotate action of M4-10 queues it too). */
+export const ROTATE_KIND = 'messaging.connection_rotate';
 
 export const TEMPLATE_SYNC_INTERVAL_MS = HOUR;
 export const HEALTH_INTERVAL_MS = 15 * MIN;
@@ -55,6 +63,8 @@ const RECONCILE_MAX_AGE_MS = 7 * 24 * HOUR;
 const RECONCILE_BATCH = 20;
 /** Failed health reads in a row that make a connection unhealthy. */
 const UNHEALTHY_STREAK = 3;
+/** A rotation that failed on an unexpected error is tried again this much later. */
+const ROTATE_RETRY_MS = 15 * MIN;
 
 /** The connection alerts. Ids and fixed codes only. */
 export type MessagingCheckEvent =
@@ -63,8 +73,10 @@ export type MessagingCheckEvent =
   | 'connection_unhealthy'
   | 'connection_recovered'
   | 'webhook_reregistered'
-  /** our webhook is disabled and cannot be re-registered without the token: the asynchronous rotate (M4-10) */
-  | 'webhook_needs_rotation';
+  /** our webhook is disabled or deleted and cannot be re-registered without the token: the asynchronous rotate */
+  | 'webhook_needs_rotation'
+  /** the rotate could not run here (no public base URL or no secret store): staff must rotate by hand */
+  | 'rotation_unavailable';
 export type MessagingCheckAlert = {
   event: MessagingCheckEvent;
   tenantId: string;
@@ -77,8 +89,10 @@ export type MessagingCheckAlert = {
 export type StricterTemplateTasks = {
   templateId: string;
   becameStricter: true;
-  /** unique per genuine change (`<CATEGORY>.<epoch ms>`): the one admin alert is keyed on it */
+  /** unique per genuine change (`<CATEGORY or STATUS>.<epoch ms>`): the one admin alert is keyed on it */
   metaCategory: string;
+  /** each genuine change gets its own deadline task per booking (a second change of the same template is new work) */
+  deadlinePerChange?: boolean;
   bookings: AffectedBooking[];
 };
 export type AffectedBooking = {
@@ -107,6 +121,11 @@ export interface MessagingCheckDeps {
   ownWebhookId?(tx: TenantTx, connectionId: string): Promise<string | undefined>;
   /** Pause the connection's sends; called after the item's commit, never with "resume" */
   pauseConnection(a: { tenantId: string; connectionId: string }): Promise<void>;
+  /**
+   * Rotate the connection's webhook token (a new callback URL registered at the provider). Called OUTSIDE any
+   * transaction (it opens its own). 'unavailable' when this process cannot rotate (no public base URL or no secrets).
+   */
+  rotate(a: { tenantId: string; connectionId: string }): Promise<'rotated' | 'unavailable'>;
   /** the send path's `applyDeliveryStatus` */
   applyStatus(
     tx: TenantTx,
@@ -220,6 +239,110 @@ export async function scheduleConnectionChecks(
   return true;
 }
 
+/**
+ * Queue the asynchronous webhook rotation of a connection: one waiting item per connection (`rotate:<connectionId>`),
+ * pool a (an external write). Due now unless `notBefore` says later.
+ */
+export async function scheduleRotate(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  connectionId: string,
+  correlationId: string,
+  notBefore?: Date,
+): Promise<void> {
+  await enqueue(tx, registry, clock, {
+    kind: ROTATE_KIND,
+    correlationId,
+    refType: 'messaging_connection',
+    refId: connectionId,
+    dedupeKey: `rotate:${connectionId}`,
+    notBefore: notBefore ?? clock.now(),
+  });
+}
+
+const hasKind = (registry: WorkRegistry, name: string): boolean =>
+  registry.all().some((k) => k.name === name);
+
+/** The four connection kinds; the API and the worker both check them at start (a missing one is a loud failure). */
+export const MESSAGING_CHECK_KINDS: readonly string[] = [
+  TEMPLATE_SYNC_KIND,
+  HEALTH_KIND,
+  RECONCILE_KIND,
+  ROTATE_KIND,
+];
+
+/** Throws, naming the kind, when one of the four connection kinds is not registered. */
+export function assertMessagingKindsRegistered(registry: WorkRegistry): void {
+  const names = new Set(registry.all().map((k) => k.name));
+  const missing = MESSAGING_CHECK_KINDS.filter((n) => !names.has(n));
+  if (missing.length > 0) throw new Error(`messaging work kinds not registered: ${missing.join(', ')}`);
+}
+
+/**
+ * Every live connection of every active or suspended tenant gets its three check chains (template sync, health,
+ * reconcile): a chain with no ready or running item (never started, or its item died) is armed again. Idempotent: a
+ * connection whose chains wait gets nothing. Each tenant in its own transaction under its own RLS; a removed connection
+ * gets nothing. A tenant that fails is reported through `onError` and the others still get theirs. Runs hourly in the
+ * worker. Returns the number of chains armed.
+ */
+export async function ensureMessagingChecks(
+  db: Database,
+  registry: WorkRegistry,
+  clock: Clock,
+  onError?: (tenantId: string, e: unknown) => void,
+): Promise<number> {
+  if (!hasMessagingChecks(registry)) return 0;
+  const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
+  const chains: readonly [string, (tx: TenantTx, id: string, c: string) => Promise<void>][] = [
+    [TEMPLATE_SYNC_KIND, (tx, id, c) => scheduleTemplateSync(tx, registry, clock, id, c, clock.now())],
+    [HEALTH_KIND, (tx, id, c) => scheduleHealthCheck(tx, registry, clock, id, c)],
+    [RECONCILE_KIND, (tx, id, c) => scheduleReconcile(tx, registry, clock, id, c)],
+  ];
+  let armed = 0;
+  for (const t of tenants) {
+    try {
+      armed += await db.withTenant(t.id, async (tx) => {
+        const conns = await tx.db
+          .selectFrom('inbound.whatsapp_connection')
+          .select('id')
+          .where('status', '<>', 'removed')
+          .execute();
+        if (conns.length === 0) return 0;
+        const live = await tx.db
+          .selectFrom('platform.work_item')
+          .select(['kind', 'ref_id'])
+          .where('ref_type', '=', 'messaging_connection')
+          .where(
+            'ref_id',
+            'in',
+            conns.map((c) => c.id),
+          )
+          .where(
+            'kind',
+            'in',
+            chains.map(([k]) => k),
+          )
+          .where('state', 'in', ['ready', 'claimed'])
+          .execute();
+        const has = new Set(live.map((i) => `${i.kind}|${i.ref_id}`));
+        const correlationId = uuidv7();
+        let n = 0;
+        for (const c of conns)
+          for (const [kind, arm] of chains) {
+            if (has.has(`${kind}|${c.id}`)) continue;
+            await arm(tx, c.id, correlationId);
+            n++;
+          }
+        return n;
+      });
+    } catch (e) {
+      onError?.(t.id, e);
+    }
+  }
+  return armed;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Shared parts of a run
 
@@ -253,16 +376,70 @@ type Opened<T> =
   | { go: false; outcome: Outcome }
   | { go: true; connectionId: string; channel: MessagingChannel; extra: T };
 
+/**
+ * The handler of every connection kind: the item must name a connection; then `run`. ANY error of a run (a secret
+ * store that refuses, a port that throws, a database error inside a step) is logged with a fixed code (never its
+ * message) and the chain re-arms once in a fresh transaction, the failed item ending `done`, so no chain ends on an
+ * unexpected error and the run never retries itself. A removed or missing connection is an outcome of `run`, not an
+ * error: it still ends the chain.
+ */
+function guardedHandler(
+  deps: MessagingCheckDeps,
+  label: 'template_sync' | 'health' | 'reconcile' | 'rotate',
+  rearm: (tx: TenantTx, connectionId: string, correlationId: string) => Promise<void>,
+  run: (ctx: WorkContext, connectionId: string) => Promise<Outcome>,
+): WorkKind['handler'] {
+  const counter = runCounter(deps.metrics);
+  return async (ctx) => {
+    const details = await ctx.details();
+    if (details.refType !== 'messaging_connection' || !isUuid(details.refId))
+      return { status: 'dead', errorCode: 'bad_work_item' };
+    const connectionId = details.refId;
+    try {
+      return await run(ctx, connectionId);
+    } catch (e) {
+      counter.inc({ kind: label, outcome: 'error' });
+      deps.logger
+        .with({ tenantId: ctx.item.tenantId, correlationId: ctx.item.id })
+        .error(`messaging.${label}_error`, {
+          ref_type: 'messaging_connection',
+          ref_id: connectionId,
+          error_code: codeOf(e),
+        });
+      await ctx.inTenant(async (tx) => {
+        if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
+        await rearm(tx, connectionId, ctx.item.id);
+        await ctx.completeIn(tx);
+      });
+      return { status: 'done' };
+    }
+  };
+}
+
+/** The next run of a chain, one interval from now. */
+const nextRun =
+  (
+    deps: MessagingCheckDeps,
+    fn: typeof scheduleTemplateSync,
+    intervalMs: number,
+  ): ((tx: TenantTx, connectionId: string, correlationId: string) => Promise<void>) =>
+  (tx, connectionId, correlationId) =>
+    fn(
+      tx,
+      deps.registry,
+      deps.clock,
+      connectionId,
+      correlationId,
+      new Date(deps.clock.now().getTime() + intervalMs),
+    );
+
 /** Step 1: the connection under the item's tenant (RLS) and its channel. */
 async function open<T>(
   ctx: WorkContext,
   deps: MessagingCheckDeps,
+  connectionId: string,
   read: (tx: TenantTx, connectionId: string) => Promise<T>,
 ): Promise<Opened<T>> {
-  const details = await ctx.details();
-  if (details.refType !== 'messaging_connection' || !isUuid(details.refId))
-    return { go: false, outcome: { status: 'dead', errorCode: 'bad_work_item' } };
-  const connectionId = details.refId;
   return ctx.inTenant(async (tx): Promise<Opened<T>> => {
     const c = await tx.db
       .selectFrom('inbound.whatsapp_connection')
@@ -320,15 +497,16 @@ const validTemplate = (p: ProviderTemplate): boolean =>
 
 export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
   const counter = runCounter(deps.metrics);
+  const rearm = nextRun(deps, scheduleTemplateSync, TEMPLATE_SYNC_INTERVAL_MS);
   return {
     ...KIND_BASE,
     name: TEMPLATE_SYNC_KIND,
     leaseMs: 180_000,
     timeoutMs: 120_000,
-    handler: async (ctx) => {
-      const opened = await open(ctx, deps, async () => undefined);
+    handler: guardedHandler(deps, 'template_sync', rearm, async (ctx, connectionId) => {
+      const opened = await open(ctx, deps, connectionId, async () => undefined);
       if (!opened.go) return opened.outcome;
-      const { connectionId, channel } = opened;
+      const { channel } = opened;
       const log = deps.logger.with({ tenantId: ctx.item.tenantId, correlationId: ctx.item.id });
 
       let list: readonly ProviderTemplate[] | undefined;
@@ -343,15 +521,7 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
       const result = await finish(
         ctx,
         async (tx) => (list ? applyTemplates(deps, tx, connectionId, list) : undefined),
-        (tx) =>
-          scheduleTemplateSync(
-            tx,
-            deps.registry,
-            deps.clock,
-            connectionId,
-            ctx.item.id,
-            new Date(deps.clock.now().getTime() + TEMPLATE_SYNC_INTERVAL_MS),
-          ),
+        (tx) => rearm(tx, connectionId, ctx.item.id),
       );
       if (failure !== undefined) {
         counter.inc({ kind: 'template_sync', outcome: 'provider_failed' });
@@ -369,9 +539,21 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
         });
       }
       return { status: 'done' };
-    },
+    }),
   };
 }
+
+/** The registry's own rule (status APPROVED, not a transactional template made marketing). */
+const sendable = (t: {
+  meta_status: string;
+  platform_category: string;
+  effective_category: string;
+}): boolean =>
+  canSendTemplate({
+    metaStatus: t.meta_status,
+    platformCategory: t.platform_category,
+    effectiveCategory: t.effective_category,
+  }).allowed;
 
 async function applyTemplates(
   deps: MessagingCheckDeps,
@@ -382,7 +564,15 @@ async function applyTemplates(
   const now = deps.clock.now();
   const rows = await tx.db
     .selectFrom('inbound.whatsapp_template')
-    .select(['id', 'template_name', 'language', 'meta_status', 'awaiting_platform_category'])
+    .select([
+      'id',
+      'template_name',
+      'language',
+      'meta_status',
+      'platform_category',
+      'effective_category',
+      'awaiting_platform_category',
+    ])
     .where('connection_id', '=', connectionId)
     .execute();
   const key = (name: string, language: string) => `${name}\u0000${language}`;
@@ -417,21 +607,31 @@ async function applyTemplates(
       continue;
     }
     if (!row.awaiting_platform_category) {
+      const wasSendable = sendable(row);
       const status = statusOf(p);
       if (row.meta_status !== status) await updateTemplateStatus(tx, row.id, status, deps.clock);
       const category = categoryOf(p);
       const change = await applyMetaCategory(tx, row.id, category, deps.clock);
-      if (change.becameStricter) {
+      const after = await tx.db
+        .selectFrom('inbound.whatsapp_template')
+        .select(['meta_status', 'platform_category', 'effective_category'])
+        .where('id', '=', row.id)
+        .executeTakeFirstOrThrow();
+      // a template that can no longer carry its sends (PAUSED, REJECTED, DISABLED or a stricter category): staff get
+      // one deadline task per affected booking and the admin one alert, once per transition
+      if (change.becameStricter || (wasSendable && !sendable(after))) {
         const bookings = await deps.affectedBookings(tx, {
           connectionId,
           templateName: p.name,
           language: p.language,
         });
-        // a name unique to this change: the one admin alert is keyed on it, so a flip back and forth alerts again
+        // a name unique to this change: the one admin alert (and, with deadlinePerChange, each deadline task) is keyed
+        // on it, so a flip back and forth is a new change with its own alert and tasks
         await deps.tasks.deadlineTasks(tx, {
           templateId: row.id,
           becameStricter: true,
-          metaCategory: `${category}.${now.getTime()}`,
+          metaCategory: `${status === 'APPROVED' ? category : status}.${now.getTime()}`,
+          deadlinePerChange: true,
           bookings,
         });
         out.stricter++;
@@ -456,17 +656,17 @@ const TIER = /^[A-Za-z0-9_.-]{1,64}$/;
 
 type Reading =
   | { kind: 'good'; health: ChannelHealth }
-  /** a refused key, or a read that is not ok for a reason that is not a passing error: unhealthy at once */
+  /** a refused key: unhealthy at once */
   | { kind: 'fatal'; code: string }
-  /** a rate limit or an outage: counts in the streak */
+  /** a rate limit, an outage or an inconclusive reading: one step in the streak */
   | { kind: 'error'; code: string };
 
-const PASSING = new Set(['rate_limited', 'unavailable']);
-
 /**
- * One health read. A real adapter may answer `ok:false` instead of throwing (Gallabox hides the code there), so an
- * `ok:false` answer is followed by ONE cheap read (the template list) to learn the code: a rate limit or an outage
- * counts in the streak, anything else (a refused key, a channel the keys do not reach) is unhealthy at once.
+ * One health read. The Gallabox adapter answers `ok:false` instead of throwing (it hides the code there), so an
+ * `ok:false` answer is followed by ONE cheap read (the template list) to learn the code. Only a refused key
+ * (`auth_failed`) is unhealthy at once; a rate limit, an outage or any other code is one step in the three-in-a-row
+ * streak; a follow-up read that succeeds makes the reading inconclusive (one `unavailable` step, never fatal: one 429
+ * or a channel with no templates yet never pauses a connection by itself).
  */
 async function readHealth(channel: MessagingChannel): Promise<Reading> {
   let h: ChannelHealth;
@@ -479,10 +679,10 @@ async function readHealth(channel: MessagingChannel): Promise<Reading> {
   if (h.ok) return { kind: 'good', health: h };
   try {
     await channel.listTemplates();
-    return { kind: 'fatal', code: 'health_not_ok' };
+    return { kind: 'error', code: 'unavailable' };
   } catch (e) {
     if (!isMessagingError(e)) throw e;
-    return PASSING.has(e.code) ? { kind: 'error', code: e.code } : { kind: 'fatal', code: e.code };
+    return e.code === 'auth_failed' ? { kind: 'fatal', code: e.code } : { kind: 'error', code: e.code };
   }
 }
 
@@ -490,15 +690,16 @@ type HealthDecision = { alerts: MessagingCheckAlert[]; pause: boolean };
 
 export function healthKind(deps: MessagingCheckDeps): WorkKind {
   const counter = runCounter(deps.metrics);
+  const rearm = nextRun(deps, scheduleHealthCheck, HEALTH_INTERVAL_MS);
   return {
     ...KIND_BASE,
     name: HEALTH_KIND,
     leaseMs: 120_000,
     timeoutMs: 60_000,
-    handler: async (ctx) => {
-      const opened = await open(ctx, deps, async () => undefined);
+    handler: guardedHandler(deps, 'health', rearm, async (ctx, connectionId) => {
+      const opened = await open(ctx, deps, connectionId, async () => undefined);
       if (!opened.go) return opened.outcome;
-      const { connectionId, channel } = opened;
+      const { channel } = opened;
       const tenantId = ctx.item.tenantId;
       const log = deps.logger.with({ tenantId, correlationId: ctx.item.id });
       const reading = await readHealth(channel);
@@ -506,15 +707,7 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
       const decided = await finish(
         ctx,
         (tx) => applyHealth(deps, tx, tenantId, connectionId, reading),
-        (tx) =>
-          scheduleHealthCheck(
-            tx,
-            deps.registry,
-            deps.clock,
-            connectionId,
-            ctx.item.id,
-            new Date(deps.clock.now().getTime() + HEALTH_INTERVAL_MS),
-          ),
+        (tx) => rearm(tx, connectionId, ctx.item.id),
       );
       counter.inc({ kind: 'health', outcome: reading.kind });
       if (!decided) return { status: 'done' };
@@ -524,24 +717,18 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
         try {
           await deps.pauseConnection({ tenantId, connectionId });
         } catch (e) {
-          // never silent: logged and counted, and the flag is cleared so the next run alerts and pauses again
+          // never silent: logged and counted; the flag stays set and the connection still active, so the next failed
+          // reading pauses again (without a second alert)
           counter.inc({ kind: 'health', outcome: 'pause_failed' });
           log.error('messaging.connection_pause_failed', {
             ref_type: 'messaging_connection',
             ref_id: connectionId,
             error_code: codeOf(e),
           });
-          await ctx.inTenant((tx) =>
-            tx.db
-              .updateTable('inbound.connection_health')
-              .set({ unhealthy: false, updated_at: deps.clock.now() })
-              .where('connection_id', '=', connectionId)
-              .execute(),
-          );
         }
       }
       return { status: 'done' };
-    },
+    }),
   };
 }
 
@@ -605,6 +792,15 @@ async function applyHealth(
       unhealthy = true;
       pause = true;
       alerts.push({ event: 'connection_unhealthy', ...ids, reasonCode: reading.code });
+    } else if (unhealthy) {
+      // a pause lost after the commit (a crash, or a pause that threw): paused again, without a second alert, while
+      // the connection is unhealthy but still active. Never a resume: that is staff's action.
+      const c = await tx.db
+        .selectFrom('inbound.whatsapp_connection')
+        .select('status')
+        .where('id', '=', connectionId)
+        .executeTakeFirst();
+      pause = c?.status === 'active';
     }
   }
   await tx.db
@@ -629,40 +825,44 @@ async function applyHealth(
 type ReconcileRead = {
   urls: readonly string[];
   storedWebhookId: string | undefined;
-  attempts: { providerMessageId: string }[];
+  attempts: { id: string; providerMessageId: string }[];
 };
 
 export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
   const counter = runCounter(deps.metrics);
+  const rearm = nextRun(deps, scheduleReconcile, RECONCILE_INTERVAL_MS);
   return {
     ...KIND_BASE,
     name: RECONCILE_KIND,
     leaseMs: 600_000,
     timeoutMs: 300_000,
-    handler: async (ctx) => {
-      const opened = await open(ctx, deps, async (tx, connectionId): Promise<ReconcileRead> => {
+    handler: guardedHandler(deps, 'reconcile', rearm, async (ctx, connectionId) => {
+      const opened = await open(ctx, deps, connectionId, async (tx, id): Promise<ReconcileRead> => {
         const now = deps.clock.now().getTime();
         const attempts = await tx.db
           .selectFrom('inbound.message_attempt')
-          .select(['provider_message_id'])
-          .where('connection_id', '=', connectionId)
+          .select(['id', 'provider_message_id'])
+          .where('connection_id', '=', id)
           .where('status', 'in', ['accepted', 'sent'])
           .where('provider_message_id', 'is not', null)
           .where('updated_at', '<=', new Date(now - RECONCILE_MIN_AGE_MS))
           .where('updated_at', '>=', new Date(now - RECONCILE_MAX_AGE_MS))
-          .orderBy('updated_at', 'desc') // the freshest first: a stuck old one never starves a newer missed event
+          // the least recently read first (never read first), so every stuck attempt is reached in turn and one that
+          // legitimately stays `sent` is not read again every run; then the freshest
+          .orderBy('last_status_read_at', (ob) => ob.asc().nullsFirst())
+          .orderBy('updated_at', 'desc')
           .limit(RECONCILE_BATCH)
           .execute();
         return {
-          urls: await deps.ownCallbackUrls(tx, connectionId),
-          storedWebhookId: deps.ownWebhookId ? await deps.ownWebhookId(tx, connectionId) : undefined,
+          urls: await deps.ownCallbackUrls(tx, id),
+          storedWebhookId: deps.ownWebhookId ? await deps.ownWebhookId(tx, id) : undefined,
           attempts: attempts.flatMap((a) =>
-            a.provider_message_id ? [{ providerMessageId: a.provider_message_id }] : [],
+            a.provider_message_id ? [{ id: a.id, providerMessageId: a.provider_message_id }] : [],
           ),
         };
       });
       if (!opened.go) return opened.outcome;
-      const { connectionId, channel, extra } = opened;
+      const { channel, extra } = opened;
       const tenantId = ctx.item.tenantId;
       const log = deps.logger.with({ tenantId, correlationId: ctx.item.id });
       const failures: string[] = [];
@@ -673,14 +873,17 @@ export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
       let needsRotation: boolean | undefined;
       try {
         const hooks = await channel.listWebhooks(extra.urls);
-        needsRotation = false;
+        // our stored webhook is gone at the provider (deleted in its own screen): only a rotation makes a new one
+        needsRotation =
+          extra.storedWebhookId !== undefined &&
+          !hooks.some((h) => h.providerWebhookId === extra.storedWebhookId);
         for (const h of hooks) {
           const ours =
             h.ours || (extra.storedWebhookId !== undefined && h.providerWebhookId === extra.storedWebhookId);
           if (!ours || !h.disabled) continue;
           const callbackUrl = extra.urls[0];
           if (callbackUrl === undefined) {
-            // only a digest of the token is kept: the URL cannot be rebuilt here; the rotate makes a new one (M4-10)
+            // only a digest of the token is kept: the URL cannot be rebuilt here; the rotate makes a new one
             needsRotation = true;
             continue;
           }
@@ -699,17 +902,22 @@ export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
 
       // the statuses of attempts that are still accepted or sent: read once each, applied through the send path
       const reads: (MessageStatusRead & { providerMessageId: string })[] = [];
+      const readIds: string[] = [];
       for (const a of extra.attempts) {
         try {
           reads.push({
             providerMessageId: a.providerMessageId,
             ...(await channel.readStatus(a.providerMessageId)),
           });
+          readIds.push(a.id);
         } catch (e) {
           if (!isMessagingError(e)) throw e;
-          if (e.code === 'not_found') continue;
+          if (e.code === 'not_found') {
+            readIds.push(a.id); // read: the provider no longer has it; it goes to the back of the queue
+            continue;
+          }
           failures.push(e.code);
-          break; // a rate limit or an outage: the next run reads the rest
+          break; // a rate limit or an outage: the next run reads the rest, these first
         }
       }
 
@@ -726,6 +934,12 @@ export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
             });
             if (changed) repaired++;
           }
+          if (readIds.length > 0)
+            await tx.db
+              .updateTable('inbound.message_attempt')
+              .set({ last_status_read_at: deps.clock.now() })
+              .where('id', 'in', readIds)
+              .execute();
           let rotationRaised = false;
           if (needsRotation !== undefined) {
             const s = await lockHealth(deps, tx, connectionId);
@@ -736,19 +950,15 @@ export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
                 .set({ needs_rotation: needsRotation, updated_at: deps.clock.now() })
                 .where('connection_id', '=', connectionId)
                 .execute();
+              // one rotation per raise, in the same transaction as the flag (a registry without the rotate kind,
+              // such as a test of the three checks alone, only raises the flag and the alert)
+              if (needsRotation && hasKind(deps.registry, ROTATE_KIND))
+                await scheduleRotate(tx, deps.registry, deps.clock, connectionId, ctx.item.id);
             }
           }
           return { repaired, rotationRaised };
         },
-        (tx) =>
-          scheduleReconcile(
-            tx,
-            deps.registry,
-            deps.clock,
-            connectionId,
-            ctx.item.id,
-            new Date(deps.clock.now().getTime() + RECONCILE_INTERVAL_MS),
-          ),
+        (tx) => rearm(tx, connectionId, ctx.item.id),
       );
       if (!done) return { status: 'done' };
       // told only after the commit
@@ -768,13 +978,90 @@ export function reconcileKind(deps: MessagingCheckDeps): WorkKind {
         count: done.repaired,
       });
       return { status: 'done' };
-    },
+    }),
   };
 }
 
-/** Register the three connection checks (the composition root: the API enqueues them, the worker runs them). */
+// ---------------------------------------------------------------------------------------------------------------------
+// Rotate (fix item 1)
+
+/**
+ * The asynchronous webhook rotation: the connection is read under the item's tenant (another tenant's id is missing:
+ * dead `connection_missing`; a removed one ends the item), then the rotate port runs OUTSIDE any transaction (it
+ * opens its own: the token rotation of the connection service), then the result is stored. 'rotated' clears
+ * `needs_rotation`; 'unavailable' (this process has no public base URL or no secrets) raises ONE
+ * `rotation_unavailable` alert and ends the item, the flag staying set for staff. Not re-armed on success or
+ * 'unavailable'; an unexpected error re-arms it once, later.
+ */
+export function rotateKind(deps: MessagingCheckDeps): WorkKind {
+  const counter = runCounter(deps.metrics);
+  const retry = (tx: TenantTx, connectionId: string, correlationId: string) =>
+    scheduleRotate(
+      tx,
+      deps.registry,
+      deps.clock,
+      connectionId,
+      correlationId,
+      new Date(deps.clock.now().getTime() + ROTATE_RETRY_MS),
+    );
+  return {
+    ...KIND_BASE,
+    name: ROTATE_KIND,
+    pool: 'a', // an external write: the provider's webhook is moved
+    priority: 2,
+    retry: { maxAttempts: 5, baseDelayMs: 60_000, maxDelayMs: 900_000 },
+    leaseMs: 180_000,
+    timeoutMs: 120_000,
+    handler: guardedHandler(deps, 'rotate', retry, async (ctx, connectionId) => {
+      const tenantId = ctx.item.tenantId;
+      const found = await ctx.inTenant(async (tx): Promise<Outcome | undefined> => {
+        const c = await tx.db
+          .selectFrom('inbound.whatsapp_connection')
+          .select(['status'])
+          .where('id', '=', connectionId)
+          .executeTakeFirst();
+        if (!c) return { status: 'dead', errorCode: 'connection_missing' };
+        if (c.status === 'removed') return { status: 'dropped', reason: 'connection_removed' };
+        return undefined;
+      });
+      if (found) return found;
+
+      // outside any transaction
+      const result = await deps.rotate({ tenantId, connectionId });
+
+      const stored = await ctx.inTenant(async (tx) => {
+        if (!(await ctx.stillClaimedIn(tx))) return false; // the pool records "fenced"
+        if (result === 'rotated') {
+          await lockHealth(deps, tx, connectionId);
+          await tx.db
+            .updateTable('inbound.connection_health')
+            .set({ needs_rotation: false, updated_at: deps.clock.now() })
+            .where('connection_id', '=', connectionId)
+            .execute();
+        }
+        await ctx.completeIn(tx);
+        return true;
+      });
+      counter.inc({ kind: 'rotate', outcome: result });
+      if (stored && result === 'unavailable')
+        deps.alert({ event: 'rotation_unavailable', tenantId, connectionId });
+      deps.logger.with({ tenantId, correlationId: ctx.item.id }).info('messaging.rotate_done', {
+        ref_type: 'messaging_connection',
+        ref_id: connectionId,
+        reason_code: result,
+      });
+      return { status: 'done' };
+    }),
+  };
+}
+
+/**
+ * Register the four connection kinds (the composition root: the API enqueues them, the worker runs them): template
+ * sync, health, reconcile and the webhook rotation.
+ */
 export function registerMessagingChecks(registry: WorkRegistry, deps: MessagingCheckDeps): void {
   registry.register(templateSyncKind(deps));
   registry.register(healthKind(deps));
   registry.register(reconcileKind(deps));
+  registry.register(rotateKind(deps));
 }
