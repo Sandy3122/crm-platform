@@ -112,3 +112,6 @@ revoke update (status, disconnected_at) on inbound.route from crm_app;
 
 -- Webhook bookkeeping stays with crm_app: the time of the last event and the silence alert flag.
 grant update (last_event_at, silence_alert_open) on inbound.whatsapp_connection to crm_app;
+
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 38';
