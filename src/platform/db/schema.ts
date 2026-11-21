@@ -1001,6 +1001,10 @@ export interface WhatsAppTemplateTable {
   params: Generated<unknown>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** the provider's id for the template, written by the template sync (000039) */
+  provider_template_id: string | null;
+  /** when the template was last read from the provider (000039) */
+  last_synced_at: Timestamp | null;
 }
 
 export interface WhatsAppConversationTable {
@@ -1030,6 +1034,61 @@ export interface WhatsAppConsentTable {
   granted: boolean;
   evidence: string;
   recorded_at: Generated<Date>;
+}
+
+/** Which connection sends for a Location (000039, M4-07): one per Location, never a fallback. */
+export interface ConnectionLocationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  connection_id: string;
+  location_id: string;
+  created_at: Generated<Date>;
+}
+
+export type MessageAttemptStatus =
+  | 'queued'
+  | 'pending'
+  | 'accepted'
+  | 'outcome_unknown'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed';
+
+/**
+ * One outbound send (000039, M4-07; PADR-081 item 6). Written before the provider call. The recipient is a keyed hash
+ * only; `provider_message_id` is personal data and never logged.
+ */
+export interface MessageAttemptTable {
+  tenant_id: TenantId;
+  id: string;
+  connection_id: ColumnType<string, string, never>;
+  location_id: ColumnType<string | null, string | null | undefined, never>;
+  booking_id: ColumnType<string | null, string | null | undefined, never>;
+  template_id: ColumnType<string | null, string | null | undefined, never>;
+  category: ColumnType<
+    'reply' | 'transactional' | 'deferrable',
+    'reply' | 'transactional' | 'deferrable',
+    never
+  >;
+  status: ColumnType<MessageAttemptStatus, MessageAttemptStatus | undefined, MessageAttemptStatus>;
+  recipient_hash: ColumnType<string, string, never>;
+  provider_message_id: string | null;
+  attempt_no: Generated<number>;
+  failure_codes: Generated<number[]>;
+  error_code: string | null;
+  status_at: Timestamp | null;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+/** The recipient and content of a queued send, kept out of the work item and the attempt row (000039, M4-07). */
+export interface MessageOutboxTable {
+  tenant_id: TenantId;
+  attempt_id: string;
+  payload: unknown;
+  expires_at: Timestamp;
+  created_at: Generated<Date>;
 }
 
 export interface HostedFormTable {
@@ -1521,5 +1580,8 @@ export interface DB {
   'inbound.whatsapp_template': WhatsAppTemplateTable;
   'inbound.whatsapp_conversation': WhatsAppConversationTable;
   'inbound.whatsapp_consent': WhatsAppConsentTable;
+  'inbound.connection_location': ConnectionLocationTable;
+  'inbound.message_attempt': MessageAttemptTable;
+  'inbound.message_outbox': MessageOutboxTable;
   'inbound.hosted_form': HostedFormTable;
 }

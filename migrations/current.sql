@@ -1,6 +1,7 @@
 -- M4-05 (PADR-014, 048, 081 item 11): the platform's WhatsApp conversation row links to its staff thread and says what
--- kind of sender it is keyed by. Expand only (PADR-025). Written to be safe to run twice (graphile-migrate re-runs
--- current.sql while it is being developed).
+-- kind of sender it is keyed by. M4-07 (blocks 3 to 6): the send attempt record, the Location-to-connection map, the
+-- send outbox and two template sync columns. Expand only (PADR-025). Written to be safe to run twice
+-- (graphile-migrate re-runs current.sql while it is being developed).
 
 set local lock_timeout = '5s';
 
@@ -27,6 +28,120 @@ grant update (conversation_id) on inbound.whatsapp_conversation to crm_app;
 --    Validating takes a SHARE UPDATE EXCLUSIVE lock only, so webhooks keep storing; validating twice is a no-op.
 ----------------------------------------------------------------------------------------------
 alter table inbound.inbox validate constraint inbox_system_check;
+
+
+----------------------------------------------------------------------------------------------
+-- 3. M4-07 (PADR-035, 081 items 4 and 6, 048): the template registry learns the provider's template id and when it
+--    was last read from the provider (the sync of M4-06 writes both).
+----------------------------------------------------------------------------------------------
+alter table inbound.whatsapp_template
+  add column if not exists provider_template_id text,
+  add column if not exists last_synced_at timestamptz;
+
+alter table inbound.whatsapp_template drop constraint if exists whatsapp_template_provider_template_id_check;
+alter table inbound.whatsapp_template add constraint whatsapp_template_provider_template_id_check
+  check (provider_template_id is null or length(provider_template_id) between 1 and 255);
+
+grant update (provider_template_id, last_synced_at) on inbound.whatsapp_template to crm_app;
+
+----------------------------------------------------------------------------------------------
+-- 4. Which connection sends for a Location (tenant table). One connection per Location; a send picks its connection
+--    from the Booking's Location and never falls back to another one. Both links are two-column, so a row can never
+--    point at another tenant's Location or connection. Written by crm_app for now (the send tests and the dev seed
+--    map Locations directly); the admin screen that edits it comes with M4-10.
+----------------------------------------------------------------------------------------------
+do $connection_location$
+begin
+  if to_regclass('inbound.connection_location') is not null then
+    return;
+  end if;
+  create table inbound.connection_location (
+    tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id             uuid not null default uuidv7(),
+    connection_id  uuid not null,
+    location_id    uuid not null,
+    created_at     timestamptz not null default now(),
+    primary key (tenant_id, id),
+    foreign key (tenant_id, connection_id) references inbound.whatsapp_connection (tenant_id, id),
+    foreign key (tenant_id, location_id) references platform.location (tenant_id, id),
+    unique (tenant_id, location_id)
+  );
+  call platform.protect_tenant_table('inbound.connection_location');
+end
+$connection_location$;
+
+grant select, insert on inbound.connection_location to crm_app;
+
+----------------------------------------------------------------------------------------------
+-- 5. The send attempt record (tenant table, PADR-081 item 6). Written BEFORE the provider call: `queued` when the send
+--    is requested, `pending` (committed) just before the call, then `accepted` with the provider's id, `failed`, or
+--    `outcome_unknown` (the call may have reached the patient: never sent again by the platform). Delivery statuses
+--    (`sent`, `delivered`, `read`, `failed`) only move forward. The recipient is kept only as a keyed hash; the
+--    provider message id is personal data and is never logged. No unique index without tenant_id.
+----------------------------------------------------------------------------------------------
+do $message_attempt$
+begin
+  if to_regclass('inbound.message_attempt') is not null then
+    return;
+  end if;
+  create table inbound.message_attempt (
+    tenant_id            uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id                   uuid not null,
+    connection_id        uuid not null,
+    location_id          uuid,
+    booking_id           uuid,
+    template_id          uuid,
+    category             text not null check (category in ('reply', 'transactional', 'deferrable')),
+    status               text not null default 'queued'
+      check (status in ('queued', 'pending', 'accepted', 'outcome_unknown', 'sent', 'delivered', 'read', 'failed')),
+    recipient_hash       text not null check (recipient_hash ~ '^[0-9a-f]{32}$'),
+    provider_message_id  text check (provider_message_id is null or length(provider_message_id) between 1 and 255),
+    attempt_no           integer not null default 0 check (attempt_no >= 0),
+    failure_codes        integer[] not null default '{}',
+    error_code           text check (error_code is null or error_code ~ '^[a-z0-9_]{1,64}$'),
+    status_at            timestamptz,
+    created_at           timestamptz not null,
+    updated_at           timestamptz not null,
+    primary key (tenant_id, id),
+    foreign key (tenant_id, connection_id) references inbound.whatsapp_connection (tenant_id, id),
+    foreign key (tenant_id, location_id) references platform.location (tenant_id, id),
+    foreign key (tenant_id, template_id) references inbound.whatsapp_template (tenant_id, id)
+  );
+  call platform.protect_tenant_table('inbound.message_attempt');
+  -- delivery status is matched by the provider's id, once per tenant
+  create unique index message_attempt_provider_message
+    on inbound.message_attempt (tenant_id, provider_message_id) where provider_message_id is not null;
+end
+$message_attempt$;
+
+grant select, insert on inbound.message_attempt to crm_app;
+grant update (status, provider_message_id, attempt_no, failure_codes, error_code, status_at, updated_at)
+  on inbound.message_attempt to crm_app;
+
+----------------------------------------------------------------------------------------------
+-- 6. The outbox of a send (tenant table): the recipient and the content of a queued attempt, so neither is ever in a
+--    work item or in the attempt row. One row per attempt, deleted as soon as the provider call is over (or the send
+--    is dropped); `expires_at` lets a later sweep remove a row whose work item expired before it ran.
+----------------------------------------------------------------------------------------------
+do $message_outbox$
+begin
+  if to_regclass('inbound.message_outbox') is not null then
+    return;
+  end if;
+  create table inbound.message_outbox (
+    tenant_id   uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    attempt_id  uuid not null,
+    payload     jsonb not null,
+    expires_at  timestamptz not null,
+    created_at  timestamptz not null default now(),
+    primary key (tenant_id, attempt_id),
+    foreign key (tenant_id, attempt_id) references inbound.message_attempt (tenant_id, id) on delete cascade
+  );
+  call platform.protect_tenant_table('inbound.message_outbox');
+end
+$message_outbox$;
+
+grant select, insert, delete on inbound.message_outbox to crm_app;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
