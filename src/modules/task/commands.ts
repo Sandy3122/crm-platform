@@ -532,8 +532,13 @@ export interface StricterTemplateInput {
 export async function deadlineTasksForStricterTemplate(
   c: TaskCtx,
   input: StricterTemplateInput,
-): Promise<{ tasks: TaskRecord[]; alert: TaskRecord | null }> {
-  if (!input.becameStricter) return { tasks: [], alert: null };
+): Promise<{
+  tasks: TaskRecord[];
+  alert: TaskRecord | null;
+  /** bookings whose task was made without its Contact (erased or merged since the batch was read); ids and codes only */
+  withoutContact: { bookingId: string; code: ContactGoneCode }[];
+}> {
+  if (!input.becameStricter) return { tasks: [], alert: null, withoutContact: [] };
   if (!isUuid(input.templateId)) bad('template_id', 'invalid');
   // a discriminator is required: without one every re-categorization of this template would share one execution
   // key, and the second and every later change would raise no alert at all (the admin hears about it only once, ever)
@@ -554,20 +559,50 @@ export async function deadlineTasksForStricterTemplate(
     executionKey: `template_recat:${input.templateId}:${change}`,
   });
   const tasks: TaskRecord[] = [];
+  const withoutContact: { bookingId: string; code: ContactGoneCode }[] = [];
   // in booking id order, so two concurrent calls lock the Contacts in the same order
   for (const b of [...input.bookings].sort((x, y) => x.bookingId.localeCompare(y.bookingId))) {
     const due = new Date(Math.max(new Date(b.startsAt).getTime() - DEADLINE_LEAD_MS, now.getTime()));
-    tasks.push(
-      await createTask(c, {
+    const task = (contactId: string | null) =>
+      createTask(c, {
         typeCode: DEADLINE_TASK_TYPE,
         title: 'template re-categorized: check the visit messages',
-        contactId: b.contactId ?? null,
+        contactId,
         locationId: b.locationId,
         bookingId: b.bookingId,
         dueAt: due,
         executionKey: `deadline:${input.templateId}:${b.bookingId}`,
-      }),
-    );
+      });
+    const contactId = b.contactId ?? null;
+    if (contactId === null) {
+      tasks.push(await task(null));
+      continue;
+    }
+    // Per-booking isolation (M1-12 follow-up): a Contact erased or merged since the batch was read must not stop the
+    // others. The visit still needs its check, so the task is made without the Contact. Safe to catch here only
+    // because the Contact check is a read that throws a ProblemError after the statement succeeded: the transaction
+    // is still usable. Every other error (a database error, an unknown booking or Location) still rejects the call.
+    try {
+      tasks.push(await task(contactId));
+    } catch (e) {
+      const code = contactGone(e);
+      if (code === undefined) throw e;
+      withoutContact.push({ bookingId: b.bookingId, code });
+      tasks.push(await task(null));
+    }
   }
-  return { tasks, alert };
+  return { tasks, alert, withoutContact };
+}
+
+/** Why a deadline task was made without its Contact: fixed codes only. */
+export type ContactGoneCode = 'contact_not_found' | 'contact_merged' | 'contact_erased';
+
+const GONE: Partial<Record<string, ContactGoneCode>> = {
+  not_found: 'contact_not_found',
+  record_merged: 'contact_merged',
+  record_erased: 'contact_erased',
+};
+
+function contactGone(e: unknown): ContactGoneCode | undefined {
+  return e instanceof ProblemError ? GONE[e.code] : undefined;
 }
