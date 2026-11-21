@@ -973,6 +973,10 @@ describe('M4-06 criterion 6: connection health', () => {
     await tick('health');
     await tick('health');
     expect(pauses).toEqual([]);
+    // the first world's health item re-arms and would take one of the second world's scripted answers on the next tick
+    await (await t.raw('postgres')).query(
+      `delete from platform.work_item where kind = '${kinds.HEALTH_KIND}'`,
+    );
     const three = await newWorld('Health Errors Three');
     healthScript = ['unavailable', 'unavailable', 'unavailable'];
     await start(three, 'health');
