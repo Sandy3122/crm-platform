@@ -1,0 +1,88 @@
+// The seam between the inbox processor (platform) and the people and threads it needs (feature modules), M4-05.
+// The platform never imports a module (.dependency-cruiser.cjs), so the processor calls this port and the composition
+// root (src/app/inbound-identity.ts) implements it with the contact and conversation modules, as the erasure hook and
+// the merge movers are joined.
+//
+// Every call runs INSIDE the processing transaction (the one that also completes the work item): it receives that
+// transaction and never opens its own. A throw rolls back everything of the entry and the item retries.
+// Nothing passed here or returned may be logged: the sender and the profile name are personal data.
+import type { TenantTx } from '../db/index.ts';
+import type { ContactRef } from '../messaging/types.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import type { Keyword } from './keywords.ts';
+
+/** What every call carries: the processing transaction, the registry (for feed entries) and the correlation id. */
+export interface InboundCall {
+  readonly tx: TenantTx;
+  readonly registry: WorkRegistry;
+  readonly correlationId: string;
+}
+
+export interface ThreadRequest extends InboundCall {
+  /** A phone sender (digits, no "+") or a provider user id for a sender with no phone number. */
+  readonly sender: ContactRef;
+  /** The provider's profile name, for a Contact that has to be created. Personal data. */
+  readonly profileName: string | undefined;
+  /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
+  readonly conversationId: string | null;
+  /** A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only. */
+  readonly referral: Readonly<Record<string, string>> | undefined;
+}
+
+export interface ThreadAnswer {
+  /** The staff thread of this sender: attached to exactly one Contact, or held for staff. */
+  readonly conversationId: string;
+  readonly conversationVersion: number;
+  /**
+   * True when the linked thread was gone (missing, or detached by an erasure: an erased person's thread takes no new
+   * message) and a new one was made: the link must be replaced.
+   */
+  readonly relink: boolean;
+}
+
+export interface KeywordRequest extends InboundCall {
+  /** Only a phone sender has a contact point to record consent on. */
+  readonly sender: { readonly kind: 'phone'; readonly digits: string };
+  readonly keyword: Keyword;
+  /** When the patient sent it: the record is dated by this, so a retry or a late run cannot reorder a STOP and a START. */
+  readonly at: Date;
+}
+
+/** The marketing state of the number after the record: the platform's flag follows it (undefined: no contact point). */
+export interface KeywordResult {
+  readonly optedOut: boolean;
+}
+
+export interface MessageRecordRequest extends InboundCall {
+  /** The staff thread of the sender (the one `resolveThread` answered). */
+  readonly conversationId: string;
+  /** The text of a text message; null for every other message type. Health data: never logged. */
+  readonly body: string | null;
+  /** The provider's id for the message: the history is idempotent on it (one row per tenant and id). */
+  readonly providerMessageId: string;
+  /** When the patient sent it (the time the window runs from), never the processing time. */
+  readonly sentAt: Date;
+}
+
+/** A message written on its thread: the thread's version AFTER it (the version `message.received` carries). */
+export interface MessageRecorded {
+  readonly conversationVersion: number;
+}
+
+export interface InboundIdentityPort {
+  /**
+   * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
+   * `integration`) with the phone; two or more, or a sender with no phone, give a thread held for staff that names
+   * no candidate anywhere. An existing link is returned as it is, unless its thread is gone or detached by an erasure:
+   * then a new thread is made as for a first message and `relink` is true.
+   */
+  resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
+  /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
+  recordKeyword(req: KeywordRequest): Promise<KeywordResult | undefined>;
+  /**
+   * Writes the message on its staff thread (direction inbound), M4-08, and opens a resolved thread again. A second
+   * call with the same provider id adds nothing, does not throw and answers undefined; a thread of another tenant or an
+   * unknown one is refused (throws) and writes nothing.
+   */
+  recordMessage(req: MessageRecordRequest): Promise<MessageRecorded | undefined>;
+}

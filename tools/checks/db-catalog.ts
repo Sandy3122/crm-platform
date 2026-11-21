@@ -7,7 +7,14 @@ import pg from 'pg';
 import { loadLocalEnv } from '../env.ts';
 
 export const STANDARD_POLICY = '(tenant_id = platform.current_tenant_id())';
-const APP_ROLES = ['crm_app', 'crm_dispatcher', 'crm_router', 'crm_provisioner', 'crm_eraser'] as const;
+const APP_ROLES = [
+  'crm_app',
+  'crm_dispatcher',
+  'crm_router',
+  'crm_provisioner',
+  'crm_eraser',
+  'crm_connector',
+] as const;
 const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'pg_toast'];
 
 // Tables without tenant_id, each approved with a reason.
@@ -149,6 +156,12 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
     update: ['state', 'attempt', 'claimed_by', 'claimed_at', 'lease_until'],
   },
   'platform.tenant': { select: ['id', 'state', 'mode'], update: [] },
+};
+
+// What the connection-setup role (crm_connector) may write: the route and the messaging connection, nothing else.
+const CONNECTOR_WRITES: Record<string, string[]> = {
+  'inbound.route': ['INSERT', 'UPDATE'],
+  'inbound.whatsapp_connection': ['INSERT', 'UPDATE'],
 };
 
 // Column privileges the router may hold (PADR-053 A1: routing identifiers only, no personal data).
@@ -383,6 +396,42 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
           ).rows[0].h;
           if (has) fail(`${tableId}: crm_app has ${priv} on an append-only table`);
         }
+      }
+      // routing table writes (PADR-081, 05f 514, owner-approved 2026-11-21): only crm_connector may insert or update a
+      // route; crm_app and every other role may not. crm_connector may touch only the listed tables.
+      for (const role of APP_ROLES) {
+        for (const priv of ['INSERT', 'UPDATE', 'DELETE']) {
+          const has = (
+            await db.query(
+              `select has_table_privilege($1, $2::regclass, $3)
+                      or ($3 <> 'DELETE' and has_any_column_privilege($1, $2::regclass, $3)) as h`,
+              [role, tableId, priv],
+            )
+          ).rows[0].h;
+          const allowed = role === 'crm_connector' && CONNECTOR_WRITES[tableId]?.includes(priv);
+          if (tableId === 'inbound.route' && has && !allowed)
+            fail(`${tableId}: ${role} has ${priv} (only crm_connector may write routes)`);
+          if (role === 'crm_connector' && has && !CONNECTOR_WRITES[tableId]?.includes(priv))
+            fail(`${tableId}: crm_connector has ${priv} outside its approved list`);
+        }
+      }
+      // the messaging connection (PADR-081): crm_app may not insert, and may update only the two bookkeeping columns
+      if (tableId === 'inbound.whatsapp_connection') {
+        const ins = (
+          await db.query(`select has_any_column_privilege('crm_app', $1::regclass, 'INSERT') as h`, [tableId])
+        ).rows[0].h;
+        if (ins) fail(`${tableId}: crm_app has INSERT (only crm_connector may write connections)`);
+        const upd = (
+          await db.query<{ attname: string }>(
+            `select a.attname from pg_attribute a
+              where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped
+                and has_column_privilege('crm_app', a.attrelid, a.attnum, 'UPDATE')
+                and a.attname <> all($2)`,
+            [tableId, ['last_event_at', 'silence_alert_open']],
+          )
+        ).rows;
+        for (const c of upd)
+          fail(`${tableId}.${c.attname}: crm_app has UPDATE (only crm_connector may write connections)`);
       }
       // dispatcher: nothing at table level; only the listed columns
       for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {

@@ -65,11 +65,14 @@ const lead = (id: string): VendorLead => ({
   payload: { leadgen_id: id },
 });
 const connect = (tenant: typeof A, page: string) =>
-  t.db.withTenant(tenant.tenantId, async (tx) => {
-    const routeId = await connectRoute(tx, 'meta_leadgen', page);
-    await scheduleSweep(tx, registry, clock, routeId, uuidv7());
-    return routeId;
-  });
+  t.db
+    .withConnector(tenant.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page))
+    .then((routeId) =>
+      t.db.withTenant(tenant.tenantId, async (tx) => {
+        await scheduleSweep(tx, registry, clock, routeId, uuidv7());
+        return routeId;
+      }),
+    );
 const inbox = (tenant: typeof A) =>
   t.db.withTenant(tenant.tenantId, (tx) =>
     tx.db
@@ -145,7 +148,7 @@ describe('A10 (e) the sweep recovers lost webhooks', () => {
   });
 
   it('a disconnected Page is dropped and not swept again', async () => {
-    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, routeA, clock));
+    await t.db.withConnector(A.tenantId, (tx) => disconnectRoute(tx, routeA, clock));
     clock.advance(SWEEP_INTERVAL_MS * 2);
     const calls = lister.calls.length;
     await drain();

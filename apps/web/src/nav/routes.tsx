@@ -6,6 +6,7 @@ import { routes as activityRoutes } from '../screens/activity/routes';
 import { routes as calendarRoutes } from '../screens/calendar/routes';
 import { routes as companyRoutes } from '../screens/company/routes';
 import { routes as contactRoutes } from '../screens/contact/routes';
+import { routes as conversationRoutes } from '../screens/conversation/routes';
 import { routes as dealRoutes } from '../screens/deal/routes';
 import { routes as leadRoutes } from '../screens/lead/routes';
 import { routes as settingsRoutes } from '../screens/settings/routes';
@@ -37,6 +38,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...dealRoutes,
   ...activityRoutes,
   ...calendarRoutes,
+  ...conversationRoutes,
   ...settingsRoutes,
 };
 

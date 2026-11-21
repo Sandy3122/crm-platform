@@ -520,6 +520,12 @@ export interface StricterTemplateInput {
   /** names the change the one admin alert is for (the new meta category or the template version) */
   metaCategory?: string;
   version?: number;
+  /**
+   * When true, each change (the `metaCategory` or `version` above) gets its own deadline task per booking, so a second
+   * genuine change of the same template creates new tasks (M4-06 fix item 3: the template sync sets it). Without it a
+   * visit gets one deadline task per template, whatever the number of changes (the M1-12 behaviour other callers keep).
+   */
+  deadlinePerChange?: boolean;
   bookings: { bookingId: string; contactId?: string | null; startsAt: Date; locationId: string }[];
 }
 
@@ -532,8 +538,13 @@ export interface StricterTemplateInput {
 export async function deadlineTasksForStricterTemplate(
   c: TaskCtx,
   input: StricterTemplateInput,
-): Promise<{ tasks: TaskRecord[]; alert: TaskRecord | null }> {
-  if (!input.becameStricter) return { tasks: [], alert: null };
+): Promise<{
+  tasks: TaskRecord[];
+  alert: TaskRecord | null;
+  /** bookings whose task was made without its Contact (erased or merged since the batch was read); ids and codes only */
+  withoutContact: { bookingId: string; code: ContactGoneCode }[];
+}> {
+  if (!input.becameStricter) return { tasks: [], alert: null, withoutContact: [] };
   if (!isUuid(input.templateId)) bad('template_id', 'invalid');
   // a discriminator is required: without one every re-categorization of this template would share one execution
   // key, and the second and every later change would raise no alert at all (the admin hears about it only once, ever)
@@ -554,20 +565,53 @@ export async function deadlineTasksForStricterTemplate(
     executionKey: `template_recat:${input.templateId}:${change}`,
   });
   const tasks: TaskRecord[] = [];
+  const withoutContact: { bookingId: string; code: ContactGoneCode }[] = [];
   // in booking id order, so two concurrent calls lock the Contacts in the same order
   for (const b of [...input.bookings].sort((x, y) => x.bookingId.localeCompare(y.bookingId))) {
     const due = new Date(Math.max(new Date(b.startsAt).getTime() - DEADLINE_LEAD_MS, now.getTime()));
-    tasks.push(
-      await createTask(c, {
+    const task = (contactId: string | null) =>
+      createTask(c, {
         typeCode: DEADLINE_TASK_TYPE,
         title: 'template re-categorized: check the visit messages',
-        contactId: b.contactId ?? null,
+        contactId,
         locationId: b.locationId,
         bookingId: b.bookingId,
         dueAt: due,
-        executionKey: `deadline:${input.templateId}:${b.bookingId}`,
-      }),
-    );
+        executionKey:
+          input.deadlinePerChange === true
+            ? `deadline:${input.templateId}:${change}:${b.bookingId}`
+            : `deadline:${input.templateId}:${b.bookingId}`,
+      });
+    const contactId = b.contactId ?? null;
+    if (contactId === null) {
+      tasks.push(await task(null));
+      continue;
+    }
+    // Per-booking isolation (M1-12 follow-up): a Contact erased or merged since the batch was read must not stop the
+    // others. The visit still needs its check, so the task is made without the Contact. Safe to catch here only
+    // because the Contact check is a read that throws a ProblemError after the statement succeeded: the transaction
+    // is still usable. Every other error (a database error, an unknown booking or Location) still rejects the call.
+    try {
+      tasks.push(await task(contactId));
+    } catch (e) {
+      const code = contactGone(e);
+      if (code === undefined) throw e;
+      withoutContact.push({ bookingId: b.bookingId, code });
+      tasks.push(await task(null));
+    }
   }
-  return { tasks, alert };
+  return { tasks, alert, withoutContact };
+}
+
+/** Why a deadline task was made without its Contact: fixed codes only. */
+export type ContactGoneCode = 'contact_not_found' | 'contact_merged' | 'contact_erased';
+
+const GONE: Partial<Record<string, ContactGoneCode>> = {
+  not_found: 'contact_not_found',
+  record_merged: 'contact_merged',
+  record_erased: 'contact_erased',
+};
+
+function contactGone(e: unknown): ContactGoneCode | undefined {
+  return e instanceof ProblemError ? GONE[e.code] : undefined;
 }

@@ -79,6 +79,15 @@ export const RULES: Rule[] = [
     message: 'only a module erasure file (src/modules/<module>/erasure.ts) opens a crm_eraser transaction',
   },
   {
+    // PADR-081, 05f 514 (owner-approved 2026-11-21): the connection-setup role is the only writer of the routing table,
+    // so only the connect-WhatsApp command (and the helper itself) may open its transaction.
+    id: 'connector-only-in-connection-setup',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/(db\/index|messaging\/connection)\.ts$/,
+    pattern: /\bwithConnector\s*\(/,
+    message: 'only src/platform/messaging/connection.ts opens a crm_connector transaction',
+  },
+  {
     id: 'migrations-never-weaken-rls',
     appliesTo: /^migrations\/.*\.sql$/,
     pattern: /(disable\s+row\s+level\s+security|no\s+force\s+row\s+level\s+security|\bbypassrls\b)/i,

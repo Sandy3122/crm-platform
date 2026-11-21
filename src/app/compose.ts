@@ -65,6 +65,7 @@ import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import { assertMessagingKindsRegistered, registerMessagingKinds } from '../platform/messaging/index.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -77,7 +78,10 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { registerSendPath, sendRecipientKey } from './send-ports.ts';
+import { registerMessagingCheckPorts } from './template-ports.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -158,9 +162,34 @@ export function composeRuntime(
   db: Database,
   clock: Clock,
   unite?: Pick<UniteKindOptions, 'secrets' | 'hosts' | 'fetch'>,
+  send?: { secrets?: SecretStore; recipientKey?: string; logger?: Logger; publicBaseUrl?: string },
 ): Runtime {
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
+  // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
+  runtime.inbound.port = createInboundIdentity({ clock });
+  // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
+  registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
+  // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
+  registerSendPath(runtime, {
+    clock,
+    logger: send?.logger ?? createLogger({ clock }),
+    metrics: new MetricsRegistry(),
+    ...(send?.secrets ? { secrets: send.secrets } : {}),
+    ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
+  });
+  // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation; the API enqueues them (a
+  // new connection, a Template.Status event), the worker runs them with the same ports
+  registerMessagingCheckPorts(runtime, {
+    db,
+    clock,
+    logger: send?.logger ?? createLogger({ clock }),
+    metrics: new MetricsRegistry(),
+    ...(send?.secrets ? { secrets: send.secrets } : {}),
+    ...(send?.publicBaseUrl ? { publicBaseUrl: send.publicBaseUrl } : {}),
+  });
+  // a missing messaging kind would leave connections without their checks: a loud failure at start
+  assertMessagingKindsRegistered(registry);
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
@@ -198,7 +227,18 @@ export function composeApi(deps: {
   secrets?: SecretStore;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
-  const runtime = composeRuntime(db, clock, { secrets: deps.secrets, hosts: deps.config.unite });
+  const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
+  const runtime = composeRuntime(
+    db,
+    clock,
+    { secrets: deps.secrets, hosts: deps.config.unite },
+    {
+      ...(deps.secrets ? { secrets: deps.secrets } : {}),
+      ...(recipientKey ? { recipientKey } : {}),
+      ...(deps.logger ? { logger: deps.logger } : {}),
+      ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
+    },
+  );
   const { registry, bus, reporting } = runtime;
   const permissions = buildPermissionCatalogue();
   const server = buildServer({
@@ -250,8 +290,14 @@ export function composeApi(deps: {
     inactivity,
   });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions });
-  // Conversations: no business events in M1 (no consumer yet); M4 wires the bus here with the channel logic
-  registerConversationRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
+  // registerSendPath set above, so the API's attempts are the kind the worker runs)
+  registerConversationRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    permissions,
+    ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
+  });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });

@@ -100,3 +100,30 @@ Method: the whole Postman collection (62 endpoints, every folder description, ev
 15. Why does `List WhatsApp Templates` return the provider's access token and password in each template's channel record? Can it be removed?
 16. Is the id in the send response (`202 {id}`) the same `id` as in the status webhook and the status GET? What is `localMessageId` for?
 17. What does a webhook call for `Message.Received` look like for a plain text message and for an image, a voice note, a location and a contact card?
+
+## 12. Gallabox support reply (received 2026-11-20)
+
+Source: a written reply from the Gallabox team to our four-point email. They could not match our email to a registered account, so they answered in general terms. These are their statements; none is tested by us yet.
+
+1. **Test access.** No separate sandbox is offered. Use a real account (a subscription or a trial): Settings → API Key → Add New creates the key and secret. They suggest testing the Send Template API against our own test number. **Action for the owner:** create or confirm a Gallabox account (a trial is enough) and a test number. Until then M4-04 can only run against the local fake.
+2. **Automatic replies.** Nothing is triggered by default. Auto-replies, opt-in and opt-out messages happen only when a chatbot or automation is set up and assigned. We keep the connection-screen checklist (PADR-081 item 9) because the channel record still lists `autoReply`, `welcomeMessage`, `awayMessage`, `botId` and `autoUpdateMsgOptin`; the checklist now reads "confirm no chatbot or automation is assigned" and we verify it on the first test.
+3. **Data location and deletion.**
+   - Gallabox servers are in the **United States** (a fact about the provider; where a provider keeps data is handled by the owner's team, not by the build).
+   - A single contact can be deleted in the Gallabox account (the app; no delete endpoint is in the API collection). A single contact's message history **cannot** be deleted by hand.
+   - Message retention is one setting for the whole account (Settings → Data & Privacy): 3 months, 6 months, 1 year or forever. It deletes messages on all channels, not per person. Consequence for us: erasing one patient's messages in Gallabox is not possible before the retention period ends. Our own copy is the record; the tenant picks the retention period.
+4. **Template list security.** Their test showed no access token, key or password in the response. This **contradicts** the collection's example (section 11). We keep the rule: parse only the allowed fields, never log or store a raw response. The check is cheap and the first real call will show which is true.
+
+Still not answered (settle by testing with a real account, not by asking): the inbound text message shape, which language a template name sends, the real rate limits (the response headers tell us), and whether an inbound sender can have no phone number.
+
+## 13. What the client (M4-04) assumes, to be confirmed on the first live call (when the owner supplies a test channel)
+
+Nothing was called live; the fake speaks the collection's literal wire names. Each item below is a choice made where the documentation is silent, and each fails safe.
+1. **Who owns a channel.** `health()` calls `GET /devapi/accounts/{accountId}/whatsappTemplates` and is `ok` only when a template of OUR channel id and OUR account id is in the answer. Keys that work but belong to another account (a 404 for the path) or a channel the account does not own are not ok. An account whose channel has no template at all would read as not ok (a real channel normally has at least the system templates). Confirm.
+2. **Consent mirror.** `POST /devapi/contacts/upsert` with `phone`, `messageOptIn` and `marketingOptIn` and no `name` (so a real name is never overwritten by a number). The collection's request example shows neither flag; the response shows both. Confirm that the request accepts them.
+3. **Re-enabling a webhook.** `PATCH /devapi/webhooks/{id}` with `requestUrl`, `events` and `disabled: false`. The record has a `disabled` field; whether the update accepts it is not stated. Confirm.
+4. **Sends** use `context: {type: "notification"}` always, the recipient name is the display name or the number, a template is sent by `templateName` and `bodyValues` with no language (the registry check is the send path's, M4-07).
+5. **Status read.** `GET .../messages/{id}/status`; `sent`, `delivered`, `read`, `failed` and `error` map to ours; `received`, `unknown`, `deleted` and the initial `queued` read as `accepted`, which never moves a status.
+6. **Quality words.** `currentQualityRating` is mapped from `GREEN`/`YELLOW`/`RED` (or high, medium, low); anything else is `unknown`. Confirm the real values.
+7. **No pagination is documented** for the template list or the webhook list (only contacts have `page` and `limit`). The client reads each as one list and treats an answer that is not a list as unavailable, never as empty. If a real account answers a partial page, the reconcile and the health check would miss entries: confirm on the first live call.
+8. **Accounts and channels.** Keys used on another account's path are assumed to be refused (401, 403 or 404). Each template is assumed to carry the channel it was made on (`channelId`); if templates are shared across a business account, a second number would read as not ok, which fails safe.
+9. **A send with no display name** uses the neutral name `WhatsApp contact`. Whether a send updates the name of an existing Gallabox contact is not stated; if it does, a real name could be overwritten, and the send path (M4-07) must always pass the Contact's real name.

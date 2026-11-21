@@ -32,6 +32,7 @@ export const METRIC_LABELS = [
   'method',
   'status_class',
   'result',
+  'category', // a send's category: reply, transactional or deferrable (M4-07); never an id
 ] as const;
 export type MetricLabelName = (typeof METRIC_LABELS)[number];
 

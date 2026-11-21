@@ -1788,7 +1788,10 @@ paths:
         Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held
         Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit`
         entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes
-        only; a message body is never a filter.
+        only; a message body is never a filter. Shared inbox filters (M4-08): `mine` (assigned to the caller),
+        `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply`
+        (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired);
+        `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
       parameters:
         - name: limit
           in: query
@@ -1808,6 +1811,18 @@ paths:
         - name: channel
           in: query
           schema: { type: string, enum: [whatsapp, sms, email, voice, webchat, other] }
+        - name: mine
+          in: query
+          schema: { type: boolean }
+        - name: unassigned
+          in: query
+          schema: { type: boolean }
+        - name: held
+          in: query
+          schema: { type: boolean }
+        - name: needs_reply
+          in: query
+          schema: { type: boolean }
       responses:
         '200':
           description: A page of conversations.
@@ -1828,7 +1843,8 @@ paths:
         the thread is `resolved` (the Contact must be visible and active: 409 `record_merged`, 410
         `record_erased`); without one it is `held_for_staff` and `location_id` is required. An Inquiry must belong
         to the Contact (422 `conversation_subject_mismatch`). The first touch holds codes only and is written once;
-        identifiers are stored apart, erasable and never returned. No message is sent. The answer holds the id and
+        identifiers are stored apart, erasable and never returned (except the ad's headline on the read of one
+        conversation, for `conversations.manage`). No message is sent. The answer holds the id and
         version only.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
@@ -1959,6 +1975,10 @@ paths:
         Needs `conversations.view` in the thread's Location. A message body is health data: it is included only
         with `health_data.view` (or `clinical_record.view`) in the thread's Location, otherwise the key is omitted;
         `has_body` is always given. A read that includes bodies is audited once (ids and a count, never text).
+        `order=oldest` (the default) pages in the person's time order (`sent_at`); `order=newest` pages from the
+        latest message backwards in arrival order (the shared inbox: a message sent before a staff reply but received
+        after it is the newer one). Cursor paging, no totals; a message that arrives between pages does not move a
+        page. A staff reply carries its `delivery_status`.
       parameters:
         - name: id
           in: path
@@ -1970,12 +1990,15 @@ paths:
         - name: cursor
           in: query
           schema: { type: string }
+        - name: order
+          in: query
+          schema: { type: string, enum: [oldest, newest], default: oldest }
       responses:
         '200':
-          description: A page of messages in time order.
+          description: A page of messages in the requested order.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/MessageStubPage' }
+              schema: { $ref: '#/components/schemas/ConversationMessagePage' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -2023,6 +2046,298 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/assign:
+    post:
+      operationId: assignConversation
+      tags: [Conversations]
+      summary: Assign a conversation to a staff member
+      description: >
+        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The
+        Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404.
+        A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with
+        `errors[].code` `assignee_cannot_view` and nothing changes. The answer holds the id and version only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [membership_id]
+              properties:
+                membership_id: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/unassign:
+    post:
+      operationId: unassignConversation
+      tags: [Conversations]
+      summary: Clear the assignee of a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/reply:
+    post:
+      operationId: replyToConversation
+      tags: [Conversations]
+      summary: Reply on a conversation through the send path
+      description: >
+        Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window
+        that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as
+        transactional, and the template's effective category applies: a marketing template needs marketing consent
+        and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one
+        transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code`
+        (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`,
+        `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead.
+        A reply leaves only from the connection the person wrote to: when the thread's Location is served by another
+        connection (a thread moved between Locations) it is `no_connection`.
+        202: the recorded message's id only (no text, no number); accepted is not delivered.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, minLength: 1, maxLength: 4096 }
+                template_name: { type: string, minLength: 1, maxLength: 512 }
+                language: { type: string, minLength: 1, maxLength: 20 }
+                body_values:
+                  type: object
+                  maxProperties: 50
+                  additionalProperties: { type: string, maxLength: 1024 }
+      responses:
+        '202':
+          description: The recorded outbound message's id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationReply' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/templates:
+    get:
+      operationId: listConversationTemplates
+      tags: [Conversations]
+      summary: The templates a reply on this conversation may use
+      description: >
+        Needs `conversations.view` in the thread's Location. The sendable templates (approved, not made stricter by
+        Meta) of the thread's own connection only, with the effective category. Empty for a thread with no
+        WhatsApp connection.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The sendable templates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTemplateList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/resolve:
+    post:
+      operationId: resolveConversation
+      tags: [Conversations]
+      summary: Mark a conversation resolved
+      description: >
+        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Sets
+        `status` to `closed`; the thread no longer needs a reply. A later message from the person is still recorded
+        on it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/reopen:
+    post:
+      operationId: reopenConversation
+      tags: [Conversations]
+      summary: Reopen a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Sets
+        `status` to `open`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/resolve-hold:
+    post:
+      operationId: resolveConversationHold
+      tags: [Conversations]
+      summary: Pick the Contact of a conversation held for staff
+      description: >
+        Needs `conversations.manage` in the thread's Location (and in the Contact's) and `contacts.view`. Only a
+        thread held for staff (any other answers 409 `conversation_already_linked`, as does a second pick). The
+        Contact must be visible and active (another tenant's, an unknown and a malformed id answer the same 404)
+        and use the thread's number (400 `bad_request`, `errors[].code` `contact_does_not_use_number`). The API
+        never lists candidates. No If-Match: the hold resolves once.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [contact_id]
+              properties:
+                contact_id: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: The conversation's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/conversations:
@@ -6025,6 +6340,10 @@ components:
         tenant_id: { type: string, format: uuid }
         expires_at: { type: string, format: date-time, description: The 24 h overall limit; idle time also ends it. }
         csrf_token: { type: string }
+        membership_id:
+          type: string
+          format: uuid
+          description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
     Problem:
       type: object
       required: [type, title, status, code]
@@ -6563,6 +6882,32 @@ components:
         version: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        assignee_membership_id:
+          type: [string, 'null']
+          format: uuid
+          description: The staff member the thread is assigned to (M4-08).
+        last_message_at: { type: [string, 'null'], format: date-time }
+        last_message_direction: { type: [string, 'null'], enum: [inbound, outbound, null] }
+        window_open:
+          type: boolean
+          description: The 24-hour window the person's last message opened is still open (a text reply is allowed).
+        window_expires_at: { type: [string, 'null'], format: date-time }
+        opted_out: { type: boolean, description: The person sent STOP (marketing is refused). }
+        needs_reply:
+          type: boolean
+          description: >
+            The thread is open and its last message (by arrival, not by the person's send time) is from the person, or
+            is a staff reply whose send failed or expired.
+        contact_display_name:
+          type: string
+          description: >
+            The Contact's name, in lists only; omitted without `contacts.view` in the Contact's Location, when the
+            thread has no Contact, and on the read of one conversation (follow `contact_id`).
+        referral_headline:
+          type: string
+          description: >
+            The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without
+            `conversations.manage` in the thread's Location or when there is none.
     ConversationPage:
       type: object
       required: [data, next_cursor]
@@ -6590,6 +6935,14 @@ components:
         provider_message_id: { type: [string, 'null'], maxLength: 200 }
         sent_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+        delivery_status:
+          type: string
+          enum: [queued, accepted, sent, delivered, read, failed]
+          description: >
+            A staff reply's delivery state (M4-08): `queued` (waiting for or in its send), `accepted` (the provider
+            took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused,
+            failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and
+            while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
     MessageStubPage:
       type: object
       required: [data, next_cursor]
@@ -6597,8 +6950,36 @@ components:
       properties:
         data:
           type: array
-          items: { $ref: '#/components/schemas/MessageStub' }
+          items: { $ref: '#/components/schemas/ConversationMessage' }
         next_cursor: { type: [string, 'null'] }
+    ConversationMessage:
+      description: A message of a conversation (the shared inbox name of `MessageStub`; the same shape).
+      $ref: '#/components/schemas/MessageStub'
+    ConversationMessagePage:
+      description: A page of messages (the shared inbox name of `MessageStubPage`; the same shape).
+      $ref: '#/components/schemas/MessageStubPage'
+    ConversationReply:
+      type: object
+      description: The recorded outbound message's id. Never the text or the number.
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+    ConversationTemplateList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [name, language, category]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              language: { type: string }
+              category: { type: string, enum: [transactional, marketing] }
     Deal:
       type: object
       required: [id, inquiry_id, primary_contact_id, location_id, amount_minor, currency, outcome, closed_at, outcome_reason, lost_reason, assignee_membership_id, custom_fields, version, created_at, updated_at]

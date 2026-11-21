@@ -125,7 +125,7 @@ describe('c. global uniqueness on active routes', () => {
   let routeId: string;
 
   it('tenant A connects a Page', async () => {
-    routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-100');
     });
     expect(routeId).toBeTruthy();
@@ -133,17 +133,17 @@ describe('c. global uniqueness on active routes', () => {
 
   it('tenant B cannot connect the same Page', async () => {
     await expect(
-      t.db.withTenant(B.tenantId, async (tx) => {
+      t.db.withConnector(B.tenantId, async (tx) => {
         return connectRoute(tx, 'meta_leadgen', 'page-100');
       }),
     ).rejects.toThrow();
   });
 
   it('after disconnection, tenant B can connect it', async () => {
-    await t.db.withTenant(A.tenantId, async (tx) => {
+    await t.db.withConnector(A.tenantId, async (tx) => {
       await disconnectRoute(tx, routeId, clock);
     });
-    const newId = await t.db.withTenant(B.tenantId, async (tx) => {
+    const newId = await t.db.withConnector(B.tenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-100');
     });
     expect(newId).toBeTruthy();
@@ -158,7 +158,7 @@ describe('d. inbox dedup', () => {
   let routeId: string;
 
   beforeAll(async () => {
-    routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-dedup-200');
     });
   });
@@ -230,7 +230,7 @@ describe('e. sweep recovers lost webhooks', () => {
 
   it('after route is connected and notification stored, parked entry is resolved', async () => {
     // connect the route
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-sweep-300');
     });
 
@@ -279,7 +279,7 @@ describe('f. paused tenant inbox storage', () => {
 
   it('inbox entry can be stored for a suspended tenant', async () => {
     // first connect a route as the tenant (before suspension takes effect at app level)
-    const routeId = await t.db.withTenant(pausedTenantId, async (tx) => {
+    const routeId = await t.db.withConnector(pausedTenantId, async (tx) => {
       return connectRoute(tx, 'meta_leadgen', 'page-paused-400');
     });
 
@@ -400,10 +400,10 @@ describe('h. template re-categorization blocks sends', () => {
   let templateId: string;
 
   beforeAll(async () => {
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-500');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_500',
@@ -477,10 +477,10 @@ describe('i. consent on effective category', () => {
   let connId: string;
 
   beforeAll(async () => {
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-600');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_600',
@@ -612,10 +612,10 @@ describe('j. 24h conversation window', () => {
   let connId: string;
 
   beforeAll(async () => {
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-700');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_700',
@@ -672,10 +672,10 @@ describe('k. opt-out stops marketing', () => {
   const contact = '+971558889999';
 
   beforeAll(async () => {
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-800');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_800',
@@ -760,10 +760,10 @@ describe('l. click-to-WhatsApp referral', () => {
   };
 
   beforeAll(async () => {
-    const routeId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const routeId = await t.db.withConnector(A.tenantId, async (tx) => {
       return connectRoute(tx, 'whatsapp', 'wa-900');
     });
-    connId = await t.db.withTenant(A.tenantId, async (tx) => {
+    connId = await t.db.withConnector(A.tenantId, async (tx) => {
       return createWhatsAppConnection(tx, {
         routeId,
         phoneNumberId: 'pn_900',
@@ -823,9 +823,9 @@ describe('isolation: roles, links and routes', () => {
   let connA: string;
 
   beforeAll(async () => {
-    routeA = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-A'));
-    routeB = await t.db.withTenant(B.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-B'));
-    connA = await t.db.withTenant(A.tenantId, (tx) =>
+    routeA = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-A'));
+    routeB = await t.db.withConnector(B.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-B'));
+    connA = await t.db.withConnector(A.tenantId, (tx) =>
       createWhatsAppConnection(tx, {
         routeId: routeA,
         phoneNumberId: 'pn_iso_A',
@@ -850,7 +850,7 @@ describe('isolation: roles, links and routes', () => {
 
   it("a connection cannot point at another tenant's route", async () => {
     await expect(
-      t.db.withTenant(A.tenantId, (tx) =>
+      t.db.withConnector(A.tenantId, (tx) =>
         createWhatsAppConnection(tx, {
           routeId: routeB,
           phoneNumberId: 'pn_x',
@@ -933,8 +933,19 @@ describe('isolation: roles, links and routes', () => {
   });
 
   it('a disconnected route cannot be switched back on', async () => {
-    const id = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-revive'));
-    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    const id = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-revive'));
+    await t.db.withConnector(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    // the trigger holds even for the one role that may write routes
+    await expect(
+      t.db.withConnector(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.route')
+          .set({ status: 'active', disconnected_at: null })
+          .where('id', '=', id)
+          .execute(),
+      ),
+    ).rejects.toThrow(/disconnected route cannot be changed/);
+    // and the application role cannot even try
     await expect(
       t.db.withTenant(A.tenantId, (tx) =>
         tx.db
@@ -943,13 +954,13 @@ describe('isolation: roles, links and routes', () => {
           .where('id', '=', id)
           .execute(),
       ),
-    ).rejects.toThrow(/disconnected route cannot be changed/);
+    ).rejects.toThrow(/permission denied/i);
   });
 
   it('disconnecting twice is harmless', async () => {
-    const id = await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-twice'));
-    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
-    await t.db.withTenant(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    const id = await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'whatsapp', 'wa-iso-twice'));
+    await t.db.withConnector(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
+    await t.db.withConnector(A.tenantId, (tx) => disconnectRoute(tx, id, clock));
   });
 
   it("stored inbox payloads and a connection's route cannot be rewritten by the app", async () => {

@@ -1,0 +1,1007 @@
+// The one outbound send path (M4-07; PADR-035, PADR-081 items 4 and 6, PADR-048, 020, 031).
+//
+// `requestSend` runs in the caller's business transaction and decides everything that can be decided before a call:
+//   * the recipient is tied to what is checked: the sender key (the Conversation's key: window, opt-out, consent) must
+//     be the recipient's own key (the digits of a phone, the provider's id of a provider user), or the request is
+//     `recipient_mismatch`; the consent port in turn checks the contact point whose number IS the recipient;
+//   * the connection comes from the Booking's Location only (`inbound.connection_location`, read under RLS), never a
+//     fallback to another connection or number; none is `no_connection` (and an alert, so the Booking can be put in
+//     needs_attention by its owner); a caller that names the connection it must use (a staff reply: the connection
+//     the patient wrote to) gets `no_connection` too when the Location's connection is another one;
+//   * a template is checked against the registry first (name, language, status, effective category): the adapter
+//     does not check it (M4-01 decision (a));
+//   * free text only inside the 24-hour window (the platform's rule);
+//   * consent on the EFFECTIVE category from the platform's own record (the consent port): a deferrable send or a
+//     template whose effective category is marketing needs marketing consent, and a Conversation that opted out
+//     (STOP) refuses it at once; a transactional send, and a reply that uses a template, need the transactional
+//     answer of the port (refused only by an explicit transactional opt-out: a STOP stops marketing, not reminders);
+//     a free-text reply inside the window needs no consent (the patient just wrote to us), but when the Contact or its
+//     point is named the port still checks that the Contact may be messaged at all (erased, merged and held Contacts
+//     get nothing) and that the point is the recipient's;
+//   * reply and transactional are never deferred; a deferrable send gets `not_before` from `earliestSendTime` (the
+//     contact-time seam, M4-10 builds the preference) and a `drop_after`;
+//   * an optional idempotency key: the same key again in the tenant returns the same attempt (`duplicate: true`) and
+//     enqueues nothing more (a unique index decides between two at once).
+// It writes the attempt row (`queued`, the recipient only as a keyed hash), keeps the recipient and the content in
+// the outbox port (never in the work item) and enqueues one work item that holds the attempt id only, plus the
+// tenant's cleanup sweep (one item per tenant, coalesced).
+//
+// The work kind does the call. The order is the whole point (PADR-081 item 6, M4-07 design decision 8):
+//   1. one committed transaction: re-check consent, opt-out, window, recipient and template at run time (a failing
+//      check ends the item `dropped` with the attempt `failed`), then mark the attempt `pending`;
+//   2. the provider call, ONE request;
+//   3. a second transaction records `accepted` with the provider's id, `failed`, or `outcome_unknown`.
+// A work item claimed again while its attempt is still `pending` means the call may have reached the patient: the
+// attempt becomes `outcome_unknown`, one alert is raised and `send` is NEVER called again. Only a refusal before the
+// call (nothing left) puts the attempt back to `queued` for a retry.
+// Every attempt that ends `failed` (a run-time check, a lost connection, an incomplete payload, a provider refusal)
+// raises one alert, deletes its outbox row and, when it is transactional, raises one staff task.
+//
+// The sweep (`messaging.send_sweep`, hourly per tenant while an attempt is open) catches what the handler never saw:
+// an attempt still `queued` whose work item was dropped (its drop time passed before it ran) or dead-lettered, or is
+// gone and past its drop time plus one hour; and an attempt still `pending` long after its drop time (plus the grace
+// hour) with no live work item (a worker that died between the two transactions). A `queued` one never left: it is
+// set `failed` with `expired`, its outbox row deleted, the alert raised and the staff task for a transactional one. A
+// `pending` one may have reached the patient: it becomes `outcome_unknown` (one alert, outbox row deleted, never failed,
+// never sent again). It never touches `accepted` or `outcome_unknown`, nor a `pending` attempt whose drop time is not
+// that far past. It also deletes every
+// outbox row past its `expires_at` (the bound on how long a recipient and a text are kept there).
+//
+// Delivery status (`applyDeliveryStatus`) never moves backwards (`mergeStatus`), is matched by the provider's message
+// id inside the tenant (RLS), and a message that fails raises the alert (a transactional one also one staff task).
+//
+// No personal data (number, text, name, provider id, sender key) in any log line, error, work item, metric label,
+// alert or staff-task argument: ids and fixed codes only.
+import { randomBytes } from 'node:crypto';
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx, type Updateable } from '../db/index.ts';
+import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import { canSendTemplate, getConversation, getTemplate, isWindowOpen } from '../inbound/index.ts';
+import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
+import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { isMessagingError } from './errors.ts';
+import { parkedIdentifier } from './limits.ts';
+import {
+  type ContactRef,
+  MESSAGE_STATUSES,
+  type MessageStatus,
+  type MessagingChannel,
+  mergeStatus,
+  type OutboundContent,
+  type SendReceipt,
+} from './types.ts';
+
+export const SEND_KIND = 'messaging.send';
+export const SEND_SWEEP_KIND = 'messaging.send_sweep';
+
+/** reply: an answer inside the window; transactional: a booked-visit message, never deferred; deferrable: marketing. */
+export type SendCategory = 'reply' | 'transactional' | 'deferrable';
+/**
+ * What the consent port is asked. `none`: a free-text reply that names its Contact or point; no consent is needed,
+ * only that the Contact may be messaged at all and that the point is the recipient's.
+ */
+export type ConsentCategory = 'transactional' | 'marketing' | 'none';
+export type SendRefusal =
+  | 'consent_missing'
+  | 'outside_window'
+  | 'template_not_sendable'
+  | 'no_connection'
+  | 'opted_out'
+  | 'recipient_mismatch';
+export type SendResult = { ok: true; attemptId: string; duplicate?: true } | { ok: false; code: SendRefusal };
+
+export interface OutboundSend {
+  readonly category: SendCategory;
+  /** the Booking's Location (the caller resolves it from the Booking); the connection comes from it only */
+  readonly locationId: string;
+  /**
+   * the connection the send must leave from (a staff reply: the one the patient wrote to). When given, a Location whose
+   * connection is another one is `no_connection`: the send never leaves from a number the patient did not write to.
+   */
+  readonly connectionId?: string;
+  readonly bookingId?: string;
+  readonly contactPointId?: string;
+  /** the Contact, when the caller knows it: the consent port then also checks its state and retention hold */
+  readonly contactId?: string;
+  /**
+   * the contact's key on the connection (the Conversation's `contact_wa_id`): window and opt-out; never logged. It must
+   * be the recipient's own key (`to`'s digits or provider id), or the request is `recipient_mismatch`.
+   */
+  readonly senderKey: string;
+  readonly to: ContactRef;
+  readonly content: OutboundContent;
+  /** deferrable only: the earliest time the caller wants it sent */
+  readonly notBefore?: Date;
+  /** deferrable (or any send): after this the item is dropped, not sent */
+  readonly dropAfter?: Date;
+  readonly correlationId?: string;
+  /** a person's send (a staff reply): the work queue re-checks the Membership before the call (PADR-039) */
+  readonly membershipId?: string;
+  /** the caller's key for this send (1 to 255 characters, ids only): the same key again returns the same attempt */
+  readonly idempotencyKey?: string;
+}
+
+/** What the outbox keeps for one attempt; the store is the caller's (src/app keeps it in a tenant table). */
+export type OutboxPayload = {
+  to: ContactRef;
+  content: OutboundContent;
+  senderKey: string;
+  contactPointId?: string;
+  contactId?: string;
+  /** when the stored row may be removed even if the item never ran */
+  expiresAt?: Date;
+};
+export type OutboxLoaded = {
+  to: ContactRef;
+  content: OutboundContent;
+  senderKey?: string;
+  contactPointId?: string;
+  contactId?: string;
+};
+
+/** Ids and fixed codes only. A `type`, not an interface, so a port taking `Record<string, unknown>` fits. */
+export type StaffTaskRequest = {
+  reason: 'transactional_message_failed';
+  attemptId: string;
+  connectionId: string;
+  locationId: string | null;
+  bookingId: string | null;
+};
+export type SendAlert = {
+  /** send_failed: an attempt ended `failed` (its fixed code in `reasonCode`) */
+  event: 'outcome_unknown' | 'no_connection' | 'send_failed';
+  tenantId: string;
+  attemptId: string | null;
+  connectionId: string | null;
+  locationId: string | null;
+  bookingId: string | null;
+  /** the work item's correlation id (or the request's); the alert logs this one, never a new one */
+  correlationId: string;
+  /** a fixed code, never a value */
+  reasonCode?: string;
+};
+
+export interface SendDeps {
+  registry: WorkRegistry;
+  clock: Clock;
+  metrics: MetricsRegistry;
+  logger: Logger;
+  /** the channel of a connection; read in the item's tenant transaction (the connection row is under RLS) */
+  channelFor(connectionId: string, tx: TenantTx): MessagingChannel | Promise<MessagingChannel>;
+  consent: {
+    /**
+     * May this recipient get a message of this category? `recipient_mismatch` when the named contact point (or the
+     * named Contact) does not have the recipient's number. `to` and `senderKey` are the same person (checked first).
+     */
+    canSend(
+      tx: TenantTx,
+      a: {
+        contactPointId?: string;
+        contactId?: string;
+        category: ConsentCategory;
+        connectionId: string;
+        senderKey: string;
+        /** always given by the send path; optional in the type only so narrower test ports still fit */
+        to?: ContactRef;
+      },
+    ): Promise<boolean | 'recipient_mismatch'>;
+  };
+  locations: { connectionForLocation(tx: TenantTx, locationId: string): Promise<string | undefined> };
+  outbox: {
+    keep(tx: TenantTx, attemptId: string, p: OutboxPayload): Promise<void>;
+    load(tx: TenantTx, attemptId: string): Promise<OutboxLoaded>;
+    /** removes the stored recipient and content once the call is over or the send is dropped */
+    discard?(tx: TenantTx, attemptId: string): Promise<void>;
+    /** the sweep: deletes up to `limit` rows whose `expiresAt` is at or before `now`; answers how many */
+    purgeExpired?(tx: TenantTx, now: Date, limit: number): Promise<number>;
+  };
+  earliestSendTime(contactPointId: string | undefined, now: Date): Promise<Date>;
+  staffTask(tx: TenantTx, a: StaffTaskRequest): Promise<void>;
+  alert(a: SendAlert): void;
+  /**
+   * The platform key of the recipient hash (HMAC, at least 16 characters); the same in every process. Absent: a random
+   * key for this process (development and tests only; `registerSendPath` refuses it in production).
+   */
+  recipientKey?: string;
+}
+
+export interface SendPath {
+  requestSend(tx: TenantTx, req: OutboundSend): Promise<SendResult>;
+  applyDeliveryStatus(
+    tx: TenantTx,
+    ev: { providerMessageId: string; status: string; failureCodes: readonly number[]; at: Date },
+  ): Promise<{ changed: boolean }>;
+}
+
+const HOUR = 3_600_000;
+/** a transactional message or a reply older than this is no longer useful */
+const DEFAULT_DROP_MS = 24 * HOUR;
+/** a deferrable send the caller gave no drop time for */
+const DEFERRABLE_DROP_MS = 72 * HOUR;
+/** the sweep runs hourly while an attempt of the tenant is open */
+export const SEND_SWEEP_INTERVAL_MS = HOUR;
+/** a queued attempt whose work item is gone is expired this long after its drop time */
+const SWEEP_GRACE_MS = HOUR;
+/** attempts expired per sweep run; a full batch runs again a minute later */
+const SWEEP_BATCH = 200;
+
+/** A refusal or an error by code only; never a value. */
+export class SendError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(`messaging send: ${code}`);
+    this.name = 'SendError';
+    this.code = code;
+  }
+}
+
+// One counter per metrics registry: the API and the tests build the path and the kind on the same registry.
+const counters = new WeakMap<MetricsRegistry, Counter>();
+function sendCounter(m: MetricsRegistry): Counter {
+  let c = counters.get(m);
+  if (!c) {
+    c = m.counter('messaging_send_total', ['category', 'outcome']);
+    counters.set(m, c);
+  }
+  return c;
+}
+
+// A random key per deps object when none is configured (see SendDeps.recipientKey).
+const randomKeys = new WeakMap<object, string>();
+function recipientKeyOf(deps: SendDeps): string {
+  if (deps.recipientKey !== undefined) return deps.recipientKey;
+  let k = randomKeys.get(deps);
+  if (!k) {
+    k = randomBytes(32).toString('hex');
+    randomKeys.set(deps, k);
+  }
+  return k;
+}
+
+/** The recipient's own key on a connection: the digits of a phone, the provider's id of a provider user. */
+const keyOfRecipient = (to: ContactRef): string => (to.kind === 'phone' ? to.digits : to.id);
+
+const recipientHash = (to: ContactRef, key: string): string =>
+  parkedIdentifier(to.kind === 'phone' ? to.digits : `u:${to.id}`, key);
+
+const validRecipient = (to: unknown): to is ContactRef => {
+  if (typeof to !== 'object' || to === null) return false;
+  const r = to as Record<string, unknown>;
+  if (r.kind === 'phone') return typeof r.digits === 'string' && /^[1-9]\d{5,14}$/.test(r.digits);
+  if (r.kind === 'provider_user') return typeof r.id === 'string' && r.id.length > 0 && r.id.length <= 255;
+  return false;
+};
+
+interface Checked {
+  ok: true;
+  templateId: string | null;
+}
+type CheckResult = Checked | { ok: false; code: SendRefusal };
+
+/**
+ * The checks done when the send is requested AND again when it runs: the recipient, the template, the window, the
+ * opt-out and the consent on the effective category.
+ */
+async function check(
+  deps: SendDeps,
+  tx: TenantTx,
+  a: {
+    category: SendCategory;
+    connectionId: string;
+    senderKey: string;
+    to: ContactRef;
+    contactPointId: string | undefined;
+    contactId: string | undefined;
+    content: OutboundContent;
+  },
+): Promise<CheckResult> {
+  if (!validRecipient(a.to) || a.senderKey !== keyOfRecipient(a.to))
+    return { ok: false, code: 'recipient_mismatch' };
+  let templateId: string | null = null;
+  let templateMarketing = false;
+  if (a.content.kind === 'template') {
+    const t = await getTemplate(tx, a.connectionId, a.content.templateName, a.content.language);
+    if (!t || !canSendTemplate(t).allowed) return { ok: false, code: 'template_not_sendable' };
+    templateId = t.id;
+    templateMarketing = t.effectiveCategory === 'marketing';
+  }
+  const conversation = await getConversation(tx, a.connectionId, a.senderKey);
+  if (a.content.kind === 'text') {
+    if (!conversation || !isWindowOpen(conversation.windowExpiresAt, deps.clock))
+      return { ok: false, code: 'outside_window' };
+  }
+  // the effective category: marketing for a deferrable send or a marketing template (whatever the caller called it);
+  // transactional for a transactional send and for a reply that uses a template; a free-text reply needs no consent
+  const named = a.contactId !== undefined || a.contactPointId !== undefined;
+  const consentCategory: ConsentCategory | null =
+    a.category === 'deferrable' || templateMarketing
+      ? 'marketing'
+      : a.category === 'transactional' || a.content.kind === 'template'
+        ? 'transactional'
+        : named
+          ? 'none'
+          : null;
+  // a STOP (the Conversation's opt-out flag) stops marketing at once; it does not stop reminders or replies
+  if (consentCategory === 'marketing' && conversation?.optedOut) return { ok: false, code: 'opted_out' };
+  if (consentCategory !== null) {
+    const allowed = await deps.consent.canSend(tx, {
+      ...(a.contactPointId !== undefined ? { contactPointId: a.contactPointId } : {}),
+      ...(a.contactId !== undefined ? { contactId: a.contactId } : {}),
+      category: consentCategory,
+      connectionId: a.connectionId,
+      senderKey: a.senderKey,
+      to: a.to,
+    });
+    if (allowed === 'recipient_mismatch') return { ok: false, code: 'recipient_mismatch' };
+    if (allowed !== true) return { ok: false, code: 'consent_missing' };
+  }
+  return { ok: true, templateId };
+}
+
+/** The connection exists in this tenant (RLS) and is not removed. */
+async function connectionUsable(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<'active' | 'disabled' | undefined> {
+  if (!isUuid(connectionId)) return undefined;
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select('status')
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (!c || c.status === 'removed') return undefined;
+  return c.status;
+}
+
+const validContent = (c: OutboundContent): boolean =>
+  c.kind === 'text'
+    ? typeof c.body === 'string' && c.body.trim().length > 0
+    : typeof c.templateName === 'string' &&
+      c.templateName.length > 0 &&
+      typeof c.language === 'string' &&
+      c.language.length > 0;
+
+const hasKind = (registry: WorkRegistry, name: string): boolean =>
+  registry.all().some((k) => k.name === name);
+
+/** The attempt already stored under this idempotency key in the tenant (RLS), if any. */
+async function attemptByKey(tx: TenantTx, key: string): Promise<string | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.message_attempt')
+    .select('id')
+    .where('idempotency_key', '=', key)
+    .executeTakeFirst();
+  return r?.id;
+}
+
+/**
+ * Enqueues the tenant's cleanup sweep: ONE item per tenant (dedupe key `send_sweep:<tenantId>`), due at `at` (default
+ * an hour from now). While one is ready, a second call changes nothing. Inside the caller's transaction.
+ */
+export async function scheduleSendSweep(
+  tx: TenantTx,
+  deps: Pick<SendDeps, 'registry' | 'clock'>,
+  at?: Date,
+): Promise<void> {
+  const now = deps.clock.now();
+  await enqueue(tx, deps.registry, deps.clock, {
+    kind: SEND_SWEEP_KIND,
+    correlationId: uuidv7(now.getTime()),
+    dedupeKey: `send_sweep:${tx.tenantId}`,
+    notBefore: at ?? new Date(now.getTime() + SEND_SWEEP_INTERVAL_MS),
+  });
+}
+
+export function createSendPath(deps: SendDeps): SendPath {
+  const counter = sendCounter(deps.metrics);
+  return {
+    async requestSend(tx, req) {
+      if (!['reply', 'transactional', 'deferrable'].includes(req.category))
+        throw new SendError('bad_category');
+      if (typeof req.senderKey !== 'string' || req.senderKey.length === 0 || req.senderKey.length > 255)
+        throw new SendError('bad_sender_key');
+      if (req.bookingId !== undefined && !isUuid(req.bookingId)) throw new SendError('bad_booking_id');
+      if (req.contactPointId !== undefined && !isUuid(req.contactPointId))
+        throw new SendError('bad_contact_point_id');
+      if (req.contactId !== undefined && !isUuid(req.contactId)) throw new SendError('bad_contact_id');
+      if (req.connectionId !== undefined && !isUuid(req.connectionId))
+        throw new SendError('bad_connection_id');
+      if (!validContent(req.content)) throw new SendError('bad_content');
+      if (!validRecipient(req.to)) throw new SendError('bad_recipient');
+      const key = req.idempotencyKey;
+      if (key !== undefined && (typeof key !== 'string' || key.length === 0 || key.length > 255))
+        throw new SendError('bad_idempotency_key');
+      const now = deps.clock.now();
+      const refuse = (code: SendRefusal): SendResult => {
+        counter.inc({ category: req.category, outcome: code });
+        return { ok: false, code };
+      };
+
+      // the checked key must be the recipient's own, before anything is looked up or written
+      if (req.senderKey !== keyOfRecipient(req.to)) return refuse('recipient_mismatch');
+
+      // a repeated request: the same attempt, nothing more is enqueued (whatever the checks would say now)
+      if (key !== undefined) {
+        const existing = await attemptByKey(tx, key);
+        if (existing !== undefined) return { ok: true, attemptId: existing, duplicate: true };
+      }
+
+      // the connection: from the Location only, through the caller's transaction (RLS); never a fallback
+      const connectionId = isUuid(req.locationId)
+        ? await deps.locations.connectionForLocation(tx, req.locationId)
+        : undefined;
+      if (
+        connectionId === undefined ||
+        (req.connectionId !== undefined && connectionId !== req.connectionId) ||
+        (await connectionUsable(tx, connectionId)) === undefined
+      ) {
+        deps.alert({
+          event: 'no_connection',
+          tenantId: tx.tenantId,
+          attemptId: null,
+          connectionId: null,
+          locationId: isUuid(req.locationId) ? req.locationId : null,
+          bookingId: req.bookingId ?? null,
+          // no work item exists yet: the request's own id, or one made once for this request
+          correlationId:
+            req.correlationId !== undefined && isUuid(req.correlationId)
+              ? req.correlationId
+              : uuidv7(now.getTime()),
+        });
+        return refuse('no_connection');
+      }
+
+      const checked = await check(deps, tx, {
+        category: req.category,
+        connectionId,
+        senderKey: req.senderKey,
+        to: req.to,
+        contactPointId: req.contactPointId,
+        contactId: req.contactId,
+        content: req.content,
+      });
+      if (!checked.ok) return refuse(checked.code);
+
+      // when: reply and transactional now (never deferred); deferrable after the caller's time and the contact's
+      let notBefore = now;
+      let dropAfter: Date;
+      if (req.category === 'deferrable') {
+        const base = req.notBefore && req.notBefore.getTime() > now.getTime() ? req.notBefore : now;
+        const earliest = await deps.earliestSendTime(req.contactPointId, base);
+        notBefore = earliest.getTime() > base.getTime() ? earliest : base;
+        dropAfter = req.dropAfter ?? new Date(notBefore.getTime() + DEFERRABLE_DROP_MS);
+      } else {
+        dropAfter = req.dropAfter ?? new Date(now.getTime() + DEFAULT_DROP_MS);
+      }
+
+      // the attempt; with a key, a concurrent duplicate waits on the unique index and then finds this row
+      const attemptId = uuidv7(now.getTime());
+      const inserted = await tx.db
+        .insertInto('inbound.message_attempt')
+        .values({
+          id: attemptId,
+          connection_id: connectionId,
+          location_id: req.locationId,
+          booking_id: req.bookingId ?? null,
+          template_id: checked.templateId,
+          category: req.category,
+          status: 'queued',
+          recipient_hash: recipientHash(req.to, recipientKeyOf(deps)),
+          idempotency_key: key ?? null,
+          drop_after: dropAfter,
+          created_at: now,
+          updated_at: now,
+        })
+        .onConflict((oc) =>
+          oc.columns(['tenant_id', 'idempotency_key']).where('idempotency_key', 'is not', null).doNothing(),
+        )
+        .returning('id')
+        .executeTakeFirst();
+      if (!inserted) {
+        const existing = key !== undefined ? await attemptByKey(tx, key) : undefined;
+        if (existing === undefined) throw new SendError('idempotency_conflict');
+        return { ok: true, attemptId: existing, duplicate: true };
+      }
+      await deps.outbox.keep(tx, attemptId, {
+        to: req.to,
+        content: req.content,
+        senderKey: req.senderKey,
+        ...(req.contactPointId !== undefined ? { contactPointId: req.contactPointId } : {}),
+        ...(req.contactId !== undefined ? { contactId: req.contactId } : {}),
+        expiresAt: dropAfter,
+      });
+      const itemId = await enqueue(tx, deps.registry, deps.clock, {
+        kind: SEND_KIND,
+        correlationId: req.correlationId ?? attemptId,
+        refType: 'message_attempt',
+        refId: attemptId,
+        notBefore,
+        dropAfter,
+        ...(req.membershipId !== undefined ? { membershipId: req.membershipId } : {}),
+      });
+      if (itemId !== null)
+        await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({ work_item_id: itemId })
+          .where('id', '=', attemptId)
+          .execute();
+      // the cleanup sweep of this tenant (coalesced: one ready item per tenant). registerSendPath always registers
+      // it; a registry that has only the send kind (a test of the kind alone) gets no sweep.
+      if (hasKind(deps.registry, SEND_SWEEP_KIND)) await scheduleSendSweep(tx, deps);
+      counter.inc({ category: req.category, outcome: 'queued' });
+      return { ok: true, attemptId };
+    },
+
+    async applyDeliveryStatus(tx, ev) {
+      if (typeof ev.providerMessageId !== 'string' || ev.providerMessageId.length === 0)
+        return { changed: false };
+      if (!(MESSAGE_STATUSES as readonly string[]).includes(ev.status)) return { changed: false };
+      const incoming = ev.status as MessageStatus;
+      const row = await tx.db
+        .selectFrom('inbound.message_attempt')
+        .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id'])
+        .where('provider_message_id', '=', ev.providerMessageId)
+        .forUpdate() // two events at once: one wins, the other sees the result
+        .executeTakeFirst();
+      if (!row) return { changed: false };
+      const current: MessageStatus = (MESSAGE_STATUSES as readonly string[]).includes(row.status)
+        ? (row.status as MessageStatus)
+        : 'accepted'; // an id is stored only on acceptance: an event proves the provider took it
+      const next = mergeStatus(current, incoming);
+      if (next === row.status) return { changed: false };
+      const codes = next === 'failed' ? ev.failureCodes.filter((n) => Number.isInteger(n)).slice(0, 20) : [];
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({
+          status: next,
+          status_at: ev.at,
+          updated_at: deps.clock.now(),
+          ...(next === 'failed' ? { failure_codes: [...codes], error_code: 'delivery_failed' } : {}),
+        })
+        .where('id', '=', row.id)
+        .execute();
+      // the transition to failed happens once, so a repeated failed event makes no second task and no second alert
+      if (next === 'failed' && row.category === 'transactional')
+        await deps.staffTask(tx, {
+          reason: 'transactional_message_failed',
+          attemptId: row.id,
+          connectionId: row.connection_id,
+          locationId: row.location_id,
+          bookingId: row.booking_id,
+        });
+      // The alert is raised here, inside the caller's transaction (the webhook's or the reconcile's): this function is
+      // handed a transaction and cannot wait for its commit. A rollback after it leaves an alert for a failure that is
+      // not stored; the next delivery event or reconcile read raises it again.
+      if (next === 'failed')
+        deps.alert({
+          event: 'send_failed',
+          tenantId: tx.tenantId,
+          attemptId: row.id,
+          connectionId: row.connection_id,
+          locationId: row.location_id,
+          bookingId: row.booking_id,
+          // no work item: the attempt's id, as a send without an explicit correlation id gets
+          correlationId: row.id,
+          reasonCode: 'delivery_failed',
+        });
+      return { changed: true };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ending an attempt `failed`: one place, so no path forgets the outbox row, the staff task or the alert
+
+type AttemptRow = {
+  id: string;
+  category: SendCategory;
+  connection_id: string;
+  location_id: string | null;
+  booking_id: string | null;
+};
+type AttemptIds = { connectionId: string; locationId: string | null; bookingId: string | null };
+const idsOf = (a: AttemptRow): AttemptIds => ({
+  connectionId: a.connection_id,
+  locationId: a.location_id,
+  bookingId: a.booking_id,
+});
+
+/**
+ * Sets the attempt `failed` (only from one of `from`), deletes its outbox row and, for a transactional one, raises the
+ * staff task, all in the caller's transaction. Returns the alert to raise once that transaction has committed, or
+ * undefined when the attempt was no longer in one of `from` (nothing changed).
+ */
+async function failAttempt(
+  deps: SendDeps,
+  tx: TenantTx,
+  a: AttemptRow,
+  errorCode: string,
+  from: readonly MessageAttemptStatus[],
+  correlationId: string,
+): Promise<SendAlert | undefined> {
+  const r = await tx.db
+    .updateTable('inbound.message_attempt')
+    .set({ status: 'failed', error_code: errorCode, updated_at: deps.clock.now() })
+    .where('id', '=', a.id)
+    .where('status', 'in', [...from])
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return undefined;
+  await deps.outbox.discard?.(tx, a.id);
+  if (a.category === 'transactional')
+    await deps.staffTask(tx, { reason: 'transactional_message_failed', attemptId: a.id, ...idsOf(a) });
+  return {
+    event: 'send_failed',
+    tenantId: tx.tenantId,
+    attemptId: a.id,
+    ...idsOf(a),
+    correlationId,
+    reasonCode: errorCode,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The work kind
+
+/** Refusals that left nothing at the provider and may pass later. */
+const RETRYABLE = new Set(['rate_limited', 'unavailable', 'auth_failed']);
+
+export function sendKind(deps: SendDeps): WorkKind {
+  const counter = sendCounter(deps.metrics);
+  return {
+    name: SEND_KIND,
+    pool: 'a', // external writes and transactional messaging
+    priority: 1,
+    orderingKey: 'none',
+    // the send path always gives drop_after (a late reminder is useless); this is the floor if a caller ever does not
+    expiry: { kind: 'after', ms: DEFAULT_DROP_MS },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 5, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
+    // the provider call has its own 15 s deadline; the lease is longer than the timeout so a slow call is not re-run
+    leaseMs: 180_000,
+    timeoutMs: 60_000,
+    deadLetterOwner: 'clinic_needs_attention',
+    handler: (ctx) => runSend(deps, counter, ctx),
+  };
+}
+
+type Prepared =
+  | { go: false; outcome: Outcome; alert?: SendAlert }
+  | {
+      go: true;
+      attemptId: string;
+      connectionId: string;
+      category: SendCategory;
+      locationId: string | null;
+      bookingId: string | null;
+      channel: MessagingChannel;
+      to: ContactRef;
+      content: OutboundContent;
+    };
+
+async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Promise<Outcome> {
+  const d = await ctx.details();
+  if (d.refType !== 'message_attempt' || !isUuid(d.refId))
+    return { status: 'dead', errorCode: 'bad_work_item' };
+  const attemptId = d.refId;
+  const correlationId = d.correlationId;
+  const log = deps.logger.with({ tenantId: ctx.item.tenantId, correlationId });
+  const unknownAlert = (a: AttemptIds): SendAlert => ({
+    event: 'outcome_unknown',
+    tenantId: ctx.item.tenantId,
+    attemptId,
+    ...a,
+    correlationId,
+  });
+
+  // ---- step 1: one committed transaction before the call ----
+  const prepared = await ctx.inTenant(async (tx): Promise<Prepared> => {
+    if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
+    const a = await tx.db
+      .selectFrom('inbound.message_attempt')
+      .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id'])
+      .where('id', '=', attemptId)
+      .forUpdate()
+      .executeTakeFirst();
+    // "expected record not found" is an error (PADR-019)
+    if (!a) return { go: false, outcome: { status: 'dead', errorCode: 'attempt_not_found' } };
+    const ids = idsOf(a);
+    // a final failure before the call: failed, outbox row gone, staff task (transactional), one alert after commit
+    const fail = async (errorCode: string): Promise<Prepared> => {
+      const alert = await failAttempt(deps, tx, a, errorCode, ['queued'], correlationId);
+      counter.inc({ category: a.category, outcome: errorCode });
+      log.info('messaging.send_dropped', {
+        ref_type: 'message_attempt',
+        ref_id: attemptId,
+        reason_code: errorCode,
+      });
+      return { go: false, outcome: { status: 'dropped', reason: errorCode }, ...(alert ? { alert } : {}) };
+    };
+    switch (a.status) {
+      case 'pending':
+        // claimed again while the call may have gone: never call again (design decision 8)
+        await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({
+            status: 'outcome_unknown',
+            error_code: 'reclaimed_while_pending',
+            updated_at: deps.clock.now(),
+          })
+          .where('id', '=', attemptId)
+          .execute();
+        await deps.outbox.discard?.(tx, attemptId);
+        counter.inc({ category: a.category, outcome: 'outcome_unknown' });
+        return {
+          go: false,
+          outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' },
+          alert: unknownAlert(ids),
+        };
+      case 'outcome_unknown':
+        return { go: false, outcome: { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' } };
+      case 'failed':
+        return { go: false, outcome: { status: 'dropped', reason: 'attempt_failed' } };
+      case 'queued':
+        break;
+      default: // accepted or a delivery status: the call already succeeded
+        await ctx.completeIn(tx);
+        return { go: false, outcome: { status: 'done' } };
+    }
+    // the connection must still be this tenant's (RLS) and not removed; a paused one waits
+    const usable = await connectionUsable(tx, a.connection_id);
+    if (usable === undefined) return fail('no_connection');
+    if (usable === 'disabled')
+      return {
+        go: false,
+        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
+      };
+    const payload = await deps.outbox.load(tx, attemptId);
+    // without the key the consent and the opt-out cannot be re-checked: fail closed
+    if (payload.senderKey === undefined) return fail('payload_incomplete');
+    // recipient, consent, opt-out, window and template again, at run time
+    const checked = await check(deps, tx, {
+      category: a.category,
+      connectionId: a.connection_id,
+      senderKey: payload.senderKey,
+      to: payload.to,
+      contactPointId: payload.contactPointId,
+      contactId: payload.contactId,
+      content: payload.content,
+    });
+    if (!checked.ok) return fail(checked.code);
+    const channel = await deps.channelFor(a.connection_id, tx);
+    await tx.db
+      .updateTable('inbound.message_attempt')
+      .set({ status: 'pending', attempt_no: ctx.item.attempt, updated_at: deps.clock.now() })
+      .where('id', '=', attemptId)
+      .execute();
+    return {
+      go: true,
+      attemptId,
+      ...ids,
+      category: a.category,
+      channel,
+      to: payload.to,
+      content: payload.content,
+    };
+  });
+  if (!prepared.go) {
+    // told only after the record is stored; an attempt already unknown or failed is not alerted again
+    if (prepared.alert) deps.alert(prepared.alert);
+    return prepared.outcome;
+  }
+  const ids = {
+    connectionId: prepared.connectionId,
+    locationId: prepared.locationId,
+    bookingId: prepared.bookingId,
+  };
+
+  // ---- step 2: the provider call, one request; the request is exactly what the provider needs ----
+  let receipt: SendReceipt | undefined;
+  let error: unknown;
+  try {
+    receipt = await prepared.channel.send({ attemptId, to: prepared.to, content: prepared.content });
+  } catch (e) {
+    error = e;
+  }
+
+  // ---- step 3: record the result. Written even when this worker lost its claim, so the provider id is never lost:
+  //      only the completion is fenced. ----
+  const unknownOutcome = !receipt && (!isMessagingError(error) || error.sent === 'unknown');
+  const refusal = !receipt && isMessagingError(error) && error.sent === 'no' ? error : undefined;
+  let failedAlert: SendAlert | undefined;
+  const outcome = await ctx.inTenant(async (tx): Promise<Outcome> => {
+    const now = deps.clock.now();
+    const claimed = await ctx.stillClaimedIn(tx);
+    const update = (set: Updateable<MessageAttemptTable>) =>
+      tx.db
+        .updateTable('inbound.message_attempt')
+        .set(set)
+        .where('id', '=', attemptId)
+        .where('status', 'in', ['pending', 'outcome_unknown'])
+        .execute();
+    if (receipt) {
+      // a receipt resolves an unknown outcome a re-claim may have set meanwhile
+      await update({
+        status: 'accepted',
+        provider_message_id: receipt.providerMessageId,
+        status_at: receipt.acceptedAt,
+        error_code: null,
+        updated_at: now,
+      });
+      await deps.outbox.discard?.(tx, attemptId);
+      if (claimed) await ctx.completeIn(tx);
+      return { status: 'done' };
+    }
+    if (refusal && RETRYABLE.has(refusal.code)) {
+      // nothing left: the attempt may run again
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({ status: 'queued', error_code: refusal.code, updated_at: now })
+        .where('id', '=', attemptId)
+        .where('status', '=', 'pending')
+        .execute();
+      const retryAfterMs = refusal.retryAt
+        ? Math.max(0, refusal.retryAt.getTime() - now.getTime())
+        : undefined;
+      return {
+        status: 'retry',
+        errorCode: `send_${refusal.code}`,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      };
+    }
+    if (refusal) {
+      failedAlert = await failAttempt(
+        deps,
+        tx,
+        {
+          id: attemptId,
+          category: prepared.category,
+          connection_id: prepared.connectionId,
+          location_id: prepared.locationId,
+          booking_id: prepared.bookingId,
+        },
+        refusal.code,
+        ['pending', 'outcome_unknown'],
+        correlationId,
+      );
+      return { status: 'dead', errorCode: `send_refused_${refusal.code}` };
+    }
+    // unknown: the message may be with the patient. Never retried by the platform.
+    await update({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now });
+    await deps.outbox.discard?.(tx, attemptId);
+    return { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' };
+  });
+
+  const result = receipt
+    ? 'accepted'
+    : unknownOutcome
+      ? 'outcome_unknown'
+      : refusal && RETRYABLE.has(refusal.code)
+        ? 'retry'
+        : 'failed';
+  counter.inc({ category: prepared.category, outcome: result });
+  log.info('messaging.send_result', {
+    ref_type: 'message_attempt',
+    ref_id: attemptId,
+    outcome: result,
+    ...(refusal ? { error_code: refusal.code } : {}),
+    attempt: ctx.item.attempt,
+  });
+  // told only after the record is stored
+  if (unknownOutcome) deps.alert(unknownAlert(ids));
+  if (failedAlert) deps.alert(failedAlert);
+  return outcome;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The cleanup sweep
+
+/**
+ * One item per tenant, re-armed hourly by itself while an attempt of the tenant is `queued` or `pending`, and started
+ * again by the next `requestSend` once the chain has ended. Registered wherever `sendKind` is.
+ */
+export function sendSweepKind(deps: SendDeps): WorkKind {
+  return {
+    name: SEND_SWEEP_KIND,
+    // housekeeping, not a provider call; not pool a, so a run sees the send items that pool already dropped
+    pool: 'b',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a late sweep still expires the same attempts; ending the chain early would leave them queued',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
+    leaseMs: 120_000,
+    timeoutMs: 60_000,
+    deadLetterOwner: 'platform_operations',
+    handler: (ctx) => runSweep(deps, ctx),
+  };
+}
+
+async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
+  const d = await ctx.details();
+  const log = deps.logger.with({ tenantId: ctx.item.tenantId, correlationId: d.correlationId });
+  const alerts: SendAlert[] = [];
+  // a lost claim writes nothing (the pool records "fenced")
+  await ctx.inTenant(async (tx): Promise<void> => {
+    if (!(await ctx.stillClaimedIn(tx))) return;
+    const now = deps.clock.now();
+    const graceCutoff = new Date(now.getTime() - SWEEP_GRACE_MS);
+    const legacyCutoff = new Date(now.getTime() - DEFERRABLE_DROP_MS - SWEEP_GRACE_MS);
+    // queued attempts with no live send item, whose item was dropped or dead-lettered, or is gone (or finished
+    // without resolving the attempt) and past the attempt's drop time plus the grace hour; and pending attempts with
+    // no live item that are past their drop time plus the grace hour (long stale: the call's worker died between its
+    // two transactions; they become `outcome_unknown`, never `failed`, because the call may have gone). Live items (ready or claimed) are the handler's; accepted and
+    // outcome_unknown are never touched (status filter).
+    const pastDrop = sql<boolean>`((a.drop_after is not null and a.drop_after <= ${graceCutoff})
+              or (a.drop_after is null and a.created_at <= ${legacyCutoff}))`;
+    const rows = await sql<AttemptRow & { correlation_id: string | null; status: MessageAttemptStatus }>`
+      select a.id, a.category, a.connection_id, a.location_id, a.booking_id, a.status, w.correlation_id
+        from inbound.message_attempt a
+        left join platform.work_item w on w.id = a.work_item_id
+       where a.status in ('queued', 'pending')
+         and (w.id is null or w.state not in ('ready', 'claimed'))
+         and ((a.status = 'queued' and (w.state in ('dropped', 'dead', 'failed') or ${pastDrop}))
+              or (a.status = 'pending' and ${pastDrop}))
+       order by a.id
+       limit ${SWEEP_BATCH}
+       for update of a skip locked`.execute(tx.db);
+    for (const r of rows.rows) {
+      const correlationId = r.correlation_id ?? d.correlationId;
+      if (r.status === 'pending') {
+        // The worker died between its two transactions: the call may have reached the patient. Never `failed` (that
+        // would put the thread back under "needs reply" and invite a duplicate): `outcome_unknown`, one alert, the
+        // outbox row discarded, and the send is never called again.
+        const moved = await tx.db
+          .updateTable('inbound.message_attempt')
+          .set({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now })
+          .where('id', '=', r.id)
+          .where('status', '=', 'pending')
+          .executeTakeFirst();
+        if (moved.numUpdatedRows === 1n) {
+          await deps.outbox.discard?.(tx, r.id);
+          alerts.push({
+            event: 'outcome_unknown',
+            tenantId: tx.tenantId,
+            attemptId: r.id,
+            ...idsOf(r),
+            correlationId,
+          });
+        }
+        continue;
+      }
+      const alert = await failAttempt(deps, tx, r, 'expired', [r.status], correlationId);
+      if (alert) alerts.push(alert);
+    }
+    // the outbox rows past their expiry (a recipient and a text are never kept longer than the send could still go)
+    const purged = (await deps.outbox.purgeExpired?.(tx, now, SWEEP_BATCH)) ?? 0;
+    if (purged > 0)
+      log.info('messaging.outbox_purged', {
+        ref_type: 'message_outbox',
+        count: purged,
+        reason_code: 'expired',
+      });
+    if (rows.rows.length > 0)
+      log.info('messaging.send_sweep', {
+        ref_type: 'message_attempt',
+        count: rows.rows.length,
+        reason_code: 'expired',
+      });
+    // the chain goes on while anything is open; a full batch comes back in a minute
+    const open = await tx.db
+      .selectFrom('inbound.message_attempt')
+      .select('id')
+      .where('status', 'in', ['queued', 'pending'])
+      .limit(1)
+      .executeTakeFirst();
+    const full = rows.rows.length === SWEEP_BATCH || purged === SWEEP_BATCH;
+    if (open || full)
+      await scheduleSendSweep(tx, deps, new Date(now.getTime() + (full ? 60_000 : SEND_SWEEP_INTERVAL_MS)));
+    await ctx.completeIn(tx);
+  });
+  // told only after the record is stored
+  for (const a of alerts) deps.alert(a);
+  return { status: 'done' };
+}

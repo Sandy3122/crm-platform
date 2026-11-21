@@ -520,14 +520,16 @@ describe('what the erasure work must not delete, and what it must also clear', (
     const rec = await person(A, 'Inbound Quillfrost');
     await run(A, (c) => addContactPoint(c, rec.id, { kind: 'phone', value: '+971507770501' }));
     const other = '971507770599'; // someone else's conversation stays
-    await t.db.withTenant(A.tenantId, async (tx) => {
+    const conn = await t.db.withConnector(A.tenantId, async (tx) => {
       const route = await connectRoute(tx, 'whatsapp', 'wa-erasure-A');
-      const conn = await createWhatsAppConnection(tx, {
+      return createWhatsAppConnection(tx, {
         routeId: route,
         phoneNumberId: 'pn_erasure_A',
         displayPhone: '+971500000009',
         wabaId: 'waba_erasure_A',
       });
+    });
+    await t.db.withTenant(A.tenantId, async (tx) => {
       for (const wa of ['971507770501', other])
         await tx.db
           .insertInto('inbound.whatsapp_conversation')

@@ -1,0 +1,522 @@
+// The Gallabox adapter of MessagingChannel (PADR-081; M4-04). The only place that knows Gallabox's URLs and field names for
+// outbound calls (the inbound webhook bodies are in gallabox-inbound.ts). Every wire name below is taken literally from
+// the published collection (docs/status/GALLABOX-CONTRACT-FACTS.md); nothing was called live.
+//
+// Rules that hold for every call:
+//   * Headers `apiKey` and `apiSecret` only. The query-string variant of the send (keys in the URL) is never used.
+//   * Every answer is read through a whitelist of named fields and the raw body is dropped in the same function. The
+//     template list carries the provider's access token and password; the webhook list carries our own path token.
+//   * No error body is documented, so errors are classified by status code and never quote a body, a URL, a number or a text.
+//   * A send is ONE request and is never retried here. A timeout, a lost connection or an unreadable answer on a send is
+//     `outcome_unknown`: the caller never sends it again by itself (PADR-081 item 6).
+//   * The rate-limit headers of every answer are handed to an observer, not only on a 429.
+//   * Nothing is logged here. There is no logger in this file on purpose.
+import type { Clock } from '../clock/index.ts';
+import { isUuid } from '../ids.ts';
+import type { SecretStore } from '../secrets/index.ts';
+import { SecretError } from '../secrets/index.ts';
+import { MessagingError } from './errors.ts';
+import { parseGallaboxTime } from './gallabox-inbound.ts';
+import type {
+  ChannelCapabilities,
+  ChannelHealth,
+  ConsentMirror,
+  ContactRef,
+  MessageStatus,
+  MessageStatusRead,
+  MessagingChannel,
+  ProviderTemplate,
+  QualityRating,
+  RateLimitObserver,
+  SendReceipt,
+  SendRequest,
+  TemplateCategory,
+  TemplateStatus,
+  WebhookEvent,
+  WebhookInfo,
+  WebhookRegistration,
+} from './types.ts';
+
+export const GALLABOX_BASE_URL = 'https://server.gallabox.com';
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DIGITS = /^[1-9][0-9]{6,14}$/;
+const MAX_ANSWER_BYTES = 1_048_576; // no documented answer is larger; a bigger one is refused
+const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
+
+export interface GallaboxCredentials {
+  readonly apiKey: string;
+  readonly apiSecret: string;
+}
+
+export interface GallaboxOptions {
+  readonly accountId: string;
+  readonly channelId: string;
+  /** Resolved on each call, so a stored key pair is read only when it is used and never held. */
+  readonly credentials: () => Promise<GallaboxCredentials>;
+  readonly clock: Clock;
+  readonly baseUrl?: string;
+  readonly fetch?: typeof fetch;
+  readonly timeoutMs?: number;
+  readonly onRateLimit?: RateLimitObserver;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown, max = 255): string | undefined =>
+  typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+/** Our events to Gallabox's event names (docs/status/GALLABOX-CONTRACT-FACTS.md section 5). */
+const EVENT_NAMES: Readonly<Record<WebhookEvent, readonly string[]>> = {
+  message_received: ['Message.Received'],
+  message_status: ['Message.WA.Status.Received', 'Message.WA.Status.Failed'],
+  template_status: ['Template.Status'],
+};
+const EVENT_OF = new Map<string, WebhookEvent>(
+  (Object.entries(EVENT_NAMES) as [WebhookEvent, readonly string[]][]).flatMap(([ours, theirs]) =>
+    theirs.map((n) => [n, ours] as const),
+  ),
+);
+
+const CATEGORY: ReadonlyMap<string, TemplateCategory> = new Map([
+  ['UTILITY', 'UTILITY'],
+  ['MARKETING', 'MARKETING'],
+  ['AUTHENTICATION', 'AUTHENTICATION'],
+]);
+const TEMPLATE_STATUS: ReadonlyMap<string, TemplateStatus> = new Map([
+  ['approved', 'APPROVED'],
+  ['pending', 'PENDING'],
+  ['rejected', 'REJECTED'],
+  ['paused', 'PAUSED'],
+  ['disabled', 'DISABLED'],
+]);
+const MESSAGE_STATUS: ReadonlyMap<string, MessageStatus> = new Map([
+  ['sent', 'sent'],
+  ['delivered', 'delivered'],
+  ['read', 'read'],
+  ['failed', 'failed'],
+  ['error', 'failed'],
+]);
+const QUALITY: ReadonlyMap<string, QualityRating> = new Map([
+  ['high', 'high'],
+  ['green', 'high'],
+  ['medium', 'medium'],
+  ['yellow', 'medium'],
+  ['low', 'low'],
+  ['red', 'low'],
+]);
+
+interface CallOptions {
+  readonly query?: Readonly<Record<string, string>>;
+  readonly body?: unknown;
+  /** A send: nothing is retried, and anything unclear is an unknown outcome rather than "nothing was sent". */
+  readonly isSend?: boolean;
+}
+
+export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
+  const base = (opts.baseUrl ?? GALLABOX_BASE_URL).replace(/\/+$/, '');
+  // the key headers go to this address only: https, or plain http to the local machine for tests; never named in an error
+  if (!/^https:\/\/[^/]+$/.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base))
+    throw new Error('gallabox: the base address must be https');
+  const doFetch = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  /** A path segment; a value that cannot be encoded (a lone surrogate) is a refused call, never a thrown URIError. */
+  const enc = (v: string): string => {
+    try {
+      return encodeURIComponent(v);
+    } catch {
+      throw new MessagingError('invalid_request');
+    }
+  };
+
+  const capabilities: ChannelCapabilities = { providerUserRecipients: false };
+
+  /** One HTTP call. Returns the parsed JSON (never kept by the caller) or throws a MessagingError. */
+  async function call(method: string, path: string, o: CallOptions = {}): Promise<unknown> {
+    const isSend = o.isSend === true;
+    const unclear = (): MessagingError => new MessagingError(isSend ? 'outcome_unknown' : 'unavailable');
+    let creds: GallaboxCredentials;
+    try {
+      creds = await opts.credentials();
+    } catch {
+      // the stored key pair could not be read: nothing was sent
+      throw new MessagingError('auth_failed');
+    }
+    let url: URL;
+    try {
+      url = new URL(base + path);
+    } catch {
+      throw new MessagingError('invalid_request'); // nothing was sent
+    }
+    for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v);
+    const headers: Record<string, string> = {
+      apiKey: creds.apiKey,
+      apiSecret: creds.apiSecret,
+      accept: 'application/json',
+    };
+    if (o.body !== undefined) headers['content-type'] = 'application/json';
+
+    // ONE deadline for the whole exchange, the reading of the answer included: a provider that sends its headers and
+    // then stalls must not leave a send "pending" for ever (the worker's lease would run out and the job would run again)
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      let res: Response;
+      try {
+        res = await doFetch(url, {
+          method,
+          headers,
+          ...(o.body === undefined ? {} : { body: JSON.stringify(o.body) }),
+          signal: ctl.signal,
+          redirect: 'error', // a redirect could carry the key headers elsewhere
+        });
+      } catch {
+        // a timeout, a refused or a dropped connection: for a send the message may have gone, for a read nothing is lost
+        throw unclear();
+      }
+
+      observe(res.headers);
+      const status = res.status;
+      if (status === 401 || status === 403) {
+        await drain(res);
+        throw new MessagingError('auth_failed');
+      }
+      if (status === 429) {
+        await drain(res);
+        throw new MessagingError('rate_limited', { retryAt: retryAt(res.headers) });
+      }
+      if (status === 404) {
+        await drain(res);
+        throw new MessagingError(isSend ? 'invalid_request' : 'not_found');
+      }
+      if (status >= 400 && status < 500) {
+        await drain(res);
+        throw new MessagingError('invalid_request');
+      }
+      // 5xx: the request left, so a server error on a send does not say whether the message was queued.
+      // 1xx and 3xx are not answers this API gives: a redirect is never followed, and is not an acceptance either.
+      if (status >= 500 || status < 200 || status >= 300) {
+        await drain(res);
+        throw unclear();
+      }
+      if (status === 204) return undefined;
+      try {
+        return JSON.parse(await readCapped(res, MAX_ANSWER_BYTES)) as unknown;
+      } catch {
+        // an accepted send whose answer cannot be read in time or in size is an unknown outcome, never "nothing was sent"
+        throw unclear();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The answer's text, read in pieces under the deadline, refused above a size cap. */
+  async function readCapped(res: Response, max: number): Promise<string> {
+    const reader = res.body?.getReader();
+    if (!reader) return '';
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('answer too large');
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  const drain = async (res: Response): Promise<void> => {
+    // the body is never read for its content; it is cancelled so the connection can be reused
+    await res.body?.cancel().catch(() => undefined);
+  };
+
+  function observe(h: Headers): void {
+    if (!opts.onRateLimit) return;
+    const limit = Number(h.get('x-ratelimit-limit'));
+    const remaining = Number(h.get('x-ratelimit-remaining'));
+    const reset = Number(h.get('x-ratelimit-reset'));
+    if ([limit, remaining, reset].every((n) => Number.isFinite(n)) && h.get('x-ratelimit-limit') !== null) {
+      try {
+        opts.onRateLimit({ limit, remaining, resetAt: new Date(reset * 1000) });
+      } catch {
+        // an observer that fails must never turn an answer we already have (a 202!) into an error
+      }
+    }
+  }
+
+  function retryAt(h: Headers): Date {
+    const reset = Number(h.get('x-ratelimit-reset'));
+    // the documented 429 text says "try again in 60 seconds"; the header is the authoritative source when present
+    return Number.isFinite(reset) && reset > 0
+      ? new Date(reset * 1000)
+      : new Date(opts.clock.now().getTime() + 60_000);
+  }
+
+  // --- whitelist parsers: each returns new objects made only of named fields; the raw value is not kept ---------------
+
+  function parseTemplate(
+    raw: unknown,
+  ): { template: ProviderTemplate; channelId: string; accountId: string } | undefined {
+    if (!isObj(raw)) return undefined;
+    const id = str(raw.id) ?? str(raw._id);
+    const name = str(raw.name);
+    const language = str(raw.language);
+    const channelId = str(raw.channelId);
+    const accountId = str(raw.accountId);
+    if (!id || !name || !language || !channelId || !accountId) return undefined;
+    return {
+      channelId,
+      accountId,
+      template: {
+        providerTemplateId: id,
+        name,
+        language,
+        category: CATEGORY.get((str(raw.category) ?? '').toUpperCase()) ?? 'UNKNOWN',
+        status: TEMPLATE_STATUS.get((str(raw.status) ?? '').toLowerCase()) ?? 'UNKNOWN',
+      },
+    };
+  }
+
+  /** The template list for the account: only OUR channel's templates, and the four health fields of our channel's record. */
+  async function readTemplates(): Promise<{
+    templates: ProviderTemplate[];
+    health: ChannelHealth | undefined;
+  }> {
+    const body = await call('GET', `/devapi/accounts/${enc(opts.accountId)}/whatsappTemplates`);
+    // an answer that is not a list is not an empty list: reading it as empty would shrink the templates silently
+    if (!Array.isArray(body)) throw new MessagingError('unavailable');
+    const items = body;
+    const templates: ProviderTemplate[] = [];
+    let health: ChannelHealth | undefined;
+    for (const raw of items) {
+      const t = parseTemplate(raw);
+      if (!t || t.channelId !== opts.channelId || t.accountId !== opts.accountId) continue;
+      templates.push(t.template);
+      const recordId =
+        isObj(raw) && isObj(raw.channel) ? (str(raw.channel.id) ?? str(raw.channel._id)) : undefined;
+      if (
+        !health &&
+        isObj(raw) &&
+        isObj(raw.channel) &&
+        isObj(raw.channel.whatsapp) &&
+        (recordId === undefined || recordId === opts.channelId)
+      ) {
+        const w = raw.channel.whatsapp;
+        health = {
+          ok: true,
+          qualityRating: QUALITY.get((str(w.currentQualityRating) ?? '').toLowerCase()) ?? 'unknown',
+          tier: str(w.currentTier),
+          accountStatus: str(w.fbAccountStatus),
+          broadcastLimit: num(w.broadcastLimit),
+        };
+      }
+    }
+    // a channel record the answer did not carry still counts as found when a template of ours was listed
+    if (!health && templates.length > 0)
+      health = {
+        ok: true,
+        qualityRating: 'unknown',
+        tier: undefined,
+        accountStatus: undefined,
+        broadcastLimit: undefined,
+      };
+    return { templates, health };
+  }
+
+  function checkPhone(c: ContactRef): string {
+    if (c.kind !== 'phone') throw new MessagingError('unsupported');
+    if (!DIGITS.test(c.digits)) throw new MessagingError('invalid_request');
+    return c.digits;
+  }
+
+  function webhookBody(reg: WebhookRegistration): { requestUrl: string; events: string[] } {
+    if (!/^https:\/\//.test(reg.callbackUrl) || reg.events.length === 0)
+      throw new MessagingError('invalid_request');
+    const events = [...new Set(reg.events.flatMap((e) => EVENT_NAMES[e] ?? []))];
+    if (events.length === 0) throw new MessagingError('invalid_request');
+    return { requestUrl: reg.callbackUrl, events };
+  }
+
+  const webhookId = (id: string): string => {
+    if (id.length === 0 || id.length > 255) throw new MessagingError('not_found');
+    return enc(id);
+  };
+
+  return {
+    provider: 'gallabox',
+    capabilities,
+
+    async send(request: SendRequest): Promise<SendReceipt> {
+      // validated before any call: a refusal here sends nothing
+      if (!isUuid(request.attemptId)) throw new MessagingError('invalid_request');
+      const phone = checkPhone(request.to);
+      let whatsapp: Obj;
+      if (request.content.kind === 'text') {
+        const body = request.content.body;
+        if (body.trim().length === 0 || body.length > MAX_TEXT) throw new MessagingError('invalid_request');
+        whatsapp = { type: 'text', text: { body } };
+      } else {
+        const t = request.content;
+        if (t.templateName.length === 0) throw new MessagingError('invalid_request');
+        // Gallabox addresses a template by name alone; the language is checked against the registry by the send path
+        whatsapp = {
+          type: 'template',
+          template: { templateName: t.templateName, bodyValues: { ...t.bodyValues } },
+        };
+      }
+      const answer = await call('POST', '/devapi/messages/whatsapp', {
+        isSend: true,
+        body: {
+          channelId: opts.channelId,
+          channelType: 'whatsapp',
+          recipient: { name: request.displayName ?? 'WhatsApp contact', phone },
+          // notification mode: assigned to nobody, so no Gallabox bot or agent takes the conversation (PADR-081 item 9)
+          context: { type: 'notification' },
+          whatsapp,
+        },
+      });
+      const id = isObj(answer) ? str(answer.id) : undefined;
+      if (!id) throw new MessagingError('outcome_unknown'); // accepted, but the id cannot be read
+      const local = isObj(answer) ? str(answer.localMessageId) : undefined;
+      return {
+        providerMessageId: id,
+        ...(local ? { localMessageId: local } : {}),
+        acceptedAt: opts.clock.now(),
+      };
+    },
+
+    async readStatus(providerMessageId: string): Promise<MessageStatusRead> {
+      if (providerMessageId.length === 0 || providerMessageId.length > 255)
+        throw new MessagingError('not_found');
+      const a = await call(
+        'GET',
+        `/devapi/accounts/${enc(opts.accountId)}/messages/${enc(providerMessageId)}/status`,
+      );
+      if (!isObj(a)) throw new MessagingError('unavailable');
+      // `received`, `unknown` and `deleted` are not delivery states: they read as `accepted`, which never moves a status
+      const status = MESSAGE_STATUS.get((str(a.status) ?? '').toLowerCase()) ?? 'accepted';
+      const codes = Array.isArray(a.errors)
+        ? a.errors
+            .map((e) => (isObj(e) ? num(e.code) : undefined))
+            .filter((c): c is number => c !== undefined)
+        : [];
+      return { status, at: parseGallaboxTime(a.timestamp) ?? opts.clock.now(), failureCodes: codes };
+    },
+
+    async listTemplates(): Promise<readonly ProviderTemplate[]> {
+      return (await readTemplates()).templates;
+    },
+
+    async getTemplate(name: string, language: string): Promise<ProviderTemplate | undefined> {
+      return (await readTemplates()).templates.find((t) => t.name === name && t.language === language);
+    },
+
+    async mirrorConsent(contact: ContactRef, consent: ConsentMirror): Promise<void> {
+      const phone = checkPhone(contact);
+      // the name is left out on purpose: the upsert would otherwise overwrite a real name with a number
+      await call('POST', '/devapi/contacts/upsert', {
+        body: { phone: [`+${phone}`], messageOptIn: consent.message, marketingOptIn: consent.marketing },
+      });
+    },
+
+    async registerWebhook(reg: WebhookRegistration): Promise<{ providerWebhookId: string }> {
+      const body = webhookBody(reg);
+      const a = await call('POST', '/devapi/webhooks', { body });
+      const id = isObj(a) ? str(a.id) : undefined;
+      if (!id) throw new MessagingError('unavailable');
+      return { providerWebhookId: id };
+    },
+
+    async listWebhooks(ownCallbackUrls: readonly string[]): Promise<readonly WebhookInfo[]> {
+      const a = await call('GET', '/devapi/webhooks');
+      const own = new Set(ownCallbackUrls);
+      const out: WebhookInfo[] = [];
+      if (!Array.isArray(a)) throw new MessagingError('unavailable'); // see the template list: never read as empty
+      for (const raw of a) {
+        if (!isObj(raw)) continue;
+        const id = str(raw.id) ?? str(raw._id);
+        if (!id) continue;
+        const events = Array.isArray(raw.events)
+          ? [
+              ...new Set(
+                raw.events.flatMap((e) => {
+                  const ours = typeof e === 'string' ? EVENT_OF.get(e) : undefined;
+                  return ours ? [ours] : [];
+                }),
+              ),
+            ]
+          : [];
+        // the URL is compared and dropped here: it carries our path token and is never returned
+        out.push({
+          providerWebhookId: id,
+          ours: typeof raw.requestUrl === 'string' && own.has(raw.requestUrl),
+          disabled: raw.disabled === true,
+          events,
+        });
+      }
+      return out;
+    },
+
+    async reRegisterWebhook(providerWebhookId: string, reg: WebhookRegistration): Promise<void> {
+      const body = webhookBody(reg);
+      await call('PATCH', `/devapi/webhooks/${webhookId(providerWebhookId)}`, {
+        body: { ...body, disabled: false },
+      });
+    },
+
+    async removeWebhook(providerWebhookId: string): Promise<void> {
+      await call('DELETE', `/devapi/webhooks/${webhookId(providerWebhookId)}`);
+    },
+
+    async health(): Promise<ChannelHealth> {
+      const down: ChannelHealth = {
+        ok: false,
+        qualityRating: 'unknown',
+        tier: undefined,
+        accountStatus: undefined,
+        broadcastLimit: undefined,
+      };
+      try {
+        // The check is scoped to OUR channel and account: keys that work but belong to another account, or a channel
+        // id the account does not own, find none of their templates here and are not ok (M4-03 audit, item 1).
+        return (await readTemplates()).health ?? down;
+      } catch (e) {
+        if (e instanceof MessagingError) return down;
+        throw e;
+      }
+    },
+  };
+}
+
+/**
+ * A Gallabox channel for a stored connection: the key pair is read from the secret store on each call and not held.
+ * This is the one place outside the secret store (and the Unite client) that reveals a secret (boundary test).
+ */
+export function gallaboxChannelFromSecret(
+  secrets: SecretStore,
+  secretRef: string,
+  target: { accountId: string; channelId: string },
+  rest: Omit<GallaboxOptions, 'accountId' | 'channelId' | 'credentials'>,
+): MessagingChannel {
+  return createGallaboxChannel({
+    ...rest,
+    ...target,
+    credentials: async () => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]));
+      } catch (e) {
+        if (e instanceof SecretError) throw e;
+        throw new SecretError('invalid');
+      }
+      if (!isObj(parsed) || typeof parsed.apiKey !== 'string' || typeof parsed.apiSecret !== 'string')
+        throw new SecretError('invalid');
+      return { apiKey: parsed.apiKey, apiSecret: parsed.apiSecret };
+    },
+  });
+}

@@ -59,8 +59,7 @@ import type { Lead } from './shared';
 
 type S = components['schemas'];
 
-export interface BookFormProps {
-  lead: Lead;
+interface BookFormCommon {
   onClose: () => void;
   /**
    * True while the booking and its link are being sent. The sheet cannot be closed by the person (Cancel, Escape) while
@@ -68,6 +67,24 @@ export interface BookFormProps {
    */
   working: { current: boolean };
 }
+
+/** `lead` (the default, M2-11): book, then link the Lead to the booking. */
+interface BookFormForLead extends BookFormCommon {
+  mode?: 'lead';
+  /** The Lead the appointment is linked to. */
+  lead: Pick<Lead, 'id' | 'contact_id' | 'location_id'>;
+}
+
+/**
+ * `contact` (M4-09, PADR-078: quick booking from a Conversation): book for the Contact and stop; there is no Lead, so no
+ * attendee-link step and no pending booking. The Contact is its own prop: nothing is stored or linked under a Lead id.
+ */
+interface BookFormForContact extends BookFormCommon {
+  mode: 'contact';
+  contact: { id: string; location_id: string };
+}
+
+export type BookFormProps = BookFormForLead | BookFormForContact;
 
 /** After the booking: the Lead is not linked yet (a Retry is offered), or the booking stands and cannot be linked. */
 type Phase = { kind: 'form' } | { kind: 'unlinked' } | { kind: 'stands'; message: string };
@@ -116,7 +133,13 @@ function Notice({ ref, children }: { ref: Ref<HTMLDivElement>; children: ReactNo
   );
 }
 
-export default function BookForm({ lead, onClose, working }: BookFormProps) {
+export default function BookForm(props: BookFormProps) {
+  const { onClose, working } = props;
+  const mode = props.mode ?? 'lead';
+  const lead: Pick<Lead, 'id' | 'contact_id' | 'location_id'> =
+    props.mode === 'contact'
+      ? { id: props.contact.id, contact_id: props.contact.id, location_id: props.contact.location_id }
+      : props.lead;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const locationsQ = useLocationsQuery();
@@ -148,14 +171,14 @@ export default function BookForm({ lead, onClose, working }: BookFormProps) {
   const [checks, setChecks] = useState(0);
   // a booking made earlier from this Lead whose link is not done: the sheet opens on it, never on a fresh form
   const [phase, setPhase] = useState<Phase>(() =>
-    getPending(lead.id) ? { kind: 'unlinked' } : { kind: 'form' },
+    mode === 'lead' && getPending(lead.id) ? { kind: 'unlinked' } : { kind: 'form' },
   );
   // the outcome of the last create is unknown: the choices stay as they were and pressing Book sends the same create
   const [maybeBooked, setMaybeBooked] = useState(false);
   const [detailNote, setDetailNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // the booking, once it exists: from here on only the link can be sent
-  const booked = useRef<PendingBooking | null>(getPending(lead.id));
+  const booked = useRef<PendingBooking | null>(mode === 'lead' ? getPending(lead.id) : null);
   const lastCreate = useRef<Refusal | null>(null);
   const lastLink = useRef<Refusal | null>(null);
   const sentOverbook = useRef(false);
@@ -386,6 +409,15 @@ export default function BookForm({ lead, onClose, working }: BookFormProps) {
           clockTextOf(slot ?? '', place),
         ].filter(Boolean),
       };
+      if (mode === 'contact') {
+        // a booking for a Contact stands on its own: nothing to link, nothing kept in memory
+        onClose();
+        toast(bookedWord(), {
+          duration: 12_000,
+          action: { label: t('leads.book.openCalendar', 'Open in calendar'), onClick: openCalendar },
+        });
+        return;
+      }
       setPending(lead.id, booked.current);
       await linkStep();
     } finally {

@@ -105,7 +105,7 @@ export interface InboxEntry {
   /** Exactly one of routeId and hostedFormId. */
   routeId?: string;
   hostedFormId?: string;
-  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendorEventId: string;
   eventType: string;
   payload?: unknown;
@@ -334,30 +334,73 @@ export async function upsertConversation(
   contactWaId: string,
   clock: Clock,
   referral?: unknown,
-): Promise<{ id: string; windowExpiresAt: Date; isNew: boolean }> {
+  opts: { senderKind?: 'phone' | 'provider_user'; at?: Date } = {},
+): Promise<{
+  id: string;
+  windowExpiresAt: Date;
+  isNew: boolean;
+  conversationId: string | null;
+  senderKind: 'phone' | 'provider_user';
+}> {
   const now = clock.now();
-  const windowEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  // The window runs from the patient's last message, as Meta counts it (PADR-035, 048), not from when we got to
+  // processing it: a message held in a maintenance pause must not open a window that is already closed at the provider.
+  // A time in the future is not believed, and a later message is never moved backwards by an earlier one.
+  const sent = opts.at !== undefined && opts.at.getTime() < now.getTime() ? opts.at : now;
+  const windowEnd = new Date(sent.getTime() + 24 * 60 * 60 * 1000);
 
   // One statement: two webhooks at once cannot collide (a unique-key error would carry the phone number).
+  // The first touch is written once, with the sender's first message; a later message never changes it.
   const row = await tx.db
     .insertInto('inbound.whatsapp_conversation')
     .values({
       connection_id: connectionId,
       contact_wa_id: contactWaId,
-      last_inbound_at: now,
+      sender_kind: opts.senderKind ?? 'phone',
+      last_inbound_at: sent,
       window_expires_at: windowEnd,
       created_at: now,
       updated_at: now,
       first_touch_referral: referral ? JSON.stringify(referral) : null,
     })
     .onConflict((oc) =>
-      oc
-        .columns(['tenant_id', 'connection_id', 'contact_wa_id'])
-        .doUpdateSet({ last_inbound_at: now, window_expires_at: windowEnd, updated_at: now }),
+      oc.columns(['tenant_id', 'connection_id', 'contact_wa_id']).doUpdateSet({
+        last_inbound_at: sql`greatest(${sql.ref('inbound.whatsapp_conversation.last_inbound_at')}, ${sent})`,
+        window_expires_at: sql`greatest(${sql.ref('inbound.whatsapp_conversation.window_expires_at')}, ${windowEnd})`,
+        updated_at: now,
+      }),
     )
-    .returning(['id', 'window_expires_at', sql<boolean>`(xmax = 0)`.as('inserted')])
+    .returning([
+      'id',
+      'window_expires_at',
+      'conversation_id',
+      'sender_kind',
+      sql<boolean>`(xmax = 0)`.as('inserted'),
+    ])
     .executeTakeFirstOrThrow();
-  return { id: row.id, windowExpiresAt: row.window_expires_at, isNew: row.inserted };
+  return {
+    id: row.id,
+    windowExpiresAt: row.window_expires_at,
+    isNew: row.inserted,
+    conversationId: row.conversation_id,
+    senderKind: row.sender_kind,
+  };
+}
+
+/** Links the platform row to its staff thread (set once; a later call with another id changes nothing). */
+export async function linkConversation(
+  tx: TenantTx,
+  rowId: string,
+  conversationId: string,
+  opts: { replace?: boolean } = {},
+): Promise<void> {
+  // set once; `replace` is only for a link whose staff thread has gone (an erased or merged Contact), see the processor
+  let q = tx.db
+    .updateTable('inbound.whatsapp_conversation')
+    .set({ conversation_id: conversationId })
+    .where('id', '=', rowId);
+  if (!opts.replace) q = q.where('conversation_id', 'is', null);
+  await q.execute();
 }
 
 export function isWindowOpen(windowExpiresAt: Date, clock: Clock): boolean {
@@ -376,6 +419,22 @@ export async function optOut(
     .set({ opted_out: true, opted_out_at: now, updated_at: now })
     .where('connection_id', '=', connectionId)
     .where('contact_wa_id', '=', contactWaId)
+    .execute();
+}
+
+/** An opt-in keyword after an opt-out: the flag follows the newest keyword (the consent records themselves are kept). */
+export async function clearOptOut(
+  tx: TenantTx,
+  connectionId: string,
+  contactWaId: string,
+  clock: Clock,
+): Promise<void> {
+  await tx.db
+    .updateTable('inbound.whatsapp_conversation')
+    .set({ opted_out: false, opted_out_at: null, updated_at: clock.now() })
+    .where('connection_id', '=', connectionId)
+    .where('contact_wa_id', '=', contactWaId)
+    .where('opted_out', '=', true)
     .execute();
 }
 
@@ -412,6 +471,78 @@ export async function getConversation(
     optedOut: row.opted_out,
     firstTouchReferral: row.first_touch_referral,
   };
+}
+
+/** The WhatsApp side of a staff thread, for the inbox (M4-08). `contactWaId` is personal: never logged or returned. */
+export interface ThreadChannel {
+  conversationId: string;
+  connectionId: string;
+  contactWaId: string;
+  senderKind: 'phone' | 'provider_user';
+  windowExpiresAt: Date;
+  optedOut: boolean;
+}
+
+/**
+ * The platform rows linked to these staff threads (one query for a page). A thread linked from more than one row (two
+ * connections) answers the row whose window ends last.
+ */
+export async function threadChannelsOf(
+  tx: TenantTx,
+  conversationIds: readonly string[],
+): Promise<Map<string, ThreadChannel>> {
+  const out = new Map<string, ThreadChannel>();
+  if (conversationIds.length === 0) return out;
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select([
+      'conversation_id',
+      'connection_id',
+      'contact_wa_id',
+      'sender_kind',
+      'window_expires_at',
+      'opted_out',
+    ])
+    .where('conversation_id', 'in', [...conversationIds])
+    .orderBy('window_expires_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  for (const r of rows) {
+    if (r.conversation_id === null || out.has(r.conversation_id)) continue;
+    out.set(r.conversation_id, {
+      conversationId: r.conversation_id,
+      connectionId: r.connection_id,
+      contactWaId: r.contact_wa_id,
+      senderKind: r.sender_kind,
+      windowExpiresAt: r.window_expires_at,
+      optedOut: r.opted_out,
+    });
+  }
+  return out;
+}
+
+/** The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language. */
+export async function sendableTemplates(
+  tx: TenantTx,
+  connectionId: string,
+): Promise<{ name: string; language: string; category: string }[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['template_name', 'language', 'effective_category', 'platform_category', 'meta_status'])
+    .where('connection_id', '=', connectionId)
+    .orderBy('template_name')
+    .orderBy('language')
+    .execute();
+  return rows
+    .filter(
+      (r) =>
+        canSendTemplate({
+          effectiveCategory: r.effective_category,
+          metaStatus: r.meta_status,
+          platformCategory: r.platform_category,
+        }).allowed,
+    )
+    .map((r) => ({ name: r.template_name, language: r.language, category: r.effective_category }));
 }
 
 // ---------------------------------------------------------------------------

@@ -929,7 +929,7 @@ export interface ResourceOccupancyTable {
 
 export interface InboundRouteTable {
   id: Generated<string>;
-  system: 'meta_leadgen' | 'whatsapp';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'gallabox_channel';
   external_id: string;
   tenant_id: TenantId;
   status: Generated<'active' | 'disconnected'>;
@@ -939,7 +939,7 @@ export interface InboundRouteTable {
 
 export interface ParkedNotificationTable {
   id: Generated<string>;
-  system: 'meta_leadgen' | 'whatsapp';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox';
   external_id: string;
   vendor_event_id: string;
   received_at: Generated<Date>;
@@ -953,7 +953,7 @@ export interface InboxTable {
   /** Exactly one of route_id and hosted_form_id is set. */
   route_id: string | null;
   hosted_form_id: string | null;
-  system: 'meta_leadgen' | 'whatsapp' | 'hosted_form';
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendor_event_id: string;
   event_type: string;
   payload: Generated<unknown>;
@@ -967,11 +967,24 @@ export interface WhatsAppConnectionTable {
   tenant_id: TenantId;
   id: Generated<string>;
   route_id: string;
-  phone_number_id: string;
+  phone_number_id: string | null;
   display_phone: string;
-  waba_id: string;
-  status: Generated<'active' | 'disabled'>;
+  waba_id: string | null;
+  status: Generated<'active' | 'disabled' | 'removed'>;
   created_at: Generated<Date>;
+  provider: Generated<'meta_cloud' | 'gallabox'>;
+  provider_account_id: string | null;
+  provider_channel_id: string | null;
+  /** SHA-256 of the webhook path token (hex). The token itself is never stored. */
+  webhook_token_digest: string | null;
+  /** A reference into the secret store for the provider key pair; never the key itself. */
+  secret_ref: string | null;
+  provider_webhook_id: string | null;
+  /** When WE last received an event on this connection (never a provider time). */
+  last_event_at: Timestamp | null;
+  silence_alert_open: Generated<boolean>;
+  /** While a token rotation is in progress: the old route, which still maps to this connection. */
+  previous_route_id: string | null;
 }
 
 export interface WhatsAppTemplateTable {
@@ -988,12 +1001,19 @@ export interface WhatsAppTemplateTable {
   params: Generated<unknown>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** the provider's id for the template, written by the template sync (000039) */
+  provider_template_id: string | null;
+  /** when the template was last read from the provider (000039) */
+  last_synced_at: Timestamp | null;
+  /** registered by the sync, blocked until staff set its platform category (000039, M4-06) */
+  awaiting_platform_category: Generated<boolean>;
 }
 
 export interface WhatsAppConversationTable {
   tenant_id: TenantId;
   id: Generated<string>;
   connection_id: string;
+  /** digits without "+" for a phone sender; the provider's user id exactly for a sender with no phone (000039) */
   contact_wa_id: string;
   last_inbound_at: Timestamp;
   window_expires_at: Timestamp;
@@ -1002,6 +1022,9 @@ export interface WhatsAppConversationTable {
   first_touch_referral: unknown | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** the staff thread (conversation.conversation) of this sender, once processed (000039); no foreign key */
+  conversation_id: string | null;
+  sender_kind: Generated<'phone' | 'provider_user'>;
 }
 
 export interface WhatsAppConsentTable {
@@ -1013,6 +1036,83 @@ export interface WhatsAppConsentTable {
   granted: boolean;
   evidence: string;
   recorded_at: Generated<Date>;
+}
+
+/** Which connection sends for a Location (000039, M4-07): one per Location, never a fallback. */
+export interface ConnectionLocationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  connection_id: string;
+  location_id: string;
+  created_at: Generated<Date>;
+}
+
+export type MessageAttemptStatus =
+  | 'queued'
+  | 'pending'
+  | 'accepted'
+  | 'outcome_unknown'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed';
+
+/**
+ * One outbound send (000039, M4-07; PADR-081 item 6). Written before the provider call. The recipient is a keyed hash
+ * only; `provider_message_id` is personal data and never logged.
+ */
+export interface MessageAttemptTable {
+  tenant_id: TenantId;
+  id: string;
+  connection_id: ColumnType<string, string, never>;
+  location_id: ColumnType<string | null, string | null | undefined, never>;
+  booking_id: ColumnType<string | null, string | null | undefined, never>;
+  template_id: ColumnType<string | null, string | null | undefined, never>;
+  category: ColumnType<
+    'reply' | 'transactional' | 'deferrable',
+    'reply' | 'transactional' | 'deferrable',
+    never
+  >;
+  status: ColumnType<MessageAttemptStatus, MessageAttemptStatus | undefined, MessageAttemptStatus>;
+  recipient_hash: ColumnType<string, string, never>;
+  provider_message_id: string | null;
+  attempt_no: Generated<number>;
+  failure_codes: Generated<number[]>;
+  error_code: string | null;
+  status_at: Timestamp | null;
+  /** the caller's key: a repeated request returns the same attempt (unique per tenant when given) */
+  idempotency_key: ColumnType<string | null, string | null | undefined, never>;
+  /** after this (plus a grace hour) the sweep expires a queued attempt whose work item is gone */
+  drop_after: ColumnType<Date | null, Date | null | undefined, never>;
+  /** the send work item (platform.work_item.id); no foreign key, finished items are pruned */
+  work_item_id: ColumnType<string | null, string | null | undefined, string>;
+  /** when the reconcile last read this attempt's status back from the provider (M4-06 fix pass); never read: null */
+  last_status_read_at: ColumnType<Date | null, never, Date>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+/** The recipient and content of a queued send, kept out of the work item and the attempt row (000039, M4-07). */
+export interface MessageOutboxTable {
+  tenant_id: TenantId;
+  attempt_id: string;
+  payload: unknown;
+  expires_at: Timestamp;
+  created_at: Generated<Date>;
+}
+
+/** The health state of a messaging connection (000039, M4-06): provider labels and codes only. */
+export interface ConnectionHealthTable {
+  tenant_id: TenantId;
+  connection_id: string;
+  quality_rating: 'high' | 'medium' | 'low' | null;
+  tier: string | null;
+  broadcast_limit: number | null;
+  error_streak: Generated<number>;
+  unhealthy: Generated<boolean>;
+  needs_rotation: Generated<boolean>;
+  last_checked_at: Timestamp | null;
+  updated_at: Timestamp;
 }
 
 export interface HostedFormTable {
@@ -1312,6 +1412,8 @@ export interface ConversationTable {
   first_touch: ColumnType<Record<string, unknown>, string | undefined, never>;
   flagged_for_staff: Generated<boolean>;
   status: Generated<ConversationStatus>;
+  /** the staff member the thread is assigned to (M4-08); composite key to iam.membership */
+  assignee_membership_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
@@ -1337,6 +1439,8 @@ export interface MessageStubTable {
   provider_message_id: ColumnType<string | null, string | null | undefined, null>;
   sent_at: ColumnType<Date, Date | string, never>;
   created_at: ColumnType<Date, Date | string | undefined, never>;
+  /** a staff reply's send attempt (inbound.message_attempt), set once on insert (M4-08 fix pass); null otherwise */
+  attempt_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 // M1-14: the Deal module (schema "deal"). inquiry_id and primary_contact_id are set once by the application (no
@@ -1504,5 +1608,9 @@ export interface DB {
   'inbound.whatsapp_template': WhatsAppTemplateTable;
   'inbound.whatsapp_conversation': WhatsAppConversationTable;
   'inbound.whatsapp_consent': WhatsAppConsentTable;
+  'inbound.connection_location': ConnectionLocationTable;
+  'inbound.message_attempt': MessageAttemptTable;
+  'inbound.message_outbox': MessageOutboxTable;
+  'inbound.connection_health': ConnectionHealthTable;
   'inbound.hosted_form': HostedFormTable;
 }

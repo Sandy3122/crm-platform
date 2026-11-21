@@ -43,6 +43,11 @@ export interface Config {
     idempotencyLockTimeoutMs: number;
     /** load-balancer hops in front of the API whose X-Forwarded-For is believed (0 = none); sign-in limits key on the client address */
     trustProxyHops?: number;
+    /**
+     * The public https base URL of this platform, without a trailing slash (CRM_PUBLIC_BASE_URL): the webhook address
+     * given to a messaging provider is built from it. Absent = a webhook cannot be (re-)registered by the worker.
+     */
+    publicBaseUrl?: string | undefined;
     rateLimit: {
       copies: number;
       partnerPerMinute: number;
@@ -63,6 +68,8 @@ export interface Config {
     router: DbRoleConfig;
     /** the erasure role (crm_eraser): only the erasure work uses it */
     eraser: DbRoleConfig;
+    /** the connection-setup role (crm_connector): only the connect-WhatsApp command uses it (PADR-081) */
+    connector: DbRoleConfig;
   };
 }
 
@@ -113,6 +120,28 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
   return { dir, nodeEnv: env.NODE_ENV };
 }
 
+function publicBaseUrl(value: string | undefined): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  const v = value.replace(/\/+$/, '');
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error('CRM_PUBLIC_BASE_URL must be an absolute https URL');
+  }
+  if (u.protocol !== 'https:' || u.search !== '' || u.hash !== '' || u.username !== '' || u.password !== '')
+    throw new Error('CRM_PUBLIC_BASE_URL must be an https URL without query, fragment or credentials');
+  return v;
+}
+
+/**
+ * Whether this process runs as production (NODE_ENV, read at call time). For wiring that must fail closed there, such
+ * as a development-only fallback key.
+ */
+export function isProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === 'production';
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
@@ -131,6 +160,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       readinessTimeoutMs: int(env.CRM_HTTP_READINESS_TIMEOUT_MS, 2000),
       idempotencyLockTimeoutMs: Math.max(50, int(env.CRM_IDEMPOTENCY_LOCK_TIMEOUT_MS, 2000)),
       trustProxyHops: int(env.CRM_HTTP_TRUST_PROXY_HOPS, 0),
+      publicBaseUrl: publicBaseUrl(env.CRM_PUBLIC_BASE_URL),
       rateLimit: {
         copies: Math.max(1, int(env.CRM_API_COPIES, 1)),
         partnerPerMinute: int(env.CRM_RATE_PARTNER_PER_MINUTE, 60),
@@ -150,6 +180,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       provisioner: { user: 'crm_provisioner', password, poolSize: int(env.CRM_DB_PROVISIONER_POOL, 1) },
       router: { user: 'crm_router', password, poolSize: int(env.CRM_DB_ROUTER_POOL, 2) },
       eraser: { user: 'crm_eraser', password, poolSize: int(env.CRM_DB_ERASER_POOL, 1) },
+      connector: { user: 'crm_connector', password, poolSize: int(env.CRM_DB_CONNECTOR_POOL, 1) },
     },
   };
 }

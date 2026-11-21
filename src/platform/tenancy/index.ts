@@ -91,3 +91,15 @@ export async function provisionTenant(
 
   return { tenantId, locationIds, adminMembershipId };
 }
+
+/**
+ * The ids of the tenants whose background work runs (state active or suspended), for a job that arms per-tenant work.
+ * Read as the dispatcher role, the one role that may see every tenant's id and state (the application role sees only
+ * its own tenant row, so without a tenant context it sees none). Ids only; nothing else of a tenant is read.
+ */
+export async function runnableTenantIds(db: Database): Promise<string[]> {
+  const rows = await db.withDispatcher(({ db: d }) =>
+    d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
+  );
+  return rows.map((r) => r.id);
+}

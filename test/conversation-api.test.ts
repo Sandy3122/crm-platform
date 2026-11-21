@@ -407,8 +407,16 @@ describe('conversations over HTTP', () => {
       version: 1,
       first_touch: { source_category: 'whatsapp_ad', campaign_id: 'cmp_1', ad_id: 'ad_7' },
     });
-    // identifiers are stored apart and never returned
-    expect(text).not.toMatch(/Brinvelle|ctwa_clid|wa_headline/);
+    // identifiers are stored apart: the ad headline is returned to conversations.manage only (M4-08 decision 6), never
+    // to a caller with conversations.view alone; the click id and the raw keys are returned to nobody
+    expect(text).not.toMatch(/Brinvelle|ctwa_clid|wa_headline|clid-/);
+    expect(cv).not.toHaveProperty('referral_headline');
+    const managerRead = await read(manager, `/v1/conversations/${w.id}`);
+    const managerText = await managerRead.text();
+    expect(managerRead.status).toBe(200);
+    validate('Conversation', JSON.parse(managerText));
+    expect(JSON.parse(managerText).referral_headline).toBe('Brinvelle braces offer');
+    expect(managerText).not.toMatch(/ctwa_clid|wa_headline|clid-Brinvelle/);
 
     const path = `/v1/conversations/${w.id}`;
     expect((await send('PATCH', manager, path, { flagged_for_staff: true })).status).toBe(428);

@@ -35,8 +35,8 @@ beforeAll(async () => {
   });
   A = await makeTenant(t.db, 'Clinic A', 'AE');
   B = await makeTenant(t.db, 'Clinic B', 'IN');
-  await t.db.withTenant(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', 'hpage-A'));
-  await t.db.withTenant(B.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', 'hpage-B'));
+  await t.db.withConnector(A.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', 'hpage-A'));
+  await t.db.withConnector(B.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', 'hpage-B'));
 });
 afterAll(async () => {
   await api?.stop();

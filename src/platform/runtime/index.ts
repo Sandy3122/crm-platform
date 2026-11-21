@@ -11,8 +11,10 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
+import type { SendPath } from '../messaging/send.ts';
 import {
   createReporting,
   createReportingRegistry,
@@ -20,6 +22,7 @@ import {
   reportingHealth,
   reportingImpls,
 } from '../reporting/index.ts';
+import { runnableTenantIds } from '../tenancy/index.ts';
 import { type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
 export interface Runtime {
@@ -28,6 +31,17 @@ export interface Runtime {
   reporting: Reporting;
   /** the trigger, action and guard catalogue; modules add theirs at the composition root (looked up at run time) */
   automation: AutomationRegistry;
+  /**
+   * The inbox processor's identity port (M4-05). The composition root sets it once the modules exist (src/app
+   * compose.ts and worker.ts); the processor reads it at run time. Unset, a Gallabox entry goes to the dead letters
+   * with `no_identity_port` and nothing is created.
+   */
+  inbound: { port: InboundIdentityPort | undefined };
+  /**
+   * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
+   * from compose.ts and worker.ts); the kind is not in this registry by itself because its ports are the modules'.
+   */
+  messaging: { send: SendPath | undefined };
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -37,7 +51,8 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(idempotencyExpireKind(clock, () => registry));
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
-  registry.register(inboundProcessKind(clock));
+  const inbound: Runtime['inbound'] = { port: undefined };
+  registry.register(inboundProcessKind(clock, { port: () => inbound.port, bus: () => bus }));
   const reporting = createReporting({
     clock,
     registry,
@@ -57,7 +72,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation };
+  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined } };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };
@@ -90,11 +105,9 @@ export function startWorkers(
   for (const p of pools) p.start();
   // Every tenant gets its nightly reporting rebuild (the item re-arms itself, so this only fills in new tenants).
   const ensureNightly = async () => {
-    const tenants = await db.withPlatform(({ db: d }) =>
-      d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
-    );
-    for (const t of tenants)
-      await db.withTenant(t.id, (tx) => runtime.reporting.ensureNightlyRebuild(tx, uuidv7()));
+    // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+    for (const id of await runnableTenantIds(db))
+      await db.withTenant(id, (tx) => runtime.reporting.ensureNightlyRebuild(tx, uuidv7()));
   };
   const reportStaleness = reportingHealth(metrics, clock, opts.log);
   let lastEnsure = Number.NEGATIVE_INFINITY;

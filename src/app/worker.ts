@@ -19,10 +19,20 @@ import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
+import {
+  assertMessagingKindsRegistered,
+  createSilenceAlert,
+  ensureMessagingChecks,
+  registerMessagingKinds,
+} from '../platform/messaging/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
+import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { registerSendPath, sendRecipientKey } from './send-ports.ts';
+import { registerMessagingCheckPorts } from './template-ports.ts';
 
 const config = loadConfig();
 const rootLogger = createLogger({ clock: systemClock });
@@ -32,6 +42,8 @@ const log = rootLogger.with({
 });
 const db = new Database(config.db);
 const runtime = buildRuntime(systemClock);
+// the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
+runtime.inbound.port = createInboundIdentity({ clock: systemClock });
 // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
 registerContactGuards(runtime.automation);
 // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
@@ -39,13 +51,41 @@ registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runti
 // module work kinds (the API registers the same set to enqueue them)
 registerContactKinds(runtime.registry, db);
 registerCompanyKinds(runtime.registry);
-// the Unite poll (the API registers the same kind to enqueue it); the credential store is the same one the API uses
+// messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
+registerMessagingKinds(runtime.registry, {
+  clock: systemClock,
+  alert: createSilenceAlert({ logger: log, metrics: new MetricsRegistry() }),
+});
+// the credential store is the same one the API uses (development file store only; the real one is a go-live item)
+const secrets = config.devSecrets
+  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+  : undefined;
+// the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
+const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
+registerSendPath(runtime, {
+  clock: systemClock,
+  logger: rootLogger,
+  metrics: new MetricsRegistry(),
+  ...(secrets ? { secrets } : {}),
+  ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
+});
+// the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
+// registers the same kinds); the rotation builds the webhook address from the public base URL
+registerMessagingCheckPorts(runtime, {
+  db,
+  clock: systemClock,
+  logger: rootLogger,
+  metrics: new MetricsRegistry(),
+  ...(secrets ? { secrets } : {}),
+  ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
+});
+// a missing messaging kind would leave connections without their checks: a loud failure at start
+assertMessagingKindsRegistered(runtime.registry);
+// the Unite poll (the API registers the same kind to enqueue it)
 registerUniteKinds(runtime.registry, {
   clock: systemClock,
   bus: runtime.bus,
-  secrets: config.devSecrets
-    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-    : undefined,
+  secrets,
   hosts: config.unite,
   // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
   alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),
@@ -69,9 +109,8 @@ const errorCode = (e: unknown): string => {
   return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
 };
 const armSweeps = async () => {
-  const tenants = await db.withPlatform(({ db: d }) =>
-    d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
-  );
+  // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+  const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
   for (const t of tenants) {
     const correlationId = uuidv7();
     try {
@@ -113,6 +152,12 @@ const armSweeps = async () => {
         .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
     }
   }
+  // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
+  await ensureMessagingChecks(db, runtime.registry, systemClock, (tenantId, e) =>
+    baseLog
+      .with({ tenantId, correlationId: uuidv7() })
+      .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
+  );
 };
 const armAll = () =>
   void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));

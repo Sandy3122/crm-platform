@@ -1,0 +1,189 @@
+// Gallabox webhook receiver (PADR-081 item 5; M4-03). `POST /webhooks/gallabox/:token`.
+//
+// Order matters and is the point of this file:
+//   1 the path token is checked FIRST, in an onRequest hook, before the body is read: its SHA-256 digest is looked up in
+//     the routing table. A wrong, unknown or rotated token answers one uniform 401, reads no body and stores nothing;
+//   2 the body is read up to a fixed cap (WEBHOOK_BODY_CAP_BYTES) and only then parsed;
+//   3 the connection and the tenant come from the token's route, never from the payload;
+//   4 each event is checked for authenticity (account and channel, own message, listed template) before it is stored;
+//   5 anything that fails a check, or that is not understood, is PARKED with keyed hashes only, never dropped;
+//   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later.
+// Nothing from the body, the token or the ids is ever written to a log.
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Clock } from '../../clock/index.ts';
+import type { Database } from '../../db/index.ts';
+import { parkNotification, resolveRoute, storeInboxEntry } from '../../inbound/index.ts';
+import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../../inbound/process.ts';
+import type { BoundLogger } from '../../log/index.ts';
+import {
+  type ConnectionFacts,
+  checkInbound,
+  parkedEvent,
+  parseGallaboxInbound,
+  WEBHOOK_BODY_CAP_BYTES,
+  webhookTokenDigest,
+} from '../../messaging/index.ts';
+import { parkedIdentifier } from '../../messaging/limits.ts';
+import { hasMessagingChecks, scheduleTemplateSync } from '../../messaging/templates.ts';
+import type { WorkRegistry } from '../../work/index.ts';
+import { ProblemError } from '../problems.ts';
+import type { RateLimiter } from '../rate-limit.ts';
+
+export const GALLABOX_WEBHOOK_PATH = '/webhooks/gallabox/:token';
+const MIN_KEY_LENGTH = 16;
+const MAX_PAYLOAD_BYTES = 60_000; // the inbox payload limit is 64 KiB of stored bytes, not characters
+const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/; // 256 bits, base64url: anything else cannot be one of ours
+
+interface Resolved {
+  readonly routeId: string;
+  readonly tenantId: string;
+  readonly digest: string;
+}
+const resolved = new WeakMap<FastifyRequest, Resolved>();
+
+export function registerGallaboxWebhookRoute(
+  app: FastifyInstance,
+  deps: {
+    db: Database;
+    log: BoundLogger;
+    clock: Clock;
+    registry: WorkRegistry;
+    limiter: RateLimiter;
+    /** The platform's key for the hashes kept with a parked notification (at least 16 characters). */
+    parkKey: string;
+  },
+): void {
+  const { db, log, clock, registry, limiter, parkKey } = deps;
+  if (parkKey.length < MIN_KEY_LENGTH) throw new Error('gallabox webhook park key is missing or too short');
+  registry.get(INBOUND_PROCESS_KIND);
+  // a Template.Status event is a reason to read the templates back at once (M4-06); a registry without the connection
+  // checks (they are registered at the composition root with their ports) keeps parking it, as before
+  const syncOnTemplateEvent = hasMessagingChecks(registry);
+
+  // A child scope, so the raw-body parser and the smaller cap apply to this route only.
+  void app.register(async (scope) => {
+    scope.addContentTypeParser(
+      'application/json',
+      { parseAs: 'buffer', bodyLimit: WEBHOOK_BODY_CAP_BYTES },
+      (_r, body, done) => done(null, body),
+    );
+
+    // 1. the token, before any body is read
+    scope.addHook('onRequest', async (req) => {
+      const token = (req.params as { token?: unknown } | undefined)?.token;
+      // a stranger's guesses cost a database read each: one bucket per source address, before the lookup
+      limiter.preAuth(req.ip, 'gallabox_token');
+      const digest =
+        typeof token === 'string' && TOKEN_SHAPE.test(token) ? webhookTokenDigest(token) : undefined;
+      const route = digest ? await db.withRouter((tx) => resolveRoute(tx, 'gallabox', digest)) : null;
+      if (!route || !digest) {
+        log.warn('inbound.webhook_rejected', { reason_code: 'bad_token', status_code: 401 });
+        throw new ProblemError('unauthenticated');
+      }
+      resolved.set(req, { routeId: route.routeId, tenantId: route.tenantId, digest });
+    });
+
+    scope.post(GALLABOX_WEBHOOK_PATH, async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const ctx = resolved.get(req);
+      if (!ctx) throw new ProblemError('unauthenticated'); // cannot happen: the hook sets it or throws
+      const raw = req.body;
+      if (!Buffer.isBuffer(raw)) throw new ProblemError('bad_request');
+
+      // one bucket per connection: a leaked token cannot spend another connection's share
+      try {
+        limiter.webhook(`gallabox:${ctx.routeId}`);
+      } catch (e) {
+        log.warn('inbound.webhook_rate_limited', { reason_code: 'rate_limited', status_code: 429 });
+        throw e;
+      }
+
+      // 2. parse only now
+      let body: unknown;
+      try {
+        body = JSON.parse(raw.toString('utf8'));
+      } catch {
+        throw new ProblemError('bad_request');
+      }
+
+      // 3 and 4. the connection from the route, then the per-event check
+      const event = parseGallaboxInbound(body);
+      const outcome = await db.withTenant(ctx.tenantId, async (tx) => {
+        const conn = await tx.db
+          .selectFrom('inbound.whatsapp_connection')
+          .select(['id', 'status', 'provider_account_id', 'provider_channel_id'])
+          .where((eb) => eb.or([eb('route_id', '=', ctx.routeId), eb('previous_route_id', '=', ctx.routeId)]))
+          .executeTakeFirst();
+        if (!conn || conn.status === 'removed') return { kind: 'gone' as const };
+        const facts: ConnectionFacts = {
+          accountId: conn.provider_account_id ?? '',
+          channelId: conn.provider_channel_id ?? '',
+          // A status event is not trusted from the webhook yet (the reconcile reads statuses back), so it is parked.
+          hasMessage: async () => false,
+          // a template event must name a template this connection has listed (the sync stores the provider's id)
+          hasTemplate: async (providerTemplateId) =>
+            syncOnTemplateEvent &&
+            (await tx.db
+              .selectFrom('inbound.whatsapp_template')
+              .select('id')
+              .where('connection_id', '=', conn.id)
+              .where('provider_template_id', '=', providerTemplateId)
+              .executeTakeFirst()) !== undefined,
+        };
+        const verdict = await checkInbound(event, facts);
+        if (!verdict.accept) return { kind: 'park' as const, reason: verdict.reason };
+        if (event.kind === 'template_status') {
+          // never trusted as it stands (readBack): the sync reads the template list back, at once, and applies that
+          await scheduleTemplateSync(tx, registry, clock, conn.id, req.id, clock.now());
+          await tx.db
+            .updateTable('inbound.whatsapp_connection')
+            .set({ last_event_at: clock.now() })
+            .where('id', '=', conn.id)
+            .execute();
+          return { kind: 'stored' as const, duplicate: false };
+        }
+        if (event.kind !== 'message_received')
+          return { kind: 'park' as const, reason: 'unrecognised' as const };
+
+        const payload =
+          Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_PAYLOAD_BYTES ? { oversize: true } : body;
+        const entry = await storeInboxEntry(tx, {
+          routeId: ctx.routeId,
+          system: 'gallabox',
+          vendorEventId: event.providerMessageId,
+          eventType: 'message',
+          payload,
+        });
+        // the time WE received it (never the provider's), for the silence alert
+        await tx.db
+          .updateTable('inbound.whatsapp_connection')
+          .set({ last_event_at: clock.now() })
+          .where('id', '=', conn.id)
+          .execute();
+        // a paused connection still stores; nothing is processed until it is resumed
+        if (!entry.duplicate && conn.status === 'active')
+          await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
+        return { kind: 'stored' as const, duplicate: entry.duplicate };
+      });
+
+      if (outcome.kind === 'gone') throw new ProblemError('unauthenticated');
+      if (outcome.kind === 'park') {
+        const p = parkedEvent(event, outcome.reason as Parameters<typeof parkedEvent>[1], parkKey);
+        // a notification that carries no id of its own is identified by a keyed hash of its bytes
+        const vendorEventId =
+          p.messageIdHash ?? p.templateIdHash ?? parkedIdentifier(raw.toString('utf8'), parkKey);
+        await db.withRouter((tx) =>
+          parkNotification(tx, {
+            system: 'gallabox',
+            external_id: ctx.digest,
+            vendor_event_id: vendorEventId,
+          }),
+        );
+        log.warn('inbound.webhook_parked', { reason_code: outcome.reason, count: 1 });
+        return reply.code(200).send({});
+      }
+      log.info('inbound.webhook_accepted', { count: outcome.duplicate ? 0 : 1 });
+      return reply.code(200).send({});
+    });
+  });
+}
