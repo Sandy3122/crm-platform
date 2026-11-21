@@ -86,12 +86,14 @@ const deps = {
   clock,
   metrics: new MetricsRegistry(),
   logger: createLogger({
+    clock,
     destination: {
       write: (line: string) => {
         logLines.push(line);
         recordLog(line);
+        return true;
       },
-    },
+    } as never,
   }),
   /** one channel per connection; a connection that is not in `sims` is unknown */
   channelFor: (connectionId: string): MessagingChannel => {
@@ -451,7 +453,10 @@ describe('M4-07 criterion: a template that is not sendable is refused before any
       code: 'template_not_sendable',
     });
     expect(
-      await request(w, { ...r, content: { ...(tmpl() as { kind: 'template' }), language: 'hi' } }),
+      await request(w, {
+        ...r,
+        content: { ...(tmpl() as Extract<OutboundContent, { kind: 'template' }>), language: 'hi' },
+      }),
     ).toEqual({ ok: false, code: 'template_not_sendable' });
     expect(w.simA.controls.messages).toHaveLength(0);
     expect(await counts(w)).toEqual({ attempts: 0, items: 0 });
