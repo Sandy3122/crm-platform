@@ -138,7 +138,10 @@ export function createLeadIntake(deps: { clock: Clock; keys?: FingerprintKeys })
         organic: req.attribution.organic,
         provenance: 'captured',
         firstTouchAt: req.submittedAt,
-        ...(REF.test(req.leadRef) ? { identifiers: { metaLeadId: req.leadRef } } : {}),
+        // only a Meta lead id is kept as one; a website's submission id is the page's own (its entry is the dedupe)
+        ...(req.sourceCategory !== 'website' && REF.test(req.leadRef)
+          ? { identifiers: { metaLeadId: req.leadRef } }
+          : {}),
       });
 
       if (intake.consents.length > 0) {

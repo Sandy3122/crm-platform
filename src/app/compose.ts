@@ -46,6 +46,8 @@ import {
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
 import {
+  registerFormSettingsRoutes,
+  registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
   registerUniteKinds,
@@ -369,6 +371,10 @@ export function composeApi(deps: {
     // the webhook address must answer: the receiver is mounted above only with a park key
     webhookReceiver: Boolean(config.http.webhookParkKey),
   });
+  // Hosted forms, form maps and unmapped answers (M5-05, M5-07 settings); website servers send form entries through
+  // service clients (M5-08): the inbox and the processing are the inbound pipeline's, with the runtime's registry
+  registerFormSettingsRoutes(server.app, server.pipeline, { clock });
+  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
