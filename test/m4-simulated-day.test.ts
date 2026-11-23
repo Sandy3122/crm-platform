@@ -421,6 +421,7 @@ beforeAll(async () => {
     registry: reg,
     permissions,
     webhooks: { appSecret: APP_SECRET },
+    gallabox: { parkKey: APP_SECRET },
     configure: (server) => {
       registerWhatsAppSettingsRoutes(server.app, server.pipeline, {
         clock,

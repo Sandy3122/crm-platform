@@ -121,6 +121,7 @@ beforeAll(async () => {
   t = await createTestDb();
   api = await startApi(t.db, undefined, {
     webhooks: { appSecret: SERVER_SECRET },
+    gallabox: { parkKey: SERVER_SECRET },
     registry: buildRuntime(new TestClock()).registry,
   });
   A = await makeTenant(t.db, 'Clinic Alpha', 'AE');

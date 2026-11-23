@@ -51,7 +51,9 @@ export interface StartOptions {
   invites?: InviteService;
   trustProxyHops?: number;
   /** Meta webhook receiver (/webhooks/meta) */
-  webhooks?: { appSecret: string };
+  webhooks?: { appSecret: string; verifyToken?: string };
+  /** the Gallabox receiver is served only with an explicit park key (M5-03) */
+  gallabox?: { parkKey: string };
   /** receives every log line (JSON text); default discards */
   logSink?: (line: string) => void;
   /** permission catalogue including module permissions */
@@ -101,6 +103,7 @@ export async function startApi(
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
+    ...(opts.gallabox ? { gallabox: opts.gallabox } : {}),
     ...(opts.permissions ? { permissions: opts.permissions } : {}),
   });
   opts.configure?.(server);
