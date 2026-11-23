@@ -34,7 +34,7 @@ export const notConnectedResolver: LeadAdsResolver = async () => {
 
 export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): VendorLeadLister {
   return {
-    async listLeads({ tenantId, routeId, pageExternalId, since, deadline }) {
+    async listLeads({ tenantId, routeId, pageExternalId, since, deadline, onSkipped }) {
       // stop before the run's budget, never in the middle of the kind's timeout (that would skip the sweep's catch)
       const inTime = () => {
         if (clock.now().getTime() >= deadline.getTime()) throw new LeadAdsError('unavailable');
@@ -42,11 +42,12 @@ export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): Vendor
       inTime();
       const channel = await resolve({ tenantId, routeId, pageExternalId });
       inTime();
-      const forms = await channel.listForms(pageExternalId);
+      const forms = await channel.listForms(pageExternalId, { deadline });
       const out: VendorLead[] = [];
       for (const form of forms) {
         inTime();
-        const page = await channel.listLeads({ formId: form.formId, since });
+        const page = await channel.listLeads({ formId: form.formId, since, deadline });
+        if (page.skipped > 0) onSkipped?.(page.skipped);
         // a short list that looked complete would lose leads silently: retry and alert instead. A form with more
         // than the client's cap (5,000) in 48 hours cannot be swept in one run and alerts each hour (stated, accepted)
         if (!page.complete) throw new LeadAdsError('unavailable');

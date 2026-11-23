@@ -19,12 +19,26 @@ export const SWEEP_ALERT_AFTER = 3;
 /** Told when a Page's sweep keeps failing; the vendor error text is never passed on. */
 export interface SweepAlert {
   failing(info: { consecutive: number; routeId: string }): void;
+  /**
+   * The vendor listed items that could not be read (no id, no time, another form): they are not stored. Every item
+   * skipped would look like "no new leads", so it is said out loud (count and route id only). Optional for older alerts.
+   */
+  skipped?(info: { count: number; routeId: string }): void;
 }
 
 /** The production alert: one event code and one counter, IDs and numbers only. */
 export function sweepAlert(log: BoundLogger, metrics: MetricsRegistry): SweepAlert {
   const failing = metrics.counter('inbound_sweep_failing_total');
+  const skipped = metrics.counter('inbound_sweep_items_skipped_total');
   return {
+    skipped({ count, routeId }) {
+      skipped.inc({}, count);
+      log.warn('inbound.sweep_items_skipped', {
+        count,
+        ref_id: routeId,
+        reason_code: 'vendor_item_unreadable',
+      });
+    },
     failing({ consecutive, routeId }) {
       failing.inc();
       log.warn('inbound.sweep_failing', {
@@ -54,6 +68,8 @@ export interface VendorLeadLister {
     pageExternalId: string;
     since: Date;
     deadline: Date;
+    /** called with the number of listed items that could not be read; the sweep alerts on it */
+    onSkipped?: (count: number) => void;
   }): Promise<VendorLead[]>;
 }
 
@@ -128,6 +144,9 @@ export function inboundSweepKind(
           pageExternalId: route.external_id,
           since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
           deadline: new Date(now.getTime() + SWEEP_VENDOR_BUDGET_MS),
+          onSkipped: (count) => {
+            if (count > 0) alert?.skipped?.({ count, routeId });
+          },
         });
       } catch (e) {
         // A third failure in a row (attempt counts this chain of tries; a success makes a fresh item) is an alert,
