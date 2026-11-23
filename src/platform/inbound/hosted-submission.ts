@@ -57,30 +57,44 @@ export function readHostedSubmission(body: unknown): HostedSubmission {
     return { kind: 'invalid' };
   const submissionId = body.submission_id;
 
-  const entries = Object.entries(body.fields);
-  if (entries.length === 0 || entries.length > MAX_FIELDS) return { kind: 'invalid' };
+  const read = readFormAnswers(body.fields, body.consents);
+  if (!read) return { kind: 'invalid' };
+  return { kind: 'accept', submissionId, ...read };
+}
+
+/**
+ * The answers and ticked boxes of a form body, with the same keys and caps for every way a form arrives (the hosted
+ * form route and the server-side `POST /v1/form-submissions`, M5-08). Undefined when the body is not our contract.
+ */
+export function readFormAnswers(
+  fields: unknown,
+  consents: unknown,
+): { answers: FormAnswer[]; checkboxes: FormCheckbox[] } | undefined {
+  if (!isObj(fields)) return undefined;
+  const entries = Object.entries(fields);
+  if (entries.length === 0 || entries.length > MAX_FIELDS) return undefined;
   const answers: FormAnswer[] = [];
   for (const [key, raw] of entries) {
-    if (!KEY.test(key) || key === HONEYPOT_FIELD) return { kind: 'invalid' };
+    if (!KEY.test(key) || key === HONEYPOT_FIELD) return undefined;
     const list = Array.isArray(raw) ? raw : [raw];
-    if (list.length > MAX_VALUES) return { kind: 'invalid' };
+    if (list.length > MAX_VALUES) return undefined;
     const values: string[] = [];
     for (const v of list) {
-      if (typeof v !== 'string' || v.length > MAX_VALUE_CHARS) return { kind: 'invalid' };
+      if (typeof v !== 'string' || v.length > MAX_VALUE_CHARS) return undefined;
       values.push(v);
     }
     answers.push({ key, values });
   }
 
   const checkboxes: FormCheckbox[] = [];
-  if (body.consents !== undefined) {
-    if (!isObj(body.consents)) return { kind: 'invalid' };
-    const boxes = Object.entries(body.consents);
-    if (boxes.length > MAX_CONSENTS) return { kind: 'invalid' };
+  if (consents !== undefined) {
+    if (!isObj(consents)) return undefined;
+    const boxes = Object.entries(consents);
+    if (boxes.length > MAX_CONSENTS) return undefined;
     for (const [key, checked] of boxes) {
-      if (!KEY.test(key) || typeof checked !== 'boolean') return { kind: 'invalid' };
+      if (!KEY.test(key) || typeof checked !== 'boolean') return undefined;
       checkboxes.push({ key, checked });
     }
   }
-  return { kind: 'accept', submissionId, answers, checkboxes };
+  return { answers, checkboxes };
 }

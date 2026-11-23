@@ -23,6 +23,9 @@ import type {
 
 export type FormSource = { readonly routeId: string } | { readonly hostedFormId: string };
 
+/** A hosted form has one form: its map and its unmapped answers use this form id. */
+export const HOSTED_FORM_ID = 'hosted';
+
 const CONTACT_FIELDS: readonly ContactField[] = ['full_name', 'first_name', 'last_name', 'phone', 'email'];
 const CHANNELS: readonly ConsentTarget['channel'][] = ['whatsapp', 'sms', 'email'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -89,6 +92,33 @@ const sourceCols = (s: FormSource) =>
   'routeId' in s
     ? { route_id: s.routeId, hosted_form_id: null }
     : { route_id: null, hosted_form_id: s.hostedFormId };
+
+/**
+ * Whether the source is this tenant's: a Meta lead route (any status: the maps of a disconnected Page stay) or a
+ * hosted form. Another tenant's id and an unknown one answer false alike (RLS).
+ */
+export async function formSourceExists(tx: TenantTx, source: FormSource): Promise<boolean> {
+  if ('routeId' in source) {
+    if (!UUID.test(source.routeId)) return false;
+    const r = await tx.db
+      .selectFrom('inbound.route')
+      .select('id')
+      .where('id', '=', source.routeId)
+      .where('system', '=', 'meta_leadgen')
+      .executeTakeFirst();
+    return r !== undefined;
+  }
+  if (!UUID.test(source.hostedFormId)) return false;
+  const r = await tx.db
+    .selectFrom('inbound.hosted_form')
+    .select('id')
+    .where('id', '=', source.hostedFormId)
+    .executeTakeFirst();
+  return r !== undefined;
+}
+
+/** Whether a form id has the shape the map accepts (a vendor form id, or `hosted`). */
+export const isFormId = (formId: string): boolean => FORM_ID.test(formId);
 
 /** The map of one form, ready for `applyFormMap`. A malformed stored target is left out (its answers are listed). */
 export async function loadFormMap(
@@ -187,6 +217,66 @@ export async function removeFieldMapping(
       : q.where('hosted_form_id', '=', cols.hosted_form_id);
   const r = await q.executeTakeFirst();
   return r.numDeletedRows > 0n;
+}
+
+export interface FieldMapping {
+  readonly fieldKey: string;
+  readonly target: MapTarget;
+  readonly updatedAt: Date;
+}
+
+/** The mappings of one form, for the admin (a malformed stored target is left out, as `loadFormMap` does). */
+export async function listFieldMappings(
+  tx: TenantTx,
+  source: FormSource,
+  formId: string,
+): Promise<FieldMapping[]> {
+  const cols = sourceCols(source);
+  let q = tx.db
+    .selectFrom('inbound.form_field_map')
+    .select(['field_key', 'kind', 'target', 'updated_at'])
+    .where('form_id', '=', formId);
+  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
+  q =
+    cols.hosted_form_id === null
+      ? q.where('hosted_form_id', 'is', null)
+      : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  const rows = await q.orderBy('field_key').execute();
+  const out: FieldMapping[] = [];
+  for (const r of rows) {
+    const target = parseTarget(r.kind, r.target);
+    if (target !== undefined)
+      out.push({
+        fieldKey: r.field_key,
+        target,
+        updatedAt: new Date(r.updated_at as unknown as string | Date),
+      });
+  }
+  return out;
+}
+
+/**
+ * A field was mapped: its unmapped rows of that form go (all reasons). Their raw values are not applied to earlier
+ * leads; the next answers follow the new mapping. Answers the number of rows deleted.
+ */
+export async function clearUnmappedOfField(
+  tx: TenantTx,
+  source: FormSource,
+  formId: string,
+  fieldKey: string,
+): Promise<number> {
+  const cols = sourceCols(source);
+  let q = tx.db
+    .deleteFrom('inbound.unmapped_answer')
+    .where('form_id', '=', formId)
+    .where('field_key', '=', fieldKey);
+  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
+  q =
+    cols.hosted_form_id === null
+      ? q.where('hosted_form_id', 'is', null)
+      : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  const r = await q.executeTakeFirst();
+  return Number(r.numDeletedRows);
 }
 
 /** Keeps a lead's unmapped answers (idempotent per lead, field and reason: a retried run adds nothing). */
