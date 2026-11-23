@@ -30,3 +30,17 @@ If the setup takes much longer than about 5 minutes the environment is not cache
 - One agent per task. Do not start a task in the cloud that a local session has in progress.
 - Billing: cloud sessions use the plan's usage limits. Whether a separate credit pays for them is NOT confirmed; check
   claude.ai/settings/usage.
+
+## WhatsApp locally (Gallabox)
+
+WhatsApp works only when three settings are set together; the API and the worker log `messaging.config_incomplete`
+at start when one is missing, and connecting a number answers 503 until all three are there.
+- `CRM_WEBHOOK_PARK_KEY`: turns the Gallabox webhook receiver (`/webhooks/gallabox/:token`) on; at least 32 characters.
+  `npm run setup:dev` adds a random one to `.env.local`.
+- `CRM_DEV_SECRETS_DIR`: the development secret store that keeps a connection's key pair (development and test only);
+  `setup:dev` sets it to `.local/dev-secrets` (git-ignored).
+- `CRM_PUBLIC_BASE_URL`: the public https address Gallabox calls (no trailing slash). A laptop has none, so run a tunnel
+  to the local API (for example a Cloudflare or ngrok tunnel to port 3000) and put its https address here; `setup:dev`
+  only writes a commented placeholder. Both `npm run dev:api` and `npm run dev:worker` must be started with the same
+  `.env.local` (the worker makes the provider calls).
+Use a Gallabox test number only, never a clinic's live number, and synthetic patients only.

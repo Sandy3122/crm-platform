@@ -91,9 +91,9 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12, list extended at M3-13): only these actions ask first: unlink a
+- **Confirming an action** (owner decision 2026-11-12, list extended at M3-13 and M4-10): only these actions ask first: unlink a
   company, close a deal, cancel an activity, mark a person attended, mark a person no-show (attended moves the funnel and
-  neither can be undone here), disconnect a Location from Unite, and "It is gone in Unite" in the Needs attention queue
+  neither can be undone here), disconnect a Location from Unite, remove a WhatsApp number (M4-10), and "It is gone in Unite" in the Needs attention queue
   (it cancels the booking in the CRM). Nothing else does (complete, reopen, change stage, archive and restore are
   undoable; complete and change stage open a sheet only for a note or a choice). One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
