@@ -28,6 +28,15 @@ export interface Config {
    * without one the polls hold quietly (the sandbox host is in the research notes; production is given at go-live).
    */
   unite?: { sandboxUrl: string | undefined; productionUrl: string | undefined };
+  /**
+   * The platform's own Meta app for lead ads (PADR-045; M5-03): CRM_META_APP_SECRET signs every webhook POST,
+   * CRM_META_VERIFY_TOKEN answers the subscription handshake (both at least 16 characters, given together),
+   * CRM_META_APP_ID names our app among a Page's subscribed apps, CRM_META_GRAPH_VERSION the Graph API version
+   * (default v27.0, docs/status/META-LEADADS-FACTS.md section 5). Absent = `/webhooks/meta` is not served.
+   */
+  meta?:
+    | { appSecret: string; verifyToken: string; appId: string | undefined; graphVersion: string }
+    | undefined;
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -125,6 +134,24 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
   return { dir, nodeEnv: env.NODE_ENV };
 }
 
+export const DEFAULT_GRAPH_VERSION = 'v27.0';
+
+function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
+  const appSecret = env.CRM_META_APP_SECRET || undefined;
+  const verifyToken = env.CRM_META_VERIFY_TOKEN || undefined;
+  if (appSecret === undefined && verifyToken === undefined) return undefined;
+  if (appSecret === undefined || verifyToken === undefined)
+    throw new Error('CRM_META_APP_SECRET and CRM_META_VERIFY_TOKEN are given together or not at all');
+  if (appSecret.length < 16 || verifyToken.length < 16)
+    throw new Error('CRM_META_APP_SECRET and CRM_META_VERIFY_TOKEN must be at least 16 characters');
+  const appId = env.CRM_META_APP_ID || undefined;
+  if (appId !== undefined && !/^[0-9]{1,64}$/.test(appId)) throw new Error('CRM_META_APP_ID must be digits');
+  const graphVersion = env.CRM_META_GRAPH_VERSION || DEFAULT_GRAPH_VERSION;
+  if (!/^v\d{1,3}\.\d{1,2}$/.test(graphVersion))
+    throw new Error('CRM_META_GRAPH_VERSION must look like v27.0');
+  return { appSecret, verifyToken, appId, graphVersion };
+}
+
 function webhookParkKey(value: string | undefined): string | undefined {
   if (value === undefined || value === '') return undefined;
   if (value.length < 32) throw new Error('CRM_WEBHOOK_PARK_KEY must be at least 32 characters');
@@ -163,6 +190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
     },
+    meta: metaApp(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',

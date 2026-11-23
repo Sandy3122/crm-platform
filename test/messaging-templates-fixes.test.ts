@@ -276,7 +276,11 @@ beforeAll(async () => {
   if (typeof kinds.rotateKind === 'function') registry.register(kinds.rotateKind(deps as never));
   poolA = new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'w-a', concurrency: 4 });
   poolB = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'w-b', concurrency: 4 });
-  api = await startApi(t.db, clock, { webhooks: { appSecret: 'test-app-secret-not-real' }, registry });
+  api = await startApi(t.db, clock, {
+    webhooks: { appSecret: 'test-app-secret-not-real' },
+    gallabox: { parkKey: 'test-app-secret-not-real' },
+    registry,
+  });
 });
 afterAll(async () => {
   recordMetrics(metrics.snapshot());

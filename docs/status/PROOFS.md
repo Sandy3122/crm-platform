@@ -47,8 +47,8 @@ Every "now" gap from the S17-27 triage is closed (S17-28 to S17-40; S17-34 point
 | A8 | Lock order enforced by a repo rule | Closed 2026-11-03 (M1-02b, `test/repo-rules.test.ts` 34) |
 | A9 | ~~Persistence~~ closed 2026-11-14 (M3). Still open: the live Unite proofs (Q-046 B, 05f §7.3); the HTTP wire field names (unverified, one table `WIRE` in `src/platform/unite/http.ts`) | Owner action before go-live |
 | A10 | Deadline tasks and admin alert for re-categorized templates | M1-12; M4 |
-| A10 | Meta body maximum and wamid fact; real lister, sweep caller, WhatsApp alert | Before M4; M4, M5 |
-| A10 | Hosted form, public key lookup, narrow route-write role | M5 (05f §7.1 #15, #17) |
+| A10 | Meta body maximum and wamid fact; real lister, sweep caller, WhatsApp alert | Before M4; M4, M5. **2026-11-23 (M5-02, M5-03):** the real lister over the Meta Graph client is built and registered in the API and the worker (`src/platform/leadads/`, `test/leadads-sweep.test.ts`: a lost webhook comes back once, webhook and sweep store one entry, a Page disconnected mid-run stores nothing); Meta's batch maximum is 1000 updates and undelivered webhooks are dropped after 36 h (`docs/status/META-LEADADS-FACTS.md`), the byte maximum is not stated (the 1 MiB cap stays). Open: the sweep caller at Page connect (M5-04) |
+| A10 | Hosted form, public key lookup, narrow route-write role | M5 (05f §7.1 #15, #17). **2026-11-23:** the submission reader (honeypot, fill time, caps) and the per-form and per-source limits are built and tested (`test/hosted-submission.test.ts`); the route and the key lookup policy wait for the owner's `tools/checks/` approval (TASKS-M5 item 2) |
 | A11 | Load-balancer and WAF logs | M14 exit (list (b), B12); needs the AWS accounts |
 
 ### M1-02 independent check of the labels (2026-11-04)

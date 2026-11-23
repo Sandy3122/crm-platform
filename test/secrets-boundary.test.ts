@@ -15,7 +15,8 @@ const walk = (dir: string): string[] =>
 const ALLOWED = (rel: string) =>
   rel.startsWith('src/platform/secrets/') ||
   /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel) ||
-  rel === 'src/platform/messaging/gallabox.ts';
+  rel === 'src/platform/messaging/gallabox.ts' ||
+  rel === 'src/platform/leadads/graph.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
   return Object.entries(files)
@@ -24,7 +25,7 @@ function revealCallers(files: Record<string, string>): string[] {
 }
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets and the Unite HTTP client call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client and the Meta Graph client call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );
@@ -39,6 +40,11 @@ describe('who may reveal a secret', () => {
     expect(revealCallers({ 'src/platform/unite/http.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     // the Gallabox client is the third place; no other messaging file may reveal a secret
     expect(revealCallers({ 'src/platform/messaging/gallabox.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    // the Meta Graph client is the fourth place (M5-02); no other lead ads file may reveal a secret
+    expect(revealCallers({ 'src/platform/leadads/graph.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    expect(revealCallers({ 'src/platform/leadads/simulator.ts': 'await secrets.reveal(ref)' })).toEqual([
+      'src/platform/leadads/simulator.ts',
+    ]);
     expect(revealCallers({ 'src/platform/messaging/connection.ts': 'await secrets.reveal(ref)' })).toEqual([
       'src/platform/messaging/connection.ts',
     ]);
