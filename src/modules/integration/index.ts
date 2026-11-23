@@ -8,7 +8,14 @@ export {
   fallbackServiceName,
   getConnection,
 } from './connections.ts';
-export { INTEGRATIONS_MANAGE, INTEGRATIONS_VIEW, registerIntegrationPermissions } from './permissions.ts';
+export { type FormRouteDeps, registerFormSettingsRoutes } from './form-routes.ts';
+export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-submission-route.ts';
+export {
+  FORMS_SUBMIT,
+  INTEGRATIONS_MANAGE,
+  INTEGRATIONS_VIEW,
+  registerIntegrationPermissions,
+} from './permissions.ts';
 export { registerIntegrationRoutes } from './routes.ts';
 export { registerUniteKinds, type UniteKindOptions } from './unite-kinds.ts';
 export {
