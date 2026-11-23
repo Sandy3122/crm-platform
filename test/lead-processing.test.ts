@@ -14,6 +14,7 @@ import { setFieldMapping } from '../src/platform/inbound/form-map-store.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
 import { NOT_CONNECTED_WAIT_MS } from '../src/platform/inbound/lead-processing.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../src/platform/inbound/process.ts';
+import { scheduleSweep } from '../src/platform/inbound/sweep.ts';
 import {
   createSimulatedLeadAds,
   type Lead,
@@ -465,5 +466,100 @@ describe('mapped answers fill the Inquiry custom fields (PADR-037)', () => {
     } finally {
       runtime.inbound.leads = saved;
     }
+  });
+});
+
+describe('milestone review fixes', () => {
+  it("a known person's new phone is added to their Contact, and the ticked box binds to it", async () => {
+    sim.controls.addForm({ pageId: '1410050', formId: '2410050' });
+    const routeId = await connect(A, '1410050');
+    await t.db.withTenant(A.tenantId, (tx) =>
+      setFieldMapping(
+        tx,
+        { routeId },
+        '2410050',
+        'whatsapp_optin',
+        { kind: 'consent', channel: 'whatsapp', purpose: 'marketing' },
+        clock.now(),
+      ),
+    );
+    // first known by e-mail only
+    sim.controls.addLead(
+      lead('9410050', '2410050', {
+        answers: [{ key: 'email', values: ['known.person@example.invalid'] }],
+        consents: [],
+      }),
+    );
+    await arrive(A, routeId, '9410050');
+    await drain();
+    // then a lead with the same e-mail and a new mobile, the box ticked
+    sim.controls.addLead(
+      lead('9410051', '2410050', {
+        answers: [
+          { key: 'email', values: ['known.person@example.invalid'] },
+          { key: 'phone_number', values: ['+971500000550'] },
+        ],
+      }),
+    );
+    await arrive(A, routeId, '9410051');
+    await drain();
+    const byPhone = await contactsByPhone(A, '+971500000550');
+    expect(byPhone).toHaveLength(1);
+    const consents = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('contact.consent')
+        .select(['channel'])
+        .where('contact_id', '=', byPhone[0] as string)
+        .execute(),
+    );
+    expect(consents).toEqual([{ channel: 'whatsapp' }]);
+  });
+
+  it('a vendor that keeps failing never sends the lead to the dead letters: after a few tries it waits an hour', async () => {
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addForm({ pageId: '1410060', formId: '2410060' });
+    s.controls.addLead(lead('9410060', '2410060'));
+    s.controls.failAll('unavailable');
+    const routeId = await connect(A, '1410060', s.channel);
+    const id = await arrive(A, routeId, '9410060');
+    for (let i = 0; i < 6; i += 1) {
+      await drain();
+      clock.advance(5 * 60_000); // past any quick retry
+    }
+    const [item] = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.work_item')
+        .select(['state', 'not_before'])
+        .where('kind', '=', INBOUND_PROCESS_KIND)
+        .where('ref_id', '=', id)
+        .execute(),
+    );
+    expect(item?.state).toBe('ready');
+    expect((item?.not_before?.getTime() ?? 0) - clock.now().getTime()).toBeGreaterThan(30 * 60_000);
+    // when Meta answers again, the lead is processed
+    s.controls.failAll(null);
+    clock.advance(NOT_CONNECTED_WAIT_MS);
+    await drain();
+    expect((await entry(A, id))?.processed).toBe(true);
+  });
+});
+
+describe('the sweep and processing together (milestone review M2)', () => {
+  it('a lead whose webhook was lost is swept, then becomes a Contact and an Inquiry', async () => {
+    sim.controls.addForm({ pageId: '1410070', formId: '2410070' });
+    const routeId = await connect(A, '1410070');
+    sim.controls.addLead(
+      lead('9410070', '2410070', {
+        answers: [{ key: 'phone_number', values: ['+971500000570'] }],
+        createdAt: new Date(clock.now().getTime() - 10 * 60_000),
+      }),
+    );
+    // no webhook arrives: the hourly sweep (registered by the composed runtime) finds it
+    await t.db.withTenant(A.tenantId, (tx) => scheduleSweep(tx, runtime.registry, clock, routeId, uuidv7()));
+    await drain();
+    const [contactId] = await contactsByPhone(A, '+971500000570');
+    expect(contactId).toBeDefined();
+    const [inq] = await t.db.withTenant(A.tenantId, (tx) => listInquiriesOfContact(tx, contactId as string));
+    expect(inq?.firstTouch).toMatchObject({ sourceCategory: 'meta_ads', formId: '2410070' });
   });
 });
