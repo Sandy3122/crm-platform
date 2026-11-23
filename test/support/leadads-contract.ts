@@ -45,7 +45,10 @@ export function lead(id: string, formId: string, minutes: number, over: Partial<
       { key: 'phone_number', values: ['+971500000001'] },
       { key: 'which_clinic', values: ['jumeirah'] },
     ],
-    consents: [{ key: 'marketing_optin', checked: true }],
+    consents: [
+      { key: 'marketing_optin', checked: true },
+      { key: 'sms_optin', checked: false },
+    ],
     ...over,
   };
 }
@@ -120,10 +123,16 @@ export const leadAdsContract: LeadAdsCase[] = [
       h.seedLead(lead('9990011', FORM, 20));
       h.seedLead(lead('9990012', FORM, 30));
       h.seedLead(lead('9990013', FORM_2, 40));
+      h.seedLead(lead('9990014', FORM, 25, { adId: null, adsetId: null, campaignId: null, isOrganic: true }));
       const page = await h.channel.listLeads({ formId: FORM, since: at(10) });
       expect(page.complete).toBe(true);
-      expect(page.leads.map((l) => l.leadId).sort()).toEqual(['9990011', '9990012']);
-      expect(page.leads.find((l) => l.leadId === '9990011')).toEqual(lead('9990011', FORM, 20));
+      expect(page.skipped).toBe(0);
+      // pointers only, newest first: never the answers or the consents
+      expect(page.leads).toEqual([
+        { leadId: '9990012', formId: FORM, adId: '3330001', createdAt: at(30) },
+        { leadId: '9990014', formId: FORM, adId: null, createdAt: at(25) },
+        { leadId: '9990011', formId: FORM, adId: '3330001', createdAt: at(20) },
+      ]);
     },
   },
   {
@@ -133,7 +142,11 @@ export const leadAdsContract: LeadAdsCase[] = [
       expect(await h.channel.listLeads({ formId: FORM, since: at(0) })).toEqual({
         leads: [],
         complete: true,
+        skipped: 0,
       });
+      expect(await code(h.channel.listLeads({ formId: FORM, since: new Date(Number.NaN) }))).toBe(
+        'invalid_request',
+      );
     },
   },
   {
@@ -170,6 +183,9 @@ export const leadAdsContract: LeadAdsCase[] = [
       expect(await h.channel.checkLeadAccess(PAGE)).toBe(false);
       expect(await code(h.channel.listForms(PAGE))).toBe('permission_missing');
       expect(await code(h.channel.readLead('9990020'))).toBe('permission_missing');
+      // a Page we may not touch is never "removed" or "subscribed" quietly
+      expect(await code(h.channel.unsubscribePage(PAGE))).toBe('permission_missing');
+      expect(await code(h.channel.subscribePage(PAGE))).toBe('permission_missing');
       expect(await h.channel.checkLeadAccess(OTHER_PAGE)).toBe(true);
     },
   },
@@ -184,7 +200,9 @@ export const leadAdsContract: LeadAdsCase[] = [
         () => h.channel.listLeads({ formId: FORM, since: at(0) }),
         () => h.channel.formQuestions(FORM),
         () => h.channel.subscribePage(PAGE),
+        () => h.channel.unsubscribePage(PAGE),
         () => h.channel.pageSubscribed(PAGE),
+        () => h.channel.checkLeadAccess(PAGE), // an outage is not "no access"
       ];
       for (const call of calls) expect(await code(call())).toBe('unavailable');
     },
@@ -201,6 +219,7 @@ export const leadAdsContract: LeadAdsCase[] = [
         expect(e).toBeInstanceOf(LeadAdsError);
         expect((e as LeadAdsError).code).toBe('rate_limited');
         expect((e as LeadAdsError).retryAt).toBeInstanceOf(Date);
+        expect((e as LeadAdsError).retryAt?.getTime()).toBeGreaterThan(Date.parse('2026-01-01T00:00:00Z'));
       }
     },
   },
@@ -210,6 +229,34 @@ export const leadAdsContract: LeadAdsCase[] = [
       seedBasic(h);
       h.failAll('auth_failed');
       expect(await code(h.channel.listForms(PAGE))).toBe('auth_failed');
+      // only a permission refusal is "no lead access"; an expired token throws
+      expect(await code(h.channel.checkLeadAccess(PAGE))).toBe('auth_failed');
+      h.failAll('permission_missing');
+      expect(await h.channel.checkLeadAccess(PAGE)).toBe(false);
+    },
+  },
+  {
+    name: 'an unknown Page is not_found on every Page operation, and unsubscribe does not pretend it worked',
+    async run(h) {
+      seedBasic(h);
+      const calls: (() => Promise<unknown>)[] = [
+        () => h.channel.listForms('1119999'),
+        () => h.channel.subscribePage('1119999'),
+        () => h.channel.unsubscribePage('1119999'),
+        () => h.channel.pageSubscribed('1119999'),
+        () => h.channel.checkLeadAccess('1119999'),
+      ];
+      for (const call of calls) expect(await code(call())).toBe('not_found');
+    },
+  },
+  {
+    name: 'an unticked consent box is read as unticked',
+    async run(h) {
+      seedBasic(h);
+      h.seedLead(lead('9990030', FORM, 5, { consents: [{ key: 'marketing_optin', checked: false }] }));
+      expect((await h.channel.readLead('9990030')).consents).toEqual([
+        { key: 'marketing_optin', checked: false },
+      ]);
     },
   },
 ];

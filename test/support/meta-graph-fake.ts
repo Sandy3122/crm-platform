@@ -138,8 +138,10 @@ export class MetaGraphFake {
     );
   }
 
-  private wireLead(l: Lead): Record<string, unknown> {
-    return {
+  /** Like Graph: only the fields asked for (plus a planted extra), so a client that forgets one gets nothing for it. */
+  private wireLead(l: Lead, fieldsParam: string | null): Record<string, unknown> {
+    const asked = new Set((fieldsParam ?? 'id').split(',').map((f) => f.trim()));
+    const all: Record<string, unknown> = {
       id: l.leadId,
       created_time: graphTime(l.createdAt),
       form_id: l.formId,
@@ -152,9 +154,18 @@ export class MetaGraphFake {
         checkbox_key: c.key,
         is_checked: c.checked ? '1' : '0',
       })),
-      partner_secret: PLANTED.extraField,
     };
+    const out: Record<string, unknown> = { partner_secret: PLANTED.extraField };
+    for (const [k, v] of Object.entries(all)) if (asked.has(k)) out[k] = v;
+    return out;
   }
+
+  /** Make every list answer drop its cursors while still saying there is a next page. */
+  dropCursors = false;
+  /** Pages whose forms can be read but whose leads cannot (Leads Access Manager). */
+  readonly leadsRefused = new Set<string>();
+  /** Raw items added to every lead list as they are (a malformed item from the provider). */
+  readonly extraListItems: unknown[] = [];
 
   /** Cursor paging: the cursor is the start index; `next` is a full URL the client must not follow. */
   private paged(res: http.ServerResponse, items: unknown[], url: URL): true {
@@ -165,7 +176,7 @@ export class MetaGraphFake {
     return this.send(res, 200, {
       data,
       paging: {
-        cursors: { before: String(start), after: String(start + size) },
+        ...(this.dropCursors ? {} : { cursors: { before: String(start), after: String(start + size) } }),
         ...(more ? { next: `${PLANTED.nextUrl}?after=${start + size}` } : {}),
       },
     });
@@ -229,21 +240,29 @@ export class MetaGraphFake {
       if (!form) return this.fail(res, 'not_found');
       const bad = pageOk(form.pageId);
       if (bad) return this.fail(res, bad);
-      let after = 0;
+      if (this.leadsRefused.has(form.pageId)) return this.fail(res, 'permission_missing');
+      // a filter the fake does not know is refused, as Graph refuses an unknown field or operator
+      const tests: ((t: number) => boolean)[] = [];
       try {
-        const f = JSON.parse(url.searchParams.get('filtering') ?? '[]') as {
-          field: string;
-          operator: string;
-          value: number;
-        }[];
-        for (const x of f) if (x.field === 'time_created' && x.operator === 'GREATER_THAN') after = x.value;
+        const f = JSON.parse(url.searchParams.get('filtering') ?? '[]') as unknown;
+        if (!Array.isArray(f)) return this.fail(res, 'invalid_request');
+        for (const x of f as { field?: unknown; operator?: unknown; value?: unknown }[]) {
+          const v = x.value;
+          if (x.field !== 'time_created' || typeof v !== 'number') return this.fail(res, 'invalid_request');
+          if (x.operator === 'GREATER_THAN') tests.push((t) => t > v);
+          else if (x.operator === 'GREATER_THAN_OR_EQUAL') tests.push((t) => t >= v);
+          else if (x.operator === 'LESS_THAN') tests.push((t) => t < v);
+          else return this.fail(res, 'invalid_request');
+        }
       } catch {
         return this.fail(res, 'invalid_request');
       }
-      const items = [...this.leads.values()]
-        .filter((l) => l.formId === id && Math.floor(l.createdAt.getTime() / 1000) > after)
+      const fields = url.searchParams.get('fields');
+      const items: unknown[] = [...this.leads.values()]
+        .filter((l) => l.formId === id && tests.every((t) => t(Math.floor(l.createdAt.getTime() / 1000))))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .map((l) => this.wireLead(l));
+        .map((l) => this.wireLead(l, fields));
+      items.push(...this.extraListItems);
       return this.paged(res, items, url);
     }
     if (edge === undefined && req.method === 'GET') {
@@ -253,7 +272,7 @@ export class MetaGraphFake {
         const form = this.forms.get(l.formId);
         const bad = form ? pageOk(form.pageId) : 'not_found';
         if (bad) return this.fail(res, bad);
-        return this.send(res, 200, this.wireLead(l));
+        return this.send(res, 200, this.wireLead(l, url.searchParams.get('fields')));
       }
       const form = this.forms.get(id);
       if (form && fields.includes('questions')) {
