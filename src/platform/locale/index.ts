@@ -1,5 +1,12 @@
 // Locale component (PADR-060): country packs as starting values, tenant-owned settings, phone numbers, hours.
-export { expandHours, isHoliday, isoWeekday, type OpenInterval, zonedToUtc } from './hours.ts';
+export {
+  expandHours,
+  isHoliday,
+  isoWeekday,
+  localDateTime,
+  type OpenInterval,
+  zonedToUtc,
+} from './hours.ts';
 export {
   type BusinessHoursRange,
   type FactSource,
