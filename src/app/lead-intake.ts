@@ -29,8 +29,11 @@ import {
 import { createInquiry } from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
+import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/index.ts';
+import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '../platform/inbound/port.ts';
 import { normalizePhone } from '../platform/locale/index.ts';
+import { Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../platform/retention/index.ts';
 
 export const NEW_LEAD_NAME = 'Lead';
@@ -73,7 +76,69 @@ function nameOf(c: LeadIntakeRequest['intake']['contact']): string {
   return name === '' ? NEW_LEAD_NAME : name;
 }
 
-export function createLeadIntake(deps: { clock: Clock; keys?: FingerprintKeys }): LeadIntakePort {
+/**
+ * The mapped Inquiry answers as custom values (PADR-037). Only ACTIVE fields with no visibility permission of their own,
+ * not unique, are filled by an integration; a value is checked against its field type first. Anything that cannot be
+ * written is returned as unmapped, never thrown: a field the admin mapped wrongly must not block the lead.
+ */
+async function customValuesOf(
+  tx: TenantTx,
+  fields: LeadIntakeRequest['intake']['inquiryFields'],
+): Promise<{ changes: Record<string, unknown>; unmapped: UnmappedAnswer[] }> {
+  const changes: Record<string, unknown> = {};
+  const unmapped: UnmappedAnswer[] = [];
+  if (fields.length === 0) return { changes, unmapped };
+  const defs = new Map((await listFieldDefinitions(tx, 'inquiry')).map((d) => [d.key, d]));
+  for (const f of fields) {
+    const def = defs.get(f.fieldKey);
+    const fail = (reason: UnmappedAnswer['reason']) =>
+      unmapped.push({ fieldKey: f.fieldKey, values: [f.value], reason });
+    if (
+      !def ||
+      def.status !== 'active' ||
+      def.permission !== null ||
+      def.unique ||
+      def.externalOwner !== null
+    ) {
+      fail('no_mapping');
+      continue;
+    }
+    if (Object.hasOwn(changes, def.id)) {
+      fail('extra_value'); // a single value: the first wins, the others are listed, never lost
+      continue;
+    }
+    let value: unknown = f.value;
+    if (def.type === 'choice') {
+      const want = f.value.trim().toLowerCase();
+      const opt = def.options.find(
+        (o) => !o.retired && (o.id === f.value || o.label.trim().toLowerCase() === want),
+      );
+      if (!opt) {
+        fail('unknown_option');
+        continue;
+      }
+      value = opt.id;
+    } else if (def.type === 'number') value = Number(f.value.replace(',', '.'));
+    else if (def.type === 'boolean') {
+      const v = f.value.trim().toLowerCase();
+      value = ['yes', 'true', '1'].includes(v) ? true : ['no', 'false', '0'].includes(v) ? false : f.value;
+    }
+    try {
+      typed(def, value);
+      changes[def.id] = value;
+    } catch {
+      fail('no_mapping');
+    }
+  }
+  return { changes, unmapped };
+}
+
+export function createLeadIntake(deps: {
+  clock: Clock;
+  keys?: FingerprintKeys;
+  /** the one permission catalogue (custom values are checked through the field catalogue); absent: none are written */
+  permissions?: PermissionCatalogue;
+}): LeadIntakePort {
   return {
     async createLead(req: LeadIntakeRequest): Promise<LeadIntakeResult> {
       const { tx, intake } = req;
@@ -127,7 +192,25 @@ export function createLeadIntake(deps: { clock: Clock; keys?: FingerprintKeys })
           await addContactPoint(c, contactId, { kind: 'email', value: email, primary: phone === undefined });
       }
 
+      const custom = deps.permissions
+        ? await customValuesOf(tx, intake.inquiryFields)
+        : {
+            changes: {},
+            unmapped: intake.inquiryFields.map(
+              (f): UnmappedAnswer => ({ fieldKey: f.fieldKey, values: [f.value], reason: 'no_mapping' }),
+            ),
+          };
       const inquiry = await createInquiry(c, {
+        ...(deps.permissions && Object.keys(custom.changes).length > 0
+          ? {
+              custom: {
+                changes: custom.changes,
+                // an integration holds no field permission: only fields with none are written (checked above)
+                grants: new Grants([]),
+                catalogue: await catalogueFor(tx, deps.permissions, 'inquiry'),
+              },
+            }
+          : {}),
         contactId,
         locationId,
         sourceCategory: req.sourceCategory,
@@ -169,7 +252,7 @@ export function createLeadIntake(deps: { clock: Clock; keys?: FingerprintKeys })
           );
         }
       }
-      return { outcome: 'created', contactId, inquiryId: inquiry.id, newContact };
+      return { outcome: 'created', contactId, inquiryId: inquiry.id, newContact, unmapped: custom.unmapped };
     },
   };
 }

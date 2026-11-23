@@ -9,7 +9,7 @@
 import type { TenantTx } from '../db/index.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { FormIntake } from './form-mapping.ts';
+import type { FormIntake, UnmappedAnswer } from './form-mapping.ts';
 import type { Keyword } from './keywords.ts';
 
 /** What every call carries: the processing transaction, the registry (for feed entries) and the correlation id. */
@@ -125,6 +125,8 @@ export type LeadIntakeResult =
       readonly contactId: string;
       readonly inquiryId: string;
       readonly newContact: boolean;
+      /** mapped answers the modules could not take (a field gone, restricted, or a value of the wrong type) */
+      readonly unmapped?: readonly UnmappedAnswer[];
     }
   /** no usable phone or e-mail: nothing is created (a name alone could never be matched again) */
   | { readonly outcome: 'not_identified' }
