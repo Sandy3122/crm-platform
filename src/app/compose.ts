@@ -46,6 +46,8 @@ import {
   registerInquiryRoutes,
 } from '../modules/inquiry/index.ts';
 import {
+  registerFormSettingsRoutes,
+  registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
   registerUniteKinds,
@@ -66,6 +68,7 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
+import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -89,6 +92,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { createLeadIntake } from './lead-intake.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 
@@ -158,6 +162,17 @@ export const contactTimeMergeMover: MergeMover = async (c, m) => ({
   contact_time_preferences: await moveContactTimePreference(c.tx, c.clock, m.loserId, m.survivorId),
 });
 
+/**
+ * M5-05: the answers of a lead form no map covered are kept raw for re-mapping (personal data). They go with an erased
+ * Contact and move to the survivor of a merge.
+ */
+export const unmappedAnswerErasureHook: ErasureHook = async (c, e) => ({
+  unmapped_form_answers: await deleteUnmappedOfContacts(c.tx, e.erasedIds),
+});
+export const unmappedAnswerMergeMover: MergeMover = async (c, m) => ({
+  unmapped_form_answers: await moveUnmappedToSurvivor(c.tx, m.loserId, m.survivorId),
+});
+
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
   return registerIntegrationPermissions(
@@ -218,7 +233,17 @@ export function composeRuntime(
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
-  registerLeadSweep(registry, { clock, resolve: notConnectedResolver });
+  // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
+  registerLeadSweep(registry, {
+    clock,
+    resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
+  });
+  // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
+  // until M5-04 resolves a route to its connection. composeApi adds the erasure fingerprint keys.
+  runtime.inbound.leads = {
+    resolve: notConnectedResolver,
+    intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
+  };
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
@@ -353,6 +378,10 @@ export function composeApi(deps: {
     // the webhook address must answer: the receiver is mounted above only with a park key
     webhookReceiver: Boolean(config.http.webhookParkKey),
   });
+  // Hosted forms, form maps and unmapped answers (M5-05, M5-07 settings); website servers send form entries through
+  // service clients (M5-08): the inbox and the processing are the inbound pipeline's, with the runtime's registry
+  registerFormSettingsRoutes(server.app, server.pipeline, { clock });
+  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
@@ -366,6 +395,7 @@ export function composeApi(deps: {
       taskMergeMover,
       conversationMergeMover,
       contactTimeMergeMover,
+      unmappedAnswerMergeMover,
     ],
   });
   registerRetentionRoutes(server.app, server.pipeline, { clock, registry });
@@ -379,6 +409,11 @@ export function composeApi(deps: {
   const keys = config.retention.fingerprintRootKey
     ? fingerprintKeys(config.retention.fingerprintRootKey)
     : undefined;
+  // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
+  runtime.inbound.leads = {
+    resolve: notConnectedResolver,
+    intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
+  };
   registerErasureRoutes(server.app, server.pipeline, {
     clock,
     registry,
@@ -391,6 +426,7 @@ export function composeApi(deps: {
       dealErasureHook,
       serviceRelationshipErasureHook,
       contactTimeErasureHook,
+      unmappedAnswerErasureHook,
     ],
   });
   return { server, runtime, permissions };

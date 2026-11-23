@@ -956,6 +956,8 @@ export interface InboxTable {
   system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendor_event_id: string;
   event_type: string;
+  /** M5-06: what a processed lead made (`created`, `erased`); null for other entries */
+  lead_outcome: Generated<'created' | 'erased' | null>;
   payload: Generated<unknown>;
   received_at: Generated<Date>;
   processed: Generated<boolean>;
@@ -1036,6 +1038,52 @@ export interface WhatsAppConsentTable {
   granted: boolean;
   evidence: string;
   recorded_at: Generated<Date>;
+}
+
+/** M5-05 (PADR-037): the tenant's map from a form field to a record (migration block 13). */
+export interface FormFieldMapTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  /** exactly one of route_id (a Meta Page) and hosted_form_id */
+  route_id: string | null;
+  hosted_form_id: string | null;
+  form_id: string;
+  field_key: string;
+  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent';
+  /** the kind's details (checked by src/platform/inbound/form-map-store.ts) */
+  target: unknown;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** M5-08: a website submission's answers, apart from the inbox (deleted once processed; block 13e). */
+export interface HostedSubmissionTable {
+  tenant_id: TenantId;
+  inbox_id: string;
+  answers: unknown;
+  created_at: Generated<Date>;
+}
+
+/** M5-05: an answer no map covered, kept raw for re-mapping (personal data; erased with the Contact). */
+export interface UnmappedAnswerTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  route_id: string | null;
+  hosted_form_id: string | null;
+  form_id: string;
+  field_key: string;
+  reason:
+    | 'no_mapping'
+    | 'unknown_option'
+    | 'unknown_location'
+    | 'extra_value'
+    | 'checkbox_no_mapping'
+    | 'consent_without_contact_point'
+    | 'duplicate_key';
+  raw_values: Generated<string[]>;
+  inbox_id: string;
+  contact_id: string | null;
+  created_at: Generated<Date>;
 }
 
 /** Which connection sends for a Location (000039, M4-07): one per Location, never a fallback. */
@@ -1683,4 +1731,7 @@ export interface DB {
   'inbound.contact_time_window': ContactTimeWindowTable;
   'inbound.contact_time_preference': ContactTimePreferenceTable;
   'inbound.hosted_form': HostedFormTable;
+  'inbound.form_field_map': FormFieldMapTable;
+  'inbound.unmapped_answer': UnmappedAnswerTable;
+  'inbound.hosted_submission': HostedSubmissionTable;
 }

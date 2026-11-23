@@ -11,6 +11,7 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
 import { type BoundLogger, MetricsRegistry } from '../log/index.ts';
@@ -36,7 +37,14 @@ export interface Runtime {
    * compose.ts and worker.ts); the processor reads it at run time. Unset, a Gallabox entry goes to the dead letters
    * with `no_identity_port` and nothing is created.
    */
-  inbound: { port: InboundIdentityPort | undefined };
+  inbound: {
+    port: InboundIdentityPort | undefined;
+    /**
+     * The lead path (M5-06): set by the composition root with the route resolver and the intake port. Unset, a Meta
+     * lead entry is only marked processed (as before M5).
+     */
+    leads?: LeadWiring | undefined;
+  };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
    * from compose.ts and worker.ts); the kind is not in this registry by itself because its ports are the modules'.
@@ -52,7 +60,14 @@ export function buildRuntime(clock: Clock): Runtime {
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(reservationExpireKind(clock));
   const inbound: Runtime['inbound'] = { port: undefined };
-  registry.register(inboundProcessKind(clock, { port: () => inbound.port, bus: () => bus }));
+  registry.register(
+    inboundProcessKind(clock, {
+      port: () => inbound.port,
+      bus: () => bus,
+      leads: () => inbound.leads,
+      registry: () => registry,
+    }),
+  );
   const reporting = createReporting({
     clock,
     registry,

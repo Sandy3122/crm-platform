@@ -31,14 +31,17 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { buildPermissionCatalogue } from './compose.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { createLeadIntake } from './lead-intake.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 
@@ -76,9 +79,21 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the hourly lead sweep (M5-03) with a real alert; every Page answers "not connected" until M5-04 adds the connection
   registerLeadSweep(runtime.registry, {
     clock,
-    resolve: notConnectedResolver,
+    // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
+    resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
     alert: sweepAlert(log, new MetricsRegistry()),
   });
+  // M5-06: Meta leads become Contacts and Inquiries here (the API only stores them); erased people are refused
+  runtime.inbound.leads = {
+    resolve: notConnectedResolver,
+    intake: createLeadIntake({
+      clock,
+      permissions: buildPermissionCatalogue(),
+      ...(config.retention.fingerprintRootKey
+        ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
+        : {}),
+    }),
+  };
   // messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
   registerMessagingKinds(runtime.registry, {
     clock,

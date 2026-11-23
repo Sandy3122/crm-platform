@@ -3091,6 +3091,202 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/hosted-forms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hosted forms
+         * @description Needs `integrations.view`. Every hosted form of the tenant with its key (the website names it), the websites allowed to post to it, its two rate limits and its status.
+         */
+        get: operations["listHostedForms"];
+        put?: never;
+        /**
+         * Create a hosted form
+         * @description Needs `integrations.manage`. The server makes the form key (32 random characters); the caller never chooses it. Each allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; refused values answer 400 with an errors[] entry naming the field. Limits default to 60 a minute for the form and 10 a minute per source.
+         */
+        post: operations["createHostedForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/hosted-forms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One hosted form
+         * @description Needs `integrations.view`. Another tenant's form, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getHostedForm"];
+        /**
+         * Change a hosted form
+         * @description Needs `integrations.manage`. Replaces the status (`active` or `disabled`), the allowed origins and the two limits. A disabled form refuses every submission exactly as an unknown key does. The key never changes.
+         */
+        put: operations["updateHostedForm"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/hosted-forms/{id}/field-maps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The field map of a hosted form
+         * @description Needs `integrations.view`. One entry per mapped field key (never the question's label). Another tenant's source, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["listHostedFormFieldMaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/hosted-forms/{id}/field-maps/{fieldKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Map a field of a hosted form
+         * @description Needs `integrations.manage`. The target is checked by its kind (`contact`, `inquiry_field`, `location`, `consent`, `ignore`); a target that does not fit answers 400 errors[] `target`/`invalid`, and a Location that is not the tenant's 400 `target.values`/`unknown_location`. The field's listed unmapped answers are removed (the next answers follow the map). The audit row holds ids and codes only.
+         */
+        put: operations["setHostedFormFieldMap"];
+        post?: never;
+        /**
+         * Remove the mapping of a field of a hosted form
+         * @description Needs `integrations.manage`. The field's next answers are listed as unmapped. A field with no mapping answers 404.
+         */
+        delete: operations["removeHostedFormFieldMap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/hosted-forms/{id}/unmapped-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unmapped answers of a hosted form
+         * @description Needs `integrations.view`. Answers no map covers yet, counted by form, field and reason. `samples` (at most five short distinct answers, only for an unknown option or clinic) are shown only to a caller who also holds `contacts.view` tenant-wide; for anyone else they are empty.
+         */
+        get: operations["listHostedFormUnmappedAnswers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The field map of a Meta lead form
+         * @description Needs `integrations.view`. One entry per mapped field key (never the question's label). Another tenant's source, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["listLeadFormFieldMaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps/{fieldKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Map a field of a Meta lead form
+         * @description Needs `integrations.manage`. The target is checked by its kind (`contact`, `inquiry_field`, `location`, `consent`, `ignore`); a target that does not fit answers 400 errors[] `target`/`invalid`, and a Location that is not the tenant's 400 `target.values`/`unknown_location`. The field's listed unmapped answers are removed (the next answers follow the map). The audit row holds ids and codes only.
+         */
+        put: operations["setLeadFormFieldMap"];
+        post?: never;
+        /**
+         * Remove the mapping of a field of a Meta lead form
+         * @description Needs `integrations.manage`. The field's next answers are listed as unmapped. A field with no mapping answers 404.
+         */
+        delete: operations["removeLeadFormFieldMap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/routes/{id}/unmapped-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unmapped answers of a connected Meta Page
+         * @description Needs `integrations.view`. Answers no map covers yet, counted by form, field and reason. `samples` (at most five short distinct answers, only for an unknown option or clinic) are shown only to a caller who also holds `contacts.view` tenant-wide; for anyone else they are empty.
+         */
+        get: operations["listLeadRouteUnmappedAnswers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/form-submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a website form entry (server-side client)
+         * @description Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same 404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         */
+        post: operations["submitForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/contact-time": {
         parameters: {
             query?: never;
@@ -4820,6 +5016,85 @@ export interface components {
         ContactTimePreferenceSet: {
             /** @enum {string|null} */
             preference: "any" | "morning" | "afternoon" | "evening" | null;
+        };
+        HostedForm: {
+            /** Format: uuid */
+            id: string;
+            /** @description Made by the server; the website or the server-side client names it. */
+            form_key: string;
+            allowed_origins: string[];
+            rate_limit_per_minute: number;
+            rate_limit_per_source_per_minute: number;
+            /** @enum {string} */
+            status: "active" | "disabled";
+            /** Format: date-time */
+            created_at: string;
+        };
+        HostedFormList: {
+            data: components["schemas"]["HostedForm"][];
+        };
+        HostedFormCreate: {
+            allowed_origins: string[];
+            rate_limit_per_minute?: number;
+            rate_limit_per_source_per_minute?: number;
+        };
+        HostedFormUpdate: {
+            /** @enum {string} */
+            status: "active" | "disabled";
+            allowed_origins: string[];
+            rate_limit_per_minute: number;
+            rate_limit_per_source_per_minute: number;
+        };
+        FormFieldMap: {
+            /** @description The Meta form id, or `hosted` for a hosted form. */
+            form_id: string;
+            field_key: string;
+            /** @enum {string} */
+            kind: "contact" | "inquiry_field" | "location" | "consent" | "ignore";
+            /** @description By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id); consent `{channel, purpose}` (whatsapp, sms or email; marketing); ignore `{}`. */
+            target: Record<string, never>;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FormFieldMapList: {
+            data: components["schemas"]["FormFieldMap"][];
+        };
+        FormFieldMapSet: {
+            /** @enum {string} */
+            kind: "contact" | "inquiry_field" | "location" | "consent" | "ignore";
+            /** @description As in FormFieldMap; omitted means an empty object. */
+            target?: Record<string, never>;
+        };
+        UnmappedAnswer: {
+            form_id: string;
+            field_key: string;
+            /** @enum {string} */
+            reason: "no_mapping" | "unknown_option" | "unknown_location" | "extra_value" | "checkbox_no_mapping" | "consent_without_contact_point" | "duplicate_key";
+            count: number;
+            /** Format: date-time */
+            last_seen: string;
+            samples: string[];
+        };
+        UnmappedAnswerList: {
+            data: components["schemas"]["UnmappedAnswer"][];
+        };
+        FormSubmission: {
+            form_key: string;
+            /** @description The id the website gives this entry. */
+            submission_id: string;
+            /** @description Field key (lower case, `^[a-z][a-z0-9_]{0,99}$`) to a text answer or a list of up to 20. */
+            fields: {
+                [key: string]: string | string[];
+            };
+            /** @description Checkbox key to whether it was ticked. Consent is recorded only for a box mapped as opt-in. */
+            consents?: {
+                [key: string]: boolean;
+            };
+        };
+        FormSubmissionAccepted: {
+            submission_id: string;
+            /** @enum {string} */
+            status: "accepted";
         };
     };
     responses: {
@@ -11780,6 +12055,434 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WhatsAppLocationContactTime"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listHostedForms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedFormList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createHostedForm: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedFormCreate"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedForm"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getHostedForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedForm"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateHostedForm: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedFormUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedForm"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listHostedFormFieldMaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormFieldMapList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setHostedFormFieldMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                fieldKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormFieldMapSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormFieldMap"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeHostedFormFieldMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                fieldKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listHostedFormUnmappedAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmappedAnswerList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listLeadFormFieldMaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                formId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormFieldMapList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setLeadFormFieldMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                formId: string;
+                fieldKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormFieldMapSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormFieldMap"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeLeadFormFieldMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                formId: string;
+                fieldKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listLeadRouteUnmappedAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmappedAnswerList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    submitForm: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormSubmission"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormSubmissionAccepted"];
                 };
             };
             400: components["responses"]["Problem"];
