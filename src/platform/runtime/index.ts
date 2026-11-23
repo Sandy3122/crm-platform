@@ -11,6 +11,7 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { InboxDeadLetterAlert } from '../inbound/lead-attention.ts';
 import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
 import { inboundProcessKind } from '../inbound/process.ts';
@@ -44,6 +45,8 @@ export interface Runtime {
      * lead entry is only marked processed (as before M5).
      */
     leads?: LeadWiring | undefined;
+    /** said when an inbox entry ends in the dead letters; the worker sets it with its logger */
+    deadLetter?: InboxDeadLetterAlert | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
@@ -66,6 +69,7 @@ export function buildRuntime(clock: Clock): Runtime {
       bus: () => bus,
       leads: () => inbound.leads,
       registry: () => registry,
+      deadLetter: () => inbound.deadLetter,
     }),
   );
   const reporting = createReporting({
