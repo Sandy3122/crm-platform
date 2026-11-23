@@ -122,6 +122,17 @@ export class RateLimiter {
     ]);
   }
 
+  /**
+   * One public hosted-form submission (M5-07; PADR-045 `05c` 299): the form's own bucket and the sender's bucket for
+   * that form, both from the form's settings. Checked after the key and origin, before anything is stored.
+   */
+  hostedForm(formId: string, perFormPerMinute: number, source: string, perSourcePerMinute: number): void {
+    this.#take([
+      [`form:${formId}`, perFormPerMinute],
+      [`form:${formId}:${source}`, perSourcePerMinute],
+    ]);
+  }
+
   /** A signed-in staff user: the tenant's reserved UI bucket. */
   ui(tenantId: string): void {
     this.#take([[`ui:${tenantId}`, this.#cfg.uiPerMinute]]);
