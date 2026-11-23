@@ -12,6 +12,7 @@
 //   * Every call runs in the caller's tenant transaction (RLS); the source ids come from the route or the hosted form
 //     the caller already resolved in that tenant, never from a request body.
 import type { TenantTx } from '../db/index.ts';
+import { listFieldDefinitions } from '../fields/index.ts';
 import type {
   ConsentTarget,
   ContactField,
@@ -406,4 +407,38 @@ export async function moveUnmappedToSurvivor(
     .where('contact_id', '=', loserId)
     .executeTakeFirst();
   return Number(r.numUpdatedRows);
+}
+
+/**
+ * Inquiry fields an integration may fill: active, with no visibility permission of their own, not unique and not owned
+ * by an external system. The same rule as the intake's writes and the field-map route's check (isolation review M2).
+ */
+export async function writableInquiryFieldKeys(tx: TenantTx): Promise<Set<string>> {
+  const defs = await listFieldDefinitions(tx, 'inquiry');
+  return new Set(
+    defs
+      .filter((d) => d.status === 'active' && d.permission === null && !d.unique && d.externalOwner === null)
+      .map((d) => d.key),
+  );
+}
+
+/**
+ * An unknown option of an Inquiry field keeps its answer only when that field may be filled by an integration: an
+ * answer aimed at a restricted (health) field is listed without its value, so it never reaches the samples of the
+ * unmapped list past the field's own visibility (isolation review M2; the field may have become restricted since it
+ * was mapped).
+ */
+export async function withoutRestrictedValues(
+  tx: TenantTx,
+  map: FormMap,
+  unmapped: readonly UnmappedAnswer[],
+): Promise<UnmappedAnswer[]> {
+  if (!unmapped.some((u) => u.reason === 'unknown_option')) return [...unmapped];
+  const writable = await writableInquiryFieldKeys(tx);
+  return unmapped.map((u) => {
+    if (u.reason !== 'unknown_option') return u;
+    const target = Object.hasOwn(map.fields, u.fieldKey) ? map.fields[u.fieldKey] : undefined;
+    const allowed = target?.kind === 'inquiry_field' && writable.has(target.fieldKey);
+    return allowed ? u : { ...u, values: [] };
+  });
 }

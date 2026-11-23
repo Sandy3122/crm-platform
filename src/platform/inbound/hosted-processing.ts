@@ -10,7 +10,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { Outcome, WorkRegistry } from '../work/index.ts';
-import { HOSTED_FORM_ID, loadFormMap, recordUnmapped } from './form-map-store.ts';
+import { HOSTED_FORM_ID, loadFormMap, recordUnmapped, withoutRestrictedValues } from './form-map-store.ts';
 import { applyFormMap, type FormAnswer, type FormCheckbox } from './form-mapping.ts';
 import { readFormAnswers } from './hosted-submission.ts';
 import type { LeadIntakePort } from './port.ts';
@@ -80,6 +80,15 @@ export async function processHostedEntry(
     // never later than now (a stored time from a clock that ran ahead must not date the first touch in the future)
     submittedAt: new Date(Math.min(read.submittedAt.getTime(), deps.clock.now().getTime())),
   });
+  // an accepted submission the intake cannot identify (a map changed since submit): kept for staff, never dropped; the
+  // whole transaction rolls back, so the payload stays (isolation review M1)
+  if (result.outcome === 'not_identified') return { status: 'dead', errorCode: 'lead_not_identified' };
+  // counted on the entry (ids and a code only, isolation review M3)
+  await tx.db
+    .updateTable('inbound.inbox')
+    .set({ lead_outcome: result.outcome })
+    .where('id', '=', entry.id)
+    .execute();
   // as for a Meta lead: raw values only with a Contact; an erased person's submission keeps nothing
   if (result.outcome !== 'erased')
     await recordUnmapped(tx, {
@@ -89,7 +98,7 @@ export async function processHostedEntry(
       contactId: result.outcome === 'created' ? result.contactId : null,
       unmapped:
         result.outcome === 'created'
-          ? [...intake.unmapped, ...(result.unmapped ?? [])]
+          ? await withoutRestrictedValues(tx, map, [...intake.unmapped, ...(result.unmapped ?? [])])
           : intake.unmapped.map((u) => ({ ...u, values: [] })),
     });
   return undefined;

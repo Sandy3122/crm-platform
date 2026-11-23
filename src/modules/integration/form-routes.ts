@@ -31,6 +31,7 @@ import {
   removeFieldMapping,
   setFieldMapping,
   type UnmappedSummary,
+  writableInquiryFieldKeys,
 } from '../../platform/inbound/form-map-store.ts';
 import {
   addHostedForm,
@@ -399,6 +400,10 @@ export function registerFormSettingsRoutes(
               .execute();
             if (found.length !== ids.length) throw refuse('target.values', 'unknown_location');
           }
+          // an Inquiry field an integration may not fill (restricted, unique, externally owned or unknown) is refused
+          // here: its answers would otherwise be kept and shown past the field's own visibility (isolation review M2)
+          if (target.kind === 'inquiry_field' && !(await writableInquiryFieldKeys(p.tx)).has(target.fieldKey))
+            throw refuse('target.field_key', 'not_writable');
           try {
             await setFieldMapping(p.tx, s.source, s.formId, fieldKey, target, clock.now());
           } catch (e) {
