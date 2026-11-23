@@ -171,9 +171,18 @@ describe('Graph client rules', () => {
     expect(page.complete).toBe(true);
   });
 
-  it('a list asked after its deadline makes no request', async () => {
+  it('a list asked after its deadline makes no request and does not read the secret', async () => {
     const clock = new TestClock();
-    const h = fake.harness(graph({ clock }));
+    let tokenReads = 0;
+    const h = fake.harness(
+      graph({
+        clock,
+        token: async () => {
+          tokenReads += 1;
+          return FAKE_TOKEN;
+        },
+      }),
+    );
     h.seedForm({ pageId: PAGE, formId: FORM });
     await expect(
       h.channel.listLeads({ formId: FORM, since: at(0), deadline: clock.now() }),
@@ -184,6 +193,7 @@ describe('Graph client rules', () => {
       code: 'unavailable',
     });
     expect(fake.requests).toEqual([]);
+    expect(tokenReads).toBe(0);
   });
 
   it('a subscribe or unsubscribe answered with success false is not taken as done', async () => {

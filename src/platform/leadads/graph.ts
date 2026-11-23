@@ -133,6 +133,12 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
     path: string,
     o: CallOptions = {},
   ): Promise<unknown> {
+    // the caller's time comes first: after its deadline nothing is asked and the secret is not even read
+    let budget = timeoutMs;
+    if (o.deadline) {
+      budget = Math.min(timeoutMs, o.deadline.getTime() - opts.clock.now().getTime());
+      if (budget <= 0) throw new LeadAdsError('unavailable');
+    }
     let token: string;
     try {
       token = await opts.token();
@@ -150,11 +156,6 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
 
     // ONE deadline for the whole exchange, reading the answer included
     const ctl = new AbortController();
-    let budget = timeoutMs;
-    if (o.deadline) {
-      budget = Math.min(timeoutMs, o.deadline.getTime() - opts.clock.now().getTime());
-      if (budget <= 0) throw new LeadAdsError('unavailable'); // the caller's time is up: nothing is asked
-    }
     const timer = setTimeout(() => ctl.abort(), budget);
     try {
       let res: Response;
