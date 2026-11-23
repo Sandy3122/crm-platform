@@ -611,9 +611,22 @@ $unmapped_answer$;
 -- Raw values only with a Contact: an erasure finds a person's rows by contact_id, so a row without one may keep the
 -- field and the reason (counts) but never the answers (isolation review M1). Added apart so a database that already
 -- has the table gets it too.
-alter table inbound.unmapped_answer drop constraint if exists unmapped_answer_values_need_contact;
-alter table inbound.unmapped_answer add constraint unmapped_answer_values_need_contact
-  check (contact_id is not null or cardinality(raw_values) = 0);
+-- Added only when missing (no drop and re-add, so a second run does not re-validate under an exclusive lock); also no
+-- null element in the raw values (as hosted_form.allowed_origins).
+do $unmapped_answer_checks$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'unmapped_answer_values_need_contact'
+                 and conrelid = 'inbound.unmapped_answer'::regclass) then
+    alter table inbound.unmapped_answer add constraint unmapped_answer_values_need_contact
+      check (contact_id is not null or cardinality(raw_values) = 0);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'unmapped_answer_values_not_null'
+                 and conrelid = 'inbound.unmapped_answer'::regclass) then
+    alter table inbound.unmapped_answer add constraint unmapped_answer_values_not_null
+      check (array_position(raw_values, null) is null);
+  end if;
+end
+$unmapped_answer_checks$;
 -- written by processing, read by the admin, deleted when re-mapped or erased; only the Contact link may change (merge)
 grant select, insert, delete on inbound.unmapped_answer to crm_app;
 grant update (contact_id) on inbound.unmapped_answer to crm_app;
