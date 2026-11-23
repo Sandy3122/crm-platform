@@ -86,15 +86,18 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
       form(l.formId);
       return copyLead(l);
     },
-    async listForms(pageId) {
+    async listForms(pageId, o) {
       gate();
+      if (o?.deadline && opts.clock.now().getTime() >= o.deadline.getTime())
+        throw new LeadAdsError('unavailable');
       page(pageId);
       return [...forms.values()]
         .filter((f) => f.pageId === pageId)
         .map((f): LeadForm => ({ formId: f.formId, status: f.status }));
     },
-    async listLeads({ formId, since }): Promise<LeadPage> {
+    async listLeads({ formId, since, deadline }): Promise<LeadPage> {
       gate();
+      if (deadline && opts.clock.now().getTime() >= deadline.getTime()) throw new LeadAdsError('unavailable');
       if (Number.isNaN(since.getTime())) throw new LeadAdsError('invalid_request');
       form(formId);
       // newest first, as Meta returns them: a capped list misses the oldest

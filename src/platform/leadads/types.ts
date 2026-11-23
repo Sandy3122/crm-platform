@@ -77,10 +77,13 @@ export interface LeadAdsChannel {
    * and then alerts, and never treats it as "the lead was deleted".
    */
   readLead(leadId: string): Promise<Lead>;
-  /** Every lead form of the Page (all pages followed); a list that cannot be read in full is `unavailable`. */
-  listForms(pageId: string): Promise<readonly LeadForm[]>;
-  /** Pointers to the form's leads created strictly after `since`, newest first. */
-  listLeads(args: { formId: string; since: Date }): Promise<LeadPage>;
+  /**
+   * Every lead form of the Page (all pages followed); a list that cannot be read in full is `unavailable`.
+   * `deadline`: no request starts after it, and none runs past it (`unavailable`), so a caller's time budget holds.
+   */
+  listForms(pageId: string, opts?: { deadline?: Date }): Promise<readonly LeadForm[]>;
+  /** Pointers to the form's leads created strictly after `since`, newest first. `deadline` as for listForms. */
+  listLeads(args: { formId: string; since: Date; deadline?: Date }): Promise<LeadPage>;
   /** The form's questions, for the mapping screen (PADR-037: new questions show as unmapped). */
   formQuestions(formId: string): Promise<readonly FormQuestion[]>;
   /**

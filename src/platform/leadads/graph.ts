@@ -106,6 +106,8 @@ export function classifyGraphError(
 interface CallOptions {
   readonly query?: Readonly<Record<string, string>>;
   readonly form?: Readonly<Record<string, string>>;
+  /** no request starts after it, and none runs past it */
+  readonly deadline?: Date | undefined;
 }
 
 export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
@@ -148,7 +150,12 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
 
     // ONE deadline for the whole exchange, reading the answer included
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    let budget = timeoutMs;
+    if (o.deadline) {
+      budget = Math.min(timeoutMs, o.deadline.getTime() - opts.clock.now().getTime());
+      if (budget <= 0) throw new LeadAdsError('unavailable'); // the caller's time is up: nothing is asked
+    }
+    const timer = setTimeout(() => ctl.abort(), budget);
     try {
       let res: Response;
       try {
@@ -297,12 +304,14 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
   async function pages(
     path: string,
     query: Record<string, string>,
+    deadline?: Date,
   ): Promise<{ items: unknown[]; complete: boolean }> {
     const items: unknown[] = [];
     let after: string | undefined;
     for (let i = 0; i < maxPages; i += 1) {
       const res = await call('GET', path, {
         query: { ...query, limit: String(pageSize), ...(after ? { after } : {}) },
+        deadline,
       });
       if (!isObj(res) || !Array.isArray(res.data)) throw new LeadAdsError('unavailable');
       items.push(...res.data);
@@ -320,8 +329,12 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
     async readLead(leadId) {
       return parseLead(await call('GET', checkId(leadId), { query: { fields: LEAD_FIELDS } }));
     },
-    async listForms(pageId) {
-      const { items, complete } = await pages(`${checkId(pageId)}/leadgen_forms`, { fields: 'id,status' });
+    async listForms(pageId, o) {
+      const { items, complete } = await pages(
+        `${checkId(pageId)}/leadgen_forms`,
+        { fields: 'id,status' },
+        o?.deadline,
+      );
       // an incomplete form list would make the sweep miss forms without saying so: refuse it instead
       if (!complete) throw new LeadAdsError('unavailable');
       const out: LeadForm[] = [];
@@ -331,16 +344,17 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       }
       return out;
     },
-    async listLeads({ formId, since }): Promise<LeadPage> {
+    async listLeads({ formId, since, deadline }): Promise<LeadPage> {
       if (Number.isNaN(since.getTime())) throw new LeadAdsError('invalid_request');
       const sinceSeconds = Math.floor(since.getTime() / 1000);
       const filtering = JSON.stringify([
         { field: 'time_created', operator: 'GREATER_THAN', value: sinceSeconds },
       ]);
-      const { items, complete } = await pages(`${checkId(formId)}/leads`, {
-        fields: POINTER_FIELDS,
-        filtering,
-      });
+      const { items, complete } = await pages(
+        `${checkId(formId)}/leads`,
+        { fields: POINTER_FIELDS, filtering },
+        deadline,
+      );
       // one malformed item must not stop the whole Page: it cannot be stored anyway, so it is counted and skipped
       const leads: LeadPointer[] = [];
       let skipped = 0;
