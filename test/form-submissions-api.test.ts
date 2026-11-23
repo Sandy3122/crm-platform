@@ -365,6 +365,13 @@ describe('refused bodies store nothing', () => {
     expect(big.status).toBe(400);
     expect((await entries(A)).length).toBe(before);
   });
+
+  it('a phone the locale component rejects (and no e-mail) is refused at submit time by the rule processing applies', async () => {
+    const before = (await entries(A)).length;
+    const r = await submit(tokenA, body('sub-0000031', 'not a phone'));
+    expect(r.status).toBe(400);
+    expect((await entries(A)).length).toBe(before);
+  });
 });
 
 describe('without the lead wiring', () => {

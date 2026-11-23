@@ -263,30 +263,44 @@ describe('what creates nothing', () => {
     expect(kept).toEqual([]);
   });
 
-  it('a lead with no phone and no e-mail creates nothing; its unmapped fields are counted without the answers', async () => {
+  it('a lead with no usable phone or e-mail creates nothing and goes to the clinic dead letters (never silently done)', async () => {
     sim.controls.addForm({ pageId: '1410011', formId: '2410011' });
     const routeId = await connect(A, '1410011');
     sim.controls.addLead(
       lead('9410011', '2410011', {
         answers: [
           { key: 'full_name', values: ['Only A Name'] },
-          { key: 'story', values: ['private text'] },
+          { key: 'phone_number', values: ['not a phone'] },
         ],
       }),
     );
     const id = await arrive(A, routeId, '9410011');
     await drain();
-    expect((await entry(A, id))?.processed).toBe(true);
-    const kept = await t.db.withTenant(A.tenantId, (tx) =>
+    expect((await entry(A, id))?.processed).toBe(false);
+    const [item] = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db
-        .selectFrom('inbound.unmapped_answer')
-        .select(['raw_values', 'contact_id'])
-        .where('inbox_id', '=', id)
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('kind', '=', INBOUND_PROCESS_KIND)
+        .where('ref_id', '=', id)
         .execute(),
     );
-    // the story and the unmapped consent box are listed, without a Contact and without any answer
-    expect(kept.length).toBe(2);
-    for (const k of kept) expect(k).toEqual({ raw_values: [], contact_id: null });
+    expect(item).toEqual({ state: 'dead', last_error_code: 'lead_not_identified' });
+  });
+
+  it('what a lead made is counted on its entry: created, or erased (ids and a code only)', async () => {
+    const outcomes = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.inbox')
+        .select(['vendor_event_id', 'lead_outcome'])
+        .where('vendor_event_id', 'in', ['9410001', '9410010'])
+        .orderBy('vendor_event_id')
+        .execute(),
+    );
+    expect(outcomes).toEqual([
+      { vendor_event_id: '9410001', lead_outcome: 'created' },
+      { vendor_event_id: '9410010', lead_outcome: 'erased' },
+    ]);
   });
 });
 

@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue, composeRuntime } from '../src/app/compose.ts';
 import { registerFormSettingsRoutes } from '../src/modules/integration/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { HOSTED_FORM_ID, recordUnmapped } from '../src/platform/inbound/form-map-store.ts';
@@ -226,6 +227,26 @@ describe('field maps', () => {
     const f = await create();
     const base = `${HOSTED}/${f.id}/field-maps`;
     const loc = A.locationIds[0] as string;
+    // an Inquiry field an integration may fill (normal, no permission of its own), and a restricted one
+    const actor = { actorType: 'system', actorId: null, correlationId: uuidv7() } as const;
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const permissions = buildPermissionCatalogue();
+      await createFieldDefinition(tx, new TestClock(), permissions, actor, {
+        entityType: 'inquiry',
+        key: 'treatment',
+        label: 'Treatment',
+        type: 'text',
+        permission: null,
+      });
+      await createFieldDefinition(tx, new TestClock(), permissions, actor, {
+        entityType: 'inquiry',
+        key: 'pain_note',
+        label: 'Pain note',
+        type: 'text',
+        permission: 'health_data.view',
+        classification: 'health',
+      });
+    });
     const set = (key: string, body: Json, cookie = admin) => call('PUT', cookie, `${base}/${key}`, body);
     expect(ok(await set('mobile', { kind: 'contact', target: { field: 'phone' } }), 200)).toMatchObject({
       form_id: HOSTED_FORM_ID,
@@ -241,6 +262,11 @@ describe('field maps', () => {
       200,
     );
     ok(await set('clinic', { kind: 'location', target: { values: { Marina: loc } } }), 200);
+    // a restricted (health) field and an unknown field are refused: their answers would bypass field visibility
+    for (const fieldKey of ['pain_note', 'no_such_field']) {
+      const r = await set('q_restricted', { kind: 'inquiry_field', target: { field_key: fieldKey } });
+      expect(r.status).toBe(400);
+    }
     ok(
       await set('whatsapp_optin', { kind: 'consent', target: { channel: 'whatsapp', purpose: 'marketing' } }),
       200,
