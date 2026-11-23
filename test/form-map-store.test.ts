@@ -21,6 +21,7 @@ import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const clock = new TestClock('2026-11-23T09:00:00Z');
 const LOC = '0190a000-0000-7000-8000-000000000001';
+const CONTACT_1 = '0190a000-0000-7000-8000-0000000000c1';
 let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
@@ -214,7 +215,7 @@ describe('unmapped answers', () => {
           source: src,
           formId: '2310009',
           inboxId: lead1,
-          contactId: null,
+          contactId: CONTACT_1,
           unmapped: u,
         }),
       ).toBe(2);
@@ -224,7 +225,7 @@ describe('unmapped answers', () => {
           source: src,
           formId: '2310009',
           inboxId: lead1,
-          contactId: null,
+          contactId: CONTACT_1,
           unmapped: u,
         }),
       ).toBe(0);
@@ -232,7 +233,7 @@ describe('unmapped answers', () => {
         source: src,
         formId: '2310009',
         inboxId: lead2,
-        contactId: null,
+        contactId: CONTACT_1,
         unmapped: [{ fieldKey: 'treatment', values: ['Veneers'], reason: 'unknown_option' }],
       });
       const list = await listUnmapped(tx, src);
@@ -321,7 +322,7 @@ describe('A1: the two tables never cross tenants', () => {
           unmapped: [{ fieldKey: 'q', values: ['x'], reason: 'no_mapping' }],
         }),
       ),
-    ).rejects.toThrow(/foreign key/);
+    ).rejects.toThrow(/invalid_key|foreign key/); // B cannot even see A's inbox entry
   });
 
   it('without a tenant context nothing is visible', async () => {
@@ -371,5 +372,107 @@ describe('the composition root wires erasure and merge', () => {
         unmapped_form_answers: 1,
       });
     });
+  });
+});
+
+describe('isolation review fixes', () => {
+  it('without a Contact only the field and the reason are kept, never the answers (the database refuses them too)', async () => {
+    const inbox = await lead(A, routeA, '9310040');
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await recordUnmapped(tx, {
+        source: { routeId: routeA },
+        formId: '2310040',
+        inboxId: inbox,
+        contactId: null,
+        unmapped: [{ fieldKey: 'story', values: ['private words'], reason: 'no_mapping' }],
+      });
+      const rows = await tx.db
+        .selectFrom('inbound.unmapped_answer')
+        .select(['raw_values'])
+        .where('inbox_id', '=', inbox)
+        .execute();
+      expect(rows).toEqual([{ raw_values: [] }]);
+    });
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        sql`insert into inbound.unmapped_answer (route_id, form_id, field_key, reason, raw_values, inbox_id)
+            values (${routeA}, '2310040', 'x', 'no_mapping', array['private'], ${inbox})`.execute(tx.db),
+      ),
+    ).rejects.toThrow(/unmapped_answer_values_need_contact/);
+  });
+
+  it("the source must be the inbox entry's own route; a bad form id is refused before the insert", async () => {
+    const inbox = await lead(A, routeA, '9310041');
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const one = [{ fieldKey: 'q', values: ['x'], reason: 'no_mapping' as const }];
+      await expect(
+        recordUnmapped(tx, {
+          source: { hostedFormId: hostedA },
+          formId: 'f',
+          inboxId: inbox,
+          contactId: CONTACT_1,
+          unmapped: one,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_key' });
+      await expect(
+        recordUnmapped(tx, {
+          source: { routeId: routeA },
+          formId: 'bad id!',
+          inboxId: inbox,
+          contactId: CONTACT_1,
+          unmapped: one,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_key' });
+    });
+  });
+
+  it('a NUL character is removed instead of failing the lead; samples are cut short', async () => {
+    const inbox = await lead(A, routeA, '9310042');
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await recordUnmapped(tx, {
+        source: { routeId: routeA },
+        formId: '2310042',
+        inboxId: inbox,
+        contactId: CONTACT_1,
+        unmapped: [
+          {
+            fieldKey: 'treatment',
+            values: [`Bra${String.fromCharCode(0)}ces ${'x'.repeat(300)}`],
+            reason: 'unknown_option',
+          },
+        ],
+      });
+      const s = (await listUnmapped(tx, { routeId: routeA })).find((l) => l.formId === '2310042');
+      expect(s?.samples[0]?.startsWith('Braces ')).toBe(true);
+      expect(s?.samples[0]?.length).toBe(100);
+    });
+  });
+
+  it('only the checked target is stored (extra keys never become configuration)', async () => {
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await setFieldMapping(
+        tx,
+        { routeId: routeA },
+        '2310043',
+        'q',
+        { kind: 'contact', field: 'phone', note: 'x'.repeat(1000) } as never,
+        clock.now(),
+      );
+      const row = await tx.db
+        .selectFrom('inbound.form_field_map')
+        .select(['target'])
+        .where('form_id', '=', '2310043')
+        .executeTakeFirstOrThrow();
+      expect(row.target).toEqual({ field: 'phone' });
+    });
+  });
+
+  it("tenant B cannot write a row that names tenant A's tenant id", async () => {
+    await expect(
+      t.db.withTenant(B.tenantId, (tx) =>
+        sql`insert into inbound.form_field_map (tenant_id, route_id, form_id, field_key, kind)
+            values (${A.tenantId}, ${routeB}, 'f', 'k', 'ignore')`.execute(tx.db),
+      ),
+    ).rejects.toThrow(/row-level security|foreign key/);
   });
 });
