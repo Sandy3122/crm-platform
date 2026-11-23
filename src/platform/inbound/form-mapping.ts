@@ -80,7 +80,8 @@ export type UnmappedReason =
   | 'unknown_location'
   | 'extra_value'
   | 'checkbox_no_mapping'
-  | 'consent_without_contact_point';
+  | 'consent_without_contact_point'
+  | 'duplicate_key';
 
 export interface UnmappedAnswer {
   readonly fieldKey: string;
@@ -98,7 +99,7 @@ export interface FormIntake {
     readonly phone: string | null;
     readonly email: string | null;
   };
-  /** false when the submission gives no name, phone or e-mail: processing creates no Contact from it */
+  /** false when the submission gives no phone and no e-mail: processing creates no Contact from it */
   readonly identified: boolean;
   readonly inquiryFields: readonly { readonly fieldKey: string; readonly value: string }[];
   readonly locationId: string | null;
@@ -150,20 +151,34 @@ export function applyFormMap(
     if (rest.length > 0) unmapped.push({ fieldKey, values: rest, reason: 'extra_value' });
   };
 
-  for (const a of answers) {
-    // a key answered twice (in any letter case) is read once: the first wins, a repeat cannot overwrite it
-    const keyNorm = norm(a.key);
-    if (seen.has(keyNorm)) continue;
-    seen.add(keyNorm);
-    const values = (Array.isArray(a.values) ? a.values : [])
+  // untrusted input: an answer without a text key is skipped, never a crash that blocks the lead
+  const textValues = (raw: unknown): string[] =>
+    (Array.isArray(raw) ? raw : [])
       .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
       .map((v) => v.slice(0, MAX_TEXT));
-
-    const standard = own<ContactField>(STANDARD_FIELDS, keyNorm);
-    if (standard !== undefined) {
-      toContact(a.key, standard, values);
+  const valid: { key: string; keyNorm: string; values: string[] }[] = [];
+  for (const a of answers as readonly unknown[]) {
+    const key = typeof a === 'object' && a !== null ? (a as { key?: unknown }).key : undefined;
+    if (typeof key !== 'string' || key === '') continue;
+    const values = textValues((a as { values?: unknown }).values);
+    // a key answered twice (in any letter case) is read once: the first wins; the repeat is listed, never lost
+    const keyNorm = norm(key);
+    if (seen.has(keyNorm)) {
+      if (values.length > 0) unmapped.push({ fieldKey: key, values, reason: 'duplicate_key' });
       continue;
     }
+    seen.add(keyNorm);
+    valid.push({ key, keyNorm, values });
+  }
+
+  // standard keys first, whatever the question order: a tenant's own `contact` key never takes their place
+  for (const a of valid) {
+    const standard = own<ContactField>(STANDARD_FIELDS, a.keyNorm);
+    if (standard !== undefined) toContact(a.key, standard, a.values);
+  }
+  for (const a of valid) {
+    if (own<ContactField>(STANDARD_FIELDS, a.keyNorm) !== undefined) continue;
+    const values = a.values;
     const target = own(map.fields, a.key);
     if (target === undefined) {
       if (values.length > 0) unmapped.push({ fieldKey: a.key, values, reason: 'no_mapping' });
@@ -204,7 +219,8 @@ export function applyFormMap(
 
   const consents: FormIntake['consents'][number][] = [];
   const seenBoxes = new Set<string>();
-  for (const c of checkboxes) {
+  for (const c of checkboxes as readonly unknown[] as readonly (FormCheckbox | null | undefined)[]) {
+    if (!c || typeof c.key !== 'string' || c.key === '') continue;
     if (seenBoxes.has(c.key)) continue;
     seenBoxes.add(c.key);
     const target = own(map.consents, c.key);
@@ -239,7 +255,8 @@ export function applyFormMap(
       phone: contact.phone,
       email: contact.email,
     },
-    identified: Object.values(contact).some((v) => v !== null),
+    // a name alone can never be matched again: only a phone or an e-mail identifies a person
+    identified: contact.phone !== null || contact.email !== null,
     inquiryFields,
     locationId,
     locationFrom,

@@ -274,3 +274,57 @@ describe('independent review fixes', () => {
     expect(r.consents).toEqual([]);
   });
 });
+
+describe('second review fixes', () => {
+  const own: FormMap = { ...map, fields: { ...map.fields, mobile: { kind: 'contact', field: 'phone' } } };
+
+  it('the standard key wins whatever the question order (a tenant key first does not take its place)', () => {
+    const r = applyFormMap(
+      [
+        { key: 'mobile', values: ['+971500000002'] },
+        { key: 'phone_number', values: ['+971500000001'] },
+      ],
+      [{ key: 'marketing_optin', checked: true }],
+      own,
+    );
+    expect(r.contact.phone).toBe('+971500000001');
+    expect(r.unmapped).toEqual([{ fieldKey: 'mobile', values: ['+971500000002'], reason: 'extra_value' }]);
+    expect(r.consents).toMatchObject([{ contactPoint: 'phone' }]);
+  });
+
+  it('an answer or a checkbox without a text key, or null, is skipped, never a crash', () => {
+    const r = applyFormMap(
+      [
+        null as never,
+        { key: undefined as never, values: ['x'] },
+        { key: 7 as never, values: ['x'] },
+        { key: 'phone', values: null as never },
+        ...answers(),
+      ],
+      [null as never, { key: 5 as never, checked: true }, { key: 'marketing_optin', checked: true }],
+      map,
+    );
+    expect(r.contact.phone).toBe('+971500000001');
+    expect(r.consents).toHaveLength(1);
+  });
+
+  it('a repeated key (any letter case) is listed as a duplicate, never silently lost', () => {
+    const r = applyFormMap(
+      [
+        { key: 'treatment', values: ['Implants'] },
+        { key: 'Treatment', values: ['Whitening'] },
+      ],
+      [],
+      map,
+    );
+    expect(r.inquiryFields).toEqual([{ fieldKey: 'treatment', value: 'implants' }]);
+    expect(r.unmapped).toEqual([{ fieldKey: 'Treatment', values: ['Whitening'], reason: 'duplicate_key' }]);
+  });
+
+  it('a name alone does not identify a person (it could never be matched again)', () => {
+    expect(applyFormMap([{ key: 'full_name', values: ['Synthetic Person'] }], [], map).identified).toBe(
+      false,
+    );
+    expect(applyFormMap([{ key: 'email', values: ['p@example.invalid'] }], [], map).identified).toBe(true);
+  });
+});
