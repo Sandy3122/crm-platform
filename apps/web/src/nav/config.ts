@@ -271,6 +271,12 @@ export const NAV: NavItem[] = [
           ),
           page('integrations-unite', 'unite', m('nav.integrationsUnite', 'Unite'), 'integrations.view'),
           page(
+            'integrations-whatsapp',
+            'whatsapp',
+            m('nav.integrationsWhatsapp', 'WhatsApp'),
+            'integrations.view',
+          ),
+          page(
             'integrations-attention',
             'attention',
             m('nav.integrationsAttention', 'Needs attention'),

@@ -28,11 +28,15 @@
 //  * staff task: the existing `admin_alert` type (the task module's tenant-admin alert), one per failed attempt
 //    (execution key), scoped to the send's Location, with the Booking when it still exists. Title is a fixed code.
 //  * alert: an event code with ids and a counter, the Unite pattern (PADR-059).
-//  * earliestSendTime: now (the contact-time preference is M4-10).
+//  * earliestSendTime (M4-10, PADR-035): deferrable sends only (the send path never asks for a reply or a transactional
+//    one). The preferences of every active Contact of the recipient's contact point (or the named Contact), each
+//    without one of its own taking the tenant default, then the most restrictive window among them at the send's
+//    Location, in its time zone (src/platform/messaging/contact-time.ts says which window wins).
 //  * the recipient hash key: derived from the platform's fingerprint root key with a fixed label, so the API and the
 //    worker hash alike; with no root key configured (development), a random key per process.
 import { createHmac } from 'node:crypto';
 import {
+  activeContactsForSend,
   canSendMarketing,
   effectiveConsent,
   findPhonePointId,
@@ -46,6 +50,11 @@ import { isProductionEnv } from '../platform/config/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
 import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
+import {
+  earliestByPreference,
+  preferencesOf,
+  tenantDefaultPreference,
+} from '../platform/messaging/contact-time.ts';
 import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
 import {
   type ConsentCategory,
@@ -208,7 +217,7 @@ function staffTaskPort(clock: Clock, registry: WorkRegistry) {
 }
 
 /** The channel of a stored connection, from the secret store (the Gallabox client is the only reader of the secret). */
-export function channelForPort(clock: Clock, secrets: SecretStore | undefined) {
+export function channelForPort(clock: Clock, secrets: SecretStore | undefined, gallaboxBaseUrl?: string) {
   return async (connectionId: string, tx: TenantTx): Promise<MessagingChannel> => {
     const c = await tx.db
       .selectFrom('inbound.whatsapp_connection')
@@ -228,7 +237,7 @@ export function channelForPort(clock: Clock, secrets: SecretStore | undefined) {
       secrets,
       c.secret_ref,
       { accountId: c.provider_account_id, channelId: c.provider_channel_id },
-      { clock },
+      { clock, ...(gallaboxBaseUrl ? { baseUrl: gallaboxBaseUrl } : {}) },
     );
   };
 }
@@ -240,6 +249,8 @@ export interface SendPortOptions {
   metrics: MetricsRegistry;
   secrets?: SecretStore;
   recipientKey?: string;
+  /** the Gallabox base address (tests: the local fake); absent = Gallabox itself */
+  gallaboxBaseUrl?: string;
 }
 
 /** The real ports of the send path. */
@@ -249,7 +260,7 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
     clock: o.clock,
     metrics: o.metrics,
     logger: o.logger,
-    channelFor: channelForPort(o.clock, o.secrets),
+    channelFor: channelForPort(o.clock, o.secrets, o.gallaboxBaseUrl),
     consent: { canSend },
     locations: {
       connectionForLocation: async (tx, locationId) =>
@@ -259,7 +270,7 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
             .select('connection_id')
             .where('location_id', '=', locationId)
             .executeTakeFirst()
-        )?.connection_id,
+        )?.connection_id ?? undefined,
     },
     outbox: {
       keep: async (tx, attemptId, p) => {
@@ -304,7 +315,21 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
         return gone.length;
       },
     },
-    earliestSendTime: async (_contactPointId, now) => now,
+    earliestSendTime: async (contactPointId, now, tx, at) => {
+      // no transaction or Location given (a narrower caller): nothing to read, not deferred
+      if (!tx || !at || !isUuid(at.locationId)) return now;
+      const pointId = contactPointId !== undefined && isUuid(contactPointId) ? contactPointId : undefined;
+      const contactId = at.contactId !== undefined && isUuid(at.contactId) ? at.contactId : undefined;
+      const ids = await activeContactsForSend(tx, {
+        ...(pointId !== undefined ? { contactPointId: pointId } : {}),
+        ...(contactId !== undefined ? { contactId } : {}),
+      });
+      const own = await preferencesOf(tx, ids);
+      const fallback = await tenantDefaultPreference(tx);
+      // a Contact without a preference of their own follows the tenant default; no active Contact found: the default
+      const prefs = own.length === 0 ? [fallback] : own.map((p) => p ?? fallback);
+      return earliestByPreference(tx, { locationId: at.locationId, prefs, now });
+    },
     staffTask: staffTaskPort(o.clock, o.registry),
     alert: createSendAlert({ logger: o.logger, metrics: o.metrics }),
     ...(o.recipientKey !== undefined ? { recipientKey: o.recipientKey } : {}),

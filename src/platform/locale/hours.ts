@@ -68,6 +68,23 @@ export function zonedToUtc(
   return new Date(valid.length > 0 ? Math.min(...valid) : guess - before);
 }
 
+/** The local calendar date and the minutes after local midnight of an instant in a zone (PADR-061). */
+export function localDateTime(
+  utc: Date,
+  timeZone: string,
+): { year: number; month: number; day: number; minutes: number } {
+  const p: Record<string, number> = {};
+  for (const part of formatter(timeZone).formatToParts(utc)) {
+    if (part.type !== 'literal') p[part.type] = Number(part.value);
+  }
+  return {
+    year: p.year ?? 0,
+    month: p.month ?? 1,
+    day: p.day ?? 1,
+    minutes: (p.hour ?? 0) * 60 + (p.minute ?? 0),
+  };
+}
+
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parseDate(date: string): [number, number, number] {

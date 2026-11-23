@@ -197,12 +197,14 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
           .map((e) => (isObj(e) && Number.isInteger(e.code) ? (e.code as number) : undefined))
           .filter((c): c is number => c !== undefined)
       : [];
+    const recipient = (str(body.recipient_id) as string).replace(/^\+/, '');
     return {
       kind: 'message_status',
       providerMessageId,
       status,
       at: parseGallaboxTime(body.timestamp),
       failureCodes,
+      ...(/^[1-9]\d{5,14}$/.test(recipient) ? { recipientDigits: recipient } : {}),
     };
   }
 

@@ -48,6 +48,11 @@ export interface Config {
      * given to a messaging provider is built from it. Absent = a webhook cannot be (re-)registered by the worker.
      */
     publicBaseUrl?: string | undefined;
+    /**
+     * The key of the hashes of parked webhook events (CRM_WEBHOOK_PARK_KEY, at least 32 characters). Present = the
+     * Gallabox webhook route `/webhooks/gallabox/:token` is served; absent = no provider can reach this platform.
+     */
+    webhookParkKey?: string | undefined;
     rateLimit: {
       copies: number;
       partnerPerMinute: number;
@@ -120,6 +125,12 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
   return { dir, nodeEnv: env.NODE_ENV };
 }
 
+function webhookParkKey(value: string | undefined): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (value.length < 32) throw new Error('CRM_WEBHOOK_PARK_KEY must be at least 32 characters');
+  return value;
+}
+
 function publicBaseUrl(value: string | undefined): string | undefined {
   if (value === undefined || value === '') return undefined;
   const v = value.replace(/\/+$/, '');
@@ -161,6 +172,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       idempotencyLockTimeoutMs: Math.max(50, int(env.CRM_IDEMPOTENCY_LOCK_TIMEOUT_MS, 2000)),
       trustProxyHops: int(env.CRM_HTTP_TRUST_PROXY_HOPS, 0),
       publicBaseUrl: publicBaseUrl(env.CRM_PUBLIC_BASE_URL),
+      webhookParkKey: webhookParkKey(env.CRM_WEBHOOK_PARK_KEY),
       rateLimit: {
         copies: Math.max(1, int(env.CRM_API_COPIES, 1)),
         partnerPerMinute: int(env.CRM_RATE_PARTNER_PER_MINUTE, 60),

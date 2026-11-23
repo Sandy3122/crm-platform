@@ -1042,7 +1042,8 @@ export interface WhatsAppConsentTable {
 export interface ConnectionLocationTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  connection_id: string;
+  /** null: the Location sends from no connection (unset by staff, M4-10) */
+  connection_id: string | null;
   location_id: string;
   created_at: Generated<Date>;
 }
@@ -1112,6 +1113,71 @@ export interface ConnectionHealthTable {
   unhealthy: Generated<boolean>;
   needs_rotation: Generated<boolean>;
   last_checked_at: Timestamp | null;
+  updated_at: Timestamp;
+}
+
+export interface ConnectionRequestTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  kind: 'connect' | 'pause' | 'resume' | 'rotate' | 'remove';
+  connection_id: string | null;
+  status: Generated<'pending' | 'done' | 'failed'>;
+  error_code:
+    | 'keys_refused'
+    | 'channel_unavailable'
+    | 'provider_failed'
+    | 'invalid_input'
+    | 'not_found'
+    | null;
+  idempotency_key: string;
+  /** a pending connect's key pair in the secret store; cleared when the request ends (000039, M4-10) */
+  secret_ref: string | null;
+  provider_account_id: string | null;
+  provider_channel_id: string | null;
+  requested_by_membership: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  completed_at: Timestamp | null;
+  /** the request's work item (no foreign key: finished items are pruned); the request sweep reads it */
+  work_item_id: string | null;
+}
+
+export type ChecklistItem =
+  | 'bots'
+  | 'auto_reply'
+  | 'welcome_message'
+  | 'away_message'
+  | 're_engagement'
+  | 'working_hours'
+  | 'assignment_rules'
+  | 'agent_inbox'
+  | 'opt_in_out_update'
+  | 'opt_in_out_reply';
+
+export interface ConnectionChecklistTable {
+  tenant_id: TenantId;
+  connection_id: string;
+  item: ChecklistItem;
+  confirmed_by_membership: string | null;
+  confirmed_at: Timestamp;
+}
+
+export type ContactWindow = 'morning' | 'afternoon' | 'evening';
+
+export interface ContactTimeWindowTable {
+  tenant_id: TenantId;
+  location_id: string;
+  time_window: ContactWindow;
+  start_minute: number;
+  end_minute: number;
+  updated_at: Timestamp;
+}
+
+export interface ContactTimePreferenceTable {
+  tenant_id: TenantId;
+  contact_id: string;
+  time_window: ContactWindow | 'any';
+  updated_by_membership: string | null;
   updated_at: Timestamp;
 }
 
@@ -1612,5 +1678,9 @@ export interface DB {
   'inbound.message_attempt': MessageAttemptTable;
   'inbound.message_outbox': MessageOutboxTable;
   'inbound.connection_health': ConnectionHealthTable;
+  'inbound.connection_request': ConnectionRequestTable;
+  'inbound.connection_checklist': ConnectionChecklistTable;
+  'inbound.contact_time_window': ContactTimeWindowTable;
+  'inbound.contact_time_preference': ContactTimePreferenceTable;
   'inbound.hosted_form': HostedFormTable;
 }

@@ -1,16 +1,51 @@
 // The messaging channel component (PADR-081; M4-01). The interface, the typed errors and the simulator.
 // The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
 
-export type { ConnectDeps, ConnectionErrorCode, ConnectionView, ConnectRequest } from './connection.ts';
+export type {
+  ConnectDeps,
+  ConnectionErrorCode,
+  ConnectionView,
+  ConnectRequest,
+  StoredConnectRequest,
+} from './connection.ts';
 export {
   ConnectionError,
   connectGallabox,
+  connectGallaboxStored,
   getConnection,
   listConnections,
   removeConnection,
   rotateWebhookToken,
   setConnectionPaused,
 } from './connection.ts';
+export { CONSENT_MIRROR_KIND, consentMirrorKind, enqueueConsentMirror } from './consent-mirror.ts';
+export type {
+  ContactTimePreference,
+  ContactTimeRecord,
+  LocationWindows,
+  WindowRange,
+} from './contact-time.ts';
+export {
+  CONTACT_TIME_DEFAULT_KEY,
+  CONTACT_TIME_PREFERENCES,
+  CONTACT_WINDOWS,
+  DEFAULT_WINDOWS,
+  deleteContactTimePreferences,
+  earliestByPreference,
+  getContactTimePreference,
+  locationWindows,
+  moveContactTimePreference,
+  nextWindowStart,
+  pickWindow,
+  preferencesOf,
+  setContactTimePreference,
+  setLocationWindow,
+  setTenantDefaultPreference,
+  tenantDefaultPreference,
+  WINDOW_BOUNDS,
+  windowInBounds,
+  windowsInOrder,
+} from './contact-time.ts';
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
 export type { GallaboxCredentials, GallaboxOptions } from './gallabox.ts';
@@ -35,6 +70,43 @@ export {
   webhookTokenMatches,
 } from './inbound.ts';
 export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
+export type {
+  ChecklistEntry,
+  ConnectionRequestDeps,
+  ConnectionRequestKind,
+  ConnectionRequestView,
+  LocationLink,
+  NewConnectionRequest,
+  SettingsConnection,
+  SettingsTemplate,
+  TemplateBlockedReason,
+} from './settings.ts';
+export {
+  assertConnectionRequestKindRegistered,
+  CHECKLIST_ITEMS,
+  CONNECTION_REQUEST_KIND,
+  CONNECTION_REQUEST_KINDS,
+  CONNECTION_REQUEST_SWEEP_KIND,
+  connectionRequestKind,
+  connectionRequestSweepKind,
+  createConnectionRequest,
+  GALLABOX_SECRET_PURPOSE,
+  getChecklist,
+  getConnectionRequest,
+  getSettingsConnection,
+  getSettingsTemplate,
+  listConnectionRequests,
+  listLocationLinks,
+  listSettingsConnections,
+  listSettingsTemplates,
+  lockLiveConnection,
+  RequestKeyUsed,
+  registerConnectionRequestKind,
+  setChecklistItem,
+  setLocationConnection,
+  setTemplatePlatformCategory,
+  unsetLocationConnection,
+} from './settings.ts';
 export {
   connectionSilenceKind,
   createSilenceAlert,

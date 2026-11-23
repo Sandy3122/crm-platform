@@ -6017,6 +6017,621 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections:
+    get:
+      operationId: listWhatsAppConnections
+      tags: [Integrations]
+      summary: List WhatsApp connections
+      description: >
+        Needs `integrations.view` for the whole tenant. The Gallabox connections that are not removed, oldest first,
+        with their health, the Locations they send for and how much of the checklist is confirmed. Never a key, a secret,
+        a token or the webhook address.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: connectWhatsApp
+      tags: [Integrations]
+      summary: Connect a WhatsApp number (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret
+        store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys
+        with a call scoped to the channel and the account (keys that do not own the channel are `keys_refused`), claims the
+        channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code
+        (`keys_refused`, `channel_unavailable`, `provider_failed`, `invalid_input`). Poll `GET .../requests/{id}`. Without a
+        secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppConnectRequest' }
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}:
+    get:
+      operationId: getWhatsAppConnection
+      tags: [Integrations]
+      summary: A WhatsApp connection with its checklist and latest request
+      description: >
+        Needs `integrations.view` for the whole tenant. A removed connection is still shown (status `removed`). Another
+        tenant's, unknown and malformed ids answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/pause:
+    post:
+      operationId: pauseWhatsAppConnection
+      tags: [Integrations]
+      summary: Pause a connection (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `pause` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. Events are still stored, not processed; sends wait.
+        A removed, unknown, malformed or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/resume:
+    post:
+      operationId: resumeWhatsAppConnection
+      tags: [Integrations]
+      summary: Resume a connection (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `resume` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. What was stored while paused is processed.
+        A removed, unknown, malformed or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/rotate-token:
+    post:
+      operationId: rotateWhatsAppWebhookToken
+      tags: [Integrations]
+      summary: Rotate the webhook token (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `rotate` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. A connection without a registered webhook is 400 with errors[] code `no_webhook`. 503 `database_unavailable` without a secret store or a public base URL.
+        A removed, unknown, malformed or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/remove:
+    post:
+      operationId: removeWhatsAppConnection
+      tags: [Integrations]
+      summary: Remove a connection (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `remove` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. Offboarding: the webhook is deleted, the routes released, the secret deleted, its Locations unset. 503 `database_unavailable` without a secret store or a public base URL.
+        A removed, unknown, malformed or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/checklist:
+    get:
+      operationId: getWhatsAppChecklist
+      tags: [Integrations]
+      summary: The connection checklist
+      description: >
+        Needs `integrations.view`. Every Gallabox setting that must be off for the number (PADR-081 item 9) and whether
+        the tenant admin has confirmed it; `complete` when all are confirmed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppChecklist' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/checklist/{item}:
+    put:
+      operationId: setWhatsAppChecklistItem
+      tags: [Integrations]
+      summary: Confirm or withdraw one checklist item
+      description: >
+        Needs `integrations.manage`. `confirmed: true` records who and when (the first confirmation stays); `false`
+        withdraws it. An unknown item answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: item
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppChecklistSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppChecklist' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/connections/{id}/templates:
+    get:
+      operationId: listWhatsAppTemplates
+      tags: [Integrations]
+      summary: The templates of a connection
+      description: >
+        Needs `integrations.view`. Each template with its platform, provider and effective category, status, whether it can
+        be sent and why not (`awaiting_platform_category`, `not_approved`, `recategorized_to_marketing`), and how many sends
+        (and distinct Bookings) still wait on it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppTemplateList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/templates/{id}/platform-category:
+    post:
+      operationId: setWhatsAppTemplatePlatformCategory
+      tags: [Integrations]
+      summary: Set a template's platform category
+      description: >
+        Needs `integrations.manage`. Clears `awaiting_platform_category` on a template the sync registered blocked; the
+        next template sync (queued at once) writes the provider's status and category onto it. A template that is not
+        waiting for its category is refused with 400 and errors[] code `not_awaiting_category`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppTemplateCategorySet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppTemplate' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/requests:
+    get:
+      operationId: listWhatsAppConnectionRequests
+      tags: [Integrations]
+      summary: List connection requests
+      description: >
+        Needs `integrations.view`. Newest first; `connection_id` filters to one connection. Cursor paging, no totals.
+      parameters:
+        - name: connection_id
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequestPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/requests/{id}:
+    get:
+      operationId: getWhatsAppConnectionRequest
+      tags: [Integrations]
+      summary: The status of a connection request
+      description: >
+        Needs `integrations.view`. `pending`, `done` (with `connection_id` for a connect) or `failed` with `error_code`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppConnectionRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/locations:
+    get:
+      operationId: listWhatsAppLocationLinks
+      tags: [Integrations]
+      summary: Which connection sends for each Location
+      description: >
+        Needs `integrations.view`. A Location with no row sends from no connection (a send there is refused `no_connection`).
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppLocationLinkList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/locations/{locationId}:
+    put:
+      operationId: setWhatsAppLocationConnection
+      tags: [Integrations]
+      summary: Set a Location's sending connection
+      description: >
+        Needs `integrations.manage`. Replaces any earlier connection of the Location. A removed connection, an unknown
+        Location or another tenant's id answers 404.
+      parameters:
+        - name: locationId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppLocationLinkSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppLocationLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: unsetWhatsAppLocationConnection
+      tags: [Integrations]
+      summary: Unset a Location's sending connection
+      description: >
+        Needs `integrations.manage`. The Location then sends from no connection; answers the Location with
+        `connection_id: null` (also when it had none).
+      parameters:
+        - name: locationId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppLocationLink' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/contact-time:
+    get:
+      operationId: getWhatsAppContactTime
+      tags: [Integrations]
+      summary: Contact-time windows and the tenant default
+      description: >
+        Needs `integrations.view`. PADR-035: deferrable messages wait for the recipient's preferred window; replies and
+        transactional messages never wait. Each Location's morning, afternoon and evening (minutes after local midnight in
+        the Location's time zone; defaults 09:00-12:00, 12:00-17:00, 17:00-20:00) and the default for a Contact with no
+        preference of their own.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppContactTime' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/contact-time/default:
+    put:
+      operationId: setWhatsAppContactTimeDefault
+      tags: [Integrations]
+      summary: Set the tenant default contact time
+      description: >
+        Needs `integrations.manage`. `any` (not deferred), `morning`, `afternoon` or `evening`. A new parameter version.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppContactTimeDefaultSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppContactTime' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/contact-time/locations/{locationId}:
+    put:
+      operationId: setWhatsAppContactTimeWindows
+      tags: [Integrations]
+      summary: Set a Location's contact-time windows
+      description: >
+        Needs `integrations.manage`. Any of the three windows; each must stay in its bounds (morning 06:00-13:00,
+        afternoon 11:00-18:00, evening 16:00-22:00) and last at least an hour, otherwise 400 with errors[] code
+        `out_of_bounds`. The three windows may touch but never overlap (morning ends before afternoon starts, afternoon
+        before evening), otherwise 400 with errors[] code `windows_overlap`.
+      parameters:
+        - name: locationId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppContactTimeWindowsSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppLocationContactTime' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/contact-time:
+    get:
+      operationId: getContactTimePreference
+      tags: [Contacts]
+      summary: A Contact's contact-time preference
+      description: >
+        Needs `contacts.view` that reaches the Contact (as for the Contact itself). `preference` null = follows the
+        tenant default; `effective` is what applies. A merged Contact answers 301 to the survivor's preference.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTimePreference' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's preference.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: setContactTimePreference
+      tags: [Contacts]
+      summary: Set a Contact's contact-time preference
+      description: >
+        Needs `contacts.manage` in the Contact's Location. `null` clears it (the tenant default applies). Only deferrable
+        messages wait for it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactTimePreferenceSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTimePreference' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -8025,3 +8640,236 @@ components:
       additionalProperties: false
       properties:
         resolution: { type: string, enum: [dismissed, linked, confirmed_gone] }
+    WhatsAppConnectionHealth:
+      type: [object, 'null']
+      required: [quality_rating, tier, broadcast_limit, unhealthy, needs_rotation, last_checked_at]
+      additionalProperties: false
+      properties:
+        quality_rating: { type: [string, 'null'], enum: [high, medium, low, null] }
+        tier: { type: [string, 'null'] }
+        broadcast_limit: { type: [integer, 'null'] }
+        unhealthy: { type: boolean }
+        needs_rotation: { type: boolean, description: Our webhook is disabled or deleted at the provider; rotate the token. }
+        last_checked_at: { type: [string, 'null'], format: date-time }
+    WhatsAppConnection:
+      type: object
+      required: [id, provider, status, display_phone, account_id, channel_id, last_event_at, created_at, health,
+        location_ids, checklist_confirmed, checklist_total, checklist_complete]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [gallabox] }
+        status: { type: string, enum: [active, disabled, removed], description: '`disabled` = paused.' }
+        display_phone: { type: string }
+        account_id: { type: string }
+        channel_id: { type: string }
+        last_event_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        health: { $ref: '#/components/schemas/WhatsAppConnectionHealth' }
+        location_ids: { type: array, items: { type: string, format: uuid } }
+        checklist_confirmed: { type: integer }
+        checklist_total: { type: integer }
+        checklist_complete: { type: boolean }
+    WhatsAppConnectionList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WhatsAppConnection' } }
+    WhatsAppChecklistEntry:
+      type: object
+      required: [item, confirmed, confirmed_by, confirmed_at]
+      additionalProperties: false
+      properties:
+        item:
+          type: string
+          enum: [bots, auto_reply, welcome_message, away_message, re_engagement, working_hours, assignment_rules,
+            agent_inbox, opt_in_out_update, opt_in_out_reply]
+        confirmed: { type: boolean }
+        confirmed_by: { type: [string, 'null'], format: uuid, description: The Membership that confirmed it. }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+    WhatsAppChecklist:
+      type: object
+      required: [connection_id, complete, items]
+      additionalProperties: false
+      properties:
+        connection_id: { type: string, format: uuid }
+        complete: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/WhatsAppChecklistEntry' } }
+    WhatsAppChecklistSet:
+      type: object
+      required: [confirmed]
+      additionalProperties: false
+      properties:
+        confirmed: { type: boolean }
+    WhatsAppConnectionRequest:
+      type: object
+      required: [id, kind, connection_id, status, error_code, created_at, updated_at, completed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [connect, pause, resume, rotate, remove] }
+        connection_id: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [pending, done, failed] }
+        error_code:
+          type: [string, 'null']
+          enum: [keys_refused, channel_unavailable, provider_failed, invalid_input, not_found, null]
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+    WhatsAppConnectionRequestPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WhatsAppConnectionRequest' } }
+        next_cursor: { type: [string, 'null'] }
+    WhatsAppConnectionDetail:
+      type: object
+      required: [id, provider, status, display_phone, account_id, channel_id, last_event_at, created_at, health,
+        location_ids, checklist_confirmed, checklist_total, checklist_complete, checklist, latest_request]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        provider: { type: string, enum: [gallabox] }
+        status: { type: string, enum: [active, disabled, removed] }
+        display_phone: { type: string }
+        account_id: { type: string }
+        channel_id: { type: string }
+        last_event_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        health: { $ref: '#/components/schemas/WhatsAppConnectionHealth' }
+        location_ids: { type: array, items: { type: string, format: uuid } }
+        checklist_confirmed: { type: integer }
+        checklist_total: { type: integer }
+        checklist_complete: { type: boolean }
+        checklist: { type: array, items: { $ref: '#/components/schemas/WhatsAppChecklistEntry' } }
+        latest_request:
+          oneOf:
+            - $ref: '#/components/schemas/WhatsAppConnectionRequest'
+            - type: 'null'
+    WhatsAppConnectRequest:
+      type: object
+      required: [account_id, channel_id, api_key, api_secret, display_phone]
+      additionalProperties: false
+      properties:
+        account_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,255}$' }
+        channel_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,255}$' }
+        api_key: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        api_secret: { type: string, minLength: 1, maxLength: 500, writeOnly: true }
+        display_phone: { type: string, minLength: 1, maxLength: 50 }
+    WhatsAppTemplate:
+      type: object
+      required: [id, connection_id, name, language, platform_category, provider_category, effective_category, status,
+        awaiting_platform_category, sendable, blocked_reason, open_sends, affected_bookings, last_synced_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        connection_id: { type: string, format: uuid }
+        name: { type: string }
+        language: { type: string }
+        platform_category: { type: string, enum: [transactional, marketing] }
+        provider_category: { type: string, enum: [UTILITY, MARKETING, AUTHENTICATION] }
+        effective_category: { type: string, enum: [transactional, marketing] }
+        status: { type: string, enum: [APPROVED, PAUSED, DISABLED, REJECTED, PENDING] }
+        awaiting_platform_category: { type: boolean }
+        sendable: { type: boolean }
+        blocked_reason:
+          type: [string, 'null']
+          enum: [awaiting_platform_category, not_approved, recategorized_to_marketing, null]
+        open_sends: { type: integer, description: Sends of this template still queued or in flight. }
+        affected_bookings: { type: integer, description: Distinct Bookings with such a send. }
+        last_synced_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+    WhatsAppTemplateList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WhatsAppTemplate' } }
+    WhatsAppTemplateCategorySet:
+      type: object
+      required: [platform_category]
+      additionalProperties: false
+      properties:
+        platform_category: { type: string, enum: [transactional, marketing] }
+    WhatsAppLocationLink:
+      type: object
+      required: [location_id, connection_id, created_at]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, format: uuid }
+        connection_id: { type: [string, 'null'], format: uuid }
+        created_at: { type: [string, 'null'], format: date-time }
+    WhatsAppLocationLinkList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WhatsAppLocationLink' } }
+    WhatsAppLocationLinkSet:
+      type: object
+      required: [connection_id]
+      additionalProperties: false
+      properties:
+        connection_id: { type: string, format: uuid }
+    WhatsAppWindowRange:
+      type: object
+      required: [start_minute, end_minute]
+      additionalProperties: false
+      properties:
+        start_minute: { type: integer, minimum: 0, maximum: 1440, description: Minutes after local midnight. }
+        end_minute: { type: integer, minimum: 0, maximum: 1440 }
+    WhatsAppLocationContactTime:
+      type: object
+      required: [location_id, windows]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, format: uuid }
+        windows:
+          type: object
+          required: [morning, afternoon, evening]
+          additionalProperties: false
+          properties:
+            morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+            afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+            evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    WhatsAppContactTime:
+      type: object
+      required: [default_preference, locations]
+      additionalProperties: false
+      properties:
+        default_preference: { type: string, enum: [any, morning, afternoon, evening] }
+        locations: { type: array, items: { $ref: '#/components/schemas/WhatsAppLocationContactTime' } }
+    WhatsAppContactTimeDefaultSet:
+      type: object
+      required: [preference]
+      additionalProperties: false
+      properties:
+        preference: { type: string, enum: [any, morning, afternoon, evening] }
+    WhatsAppContactTimeWindowsSet:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+        afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+        evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    ContactTimePreference:
+      type: object
+      required: [contact_id, preference, effective, updated_at]
+      additionalProperties: false
+      properties:
+        contact_id: { type: string, format: uuid }
+        preference:
+          type: [string, 'null']
+          enum: [any, morning, afternoon, evening, null]
+          description: The Contact's own preference; null = follows the tenant default.
+        effective: { type: string, enum: [any, morning, afternoon, evening] }
+        updated_at: { type: [string, 'null'], format: date-time }
+    ContactTimePreferenceSet:
+      type: object
+      required: [preference]
+      additionalProperties: false
+      properties:
+        preference: { type: [string, 'null'], enum: [any, morning, afternoon, evening, null] }

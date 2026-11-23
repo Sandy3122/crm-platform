@@ -12,6 +12,7 @@ import {
 import {
   type ErasureHook,
   getContact,
+  type MergeMover,
   registerBreakGlassRoutes,
   registerContactGuards,
   registerContactHeldSearchRoutes,
@@ -48,6 +49,7 @@ import {
   registerIntegrationPermissions,
   registerIntegrationRoutes,
   registerUniteKinds,
+  registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
 } from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
@@ -65,7 +67,13 @@ import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
-import { assertMessagingKindsRegistered, registerMessagingKinds } from '../platform/messaging/index.ts';
+import {
+  assertConnectionRequestKindRegistered,
+  assertMessagingKindsRegistered,
+  deleteContactTimePreferences,
+  moveContactTimePreference,
+  registerMessagingKinds,
+} from '../platform/messaging/index.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -137,6 +145,18 @@ const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
   };
 };
 
+/**
+ * M4-10 (review M1): erasing a Contact overwrites it in place (it keeps its id), so its contact-time preference (a
+ * platform row keyed by the Contact's id) is deleted here; a merge moves the loser's preference to the survivor when
+ * the survivor has none, then deletes the loser's row.
+ */
+export const contactTimeErasureHook: ErasureHook = async (c, e) => ({
+  contact_time_preferences: await deleteContactTimePreferences(c.tx, e.erasedIds),
+});
+export const contactTimeMergeMover: MergeMover = async (c, m) => ({
+  contact_time_preferences: await moveContactTimePreference(c.tx, c.clock, m.loserId, m.survivorId),
+});
+
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
 export function buildPermissionCatalogue(): PermissionCatalogue {
   return registerIntegrationPermissions(
@@ -190,6 +210,7 @@ export function composeRuntime(
   });
   // a missing messaging kind would leave connections without their checks: a loud failure at start
   assertMessagingKindsRegistered(registry);
+  assertConnectionRequestKindRegistered(registry);
   // module work kinds: the API enqueues them, the worker runs them
   registerContactKinds(registry, db);
   registerCompanyKinds(registry);
@@ -249,6 +270,16 @@ export function composeApi(deps: {
     registry,
     permissions,
     ...(deps.identity ? { identity: deps.identity } : {}),
+    // the Gallabox webhook receiver exists only with a park key: without it no provider can reach this platform
+    // a status event of one of our own sends is applied through the runtime's one send path (M4 review M1)
+    ...(config.http.webhookParkKey
+      ? {
+          gallabox: {
+            parkKey: config.http.webhookParkKey,
+            ...(runtime.messaging.send ? { delivery: runtime.messaging.send } : {}),
+          },
+        }
+      : {}),
   });
   // break-glass: the one alert (a log event and a counter, ids and codes only) is shared by its routes and the Contact read
   const metrics = new MetricsRegistry();
@@ -305,6 +336,16 @@ export function composeApi(deps: {
   registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
   registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets, bus });
+  // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
+  // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL
+  registerWhatsAppSettingsRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    secrets: deps.secrets,
+    publicBaseUrl: config.http.publicBaseUrl,
+    // the webhook address must answer: the receiver is mounted above only with a park key
+    webhookReceiver: Boolean(config.http.webhookParkKey),
+  });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
@@ -317,6 +358,7 @@ export function composeApi(deps: {
       makeInquiryMergeMover({ reporting, bus }),
       taskMergeMover,
       conversationMergeMover,
+      contactTimeMergeMover,
     ],
   });
   registerRetentionRoutes(server.app, server.pipeline, { clock, registry });
@@ -341,6 +383,7 @@ export function composeApi(deps: {
       conversationErasureHook,
       dealErasureHook,
       serviceRelationshipErasureHook,
+      contactTimeErasureHook,
     ],
   });
   return { server, runtime, permissions };

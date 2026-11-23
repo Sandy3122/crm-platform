@@ -2743,6 +2743,378 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/whatsapp/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List WhatsApp connections
+         * @description Needs `integrations.view` for the whole tenant. The Gallabox connections that are not removed, oldest first, with their health, the Locations they send for and how much of the checklist is confirmed. Never a key, a secret, a token or the webhook address.
+         */
+        get: operations["listWhatsAppConnections"];
+        put?: never;
+        /**
+         * Connect a WhatsApp number (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account (keys that do not own the channel are `keys_refused`), claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code (`keys_refused`, `channel_unavailable`, `provider_failed`, `invalid_input`). Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
+         */
+        post: operations["connectWhatsApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A WhatsApp connection with its checklist and latest request
+         * @description Needs `integrations.view` for the whole tenant. A removed connection is still shown (status `removed`). Another tenant's, unknown and malformed ids answer the same 404.
+         */
+        get: operations["getWhatsAppConnection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a connection (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `pause` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. Events are still stored, not processed; sends wait. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["pauseWhatsAppConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a connection (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `resume` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. What was stored while paused is processed. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["resumeWhatsAppConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the webhook token (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `rotate` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. A connection without a registered webhook is 400 with errors[] code `no_webhook`. 503 `database_unavailable` without a secret store or a public base URL. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["rotateWhatsAppWebhookToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a connection (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `remove` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. Offboarding: the webhook is deleted, the routes released, the secret deleted, its Locations unset. 503 `database_unavailable` without a secret store or a public base URL. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["removeWhatsAppConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The connection checklist
+         * @description Needs `integrations.view`. Every Gallabox setting that must be off for the number (PADR-081 item 9) and whether the tenant admin has confirmed it; `complete` when all are confirmed.
+         */
+        get: operations["getWhatsAppChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/checklist/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Confirm or withdraw one checklist item
+         * @description Needs `integrations.manage`. `confirmed: true` records who and when (the first confirmation stays); `false` withdraws it. An unknown item answers 404.
+         */
+        put: operations["setWhatsAppChecklistItem"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/connections/{id}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The templates of a connection
+         * @description Needs `integrations.view`. Each template with its platform, provider and effective category, status, whether it can be sent and why not (`awaiting_platform_category`, `not_approved`, `recategorized_to_marketing`), and how many sends (and distinct Bookings) still wait on it.
+         */
+        get: operations["listWhatsAppTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/templates/{id}/platform-category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a template's platform category
+         * @description Needs `integrations.manage`. Clears `awaiting_platform_category` on a template the sync registered blocked; the next template sync (queued at once) writes the provider's status and category onto it. A template that is not waiting for its category is refused with 400 and errors[] code `not_awaiting_category`.
+         */
+        post: operations["setWhatsAppTemplatePlatformCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connection requests
+         * @description Needs `integrations.view`. Newest first; `connection_id` filters to one connection. Cursor paging, no totals.
+         */
+        get: operations["listWhatsAppConnectionRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The status of a connection request
+         * @description Needs `integrations.view`. `pending`, `done` (with `connection_id` for a connect) or `failed` with `error_code`.
+         */
+        get: operations["getWhatsAppConnectionRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which connection sends for each Location
+         * @description Needs `integrations.view`. A Location with no row sends from no connection (a send there is refused `no_connection`).
+         */
+        get: operations["listWhatsAppLocationLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/locations/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a Location's sending connection
+         * @description Needs `integrations.manage`. Replaces any earlier connection of the Location. A removed connection, an unknown Location or another tenant's id answers 404.
+         */
+        put: operations["setWhatsAppLocationConnection"];
+        post?: never;
+        /**
+         * Unset a Location's sending connection
+         * @description Needs `integrations.manage`. The Location then sends from no connection; answers the Location with `connection_id: null` (also when it had none).
+         */
+        delete: operations["unsetWhatsAppLocationConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/contact-time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contact-time windows and the tenant default
+         * @description Needs `integrations.view`. PADR-035: deferrable messages wait for the recipient's preferred window; replies and transactional messages never wait. Each Location's morning, afternoon and evening (minutes after local midnight in the Location's time zone; defaults 09:00-12:00, 12:00-17:00, 17:00-20:00) and the default for a Contact with no preference of their own.
+         */
+        get: operations["getWhatsAppContactTime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/contact-time/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the tenant default contact time
+         * @description Needs `integrations.manage`. `any` (not deferred), `morning`, `afternoon` or `evening`. A new parameter version.
+         */
+        put: operations["setWhatsAppContactTimeDefault"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/whatsapp/contact-time/locations/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a Location's contact-time windows
+         * @description Needs `integrations.manage`. Any of the three windows; each must stay in its bounds (morning 06:00-13:00, afternoon 11:00-18:00, evening 16:00-22:00) and last at least an hour, otherwise 400 with errors[] code `out_of_bounds`. The three windows may touch but never overlap (morning ends before afternoon starts, afternoon before evening), otherwise 400 with errors[] code `windows_overlap`.
+         */
+        put: operations["setWhatsAppContactTimeWindows"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/contact-time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A Contact's contact-time preference
+         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `preference` null = follows the tenant default; `effective` is what applies. A merged Contact answers 301 to the survivor's preference.
+         */
+        get: operations["getContactTimePreference"];
+        /**
+         * Set a Contact's contact-time preference
+         * @description Needs `contacts.manage` in the Contact's Location. `null` clears it (the tenant default applies). Only deferrable messages wait for it.
+         */
+        put: operations["setContactTimePreference"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4244,6 +4616,210 @@ export interface components {
         UniteAttentionResolveRequest: {
             /** @enum {string} */
             resolution: "dismissed" | "linked" | "confirmed_gone";
+        };
+        WhatsAppConnectionHealth: {
+            /** @enum {string|null} */
+            quality_rating: "high" | "medium" | "low" | null;
+            tier: string | null;
+            broadcast_limit: number | null;
+            unhealthy: boolean;
+            /** @description Our webhook is disabled or deleted at the provider; rotate the token. */
+            needs_rotation: boolean;
+            /** Format: date-time */
+            last_checked_at: string | null;
+        } | null;
+        WhatsAppConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            provider: "gallabox";
+            /**
+             * @description `disabled` = paused.
+             * @enum {string}
+             */
+            status: "active" | "disabled" | "removed";
+            display_phone: string;
+            account_id: string;
+            channel_id: string;
+            /** Format: date-time */
+            last_event_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            health: components["schemas"]["WhatsAppConnectionHealth"];
+            location_ids: string[];
+            checklist_confirmed: number;
+            checklist_total: number;
+            checklist_complete: boolean;
+        };
+        WhatsAppConnectionList: {
+            data: components["schemas"]["WhatsAppConnection"][];
+        };
+        WhatsAppChecklistEntry: {
+            /** @enum {string} */
+            item: "bots" | "auto_reply" | "welcome_message" | "away_message" | "re_engagement" | "working_hours" | "assignment_rules" | "agent_inbox" | "opt_in_out_update" | "opt_in_out_reply";
+            confirmed: boolean;
+            /**
+             * Format: uuid
+             * @description The Membership that confirmed it.
+             */
+            confirmed_by: string | null;
+            /** Format: date-time */
+            confirmed_at: string | null;
+        };
+        WhatsAppChecklist: {
+            /** Format: uuid */
+            connection_id: string;
+            complete: boolean;
+            items: components["schemas"]["WhatsAppChecklistEntry"][];
+        };
+        WhatsAppChecklistSet: {
+            confirmed: boolean;
+        };
+        WhatsAppConnectionRequest: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "connect" | "pause" | "resume" | "rotate" | "remove";
+            /** Format: uuid */
+            connection_id: string | null;
+            /** @enum {string} */
+            status: "pending" | "done" | "failed";
+            /** @enum {string|null} */
+            error_code: "keys_refused" | "channel_unavailable" | "provider_failed" | "invalid_input" | "not_found" | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            completed_at: string | null;
+        };
+        WhatsAppConnectionRequestPage: {
+            data: components["schemas"]["WhatsAppConnectionRequest"][];
+            next_cursor: string | null;
+        };
+        WhatsAppConnectionDetail: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            provider: "gallabox";
+            /** @enum {string} */
+            status: "active" | "disabled" | "removed";
+            display_phone: string;
+            account_id: string;
+            channel_id: string;
+            /** Format: date-time */
+            last_event_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            health: components["schemas"]["WhatsAppConnectionHealth"];
+            location_ids: string[];
+            checklist_confirmed: number;
+            checklist_total: number;
+            checklist_complete: boolean;
+            checklist: components["schemas"]["WhatsAppChecklistEntry"][];
+            latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
+        };
+        WhatsAppConnectRequest: {
+            account_id: string;
+            channel_id: string;
+            api_key: string;
+            api_secret: string;
+            display_phone: string;
+        };
+        WhatsAppTemplate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            connection_id: string;
+            name: string;
+            language: string;
+            /** @enum {string} */
+            platform_category: "transactional" | "marketing";
+            /** @enum {string} */
+            provider_category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+            /** @enum {string} */
+            effective_category: "transactional" | "marketing";
+            /** @enum {string} */
+            status: "APPROVED" | "PAUSED" | "DISABLED" | "REJECTED" | "PENDING";
+            awaiting_platform_category: boolean;
+            sendable: boolean;
+            /** @enum {string|null} */
+            blocked_reason: "awaiting_platform_category" | "not_approved" | "recategorized_to_marketing" | null;
+            /** @description Sends of this template still queued or in flight. */
+            open_sends: number;
+            /** @description Distinct Bookings with such a send. */
+            affected_bookings: number;
+            /** Format: date-time */
+            last_synced_at: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        WhatsAppTemplateList: {
+            data: components["schemas"]["WhatsAppTemplate"][];
+        };
+        WhatsAppTemplateCategorySet: {
+            /** @enum {string} */
+            platform_category: "transactional" | "marketing";
+        };
+        WhatsAppLocationLink: {
+            /** Format: uuid */
+            location_id: string;
+            /** Format: uuid */
+            connection_id: string | null;
+            /** Format: date-time */
+            created_at: string | null;
+        };
+        WhatsAppLocationLinkList: {
+            data: components["schemas"]["WhatsAppLocationLink"][];
+        };
+        WhatsAppLocationLinkSet: {
+            /** Format: uuid */
+            connection_id: string;
+        };
+        WhatsAppWindowRange: {
+            /** @description Minutes after local midnight. */
+            start_minute: number;
+            end_minute: number;
+        };
+        WhatsAppLocationContactTime: {
+            /** Format: uuid */
+            location_id: string;
+            windows: {
+                morning: components["schemas"]["WhatsAppWindowRange"];
+                afternoon: components["schemas"]["WhatsAppWindowRange"];
+                evening: components["schemas"]["WhatsAppWindowRange"];
+            };
+        };
+        WhatsAppContactTime: {
+            /** @enum {string} */
+            default_preference: "any" | "morning" | "afternoon" | "evening";
+            locations: components["schemas"]["WhatsAppLocationContactTime"][];
+        };
+        WhatsAppContactTimeDefaultSet: {
+            /** @enum {string} */
+            preference: "any" | "morning" | "afternoon" | "evening";
+        };
+        WhatsAppContactTimeWindowsSet: {
+            morning?: components["schemas"]["WhatsAppWindowRange"];
+            afternoon?: components["schemas"]["WhatsAppWindowRange"];
+            evening?: components["schemas"]["WhatsAppWindowRange"];
+        };
+        ContactTimePreference: {
+            /** Format: uuid */
+            contact_id: string;
+            /**
+             * @description The Contact's own preference; null = follows the tenant default.
+             * @enum {string|null}
+             */
+            preference: "any" | "morning" | "afternoon" | "evening" | null;
+            /** @enum {string} */
+            effective: "any" | "morning" | "afternoon" | "evening";
+            /** Format: date-time */
+            updated_at: string | null;
+        };
+        ContactTimePreferenceSet: {
+            /** @enum {string|null} */
+            preference: "any" | "morning" | "afternoon" | "evening" | null;
         };
     };
     responses: {
@@ -10573,6 +11149,715 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UniteAttentionItem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWhatsAppConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    connectWhatsApp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionDetail"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    pauseWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    resumeWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    rotateWhatsAppWebhookToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    removeWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getWhatsAppChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChecklist"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppChecklistItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppChecklistSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChecklist"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWhatsAppTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppTemplateList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppTemplatePlatformCategory: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppTemplateCategorySet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppTemplate"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWhatsAppConnectionRequests: {
+        parameters: {
+            query?: {
+                connection_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequestPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWhatsAppConnectionRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnectionRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWhatsAppLocationLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppLocationLinkList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppLocationConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppLocationLinkSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppLocationLink"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    unsetWhatsAppLocationConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppLocationLink"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWhatsAppContactTime: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppContactTime"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppContactTimeDefault: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppContactTimeDefaultSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppContactTime"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppContactTimeWindows: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppContactTimeWindowsSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppLocationContactTime"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getContactTimePreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTimePreference"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the survivor's preference. */
+            301: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setContactTimePreference: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactTimePreferenceSet"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTimePreference"];
                 };
             };
             400: components["responses"]["Problem"];

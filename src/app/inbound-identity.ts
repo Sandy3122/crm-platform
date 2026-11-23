@@ -8,8 +8,10 @@
 //  * none: a Contact is created (the profile name, else "WhatsApp contact") with the phone, and the thread attaches;
 //  * two or more (a family phone), a sender with no phone number, or a number that is not a valid phone: the thread is
 //    held for staff with no Contact. No candidate id is written anywhere (work item, event, feed, audit, log).
-// Location of a new Contact or thread: the connection has no Location mapping yet, so the tenant's first Location
-// (oldest, then id), and an attached Contact's own Location when it has one.
+// Location of a new thread (M4-10 review H1): the Location the message's connection sends for
+// (`inbound.connection_location`; the oldest mapping when it serves several), so a staff reply from the thread leaves
+// from the same number; only a connection with no mapping falls back to an attached Contact's own Location, then the
+// tenant's first Location (oldest, then id). A new Contact is created in the same Location.
 //
 // History (M4-08): every processed message is written on its thread (`recordMessage`), the text only for a text message;
 // a resolved thread is opened again by it. A thread detached by an erasure counts as gone: the sender gets a new thread
@@ -77,6 +79,20 @@ async function firstLocation(tx: TenantTx): Promise<string> {
   return r.id;
 }
 
+/** The Location this connection sends for, or undefined when it serves none (the oldest mapping when several). */
+async function mappedLocation(tx: TenantTx, connectionId: string | undefined): Promise<string | undefined> {
+  if (connectionId === undefined) return undefined;
+  const r = await tx.db
+    .selectFrom('inbound.connection_location')
+    .select('location_id')
+    .where('connection_id', '=', connectionId)
+    .orderBy('created_at')
+    .orderBy('location_id')
+    .limit(1)
+    .executeTakeFirst();
+  return r?.location_id;
+}
+
 const answer = (c: { id: string; version: number }, relink = false): ThreadAnswer => ({
   conversationId: c.id,
   conversationVersion: c.version,
@@ -112,12 +128,13 @@ async function heldThread(
   c: ContactCtx,
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
+  mapped: string | undefined,
 ): Promise<ThreadAnswer> {
   return answer(
     await createConversation(c, {
       channel: 'whatsapp',
       contactId: null,
-      locationId: await firstLocation(c.tx),
+      locationId: mapped ?? (await firstLocation(c.tx)),
       flaggedForStaff: true,
       ...touchOf(referral),
     }),
@@ -130,23 +147,29 @@ async function attachedThread(
   contactId: string,
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
+  mapped: string | undefined,
 ): Promise<ThreadAnswer> {
   const contact = await getContact(c.tx, contactId);
   return answer(
     await createConversation(c, {
       channel: 'whatsapp',
       contactId,
-      locationId: contact?.locationId ?? (await firstLocation(c.tx)),
+      locationId: mapped ?? contact?.locationId ?? (await firstLocation(c.tx)),
       ...touchOf(referral),
     }),
     relink,
   );
 }
 
-async function newContact(c: ContactCtx, e164: string, profileName: string | undefined): Promise<string> {
+async function newContact(
+  c: ContactCtx,
+  e164: string,
+  profileName: string | undefined,
+  mapped: string | undefined,
+): Promise<string> {
   const created = await createContact(c, {
     name: profileName ?? NEW_CONTACT_NAME,
-    locationId: await firstLocation(c.tx),
+    locationId: mapped ?? (await firstLocation(c.tx)),
   });
   await addContactPoint(c, created.id, { kind: 'phone', value: e164, primary: true });
   return created.id;
@@ -163,13 +186,14 @@ async function resolveThread(clock: Clock, req: ThreadRequest): Promise<ThreadAn
     // platform row's link is replaced.
     relink = true;
   }
-  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink);
+  const mapped = await mappedLocation(req.tx, req.connectionId);
+  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink, mapped);
   const e164 = e164Of(req.sender.digits);
-  if (e164 === undefined) return heldThread(c, req.referral, relink);
+  if (e164 === undefined) return heldThread(c, req.referral, relink, mapped);
   const ids = await findContactsByPoint(req.tx, { kind: 'phone', value: e164 });
-  if (ids.length > 1) return heldThread(c, req.referral, relink);
-  const contactId = ids[0] ?? (await newContact(c, e164, req.profileName));
-  return attachedThread(c, contactId, req.referral, relink);
+  if (ids.length > 1) return heldThread(c, req.referral, relink, mapped);
+  const contactId = ids[0] ?? (await newContact(c, e164, req.profileName, mapped));
+  return attachedThread(c, contactId, req.referral, relink, mapped);
 }
 
 /** The contact point of the number, found through a Contact that uses it; undefined when nobody uses it. */

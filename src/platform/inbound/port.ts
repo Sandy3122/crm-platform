@@ -27,6 +27,12 @@ export interface ThreadRequest extends InboundCall {
   readonly conversationId: string | null;
   /** A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only. */
   readonly referral: Readonly<Record<string, string>> | undefined;
+  /**
+   * The messaging connection the message arrived on (M4-10 review H1): a new thread is placed in the Location this
+   * connection sends for (`inbound.connection_location`), so a staff reply leaves from the number the patient wrote to.
+   * Optional only so narrower test ports still fit; the processor always gives it.
+   */
+  readonly connectionId?: string;
 }
 
 export interface ThreadAnswer {

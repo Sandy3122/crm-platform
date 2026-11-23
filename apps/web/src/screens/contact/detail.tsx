@@ -2,7 +2,7 @@
 // followed, address moved, tab kept) inside RecordDetail (loading, error, 403, 404, 410, merged note), a header, then
 // sections. Fields the API omitted are not drawn (FieldList skips `undefined`); `null` shows "Not recorded".
 // A date of birth is a calendar date: formatted with no time zone, so the day never moves.
-import type { ReactNode } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 import { useParams } from 'react-router';
 import { RecordBody, RecordPage, RecordSection } from '@/components/patterns/record-page';
 import { Badge } from '@/components/ui/badge';
@@ -15,7 +15,10 @@ import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
 import { ContactRecordHeader } from './actions';
+import { ContactTimeSkeleton } from './contact-time-skeleton';
 import { type Contact, useContactRecord } from './shared';
+
+const ContactTime = lazy(() => import('./contact-time.tsx'));
 
 /** "en" -> "English" in the active language; an unknown code is shown as it is. */
 function languageName(code: string): string {
@@ -118,6 +121,9 @@ function Overview({ contact }: { contact: Contact }) {
             </p>
           ) : null}
         </RecordSection>
+        <Suspense fallback={<ContactTimeSkeleton />}>
+          <ContactTime contactId={contact.id} />
+        </Suspense>
         {customFields.length > 0 ? (
           <RecordSection title={t('contacts.detail.custom', 'Other details')}>
             <FieldList

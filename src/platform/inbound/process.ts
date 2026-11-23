@@ -15,6 +15,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { EventBus } from '../events/index.ts';
+import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -135,6 +136,7 @@ async function processGallabox(
     profileName: event.profileName,
     conversationId: row.conversationId,
     referral: event.referral,
+    connectionId,
   });
   if (row.conversationId === null || thread.relink)
     await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
@@ -150,6 +152,9 @@ async function processGallabox(
     const optedOut = result ? result.optedOut : keyword === 'opt_out';
     if (optedOut) await optOut(s.tx, connectionId, sender.key, clock);
     else await clearOptOut(s.tx, connectionId, sender.key, clock);
+    // the provider's flags follow ours, best effort, after this commit (PADR-081 item 9(d)); only a phone has them
+    if (sender.ref.kind === 'phone')
+      await enqueueConsentMirror(s.tx, bus.registry, clock, row.id, s.correlationId);
   }
 
   // the message on its staff thread (M4-08): the text only for a text message (a button or list reply is a code the
