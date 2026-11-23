@@ -54,8 +54,8 @@ export function buildServer(deps: {
   permissions?: PermissionCatalogue;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
   registry?: WorkRegistry;
-  /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given */
-  webhooks?: { appSecret: string };
+  /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given (GET handshake with the verify token) */
+  webhooks?: { appSecret: string; verifyToken?: string };
   /**
    * Gallabox webhook receiver (PADR-081): `/webhooks/gallabox/:token` is served when this is given, with or without the
    * Meta secret. `parkKey` keys the hashes of parked events.
@@ -172,10 +172,12 @@ export function buildServer(deps: {
       clock,
       registry: deps.registry,
       appSecret: deps.webhooks.appSecret,
+      ...(deps.webhooks.verifyToken ? { verifyToken: deps.webhooks.verifyToken } : {}),
       limiter: new RateLimiter(clock, config.rateLimit),
     });
   }
-  const gallaboxKey = deps.gallabox?.parkKey ?? deps.webhooks?.appSecret;
+  // only an explicit park key serves Gallabox: the Meta app secret never switches it on (M5-03)
+  const gallaboxKey = deps.gallabox?.parkKey;
   if (gallaboxKey) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     // Gallabox (PADR-081): one path token per connection; a platform key also keys the hashes of parked events
