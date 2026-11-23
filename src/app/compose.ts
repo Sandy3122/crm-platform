@@ -66,6 +66,7 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
+import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -156,6 +157,17 @@ export const contactTimeErasureHook: ErasureHook = async (c, e) => ({
 });
 export const contactTimeMergeMover: MergeMover = async (c, m) => ({
   contact_time_preferences: await moveContactTimePreference(c.tx, c.clock, m.loserId, m.survivorId),
+});
+
+/**
+ * M5-05: the answers of a lead form no map covered are kept raw for re-mapping (personal data). They go with an erased
+ * Contact and move to the survivor of a merge.
+ */
+export const unmappedAnswerErasureHook: ErasureHook = async (c, e) => ({
+  unmapped_form_answers: await deleteUnmappedOfContacts(c.tx, e.erasedIds),
+});
+export const unmappedAnswerMergeMover: MergeMover = async (c, m) => ({
+  unmapped_form_answers: await moveUnmappedToSurvivor(c.tx, m.loserId, m.survivorId),
 });
 
 /** The platform's permissions plus every module's: the one catalogue the API, the seed and the tests share. */
@@ -366,6 +378,7 @@ export function composeApi(deps: {
       taskMergeMover,
       conversationMergeMover,
       contactTimeMergeMover,
+      unmappedAnswerMergeMover,
     ],
   });
   registerRetentionRoutes(server.app, server.pipeline, { clock, registry });
@@ -391,6 +404,7 @@ export function composeApi(deps: {
       dealErasureHook,
       serviceRelationshipErasureHook,
       contactTimeErasureHook,
+      unmappedAnswerErasureHook,
     ],
   });
   return { server, runtime, permissions };
