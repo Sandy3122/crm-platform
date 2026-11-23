@@ -29,12 +29,17 @@ describe('reading a submission', () => {
     });
   });
 
-  it('the submission id and the consents are optional', () => {
-    const r = readHostedSubmission(good({ submission_id: undefined, consents: undefined }));
-    expect(r).toMatchObject({ kind: 'accept', submissionId: null, checkboxes: [] });
+  it('the consents are optional; the submission id and the fill time are not (a broken page is a visible 400)', () => {
+    expect(readHostedSubmission(good({ consents: undefined }))).toMatchObject({
+      kind: 'accept',
+      checkboxes: [],
+    });
+    expect(readHostedSubmission(good({ submission_id: undefined }))).toEqual({ kind: 'invalid' });
+    expect(readHostedSubmission(good({ elapsed_ms: undefined }))).toEqual({ kind: 'invalid' });
+    expect(readHostedSubmission(good({ elapsed_ms: '9000' }))).toEqual({ kind: 'invalid' });
   });
 
-  it('a filled honeypot or a too-fast or missing fill time is dropped (the route answers as if accepted)', () => {
+  it('a filled honeypot or a too-fast fill time is dropped (the route answers as if accepted)', () => {
     expect(readHostedSubmission(good({ website: 'http://spam.example.invalid' }))).toEqual({
       kind: 'drop',
       reason: 'honeypot',
@@ -43,11 +48,6 @@ describe('reading a submission', () => {
       kind: 'drop',
       reason: 'too_fast',
     });
-    expect(readHostedSubmission(good({ elapsed_ms: undefined }))).toEqual({
-      kind: 'drop',
-      reason: 'too_fast',
-    });
-    expect(readHostedSubmission(good({ elapsed_ms: '9000' }))).toEqual({ kind: 'drop', reason: 'too_fast' });
   });
 
   it('the bot checks come before the shape checks', () => {
@@ -111,6 +111,25 @@ describe('per-form and per-source limits', () => {
     for (let i = 0; i < 5; i += 1) l.hostedForm('form-2', 5, `203.0.113.${i}`, 10);
     expect(tripped(() => l.hostedForm('form-2', 5, '203.0.113.99', 10))).toBe(true);
     expect(tripped(() => l.hostedForm('form-3', 5, '203.0.113.99', 10))).toBe(false);
+  });
+
+  it('a limit that is missing or not a positive number fails closed, never open', () => {
+    const l = limiter(new TestClock());
+    for (const bad of [undefined, Number.NaN, 0, -1, Number.POSITIVE_INFINITY])
+      expect(() => l.hostedForm('form-9', bad as number, 'a', 5)).toThrow(/rate limit/);
+    expect(() => l.hostedForm('form-9', 5, 'a', undefined as unknown as number)).toThrow(/rate limit/);
+  });
+
+  it('with several API copies each copy enforces its share (a per-source limit of 4 over 2 copies is 2 here)', () => {
+    const l = new RateLimiter(new TestClock(), {
+      copies: 2,
+      partnerPerMinute: 60,
+      clientShare: 0.5,
+      uiPerMinute: 600,
+      preAuthPerMinute: 600,
+    });
+    for (let i = 0; i < 2; i += 1) l.hostedForm('form-10', 60, 'a', 4);
+    expect(tripped(() => l.hostedForm('form-10', 60, 'a', 4))).toBe(true);
   });
 
   it('a refused submission spends nothing, and the buckets refill with time', () => {

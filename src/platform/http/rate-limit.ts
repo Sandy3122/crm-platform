@@ -127,6 +127,10 @@ export class RateLimiter {
    * that form, both from the form's settings. Checked after the key and origin, before anything is stored.
    */
   hostedForm(formId: string, perFormPerMinute: number, source: string, perSourcePerMinute: number): void {
+    // a limit that was never read (undefined, NaN, 0) must not mean "no limit": a wiring fault fails closed and loud
+    for (const n of [perFormPerMinute, perSourcePerMinute])
+      if (typeof n !== 'number' || !Number.isFinite(n) || n < 1)
+        throw new Error('hosted form rate limit is missing or not a positive number');
     this.#take([
       [`form:${formId}`, perFormPerMinute],
       [`form:${formId}:${source}`, perSourcePerMinute],
