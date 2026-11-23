@@ -31,10 +31,9 @@ import { EmbedSheetBody } from './lead-forms-embed';
 import { HostedFormForm } from './lead-forms-forms';
 import { MapScreen } from './lead-forms-map';
 import { isFormId } from './lead-forms-rules';
-import { FORM_PARAM, formName, isolate } from './lead-forms-words';
+import { FORM_PARAM, formName, isolate, LIST_PATH } from './lead-forms-words';
 import { useFocusHeading } from './unite-detail';
 
-export const LIST_PATH = '/settings/integrations/lead-forms';
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const PANEL = 'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
 const LINK =

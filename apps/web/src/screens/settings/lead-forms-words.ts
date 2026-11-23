@@ -146,3 +146,5 @@ export function formName(origins: readonly string[]): string {
 }
 
 export const FORM_PARAM = 'form';
+/** The page's own address (the list); the mapping screen is `?form=<id>` on it. */
+export const LIST_PATH = '/settings/integrations/lead-forms';

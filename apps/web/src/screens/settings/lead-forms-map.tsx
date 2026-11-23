@@ -18,7 +18,6 @@ import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import { lower, num, t } from '@/records/t';
 import { SettingsPage } from './frame';
-import { LIST_PATH } from './lead-forms';
 import {
   type FieldMap,
   type HostedForm,
@@ -31,7 +30,7 @@ import {
 } from './lead-forms-data';
 import { MapForm, targetSummary } from './lead-forms-map-form';
 import { fixableByMapping } from './lead-forms-rules';
-import { formName, isolate, listWords, mapActionWords, reasonWords } from './lead-forms-words';
+import { formName, isolate, LIST_PATH, listWords, mapActionWords, reasonWords } from './lead-forms-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const PANEL =
