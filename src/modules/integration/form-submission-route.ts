@@ -28,6 +28,7 @@ import {
   HOSTED_EVENT_TYPE,
   hostedPayload,
   hostedVendorEventId,
+  storeHostedAnswers,
 } from '../../platform/inbound/hosted-processing.ts';
 import { readFormAnswers } from '../../platform/inbound/hosted-submission.ts';
 import { getHostedForm, storeInboxEntry } from '../../platform/inbound/index.ts';
@@ -122,10 +123,18 @@ export function registerFormSubmissionRoute(
           system: 'hosted_form',
           vendorEventId: hostedVendorEventId(form.id, b.submission_id),
           eventType: HOSTED_EVENT_TYPE,
-          payload: hostedPayload({ submissionId: b.submission_id, submittedAt: clock.now(), ...read }),
+          // the inbox keeps the submission id only (it is never rewritten); the answers go in their own row
+          payload: { submission_id: b.submission_id },
           source: 'hosted_form',
         });
-        if (!stored.duplicate) await enqueueInboxProcessing(p.tx, registry, clock, stored.id, String(req.id));
+        if (!stored.duplicate) {
+          await storeHostedAnswers(
+            p.tx,
+            stored.id,
+            hostedPayload({ submissionId: b.submission_id, submittedAt: clock.now(), ...read }),
+          );
+          await enqueueInboxProcessing(p.tx, registry, clock, stored.id, String(req.id));
+        }
         await audit(p.tx, {
           actorType: 'service_client',
           actorId: p.principal.id,

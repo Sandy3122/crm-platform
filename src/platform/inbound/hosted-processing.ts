@@ -40,6 +40,18 @@ export function hostedPayload(e: HostedEntry): Record<string, unknown> {
   };
 }
 
+/** Keeps a submission's answers apart from the inbox (block 13e), in the transaction that stored the entry. */
+export async function storeHostedAnswers(
+  tx: TenantTx,
+  inboxId: string,
+  answers: Record<string, unknown>,
+): Promise<void> {
+  await tx.db
+    .insertInto('inbound.hosted_submission')
+    .values({ inbox_id: inboxId, answers: JSON.stringify(answers) })
+    .execute();
+}
+
 /** The stored payload read back, or undefined when it is not ours (the entry goes to the dead letters). */
 export function readHostedPayload(payload: unknown): HostedEntry | undefined {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined;
@@ -63,7 +75,12 @@ export async function processHostedEntry(
   entry: { id: string; hostedFormId: string | null; payload: unknown },
 ): Promise<Outcome | undefined> {
   if (entry.hostedFormId === null) return { status: 'dead', errorCode: 'bad_form_entry' };
-  const read = readHostedPayload(entry.payload);
+  const row = await tx.db
+    .selectFrom('inbound.hosted_submission')
+    .select(['answers'])
+    .where('inbox_id', '=', entry.id)
+    .executeTakeFirst();
+  const read = readHostedPayload(row?.answers);
   if (!read) return { status: 'dead', errorCode: 'payload_unreadable' };
   const source = { hostedFormId: entry.hostedFormId };
   const map = await loadFormMap(tx, source, HOSTED_FORM_ID, null);
@@ -83,6 +100,9 @@ export async function processHostedEntry(
   // an accepted submission the intake cannot identify (a map changed since submit): kept for staff, never dropped; the
   // whole transaction rolls back, so the payload stays (isolation review M1)
   if (result.outcome === 'not_identified') return { status: 'dead', errorCode: 'lead_not_identified' };
+  // The answers now live in records an erasure reaches (the Contact, the Inquiry, the unmapped answers with their
+  // Contact) or were refused for an erased person: the separate copy goes in the same transaction (review M3, H1).
+  await tx.db.deleteFrom('inbound.hosted_submission').where('inbox_id', '=', entry.id).execute();
   // counted on the entry (ids and a code only, isolation review M3)
   await tx.db
     .updateTable('inbound.inbox')
