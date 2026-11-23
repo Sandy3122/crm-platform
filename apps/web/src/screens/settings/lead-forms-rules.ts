@@ -1,0 +1,155 @@
+// The pure rules of the Lead forms settings (M5-09), without React or words so they run in plain node
+// (lead-forms-rules.test.ts). They mirror what the server checks (hosted-forms.ts, form-mapping.ts) so a person is told
+// before a send; the server still decides. Nothing here holds an answer a lead gave.
+
+export const MAX_ORIGINS = 20;
+export const MAX_ORIGIN_CHARS = 200;
+export const MAX_FORM_RATE = 10_000;
+export const MAX_SOURCE_RATE = 1_000;
+export const DEFAULT_FORM_RATE = 60;
+export const DEFAULT_SOURCE_RATE = 10;
+/** the field a bot fills; a form can never map it (hosted-submission.ts) */
+export const HONEYPOT = 'website';
+
+export type OriginCheck = 'ok' | 'format' | 'tooLong';
+
+/** An origin exactly as a browser sends it: `https://host[:port]`, no path; http only for localhost. */
+export function checkOrigin(value: string): OriginCheck {
+  if (value.length > MAX_ORIGIN_CHARS) return 'tooLong';
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return 'format';
+  }
+  if (u.origin !== value) return 'format';
+  if (u.protocol === 'https:') return 'ok';
+  return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
+    ? 'ok'
+    : 'format';
+}
+
+/** One origin to a line or separated by spaces or commas; blanks and repeats drop out. */
+export function originLines(text: string): string[] {
+  const seen = new Set<string>();
+  for (const part of text.split(/[\s,]+/)) if (part !== '') seen.add(part);
+  return [...seen];
+}
+
+export type OriginsCheck =
+  | { kind: 'ok' }
+  | { kind: 'none' }
+  | { kind: 'tooMany' }
+  | { kind: 'bad'; value: string; why: 'format' | 'tooLong' };
+
+export function checkOrigins(list: readonly string[]): OriginsCheck {
+  if (list.length === 0) return { kind: 'none' };
+  if (list.length > MAX_ORIGINS) return { kind: 'tooMany' };
+  for (const value of list) {
+    const c = checkOrigin(value);
+    if (c !== 'ok') return { kind: 'bad', value, why: c };
+  }
+  return { kind: 'ok' };
+}
+
+export type NumberCheck = 'ok' | 'required' | 'range';
+
+/** A whole number from 1 up to `max`. */
+export function checkLimit(text: string, max: number): NumberCheck {
+  const s = text.trim();
+  if (s === '') return 'required';
+  if (!/^\d+$/.test(s)) return 'range';
+  const n = Number(s);
+  return n >= 1 && n <= max ? 'ok' : 'range';
+}
+
+const FIELD_KEY = /^[a-z][a-z0-9_]{0,99}$/;
+export type KeyCheck = 'ok' | 'required' | 'format' | 'reserved';
+
+/** A key of a form's field, as the website names it (the same pattern the submission body is held to). */
+export function checkFieldKey(key: string): KeyCheck {
+  const k = key.trim();
+  if (k === '') return 'required';
+  if (k === HONEYPOT) return 'reserved';
+  return FIELD_KEY.test(k) ? 'ok' : 'format';
+}
+
+export const REASONS = [
+  'no_mapping',
+  'unknown_option',
+  'unknown_location',
+  'extra_value',
+  'checkbox_no_mapping',
+  'consent_without_contact_point',
+  'duplicate_key',
+] as const;
+export type Reason = (typeof REASONS)[number];
+
+/** A reason the person can fix by mapping (or mapping again) the field: the page offers "Map this field" for these. */
+export const fixableByMapping = (reason: Reason): boolean =>
+  reason === 'no_mapping' ||
+  reason === 'unknown_option' ||
+  reason === 'unknown_location' ||
+  reason === 'checkbox_no_mapping';
+
+export const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'phone', 'email'] as const;
+export type ContactField = (typeof CONTACT_FIELDS)[number];
+export const CHANNELS = ['whatsapp', 'sms', 'email'] as const;
+export type Channel = (typeof CHANNELS)[number];
+export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore';
+export const KINDS: readonly MapKind[] = ['contact', 'inquiry_field', 'location', 'consent', 'ignore'];
+
+/** Answer-to-value pairs typed one to a line as `answer = value`; a line with no `=` is reported by its number. */
+export function parsePairs(text: string): { pairs: Record<string, string>; badLine: number | null } {
+  const pairs: Record<string, string> = Object.create(null) as Record<string, string>;
+  let badLine: number | null = null;
+  text.split('\n').forEach((line, i) => {
+    if (line.trim() === '') return;
+    const at = line.indexOf('=');
+    const left = at < 0 ? '' : line.slice(0, at).trim();
+    const right = at < 0 ? '' : line.slice(at + 1).trim();
+    if (left === '' || right === '') {
+      badLine ??= i + 1;
+      return;
+    }
+    pairs[left] = right;
+  });
+  return { pairs, badLine };
+}
+
+/** The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it. */
+export function embedSnippet(formKey: string, origin: string): string {
+  const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey)}/submissions`;
+  return `<form id="clinic-enquiry" novalidate>
+  <label>Full name <input name="full_name" required></label>
+  <label>Phone <input name="phone" type="tel" required></label>
+  <input type="text" name="${HONEYPOT}" value="" autocomplete="off" tabindex="-1" aria-hidden="true"
+    style="position:absolute;inset-inline-start:-10000px">
+  <button type="submit">Send</button>
+</form>
+<script>
+(function () {
+  var form = document.getElementById('clinic-enquiry');
+  var shownAt = Date.now();
+  var submissionId = crypto.randomUUID();
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var fields = {};
+    new FormData(form).forEach(function (value, key) {
+      if (key !== '${HONEYPOT}') fields[key] = [String(value)];
+    });
+    fetch('${url}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        submission_id: submissionId,
+        elapsed_ms: Date.now() - shownAt,
+        ${HONEYPOT}: form.elements.${HONEYPOT}.value,
+        fields: fields
+      })
+    });
+    // Show your own thank-you message here.
+  });
+})();
+</script>`;
+}
