@@ -37,12 +37,14 @@ section 3. Low items left open by choice are in TASKS-M5.md.
    predates the lead path): the variables must not be set on `main` either.
 2. ~~Leads that cannot be processed are not listed or alerted~~ **built 2026-11-23 late**: `GET /v1/integrations/lead-attention`
    lists Meta leads and website submissions still unprocessed after 15 minutes (dead or waiting, with the code), and every
-   inbox entry committed as dead raises `inbound.inbox_dead_lettered` (also when its retries ran out). Still missing: a
-   screen for it on the Lead forms page; the counter is not exported anywhere yet (as every alert counter today).
+   inbox entry committed as dead writes `inbound.inbox_dead_lettered` on the operations log (also when its retries ran
+   out). Still missing: a screen on the Lead forms page and an in-product notice to the clinic; the counter is not
+   exported anywhere yet (as every alert counter today).
 3. **The public hosted-form route (M5-07) is not built**; website forms work only server-side through a service client,
    and no product screen issues service clients to a tenant yet. The embed snippet points at the planned address.
 4. ~~Meta form questions are never read~~ **built 2026-11-23 late**: read after each hourly sweep (block 13g), listed
-   before any lead answers them and alerted once; runs in production only once M5-04 connects a Page.
+   before any lead answers them and said once on the operations log (no in-product notice to the tenant admin yet); runs
+   in production only once M5-04 connects a Page.
 5. Re-mapping a field to a `contact` target does not re-run identity resolution for leads already processed.
 6. A dead-lettered website submission keeps its answers in `inbound.hosted_submission` with no Contact link: an erasure
    cannot find them until the dead letter is handled (a retention purge is needed).
@@ -84,7 +86,7 @@ section 3. Low items left open by choice are in TASKS-M5.md.
 - web a11y and the other browser checks: 2 failed of about 1,860 (`inbox.spec.ts:645` timed out, `records-activities
   .spec.ts:92`); both pass alone; the 75 Lead forms tests pass.
 
-**Run of 2026-11-23 late (after gaps 2 and 4).** `npm run ci`: PASS lint, types, boundaries, repo rules, knowledge
+**Run of 2026-11-23 late (after gaps 2 and 4), on `562c130`; lint, types, boundaries and repo rules re-run green on `c677b18`.** `npm run ci`: PASS lint, types, boundaries, repo rules, knowledge
 index, dependency audit, migrations + catalog, web build, OpenAPI lint. The test stage ran while a reviewer ran its own
 full suite (connection limit): re-run alone at 3 workers, 3,521 passed and 3 failed, the known coverage reds (`a1-m3`,
 `a1-m4`, `a1-m8`, owner item 3). Privacy scan after that re-run: OK (app log, metrics, traces, errors; the PostgreSQL
