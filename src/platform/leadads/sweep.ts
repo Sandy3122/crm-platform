@@ -14,6 +14,7 @@ import {
 } from '../inbound/sweep.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
+import { enqueueQuestionRead, type QuestionAlert, readFormQuestionsKind } from './questions.ts';
 import type { LeadAdsResolver } from './types.ts';
 
 export type { LeadAdsResolver } from './types.ts';
@@ -65,9 +66,17 @@ export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): Vendor
 /** Registers the hourly sweep kind with the real lister. The API and the worker both call this (same ports). */
 export function registerLeadSweep(
   registry: WorkRegistry,
-  deps: { clock: Clock; resolve: LeadAdsResolver; alert?: SweepAlert },
+  deps: { clock: Clock; resolve: LeadAdsResolver; alert?: SweepAlert; questionAlert?: QuestionAlert },
 ): void {
   registry.register(
-    inboundSweepKind(deps.clock, createLeadLister(deps.resolve, deps.clock), () => registry, deps.alert),
+    inboundSweepKind(
+      deps.clock,
+      createLeadLister(deps.resolve, deps.clock),
+      () => registry,
+      deps.alert,
+      // after each successful sweep, the Page's form questions are read again (M5-05): new ones are listed for mapping
+      (tx, routeId, correlationId) => enqueueQuestionRead(tx, registry, deps.clock, routeId, correlationId),
+    ),
   );
+  registry.register(readFormQuestionsKind(deps.clock, deps.resolve, deps.questionAlert));
 }

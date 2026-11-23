@@ -100,6 +100,8 @@ export function inboundSweepKind(
   lister: VendorLeadLister,
   registry: () => WorkRegistry,
   alert?: SweepAlert,
+  /** called in the storing transaction of a successful run (M5-05: ask for the Page's form questions to be read) */
+  afterSweep?: (tx: TenantTx, routeId: string, correlationId: string) => Promise<void>,
 ): WorkKind {
   return {
     name: INBOUND_SWEEP_KIND,
@@ -196,6 +198,7 @@ export function inboundSweepKind(
           ctx.item.id,
           new Date(now.getTime() + SWEEP_INTERVAL_MS),
         );
+        await afterSweep?.(tx, routeId, ctx.item.id);
         await ctx.completeIn(tx);
         return { status: 'done' as const };
       });
