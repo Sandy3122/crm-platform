@@ -104,7 +104,7 @@ export function HostedFormForm({
         label={t('leadForms.field.origins', 'Websites allowed to send entries')}
         description={t(
           'leadForms.field.origins.help',
-          'One address a line, like https://www.example.com. Entries from any other website are refused.',
+          'One per line, like https://www.example.com. Entries from any other website are refused.',
         )}
         value={origins}
         onChange={setOrigins}
@@ -117,10 +117,10 @@ export function HostedFormForm({
       </FormField>
       <FormField
         name="rate_limit_per_minute"
-        label={t('leadForms.field.perForm', 'Entries a minute, whole form')}
+        label={t('leadForms.field.perForm', 'Per-form limit')}
         description={t(
           'leadForms.field.perForm.help',
-          'The most entries this form takes in a minute, from everyone.',
+          'The most entries this form takes each minute, from everyone together.',
         )}
         value={perForm}
         onChange={setPerForm}
@@ -132,10 +132,10 @@ export function HostedFormForm({
       </FormField>
       <FormField
         name="rate_limit_per_source_per_minute"
-        label={t('leadForms.field.perSource', 'Entries a minute, one visitor')}
+        label={t('leadForms.field.perSource', 'Per-visitor limit')}
         description={t(
           'leadForms.field.perSource.help',
-          'The most entries one visitor can send in a minute. A low number slows spam down.',
+          'The most entries one visitor can send each minute. A low number slows spam down.',
         )}
         value={perSource}
         onChange={setPerSource}
@@ -157,7 +157,7 @@ export function HostedFormForm({
           )}
           value={status}
           options={[
-            { id: 'active', label: t('leadForms.status.active', 'Taking entries') },
+            { id: 'active', label: t('leadForms.status.active', 'On') },
             { id: 'disabled', label: t('leadForms.status.disabled', 'Turned off') },
           ]}
           onChange={(v) => setStatus(v === 'disabled' ? 'disabled' : 'active')}
