@@ -1,6 +1,6 @@
 # Tasks — M5 Meta lead ads and hosted forms (simulator first)
 
-Status: DRAFT 2026-11-23, waiting for the owner's approval. No M5 code is written. Source: claude/14 §4 M5 (lines 136-139) and order note 187; A10 (`docs/status/PROOFS.md` line 20, gaps 50-51, 62); PADR-045 (`05c` 285-312; PADR-081 changes nothing for Meta, `05f` 1314), PADR-037 (`05c` 60-85; `05e` 116 "as recorded"), PADR-052 (`05d` 178-269), PADR-044 (`05c` 252-271), PADR-013 (`05a` 353-394), PADR-014 (`05a` 395-432), `05f` §7.1 items 15 and 17 (lines 514, 516); requirements CR-080, CR-081 (`02` 371-372), CR-032 (`02` 387), CR-102 (`02` 446); mapping rows `04` 469-475 and 503; blueprint `09` 547-572.
+Status: APPROVED by the owner 2026-11-23 (PR #92); recommendations taken as given. Building on branch `m5-lead-ads`. Source: claude/14 §4 M5 (lines 136-139) and order note 187; A10 (`docs/status/PROOFS.md` line 20, gaps 50-51, 62); PADR-045 (`05c` 285-312; PADR-081 changes nothing for Meta, `05f` 1314), PADR-037 (`05c` 60-85; `05e` 116 "as recorded"), PADR-052 (`05d` 178-269), PADR-044 (`05c` 252-271), PADR-013 (`05a` 353-394), PADR-014 (`05a` 395-432), `05f` §7.1 items 15 and 17 (lines 514, 516); requirements CR-080, CR-081 (`02` 371-372), CR-032 (`02` 387), CR-102 (`02` 446); mapping rows `04` 469-475 and 503; blueprint `09` 547-572.
 Format follows `docs/build/TASKS-M4.md`. Brief from `context-scout`, 2026-11-23. Next decision number: PADR-082. Migrations: 000038 is committed; **000039 is merged but not committed** (it is still in `migrations/current.sql`); M5 expects one migration, **000040**.
 
 ## Readiness (PADR-073)
@@ -48,10 +48,10 @@ Facts to verify from Meta's current documentation in M5-01 (not facts yet): how 
 ---
 
 ## M5-01 Own-words check, Meta facts and the M5 decisions
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-045, 037 · gate: own-words lead-ads-intake
+Status: done 2026-11-23 (Claude Code): facts in `docs/status/META-LEADADS-FACTS.md`; own-words check asked, not counted (recorded in `STAGE17.md`); the owner approved the plan with its recommendations (PR #92); items 1 to 3 stay open with the owner · Depends on: none · Migration: no · Decisions: PADR-045, 037 · gate: own-words lead-ads-intake
 Steps: (1) `/own-words-check lead-ads-intake` (why the webhook is only a pointer and the sweep is the safety net); (2) write `docs/status/META-LEADADS-FACTS.md` from Meta's current documentation: webhook payload, subscription handshake, signature header, lead fields (`field_data`, `custom_disclaimer_responses`, `ad_id`, `adset_id`, `campaign_id`, `form_id`, `is_organic`), form list and leads read with the `time_created` filter, permissions and App Review, rate limits, and the five "to verify" facts above, each with source and date; (3) the owner answers items 1 to 8 above.
-- [ ] Every fact has a source and a date; nothing unconfirmed is written as a fact.
-- [ ] The own-words check is recorded in `STAGE17.md` (counted or not).
+- [x] Every fact has a source and a date; nothing unconfirmed is written as a fact. Evidence: `docs/status/META-LEADADS-FACTS.md` (sources S1 to S5; section 6 lists what Meta does not state and the safe build for each).
+- [x] The own-words check is recorded in `STAGE17.md` (not counted).
 Reviewers: none (docs).
 
 ## M5-02 `LeadAdsChannel`, simulator, Graph client over a local fake
