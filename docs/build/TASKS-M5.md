@@ -120,7 +120,7 @@ Steps: `POST /v1/form-submissions` for a service client with permission `forms.s
 Reviewers: isolation-auditor.
 
 ## M5-09 Settings: Meta lead ads, form mapping, hosted forms
-Status: todo · Depends on: M5-04, M5-05, M5-07 · Migration: no · Decisions: PADR-070, 037
+Status: partial 2026-11-23 (Claude Code): the website-forms half is built (`apps/web/src/screens/settings/lead-forms*`: forms list, create and edit, key and embed code, the mapping screen with the unmapped list; 64 Playwright specs and 10 unit tests; lazy chunk about 10.6 kB, entry chunk unchanged); ui-reviewer findings being fixed. The Meta half (connected Pages with health, connect, pause, reconnect, remove) waits for M5-04 and a route list endpoint; the page says Meta Pages cannot be connected yet. The view-only state needs the API to expose the caller's permissions (no settings page has it). Earlier: todo · Depends on: M5-04, M5-05, M5-07 · Migration: no · Decisions: PADR-070, 037
 Steps: a lazy Settings page "Lead forms": connected Pages with health and last success, connect, pause, reconnect, remove; per form the mapping screen with the unmapped list and counts; hosted forms with key, allowed origins, limits and the embed snippet; every state designed (empty, loading, error, waiting for Meta, no permission).
 - [ ] Specs in light, dark and right-to-left, keyboard, phone width; no personal data in the URL or title.
 - [ ] The entry chunk does not grow.
