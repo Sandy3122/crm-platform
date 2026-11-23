@@ -8,8 +8,9 @@
 // thread (M4-08, through the same port), a `message.received` event (ids only, origin `integration`, the thread's
 // version after the message; only when a message was recorded) and the entry marked processed. Any failure rolls all
 // of it back and the item
-// retries; a second run of a processed entry changes nothing. Other systems (Meta lead ads, hosted forms) are marked
-// processed, as before, until their own processing arrives.
+// retries; a second run of a processed entry changes nothing. With the lead wiring set, a Meta lead (lead-processing.ts)
+// and a website form entry (hosted-processing.ts) become a Contact and an Inquiry; without it (tests of the pipeline
+// alone, the A10 proofs) they are only marked processed, as before M5.
 //
 // Nothing here logs, and no error carries a value from the payload: the sender, the name and the text are personal.
 import type { Clock } from '../clock/index.ts';
@@ -19,6 +20,7 @@ import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
 import { type LeadWiring, processMetaLead } from './lead-processing.ts';
@@ -61,6 +63,7 @@ interface Entry {
   id: string;
   system: string;
   routeId: string | null;
+  hostedFormId: string | null;
   processed: boolean;
   payload: unknown;
 }
@@ -79,11 +82,20 @@ const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
 async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
   const r = await tx.db
     .selectFrom('inbound.inbox')
-    .select(['id', 'system', 'route_id', 'processed', 'payload'])
+    .select(['id', 'system', 'route_id', 'hosted_form_id', 'processed', 'payload'])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
-  return r && { id: r.id, system: r.system, routeId: r.route_id, processed: r.processed, payload: r.payload };
+  return (
+    r && {
+      id: r.id,
+      system: r.system,
+      routeId: r.route_id,
+      hostedFormId: r.hosted_form_id,
+      processed: r.processed,
+      payload: r.payload,
+    }
+  );
 }
 
 async function markProcessed(tx: TenantTx, clock: Clock, id: string): Promise<void> {
@@ -223,6 +235,20 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
         if (entry.processed) return finish(tx);
         // a Meta lead is read from Meta outside this transaction (lead-processing.ts)
         if (entry.system === 'meta_leadgen' && leadWiring && registryOf) return 'lead';
+        // a website form entry holds its answers: no vendor call, so it is processed under this lock (M5-07, M5-08)
+        if (entry.system === 'hosted_form' && leadWiring && registryOf) {
+          const stop = await processHostedEntry(
+            tx,
+            {
+              clock,
+              registry: registryOf(),
+              intake: leadWiring.intake,
+              correlationId: details.correlationId,
+            },
+            entry,
+          );
+          if (stop) return stop;
+        }
         if (entry.system === 'gallabox') {
           const port = wiring?.port();
           if (!wiring || !port) return dead('no_identity_port');

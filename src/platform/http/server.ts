@@ -68,6 +68,9 @@ export function buildServer(deps: {
   const app = Fastify({
     logger: false,
     genReqId: () => uuidv7(),
+    // a form's field key is a path parameter of up to 200 characters (M5-05), percent-encoded up to three bytes each;
+    // Fastify's default (100) answers longer ones outside the problem+json handler, echoing the path
+    routerOptions: { maxParamLength: 1000 },
     // req.ip is the client only when the known number of balancer hops is trusted; never `true` (spoofable)
     ...(config.trustProxyHops
       ? { trustProxy: (_address: string, hop: number) => hop <= (config.trustProxyHops ?? 0) }
