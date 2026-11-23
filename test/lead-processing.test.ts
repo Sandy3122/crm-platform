@@ -3,11 +3,12 @@
 // becomes Contact + Inquiry with attribution"). Synthetic data only.
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { composeRuntime } from '../src/app/compose.ts';
+import { buildPermissionCatalogue, composeRuntime } from '../src/app/compose.ts';
 import { createLeadIntake } from '../src/app/lead-intake.ts';
 import { findContactsByPoint, listContactPoints } from '../src/modules/contact/index.ts';
 import { listInquiriesOfContact } from '../src/modules/inquiry/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { setFieldMapping } from '../src/platform/inbound/form-map-store.ts';
 import { connectRoute, disconnectRoute, storeInboxEntry } from '../src/platform/inbound/index.ts';
@@ -343,5 +344,112 @@ describe('waiting and failing loudly', () => {
     await drain();
     expect(await contactsByPhone(B, '+919800000530')).toHaveLength(1);
     expect(await contactsByPhone(A, '+919800000530')).toEqual([]);
+  });
+});
+
+describe('mapped answers fill the Inquiry custom fields (PADR-037)', () => {
+  it('a choice by its label and a text field are written; a health field and an unknown option are listed, never written', async () => {
+    const permissions = buildPermissionCatalogue();
+    const actor = { actorType: 'system', actorId: null, correlationId: uuidv7() } as const;
+    const defs = await t.db.withTenant(A.tenantId, async (tx) => ({
+      treatment: await createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'treatment',
+        label: 'Treatment',
+        type: 'choice',
+        permission: null,
+        options: [{ label: 'Implants' }, { label: 'Whitening' }],
+      }),
+      note: await createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'call_note',
+        label: 'Call note',
+        type: 'text',
+        permission: null,
+      }),
+      health: await createFieldDefinition(tx, clock, permissions, actor, {
+        entityType: 'inquiry',
+        key: 'pain_note',
+        label: 'Pain note',
+        type: 'text',
+        permission: 'health_data.view',
+        classification: 'health',
+      }),
+    }));
+    const saved = runtime.inbound.leads;
+    runtime.inbound.leads = {
+      resolve: saved?.resolve ?? notConnectedResolver,
+      intake: createLeadIntake({ clock, keys, permissions }),
+    };
+    try {
+      sim.controls.addForm({ pageId: '1410040', formId: '2410040' });
+      const routeId = await connect(A, '1410040');
+      await t.db.withTenant(A.tenantId, async (tx) => {
+        const src = { routeId };
+        await setFieldMapping(
+          tx,
+          src,
+          '2410040',
+          'which_treatment',
+          {
+            kind: 'inquiry_field',
+            fieldKey: 'treatment',
+            options: { implants: 'Implants', braces: 'Braces' },
+          },
+          clock.now(),
+        );
+        await setFieldMapping(
+          tx,
+          src,
+          '2410040',
+          'note',
+          { kind: 'inquiry_field', fieldKey: 'call_note' },
+          clock.now(),
+        );
+        await setFieldMapping(
+          tx,
+          src,
+          '2410040',
+          'pain',
+          { kind: 'inquiry_field', fieldKey: 'pain_note' },
+          clock.now(),
+        );
+      });
+      sim.controls.addLead(
+        lead('9410040', '2410040', {
+          answers: [
+            { key: 'phone_number', values: ['+971500000540'] },
+            { key: 'which_treatment', values: ['implants', 'braces'] },
+            { key: 'note', values: ['call after 5'] },
+            { key: 'pain', values: ['a health detail'] },
+          ],
+        }),
+      );
+      const id = await arrive(A, routeId, '9410040');
+      await drain();
+      const [contactId] = await contactsByPhone(A, '+971500000540');
+      const [inq] = await t.db.withTenant(A.tenantId, (tx) =>
+        listInquiriesOfContact(tx, contactId as string),
+      );
+      const implants = defs.treatment.options.find((o) => o.label === 'Implants')?.id;
+      expect(inq?.customValues[defs.treatment.id]).toBe(implants);
+      expect(inq?.customValues[defs.note.id]).toBe('call after 5');
+      expect(inq?.customValues[defs.health.id]).toBeUndefined();
+      const listed = await t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .selectFrom('inbound.unmapped_answer')
+          .select(['field_key', 'reason'])
+          .where('inbox_id', '=', id)
+          .execute(),
+      );
+      expect(listed).toEqual(
+        expect.arrayContaining([
+          { field_key: 'treatment', reason: 'extra_value' }, // one value per field: the second answer is listed
+          { field_key: 'pain_note', reason: 'no_mapping' }, // a restricted field is never filled by an integration
+        ]),
+      );
+    } finally {
+      runtime.inbound.leads = saved;
+    }
   });
 });

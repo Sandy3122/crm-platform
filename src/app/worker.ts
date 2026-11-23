@@ -38,6 +38,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { buildPermissionCatalogue } from './compose.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -86,6 +87,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     resolve: notConnectedResolver,
     intake: createLeadIntake({
       clock,
+      permissions: buildPermissionCatalogue(),
       ...(config.retention.fingerprintRootKey
         ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
         : {}),
