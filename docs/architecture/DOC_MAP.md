@@ -1117,7 +1117,7 @@
     - 1300: Future Migration Path
     - 1304: Sources
     - 1308: Classification
-  - 1312: 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (AMENDMENT, PROPOSED, awaitin
+  - 1312: 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (ACCEPTED by the owner 2026-1
     - 1316: Decision
     - 1331: Problem / Context
     - 1335: Alternatives
