@@ -15,6 +15,14 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import {
+  CONTACT_TIME_PREFERENCES,
+  type ContactTimePreference,
+  type ContactTimeRecord,
+  getContactTimePreference,
+  setContactTimePreference,
+  tenantDefaultPreference,
+} from '../../platform/messaging/contact-time.ts';
+import {
   activeBreakGlassGrant,
   type BreakGlassAlert,
   claimUseAlert,
@@ -32,6 +40,7 @@ import {
   getContact,
   listContactPointsFor,
   listContacts,
+  lockContactShared,
   projectCustomValues,
   StaleVersion,
   erasedProblem as sharedErasedProblem,
@@ -565,6 +574,97 @@ export function registerContactRoutes(
       }
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.code(r.status).send(r.body);
+    },
+  );
+
+  // ---- the contact-time preference (M4-10; PADR-035) ----------------------------------------------------------------
+  // The window deferrable messages to this person wait for. Read with contacts.view (the same doors as the Contact),
+  // written with contacts.manage in the Contact's Location. `preference` null = follows the tenant default.
+  const contactTimeSchema = {
+    type: 'object',
+    required: ['contact_id', 'preference', 'effective', 'updated_at'],
+    properties: {
+      contact_id: { type: 'string' },
+      preference: { type: ['string', 'null'] },
+      effective: { type: 'string' },
+      updated_at: { type: ['string', 'null'] },
+    },
+  } as const;
+  const presentContactTime = async (p: PipelineContext, r: ContactTimeRecord) => ({
+    contact_id: r.contactId,
+    preference: r.preference ?? null,
+    effective: r.preference ?? (await tenantDefaultPreference(p.tx)),
+    updated_at: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/contacts/:id/contact-time',
+    { schema: { response: { 200: contactTimeSchema } } },
+    async (req, reply) => {
+      const result = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req.params.id, req.id);
+        if (rec.status === 'erased') throw await erasedProblem(p, rec);
+        if (rec.status === 'merged') {
+          // as for the Contact itself: a redirect to the survivor's preference, or 404 when the survivor is not visible
+          const mergedInto = await survivorFor(p, rec);
+          if (!mergedInto) throw new ProblemError('not_found');
+          return { mergedInto };
+        }
+        return { body: await presentContactTime(p, await getContactTimePreference(p.tx, rec.id)) };
+      });
+      if ('mergedInto' in result)
+        return reply
+          .code(301)
+          .header('location', `/v1/contacts/${result.mergedInto}/contact-time`)
+          .header('cache-control', 'no-store')
+          .type(PROBLEM_CONTENT_TYPE)
+          .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
+      return reply.header('cache-control', 'no-store').send(result.body);
+    },
+  );
+
+  app.put<{ Params: { id: string }; Body: { preference: ContactTimePreference | null } }>(
+    '/v1/contacts/:id/contact-time',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['preference'],
+          additionalProperties: false,
+          properties: { preference: { anyOf: [{ enum: [...CONTACT_TIME_PREFERENCES] }, { type: 'null' }] } },
+        },
+        response: { 200: contactTimeSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const cur = await visible(p, req.params.id, req.id);
+        await p.access.require('contacts.manage', cur.locationId ?? undefined);
+        await assertActive(p, cur);
+        // a share lock on the Contact until commit: an erasure or a merge (which lock it exclusively) waits for this
+        // write, so a preference is never written for a Contact that is being erased or merged away
+        await lockContactShared({ tx: p.tx, clock }, cur.id);
+        const member = p.principal.kind === 'membership';
+        const saved = await setContactTimePreference(
+          p.tx,
+          clock,
+          cur.id,
+          req.body.preference,
+          member ? p.principal.id : null,
+        );
+        await audit(p.tx, {
+          actorType: member ? 'membership' : 'service_client',
+          actorId: p.principal.id,
+          action: 'contact.contact_time_set',
+          entityType: 'contact',
+          entityId: cur.id,
+          correlationId: req.id,
+          data: { time_window: req.body.preference ?? 'default' },
+        });
+        return { status: 200, body: await presentContactTime(p, saved) };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
     },
   );
 }

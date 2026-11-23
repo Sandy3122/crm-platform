@@ -10,7 +10,6 @@ export {
 } from './connections.ts';
 export { INTEGRATIONS_MANAGE, INTEGRATIONS_VIEW, registerIntegrationPermissions } from './permissions.ts';
 export { registerIntegrationRoutes } from './routes.ts';
-
 export { registerUniteKinds, type UniteKindOptions } from './unite-kinds.ts';
 export {
   type AttentionItem,
@@ -18,3 +17,4 @@ export {
   UNITE_PIN_KIND,
   type UniteSyncDeps,
 } from './unite-sync.ts';
+export { registerWhatsAppSettingsRoutes, type WhatsAppRouteDeps } from './whatsapp-routes.ts';
