@@ -481,7 +481,7 @@ export async function recordFormQuestions(
     const label =
       clean(typeof q.label === 'string' ? q.label : '')
         .trim()
-        .slice(0, MAX_LABEL) || q.key;
+        .slice(0, MAX_LABEL) || clean(q.key);
     const type =
       clean(typeof q.type === 'string' ? q.type : '')
         .trim()
@@ -491,13 +491,15 @@ export async function recordFormQuestions(
   const fresh: string[] = [];
   for (const [key, q] of byKey) {
     if (key.length < 1) continue;
-    // `xmax = 0` is true only for a row this statement inserted (an updated row has the updating transaction's id)
+    // PostgreSQL 18's RETURNING OLD: no old row means this statement inserted it (migration review L1)
     const r = await sql<{ inserted: boolean }>`
       insert into inbound.form_question (route_id, form_id, field_key, label, question_type, first_seen_at, last_seen_at)
       values (${routeId}, ${formId}, ${key}, ${q.label}, ${q.type}, ${now}, ${now})
       on conflict (tenant_id, route_id, form_id, field_key)
-      do update set label = excluded.label, question_type = excluded.question_type, last_seen_at = excluded.last_seen_at
-      returning (xmax = 0) as inserted`.execute(tx.db);
+      do update set label = excluded.label, question_type = excluded.question_type,
+                    -- two overlapping reads: the older one finishing last never moves the time back (review L2)
+                    last_seen_at = greatest(form_question.last_seen_at, excluded.last_seen_at)
+      returning (old.id is null) as inserted`.execute(tx.db);
     if (r.rows[0]?.inserted) fresh.push(key);
   }
   if (fresh.length === 0) return [];

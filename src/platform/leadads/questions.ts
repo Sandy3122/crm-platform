@@ -12,29 +12,34 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import { recordFormQuestions } from '../inbound/form-map-store.ts';
-import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
+import type { Logger, MetricsRegistry } from '../log/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isLeadAdsError } from './errors.ts';
 import type { FormQuestion, LeadAdsResolver } from './types.ts';
 
 export const READ_FORM_QUESTIONS_KIND = 'inbound.read_form_questions';
-/** A Page has a handful of forms; more than this are read on the next run (the newest Meta lists come first). */
+/**
+ * A Page has a handful of forms. Only the first this many active forms Meta lists are read, on every run (isolation
+ * review L2): a Page with more never has the rest read. Stated, accepted for launch (owner list in M5-CLOSE).
+ */
 export const MAX_FORMS_PER_READ = 50;
 const BUDGET_MS = 120_000;
 const QUICK_RETRIES = 2;
 
 export interface QuestionAlert {
   /** new questions on a connected Page's forms that no map covers yet (ids and a count only) */
-  unmapped(info: { routeId: string; count: number }): void;
+  unmapped(info: { tenantId: string; routeId: string; count: number }): void;
 }
 
-/** The production alert: one event code and one counter. */
-export function questionAlert(log: BoundLogger, metrics: MetricsRegistry): QuestionAlert {
+/** The production alert: one event code on the tenant's log line and one counter (isolation review L1). */
+export function questionAlert(logger: Logger, metrics: MetricsRegistry): QuestionAlert {
   const fresh = metrics.counter('inbound_form_question_unmapped_total');
   return {
-    unmapped({ routeId, count }) {
+    unmapped({ tenantId, routeId, count }) {
       fresh.inc({}, count);
-      log.warn('inbound.form_question_unmapped', { ref_id: routeId, count });
+      logger
+        .with({ tenantId, correlationId: routeId })
+        .warn('inbound.form_question_unmapped', { ref_type: 'inbound_route', ref_id: routeId, count });
     },
   };
 }
@@ -131,7 +136,7 @@ export function readFormQuestionsKind(
         return count;
       });
       if (fresh === undefined) return { status: 'dropped', reason: 'route_not_readable' };
-      if (fresh > 0) alert?.unmapped({ routeId, count: fresh });
+      if (fresh > 0) alert?.unmapped({ tenantId: ctx.item.tenantId, routeId, count: fresh });
       return { status: 'done' };
     },
   };
