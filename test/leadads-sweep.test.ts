@@ -43,6 +43,7 @@ const sim = createSimulatedLeadAds({ clock });
 // tenant + route -> channel, as M5-04 must key it (never the Page id alone); every resolution is recorded
 const channels = new Map<string, LeadAdsChannel>();
 const resolutions: { tenantId: string; routeId: string; pageExternalId: string }[] = [];
+const skippedAlerts: { count: number; routeId: string }[] = [];
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -52,6 +53,7 @@ beforeAll(async () => {
   registry = buildRuntime(clock).registry;
   registerLeadSweep(registry, {
     clock,
+    alert: { failing: () => undefined, skipped: (i) => skippedAlerts.push(i) },
     resolve: async (r) => {
       resolutions.push(r);
       const c = channels.get(`${r.tenantId}:${r.routeId}`);
@@ -349,6 +351,20 @@ describe('the hourly sweep with the real lister (A10 d, e)', () => {
     );
     expect(item?.state).toBe('ready');
     expect(item?.not_before?.getTime()).toBe(clock.now().getTime() + 60_000);
+  });
+
+  it('items the vendor lists but that cannot be read are not silent: the sweep alerts with the count', async () => {
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addForm({ pageId: '1280001', formId: '2280001' });
+    // every item unreadable (as if Meta changed a field format): an empty list that is NOT "no new leads"
+    const unreadable: LeadAdsChannel = {
+      ...s.channel,
+      listLeads: async () => ({ leads: [], complete: true, skipped: 3 }),
+    };
+    const routeId = await connect(A, '1280001', unreadable);
+    skippedAlerts.length = 0;
+    await drain();
+    expect(skippedAlerts).toEqual([{ count: 3, routeId }]);
   });
 
   it('the sweep kind is registered once, by the lead ads module, with a timeout above the vendor budget', () => {

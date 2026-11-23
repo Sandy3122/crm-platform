@@ -164,6 +164,8 @@ export class MetaGraphFake {
   dropCursors = false;
   /** Pages whose forms can be read but whose leads cannot (Leads Access Manager). */
   readonly leadsRefused = new Set<string>();
+  /** Subscribe and unsubscribe answer 200 with `{ success: false }`. */
+  successFalse = false;
   /** Raw items added to every lead list as they are (a malformed item from the provider). */
   readonly extraListItems: unknown[] = [];
 
@@ -206,11 +208,17 @@ export class MetaGraphFake {
       if (bad) return this.fail(res, bad);
       const forms = [...this.forms.values()]
         .filter((f) => f.pageId === id)
-        .map((f) => ({
-          id: f.formId,
-          status: f.status === 'active' ? 'ACTIVE' : f.status === 'archived' ? 'ARCHIVED' : 'DRAFT',
-          name: PLANTED.extraField,
-        }));
+        .map((f) => {
+          // only the fields asked for, as Graph does (status included only when asked)
+          const asked = new Set((url.searchParams.get('fields') ?? 'id').split(','));
+          return {
+            id: f.formId,
+            ...(asked.has('status')
+              ? { status: f.status === 'active' ? 'ACTIVE' : f.status === 'archived' ? 'ARCHIVED' : 'DRAFT' }
+              : {}),
+            name: PLANTED.extraField,
+          };
+        });
       return this.paged(res, forms, url);
     }
     if (edge === 'subscribed_apps') {
@@ -219,10 +227,12 @@ export class MetaGraphFake {
       if (req.method === 'POST') {
         if (new URLSearchParams(body).get('subscribed_fields') !== 'leadgen')
           return this.fail(res, 'invalid_request');
+        if (this.successFalse) return this.send(res, 200, { success: false });
         this.subscribed.add(id);
         return this.send(res, 200, { success: true });
       }
       if (req.method === 'DELETE') {
+        if (this.successFalse) return this.send(res, 200, { success: false });
         this.subscribed.delete(id);
         return this.send(res, 200, { success: true });
       }

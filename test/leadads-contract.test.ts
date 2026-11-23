@@ -171,6 +171,29 @@ describe('Graph client rules', () => {
     expect(page.complete).toBe(true);
   });
 
+  it('a list asked after its deadline makes no request', async () => {
+    const clock = new TestClock();
+    const h = fake.harness(graph({ clock }));
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    await expect(
+      h.channel.listLeads({ formId: FORM, since: at(0), deadline: clock.now() }),
+    ).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await expect(h.channel.listForms(PAGE, { deadline: clock.now() })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(fake.requests).toEqual([]);
+  });
+
+  it('a subscribe or unsubscribe answered with success false is not taken as done', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    fake.successFalse = true;
+    await expect(h.channel.subscribePage(PAGE)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(h.channel.unsubscribePage(PAGE)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
   it('a lead created in the same second as `since` but before it is not returned', async () => {
     const h = fake.harness(graph());
     h.seedForm({ pageId: PAGE, formId: FORM });
@@ -259,6 +282,7 @@ describe('Graph client rules', () => {
     expect(classifyGraphError(400, 190, undefined)).toBe('auth_failed');
     expect(classifyGraphError(400, 200, undefined)).toBe('permission_missing');
     expect(classifyGraphError(400, 17, undefined)).toBe('rate_limited');
+    expect(classifyGraphError(400, 341, undefined)).toBe('rate_limited');
     expect(classifyGraphError(400, 80004, undefined)).toBe('rate_limited');
     expect(classifyGraphError(400, 100, 33)).toBe('not_found');
     expect(classifyGraphError(400, 100, undefined)).toBe('invalid_request');
