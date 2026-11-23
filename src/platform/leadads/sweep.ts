@@ -14,18 +14,9 @@ import {
 } from '../inbound/sweep.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
-import type { LeadAdsChannel } from './types.ts';
+import type { LeadAdsResolver } from './types.ts';
 
-/**
- * The channel of the connection behind one routed Page. It is given the work item's tenant and route: M5-04 reads
- * that route's ACTIVE connection with `withTenant(tenantId)`, takes the secret reference from that row only, checks the
- * row's Page id equals `pageExternalId`, and never keys anything (a cache included) by the Page id alone.
- */
-export type LeadAdsResolver = (route: {
-  tenantId: string;
-  routeId: string;
-  pageExternalId: string;
-}) => Promise<LeadAdsChannel>;
+export type { LeadAdsResolver } from './types.ts';
 
 /** Until a Page connection exists (M5-04) every route answers "not connected": the sweep retries and alerts. */
 export const notConnectedResolver: LeadAdsResolver = async () => {

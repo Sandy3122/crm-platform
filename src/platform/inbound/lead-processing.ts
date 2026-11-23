@@ -12,8 +12,8 @@
 // Nothing here logs; the answers live only in this run.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
-import { isLeadAdsError, type Lead } from '../leadads/index.ts';
-import type { LeadAdsResolver } from '../leadads/sweep.ts';
+import { isLeadAdsError } from '../leadads/errors.ts';
+import type { Lead, LeadAdsResolver } from '../leadads/types.ts';
 import type { Outcome, WorkContext, WorkRegistry } from '../work/index.ts';
 import { loadFormMap, recordUnmapped } from './form-map-store.ts';
 import { applyFormMap } from './form-mapping.ts';

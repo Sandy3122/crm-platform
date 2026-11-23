@@ -101,3 +101,14 @@ export interface LeadAdsChannel {
   /** true when the Page is subscribed to this app for `leadgen`. */
   pageSubscribed(pageId: string): Promise<boolean>;
 }
+
+/**
+ * The channel of the connection behind one routed Page. It is given the work item's tenant and route: M5-04 reads
+ * that route's ACTIVE connection with `withTenant(tenantId)`, takes the secret reference from that row only, checks the
+ * row's Page id equals `pageExternalId`, and never keys anything (a cache included) by the Page id alone.
+ */
+export type LeadAdsResolver = (route: {
+  tenantId: string;
+  routeId: string;
+  pageExternalId: string;
+}) => Promise<LeadAdsChannel>;
