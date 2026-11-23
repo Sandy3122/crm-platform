@@ -128,7 +128,8 @@ async function run(
     },
     reportValidity: () => opts.valid ?? true,
     // as a browser: the consent selector finds only boxes marked data-consent
-    querySelectorAll: (sel: string) => (sel.includes('data-consent') ? boxes.filter((b) => b.consent) : boxes),
+    querySelectorAll: (sel: string) =>
+      sel.includes('data-consent') ? boxes.filter((b) => b.consent) : boxes,
     elements: { website: { value: opts.honeypot ?? '' } },
   };
   class FakeFormData {
