@@ -7,8 +7,13 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { META_WEBHOOK_PATH, verifyTokenMatches } from '../src/platform/http/routes/webhooks.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
-import { connectRoute } from '../src/platform/inbound/index.ts';
-import { INBOUND_SWEEP_KIND, scheduleSweep } from '../src/platform/inbound/sweep.ts';
+import { connectRoute, disconnectRoute } from '../src/platform/inbound/index.ts';
+import {
+  INBOUND_SWEEP_KIND,
+  SWEEP_VENDOR_BUDGET_MS,
+  scheduleSweep,
+  type VendorLeadLister,
+} from '../src/platform/inbound/sweep.ts';
 import {
   createLeadLister,
   createSimulatedLeadAds,
@@ -35,7 +40,9 @@ let api: ApiHarness;
 let registry: WorkRegistry;
 let pool: WorkerPool;
 const sim = createSimulatedLeadAds({ clock });
-const channels = new Map<string, LeadAdsChannel>(); // routeId -> channel (M5-04 reads it from the connection)
+// tenant + route -> channel, as M5-04 must key it (never the Page id alone); every resolution is recorded
+const channels = new Map<string, LeadAdsChannel>();
+const resolutions: { tenantId: string; routeId: string; pageExternalId: string }[] = [];
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -45,8 +52,9 @@ beforeAll(async () => {
   registry = buildRuntime(clock).registry;
   registerLeadSweep(registry, {
     clock,
-    resolve: async ({ routeId }) => {
-      const c = channels.get(routeId);
+    resolve: async (r) => {
+      resolutions.push(r);
+      const c = channels.get(`${r.tenantId}:${r.routeId}`);
       if (!c) throw new LeadAdsError('auth_failed');
       return c;
     },
@@ -67,9 +75,9 @@ const drain = async () => {
     n += got;
   }
 };
-const connect = async (tenant: typeof A, page: string) => {
+const connect = async (tenant: typeof A, page: string, channel: LeadAdsChannel = sim.channel) => {
   const routeId = await t.db.withConnector(tenant.tenantId, (tx) => connectRoute(tx, 'meta_leadgen', page));
-  channels.set(routeId, sim.channel);
+  channels.set(`${tenant.tenantId}:${routeId}`, channel);
   await t.db.withTenant(tenant.tenantId, (tx) => scheduleSweep(tx, registry, clock, routeId, uuidv7()));
   return routeId;
 };
@@ -162,6 +170,15 @@ describe('Meta app configuration', () => {
   });
 });
 
+const listArgs = (over: Partial<Parameters<VendorLeadLister['listLeads']>[0]> = {}) => ({
+  tenantId: 'tenant-x',
+  routeId: 'route-x',
+  pageExternalId: '1210001',
+  since: minutesAgo(60 * 48),
+  deadline: new Date(clock.now().getTime() + 60_000),
+  ...over,
+});
+
 describe('the lead lister over LeadAdsChannel', () => {
   it('hands the sweep a pointer only (no answers, no consents), for every form of the Page', async () => {
     const s = createSimulatedLeadAds({ clock });
@@ -170,12 +187,7 @@ describe('the lead lister over LeadAdsChannel', () => {
     s.controls.addLead({ ...lead('9210001', '2210001', 0), createdAt: minutesAgo(30) });
     s.controls.addLead({ ...lead('9210002', '2210002', 0), createdAt: minutesAgo(20), adId: null });
     s.controls.addLead({ ...lead('9210003', '2210001', 0), createdAt: minutesAgo(60 * 49) }); // outside 48 h
-    const lister = createLeadLister(async () => s.channel);
-    const out = await lister.listLeads({
-      routeId: 'r1',
-      pageExternalId: '1210001',
-      since: minutesAgo(60 * 48),
-    });
+    const out = await createLeadLister(async () => s.channel, clock).listLeads(listArgs());
     expect(out.map((l) => l.leadId).sort()).toEqual(['9210001', '9210002']);
     const text = JSON.stringify(out);
     expect(text).not.toContain('Synthetic Person');
@@ -189,28 +201,40 @@ describe('the lead lister over LeadAdsChannel', () => {
     });
   });
 
+  it('the resolver is given the tenant and the route, not only the Page', async () => {
+    const seen: unknown[] = [];
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addPage('1210009');
+    await createLeadLister(async (r) => {
+      seen.push(r);
+      return s.channel;
+    }, clock).listLeads(listArgs({ pageExternalId: '1210009' }));
+    expect(seen).toEqual([{ tenantId: 'tenant-x', routeId: 'route-x', pageExternalId: '1210009' }]);
+  });
+
   it('an incomplete list is an error, never a short answer', async () => {
     const s = createSimulatedLeadAds({ clock, maxLeadsPerList: 1 });
     s.controls.addForm({ pageId: '1220001', formId: '2220101' });
     s.controls.addLead({ ...lead('9220001', '2220101', 0), createdAt: minutesAgo(5) });
     s.controls.addLead({ ...lead('9220002', '2220101', 0), createdAt: minutesAgo(4) });
-    const lister = createLeadLister(async () => s.channel);
     await expect(
-      lister.listLeads({ routeId: 'r', pageExternalId: '1220001', since: minutesAgo(60) }),
+      createLeadLister(async () => s.channel, clock).listLeads(listArgs({ pageExternalId: '1220001' })),
     ).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('without a connection (until M5-04) every Page answers "not connected", and a missing route id is refused', async () => {
+  it('past its deadline the lister stops before the next call', async () => {
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addForm({ pageId: '1210001', formId: '2210001' });
     await expect(
-      createLeadLister(notConnectedResolver).listLeads({
-        routeId: 'r',
-        pageExternalId: '1',
-        since: clock.now(),
-      }),
-    ).rejects.toMatchObject({ code: 'auth_failed' });
-    await expect(
-      createLeadLister(async () => sim.channel).listLeads({ pageExternalId: '1', since: clock.now() }),
-    ).rejects.toMatchObject({ code: 'invalid_request' });
+      createLeadLister(async () => s.channel, clock).listLeads(listArgs({ deadline: clock.now() })),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(s.controls.calls()).toBe(0);
+  });
+
+  it('without a connection (until M5-04) every Page answers "not connected"', async () => {
+    await expect(createLeadLister(notConnectedResolver, clock).listLeads(listArgs())).rejects.toMatchObject({
+      code: 'auth_failed',
+    });
   });
 });
 
@@ -244,8 +268,6 @@ describe('the hourly sweep with the real lister (A10 d, e)', () => {
     expect((await inbox(A)).length).toBe(2);
     // the inbox holds the pointer, never the answers
     expect(JSON.stringify(await inbox(A))).not.toContain('Synthetic Person');
-    // tenant B sees none of it
-    expect(await inbox(B)).toEqual([]);
   });
 
   it('a form created between two runs is swept on the next run', async () => {
@@ -259,7 +281,99 @@ describe('the hourly sweep with the real lister (A10 d, e)', () => {
     expect((await inbox(B)).map((r) => r.vendor_event_id)).toEqual(['9240001']);
   });
 
-  it('the sweep kind is registered once, by the lead ads module', () => {
-    expect(registry.get(INBOUND_SWEEP_KIND).pool).toBe('b');
+  it("each tenant's sweep uses only its own route's channel, resolved with its own tenant", async () => {
+    const simA = createSimulatedLeadAds({ clock });
+    const simB = createSimulatedLeadAds({ clock });
+    simA.controls.addForm({ pageId: '1250001', formId: '2250001' });
+    simB.controls.addForm({ pageId: '1250002', formId: '2250002' });
+    simA.controls.addLead({ ...lead('9250001', '2250001', 0), createdAt: minutesAgo(5) });
+    simB.controls.addLead({ ...lead('9250002', '2250002', 0), createdAt: minutesAgo(5) });
+    const routeA = await connect(A, '1250001', simA.channel);
+    const routeB = await connect(B, '1250002', simB.channel);
+    resolutions.length = 0;
+    await drain();
+    expect(resolutions).toEqual(
+      expect.arrayContaining([
+        { tenantId: A.tenantId, routeId: routeA, pageExternalId: '1250001' },
+        { tenantId: B.tenantId, routeId: routeB, pageExternalId: '1250002' },
+      ]),
+    );
+    for (const r of resolutions)
+      expect(r.tenantId === A.tenantId ? r.routeId !== routeB : r.routeId !== routeA).toBe(true);
+    expect((await inbox(A)).map((r) => r.vendor_event_id)).toContain('9250001');
+    expect((await inbox(A)).map((r) => r.vendor_event_id)).not.toContain('9250002');
+    expect((await inbox(B)).map((r) => r.vendor_event_id)).toContain('9250002');
+    expect((await inbox(B)).map((r) => r.vendor_event_id)).not.toContain('9250001');
+  });
+
+  it('a Page disconnected while the vendor is read stores nothing and is not swept again', async () => {
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addForm({ pageId: '1260001', formId: '2260001' });
+    s.controls.addLead({ ...lead('9260001', '2260001', 0), createdAt: minutesAgo(5) });
+    let routeId = '';
+    // a channel that disconnects the route in the middle of the run, as an admin's Remove would
+    const disconnecting: LeadAdsChannel = {
+      ...s.channel,
+      listForms: async (p) => {
+        await t.db.withConnector(A.tenantId, (tx) => disconnectRoute(tx, routeId, clock));
+        return s.channel.listForms(p);
+      },
+    };
+    routeId = await connect(A, '1260001', disconnecting);
+    await drain();
+    expect((await inbox(A)).map((r) => r.vendor_event_id)).not.toContain('9260001');
+    const items = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('kind', '=', INBOUND_SWEEP_KIND)
+        .where('ref_id', '=', routeId)
+        .execute(),
+    );
+    expect(items).toEqual([{ state: 'dropped', last_error_code: 'route_not_sweepable' }]);
+  });
+
+  it('a throttled vendor is asked again at the time it named, not after the short backoff', async () => {
+    const s = createSimulatedLeadAds({ clock });
+    s.controls.addForm({ pageId: '1270001', formId: '2270001' });
+    s.controls.failNext('rate_limited'); // the simulator names now + 60 s
+    const routeId = await connect(B, '1270001', s.channel);
+    await drain();
+    const [item] = await t.db.withTenant(B.tenantId, (tx) =>
+      tx.db
+        .selectFrom('platform.work_item')
+        .select(['state', 'not_before'])
+        .where('kind', '=', INBOUND_SWEEP_KIND)
+        .where('ref_id', '=', routeId)
+        .execute(),
+    );
+    expect(item?.state).toBe('ready');
+    expect(item?.not_before?.getTime()).toBe(clock.now().getTime() + 60_000);
+  });
+
+  it('the sweep kind is registered once, by the lead ads module, with a timeout above the vendor budget', () => {
+    const kind = registry.get(INBOUND_SWEEP_KIND);
+    expect(kind.pool).toBe('b');
+    expect(kind.timeoutMs).toBeGreaterThan(SWEEP_VENDOR_BUDGET_MS + 15_000);
+    expect(kind.leaseMs).toBeGreaterThan(kind.timeoutMs);
+  });
+});
+
+describe('the handshake is rate limited per address', () => {
+  it('after the pre-sign-in limit a caller gets 429 and nothing more is checked', async () => {
+    const limited = await startApi(t.db, clock, {
+      webhooks: { appSecret: APP_SECRET, verifyToken: VERIFY },
+      registry,
+      rateLimit: { preAuthPerMinute: 2 },
+    });
+    try {
+      const q = `hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1`;
+      const codes: number[] = [];
+      for (let i = 0; i < 3; i += 1)
+        codes.push((await fetch(`${limited.base}${META_WEBHOOK_PATH}?${q}`)).status);
+      expect(codes).toEqual([403, 403, 429]);
+    } finally {
+      await limited.stop();
+    }
   });
 });

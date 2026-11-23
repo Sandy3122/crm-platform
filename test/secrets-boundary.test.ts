@@ -25,7 +25,7 @@ function revealCallers(files: Record<string, string>): string[] {
 }
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets and the Unite HTTP client call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client and the Meta Graph client call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );

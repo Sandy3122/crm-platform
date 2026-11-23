@@ -116,6 +116,61 @@ describe('Graph client rules', () => {
     await expect(h.channel.listForms(PAGE)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
+  it('a `next` link without a usable cursor is incomplete, never a short list that looks complete', async () => {
+    const h = fake.harness(graph());
+    for (let i = 0; i < 4; i += 1) h.seedForm({ pageId: PAGE, formId: `222030${i}` });
+    for (let i = 0; i < 4; i += 1) h.seedLead(lead(`999030${i}`, '2220300', 10 + i));
+    fake.dropCursors = true;
+    expect(await h.channel.listLeads({ formId: '2220300', since: at(0) })).toMatchObject({ complete: false });
+    await expect(h.channel.listForms(PAGE)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('lists ask for pointer fields only; a single read asks for the answers and the consent boxes', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    h.seedLead(lead('9990400', FORM, 5));
+    await h.channel.listLeads({ formId: FORM, since: at(0) });
+    await h.channel.readLead('9990400');
+    const [list, read] = fake.requests.map((r) => new URL(r.url).searchParams);
+    expect(list?.get('fields')).toBe('id,created_time,form_id,ad_id');
+    expect(JSON.parse(list?.get('filtering') ?? '[]')).toEqual([
+      { field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(at(0).getTime() / 1000) },
+    ]);
+    expect(read?.get('fields')?.split(',')).toEqual(
+      expect.arrayContaining([
+        'field_data',
+        'custom_disclaimer_responses',
+        'ad_id',
+        'form_id',
+        'created_time',
+      ]),
+    );
+  });
+
+  it('forms readable but leads refused (Leads Access Manager) is "no lead access"', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    expect(await h.channel.checkLeadAccess(PAGE)).toBe(true);
+    fake.leadsRefused.add(PAGE);
+    expect(await h.channel.checkLeadAccess(PAGE)).toBe(false);
+    expect(await h.channel.listForms(PAGE)).toEqual([{ formId: FORM, status: 'active' }]);
+  });
+
+  it('a malformed list item is skipped and counted; it does not stop the other leads', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    h.seedLead(lead('9990500', FORM, 5));
+    fake.extraListItems.push(
+      { id: '9990501' },
+      { created_time: 'x' },
+      { id: '9990502', created_time: '2026-11-23T08:30:00+0000', form_id: '2229999' },
+    );
+    const page = await h.channel.listLeads({ formId: FORM, since: at(0) });
+    expect(page.leads.map((l) => l.leadId)).toEqual(['9990500']);
+    expect(page.skipped).toBe(3);
+    expect(page.complete).toBe(true);
+  });
+
   it('a lead created in the same second as `since` but before it is not returned', async () => {
     const h = fake.harness(graph());
     h.seedForm({ pageId: PAGE, formId: FORM });
