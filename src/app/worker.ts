@@ -20,8 +20,9 @@ import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
+import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
-import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
+import { notConnectedResolver, questionAlert, registerLeadSweep } from '../platform/leadads/index.ts';
 import type { Logger } from '../platform/log/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -82,7 +83,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
     resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
     alert: sweepAlert(log, new MetricsRegistry()),
+    questionAlert: questionAlert(log, new MetricsRegistry()),
   });
+  // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
+  // on the tenant's log line, the work item id and a counter (also when its retries ran out)
+  runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
   // M5-06: Meta leads become Contacts and Inquiries here (the API only stores them); erased people are refused
   runtime.inbound.leads = {
     resolve: notConnectedResolver,
