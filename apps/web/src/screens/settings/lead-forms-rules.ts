@@ -125,7 +125,8 @@ export function parsePairs(text: string): { pairs: Record<string, string>; badLi
 /**
  * The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it.
  * Its body is our own contract (hosted-submission.ts): `fields` are string arrays (a repeated name keeps every answer),
- * tick boxes go in `consents` as true or false and never in `fields`, `submission_id` and `elapsed_ms` are always sent,
+ * consent boxes (marked `data-consent`) go in `consents` as true or false and never in `fields`; every other tick box is
+ * an answer and stays in `fields` (a group of boxes with one name keeps every ticked value), `submission_id` and `elapsed_ms` are always sent,
  * and `website` is the honeypot, always empty for a person.
  */
 export function embedSnippet(formKey: string, origin: string): string {
@@ -133,8 +134,8 @@ export function embedSnippet(formKey: string, origin: string): string {
   return `<form id="clinic-form">
   <label>Full name <input name="full_name" required></label>
   <label>Phone <input name="phone" type="tel" required></label>
-  <!-- A consent box: the name is the question key you map as consent.
-  <label><input type="checkbox" name="offers_ok"> I agree to be contacted about offers</label>
+  <!-- A consent box: mark it data-consent; its name is the key you map as consent. Other tick boxes are answers.
+  <label><input type="checkbox" name="offers_ok" data-consent> I agree to be contacted about offers</label>
   -->
   <input type="text" name="${HONEYPOT}" value="" autocomplete="off" tabindex="-1" aria-hidden="true"
     style="position:absolute;inset-inline-start:-10000px">
@@ -150,7 +151,7 @@ export function embedSnippet(formKey: string, origin: string): string {
     if (!form.reportValidity()) return;
     var fields = Object.create(null);
     var consents = Object.create(null);
-    form.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+    form.querySelectorAll('input[type="checkbox"][data-consent]').forEach(function (box) {
       consents[box.name] = box.checked;
     });
     new FormData(form).forEach(function (value, key) {

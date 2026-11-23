@@ -116,7 +116,7 @@ interface Sent {
 /** Runs the snippet's script against a small fake page and returns what it posted (and what it did with the answer). */
 async function run(
   entries: [string, string][],
-  boxes: { name: string; checked: boolean }[],
+  boxes: { name: string; checked: boolean; consent?: boolean }[],
   opts: { ok?: boolean; honeypot?: string; valid?: boolean } = {},
 ) {
   const code = /<script>([\s\S]*)<\/script>/.exec(embedSnippet('KEY_1', 'https://crm.example'))?.[1] ?? '';
@@ -127,7 +127,8 @@ async function run(
       handler = fn;
     },
     reportValidity: () => opts.valid ?? true,
-    querySelectorAll: () => boxes,
+    // as a browser: the consent selector finds only boxes marked data-consent
+    querySelectorAll: (sel: string) => (sel.includes('data-consent') ? boxes.filter((b) => b.consent) : boxes),
     elements: { website: { value: opts.honeypot ?? '' } },
   };
   class FakeFormData {
@@ -166,7 +167,7 @@ describe('the embed snippet', () => {
     expect(s).toContain('reportValidity()');
   });
   it('shows one commented example consent box', () => {
-    expect(s).toMatch(/<!--[^>]*\n\s*<label><input type="checkbox" name="offers_ok">/);
+    expect(s).toMatch(/<!--[^>]*\n\s*<label><input type="checkbox" name="offers_ok" data-consent>/);
   });
   it('sends a body our contract accepts: answers as arrays, consents as booleans, id and fill time', async () => {
     const [post] = await run(
@@ -174,7 +175,7 @@ describe('the embed snippet', () => {
         ['full_name', 'Test Person'],
         ['phone', '+971500000000'],
       ],
-      [{ name: 'offers_ok', checked: true }],
+      [{ name: 'offers_ok', checked: true, consent: true }],
     );
     const body = JSON.parse(post?.init.body ?? 'null');
     expect(acceptsHostedBody(body)).toBe(true);
@@ -184,6 +185,22 @@ describe('the embed snippet', () => {
     expect(body.elapsed_ms).toBe(7_000);
     expect(body.website).toBe('');
   });
+  it('a group of answer boxes with one name keeps every ticked value as an answer, never as consent', async () => {
+    const [post] = await run(
+      [['full_name', 'T']],
+      [
+        { name: 'treatment', checked: true },
+        { name: 'treatment', checked: true },
+        { name: 'treatment', checked: false },
+        { name: 'offers_ok', checked: true, consent: true },
+      ],
+    );
+    const body = JSON.parse(post?.init.body ?? '{}');
+    expect(body.fields.treatment).toEqual(['on', 'on']);
+    expect(body.consents).toEqual({ offers_ok: true });
+    expect(acceptsHostedBody(body)).toBe(true);
+  });
+
   it('keeps every answer of a repeated name', async () => {
     const [post] = await run(
       [
@@ -196,7 +213,7 @@ describe('the embed snippet', () => {
     expect(JSON.parse(post?.init.body ?? '{}').fields.treatment).toEqual(['Implants', 'Braces']);
   });
   it('sends an unticked box as false and never as an answer', async () => {
-    const [post] = await run([['full_name', 'T']], [{ name: 'offers_ok', checked: false }]);
+    const [post] = await run([['full_name', 'T']], [{ name: 'offers_ok', checked: false, consent: true }]);
     const body = JSON.parse(post?.init.body ?? '{}');
     expect(body.consents).toEqual({ offers_ok: false });
     expect(body.fields).toEqual({ full_name: ['T'] });
