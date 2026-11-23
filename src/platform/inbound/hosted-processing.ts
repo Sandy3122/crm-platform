@@ -88,7 +88,9 @@ export async function processHostedEntry(
       inboxId: entry.id,
       contactId: result.outcome === 'created' ? result.contactId : null,
       unmapped:
-        result.outcome === 'created' ? intake.unmapped : intake.unmapped.map((u) => ({ ...u, values: [] })),
+        result.outcome === 'created'
+          ? [...intake.unmapped, ...(result.unmapped ?? [])]
+          : intake.unmapped.map((u) => ({ ...u, values: [] })),
     });
   return undefined;
 }
