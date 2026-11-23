@@ -127,6 +127,65 @@ export async function connectGallabox(
     JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret }),
   );
 
+  return claimAndRegister(deps, tenantId, channel, secretRef, req);
+}
+
+/** A connect whose key pair the caller (the settings route, M4-10) has already put into the secret store. */
+export interface StoredConnectRequest {
+  readonly secretRef: string;
+  readonly accountId: string;
+  readonly channelId: string;
+  readonly displayPhone: string;
+}
+
+/**
+ * Connect a Gallabox channel from a key pair already in the secret store (the asynchronous connect of M4-10: the route
+ * stores the pair, the worker runs this outside any request transaction). The check channel is opened from the stored
+ * reference (the provider client is the only reader of the secret); the keys check (`health`) is scoped to the
+ * channel and the account, so keys that work but do not own the channel are refused before anything is claimed
+ * (M4-03 audit, item 1). The secret becomes the connection's; on any failure it is removed.
+ */
+export async function connectGallaboxStored(
+  deps: ConnectDeps,
+  tenantId: string,
+  req: StoredConnectRequest,
+): Promise<ConnectionView> {
+  const removeSecret = () =>
+    deps.secrets.remove(req.secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
+  const ok =
+    ID.test(req.accountId) &&
+    ID.test(req.channelId) &&
+    typeof req.displayPhone === 'string' &&
+    req.displayPhone.length > 0 &&
+    req.displayPhone.length <= 50;
+  if (!ok) {
+    await removeSecret();
+    throw new ConnectionError('invalid_input');
+  }
+  let channel: MessagingChannel;
+  try {
+    channel = deps.openChannel(req.secretRef, { accountId: req.accountId, channelId: req.channelId });
+    if (!(await channel.health()).ok) throw new ConnectionError('keys_refused');
+  } catch (e) {
+    await removeSecret();
+    // a secret store that cannot read the pair, or anything else unexpected before the claim: one fixed code
+    throw e instanceof ConnectionError ? e : new ConnectionError('provider_failed');
+  }
+  return claimAndRegister(deps, tenantId, channel, req.secretRef, {
+    accountId: req.accountId,
+    channelId: req.channelId,
+    displayPhone: req.displayPhone,
+  });
+}
+
+/** Steps 3 to 6 of a connect, shared by both entry points: the secret is stored, the keys were checked. */
+async function claimAndRegister(
+  deps: ConnectDeps,
+  tenantId: string,
+  channel: MessagingChannel,
+  secretRef: string,
+  req: { accountId: string; channelId: string; displayPhone: string },
+): Promise<ConnectionView> {
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
 
@@ -155,7 +214,7 @@ export async function connectGallabox(
       return { connectionId: row.id, routeId };
     });
   } catch (e) {
-    await deps.secrets.remove(secretRef).catch(() => undefined);
+    await deps.secrets.remove(secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
     if (isUniqueViolation(e)) throw new ConnectionError('channel_unavailable');
     // a value the database refuses (class 22 or 23): one fixed code, never the database's own message, which can quote a row
     if (/^2[23]/.test((e as { code?: string } | null)?.code ?? ''))
