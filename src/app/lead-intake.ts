@@ -31,44 +31,13 @@ import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
 import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/index.ts';
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
+import { isIdentified, leadIdentity } from '../platform/inbound/lead-identity.ts';
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '../platform/inbound/port.ts';
-import { normalizePhone } from '../platform/locale/index.ts';
 import { Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../platform/retention/index.ts';
 
 export const NEW_LEAD_NAME = 'Lead';
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 const REF = /^[A-Za-z0-9_.:-]{1,64}$/;
-
-async function locationOf(
-  tx: TenantTx,
-  id: string | null,
-): Promise<{ id: string; phoneCountry: string } | undefined> {
-  if (id === null) return undefined;
-  const r = await tx.db
-    .selectFrom('platform.location')
-    .select(['id', 'phone_country'])
-    .where('id', '=', id)
-    .executeTakeFirst();
-  return r && { id: r.id, phoneCountry: r.phone_country };
-}
-
-async function firstLocation(tx: TenantTx): Promise<{ id: string; phoneCountry: string } | undefined> {
-  const r = await tx.db
-    .selectFrom('platform.location')
-    .select(['id', 'phone_country'])
-    .orderBy('created_at')
-    .orderBy('id')
-    .limit(1)
-    .executeTakeFirst();
-  return r && { id: r.id, phoneCountry: r.phone_country };
-}
-
-const normEmail = (raw: string | null): string | undefined => {
-  if (raw === null) return undefined;
-  const v = raw.trim().toLowerCase();
-  return EMAIL.test(v) ? v : undefined;
-};
 
 function nameOf(c: LeadIntakeRequest['intake']['contact']): string {
   const full = c.fullName ?? [c.firstName, c.lastName].filter((x) => x !== null).join(' ');
@@ -100,7 +69,9 @@ async function customValuesOf(
       def.unique ||
       def.externalOwner !== null
     ) {
-      fail('no_mapping');
+      // listed so the admin sees the mapping does not work, but never with the answer: a restricted (health) field's
+      // value must not be copied outside the one field-visibility point (isolation review L4)
+      unmapped.push({ fieldKey: f.fieldKey, values: [], reason: 'no_mapping' });
       continue;
     }
     if (Object.hasOwn(changes, def.id)) {
@@ -149,15 +120,11 @@ export function createLeadIntake(deps: {
         actor: { actorType: 'system', actorId: null, correlationId: req.correlationId },
         origin: 'integration',
       };
-      // the mapped Location must exist in this tenant (a map could name any uuid)
-      const mapped = await locationOf(tx, intake.locationId);
-      const first = mapped ?? (await firstLocation(tx));
-      const phone =
-        intake.contact.phone === null
-          ? undefined
-          : normalizePhone(intake.contact.phone, first?.phoneCountry ?? '')?.e164;
-      const email = normEmail(intake.contact.email);
-      if (phone === undefined && email === undefined) return { outcome: 'not_identified' };
+      // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
+      const who = await leadIdentity(tx, intake);
+      if (!isIdentified(who)) return { outcome: 'not_identified' };
+      const { phone, email, mapped } = who;
+      const first = who.mapped ?? who.first;
 
       if (deps.keys) {
         if (phone !== undefined && (await isErasedValue(tx, deps.keys, 'phone', phone)))
@@ -237,7 +204,15 @@ export function createLeadIntake(deps: {
               ? undefined
               : points.find((p) => p.kind === k.contactPoint && p.value === value);
           // the ticked box covers this point only, and only when it is on this Contact
-          if (point === undefined) continue;
+          if (point === undefined) {
+            // the box names a point this Contact does not have (rejected or not given): listed, never consent
+            custom.unmapped.push({
+              fieldKey: k.checkboxKey,
+              values: [],
+              reason: 'consent_without_contact_point',
+            });
+            continue;
+          }
           await recordConsent(
             { ...c, clock: consentClock },
             {

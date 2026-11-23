@@ -16,6 +16,7 @@
 //   * A submission that gives no phone and no e-mail under the form's map is refused (400 `not_identified`): it could
 //     never become a Contact, and the website's server can say so to its user.
 //   * The answers are personal data: nothing here logs them; the audit row and the work item hold ids only.
+
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
@@ -30,6 +31,7 @@ import {
 } from '../../platform/inbound/hosted-processing.ts';
 import { readFormAnswers } from '../../platform/inbound/hosted-submission.ts';
 import { getHostedForm, storeInboxEntry } from '../../platform/inbound/index.ts';
+import { isIdentified, leadIdentity } from '../../platform/inbound/lead-identity.ts';
 import { enqueueInboxProcessing } from '../../platform/inbound/process.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { FORMS_SUBMIT } from './permissions.ts';
@@ -111,7 +113,9 @@ export function registerFormSubmissionRoute(
         const form = (await getHostedForm(p.tx, b.form_key)) ?? null;
         if (!form) throw new ProblemError('not_found');
         const map = await loadFormMap(p.tx, { hostedFormId: form.id }, HOSTED_FORM_ID, null);
-        if (!applyFormMap(read.answers, read.checkboxes, map).identified)
+        // the exact rule processing applies (lead-identity.ts): an accepted submission is never dropped later for a
+        // phone or an e-mail the sender could have been told about now
+        if (!isIdentified(await leadIdentity(p.tx, applyFormMap(read.answers, read.checkboxes, map))))
           throw refuse('fields', 'not_identified');
         const stored = await storeInboxEntry(p.tx, {
           hostedFormId: form.id,
