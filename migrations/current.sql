@@ -675,5 +675,39 @@ end
 $inbox_lead_outcome$;
 grant update (lead_outcome) on inbound.inbox to crm_app;
 
+----------------------------------------------------------------------------------------------
+-- 13g. M5-05 (PADR-037 `05c` 65, 81): the questions of a connected Page's Meta lead forms, read from Meta after each
+--      hourly sweep, so a new question (a new opt-in box included) is listed for mapping before any lead answers it.
+--      Keyed by the field key, never the label (a renamed label keeps its mapping); the label is shown to the admin
+--      only. Form configuration, no personal data: no erasure hook. Kept apart from the unmapped answers, which are one
+--      row per lead.
+----------------------------------------------------------------------------------------------
+do $form_question$
+begin
+  if to_regclass('inbound.form_question') is not null then
+    return;
+  end if;
+  create table inbound.form_question (
+    tenant_id     uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id            uuid not null default uuidv7(),
+    route_id      uuid not null,
+    form_id       text not null check (form_id ~ '^[0-9A-Za-z_-]{1,64}$'),
+    field_key     text not null check (length(field_key) between 1 and 200),
+    label         text not null check (length(label) between 1 and 500),
+    question_type text not null check (length(question_type) between 1 and 50),
+    first_seen_at timestamptz not null,
+    last_seen_at  timestamptz not null,
+    primary key (tenant_id, id),
+    foreign key (tenant_id, route_id) references inbound.route (tenant_id, id),
+    unique (tenant_id, route_id, form_id, field_key)
+  );
+  call platform.protect_tenant_table('inbound.form_question');
+end
+$form_question$;
+-- written by the question reader (crm_app, in the work item's tenant), read by the admin; never deleted (a question
+-- Meta no longer lists keeps its last_seen_at)
+grant select, insert on inbound.form_question to crm_app;
+grant update (label, question_type, last_seen_at) on inbound.form_question to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
