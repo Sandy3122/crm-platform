@@ -136,8 +136,18 @@ describe('a website form entry becomes a Contact and an Inquiry', () => {
     expect(stored).toMatchObject({ hosted_form_id: formA, processed: false });
     await drain();
     expect((await entries(A)).find((e) => e.id === stored?.id)?.processed).toBe(true);
-    // the answers now live in erasable records: the inbox copy is cleared (no unerasable copy of the visitor's answers)
-    expect((await entries(A)).find((e) => e.id === stored?.id)?.payload).toEqual({ cleared: true });
+    // the inbox never held the answers (it is never rewritten), and their separate copy is gone once processed: the
+    // answers now live only in records an erasure reaches
+    const done = (await entries(A)).find((e) => e.id === stored?.id);
+    expect(JSON.stringify(done?.payload)).not.toContain('Synthetic Website Person');
+    const kept = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.hosted_submission')
+        .select('inbox_id')
+        .where('inbox_id', '=', stored?.id as string)
+        .execute(),
+    );
+    expect(kept).toEqual([]);
     const [contactId, ...more] = await contactsByPhone(A, '+971500000801');
     expect(more).toEqual([]);
     const inquiries = await inquiriesOf(A, contactId as string);

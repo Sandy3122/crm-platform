@@ -8,11 +8,12 @@ import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { recordUnmapped, setFieldMapping } from '../../src/platform/inbound/form-map-store.ts';
+import { storeHostedAnswers } from '../../src/platform/inbound/hosted-processing.ts';
 import { connectRoute, storeInboxEntry } from '../../src/platform/inbound/index.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
 type Side = { tenantId: string; routeId: string; inboxId: string; contactId: string };
-const EXPECTED = ['inbound.form_field_map', 'inbound.unmapped_answer'];
+const EXPECTED = ['inbound.form_field_map', 'inbound.unmapped_answer', 'inbound.hosted_submission'];
 const clock = new TestClock('2026-11-23T08:00:00Z');
 let t: TestDb;
 let A: Side;
@@ -43,6 +44,23 @@ async function seed(name: string): Promise<Side> {
       unmapped: [{ fieldKey: 'story', values: ['synthetic answer'], reason: 'no_mapping' }],
     });
     return e.id;
+  });
+  // a website submission's answers, kept apart from the inbox until processed (block 13e)
+  await t.db.withTenant(tn.tenantId, async (tx) => {
+    const form = await tx.db
+      .insertInto('inbound.hosted_form')
+      .values({ form_key: `a1m5-${n}`, allowed_origins: ['https://clinic.example.com'] } as never)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const e = await storeInboxEntry(tx, {
+      hostedFormId: form.id,
+      system: 'hosted_form',
+      vendorEventId: `${form.id}:sub-a1m5-0${n}`,
+      eventType: 'form.submitted',
+      payload: { submission_id: `sub-a1m5-0${n}` },
+      source: 'hosted_form',
+    });
+    await storeHostedAnswers(tx, e.id, { submission_id: `sub-a1m5-0${n}`, fields: { story: ['synthetic'] } });
   });
   return { tenantId: tn.tenantId, routeId, inboxId, contactId };
 }
@@ -124,7 +142,8 @@ describe('A1 M5 tables (migration block 13)', () => {
   it('without a tenant context nothing of either table is visible', async () => {
     const n = await t.db.withPlatform((tx) =>
       sql<{ n: string }>`select (select count(*) from inbound.form_field_map)
-                            + (select count(*) from inbound.unmapped_answer) as n`.execute(tx.db),
+                            + (select count(*) from inbound.unmapped_answer)
+                            + (select count(*) from inbound.hosted_submission) as n`.execute(tx.db),
     );
     expect(Number(n.rows[0]?.n)).toBe(0);
   });
