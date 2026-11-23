@@ -79,7 +79,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the hourly lead sweep (M5-03) with a real alert; every Page answers "not connected" until M5-04 adds the connection
   registerLeadSweep(runtime.registry, {
     clock,
-    resolve: notConnectedResolver,
+    // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
+    resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
     alert: sweepAlert(log, new MetricsRegistry()),
   });
   // M5-06: Meta leads become Contacts and Inquiries here (the API only stores them); erased people are refused

@@ -157,6 +157,14 @@ export function createLeadIntake(deps: {
           await addContactPoint(c, contactId, { kind: 'phone', value: phone, primary: true });
         if (email !== undefined)
           await addContactPoint(c, contactId, { kind: 'email', value: email, primary: phone === undefined });
+      } else {
+        // a known person gave a phone or e-mail they did not have yet (matched on the other one): it is added, never
+        // dropped, so staff can reach them and a ticked box can bind to it (milestone review M1)
+        const have = await listContactPoints(tx, contactId);
+        if (phone !== undefined && !have.some((pt) => pt.kind === 'phone' && pt.value === phone))
+          await addContactPoint(c, contactId, { kind: 'phone', value: phone });
+        if (email !== undefined && !have.some((pt) => pt.kind === 'email' && pt.value === email))
+          await addContactPoint(c, contactId, { kind: 'email', value: email });
       }
 
       const custom = deps.permissions

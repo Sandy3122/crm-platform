@@ -233,7 +233,11 @@ export function composeRuntime(
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
-  registerLeadSweep(registry, { clock, resolve: notConnectedResolver });
+  // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
+  registerLeadSweep(registry, {
+    clock,
+    resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
+  });
   // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
   // until M5-04 resolves a route to its connection. composeApi adds the erasure fingerprint keys.
   runtime.inbound.leads = {
