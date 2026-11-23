@@ -9,6 +9,7 @@ export {
   parseGraphTime,
 } from './graph.ts';
 export { createSimulatedLeadAds, type SimulatorControls, type SimulatorOptions } from './simulator.ts';
+export { createLeadLister, type LeadAdsResolver, notConnectedResolver, registerLeadSweep } from './sweep.ts';
 export type {
   FormQuestion,
   FormStatus,

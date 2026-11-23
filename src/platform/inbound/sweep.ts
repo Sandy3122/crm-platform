@@ -1,6 +1,6 @@
 // Sweep of lost webhooks (PADR-045): once an hour per connected Page, read the vendor's own list of leads from
 // the last 48 hours and enter whatever the inbox lacks, marked source 'sweep'. The vendor call is behind a seam
-// (VendorLeadLister): tests give a fake; the real Meta Graph client arrives with M11 and is registered then.
+// (VendorLeadLister): tests give a fake; the real lister over the Meta Graph client is src/platform/leadads/sweep.ts (M5-03).
 // WhatsApp has no list call, so it gets only an absence-of-traffic alert (not built here).
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
@@ -44,10 +44,10 @@ export interface VendorLead {
 
 /** The vendor's own list of leads for one Page (Meta: every form of the Page, filtered by time created). */
 export interface VendorLeadLister {
-  listLeads(args: { pageExternalId: string; since: Date }): Promise<VendorLead[]>;
+  listLeads(args: { routeId?: string; pageExternalId: string; since: Date }): Promise<VendorLead[]>;
 }
 
-/** Start the hourly sweep for a connected Page. Call it where the route is connected (the M11 sign-in callback). */
+/** Start the hourly sweep for a connected Page. Call it where the route is connected (the M5-04 Page connect). */
 export async function scheduleSweep(
   tx: TenantTx,
   registry: WorkRegistry,
@@ -108,6 +108,7 @@ export function inboundSweepKind(
       let leads: VendorLead[];
       try {
         leads = await lister.listLeads({
+          routeId,
           pageExternalId: route.external_id,
           since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
         });
