@@ -24,3 +24,6 @@ apps/web/tests/**/*-darwin.png
 
 # Vendor documents and the handover note: the note holds real sandbox credentials (owner, 2026-11-14)
 docs/unite-conversations/
+
+# vitest / Playwright output at the repository root
+test-results/
