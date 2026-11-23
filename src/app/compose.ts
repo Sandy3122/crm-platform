@@ -90,6 +90,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
+import { createLeadIntake } from './lead-intake.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 
@@ -231,6 +232,9 @@ export function composeRuntime(
   registerUniteKinds(registry, { clock, bus, ...unite });
   // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
   registerLeadSweep(registry, { clock, resolve: notConnectedResolver });
+  // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
+  // until M5-04 resolves a route to its connection. composeApi adds the erasure fingerprint keys.
+  runtime.inbound.leads = { resolve: notConnectedResolver, intake: createLeadIntake({ clock }) };
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
@@ -392,6 +396,11 @@ export function composeApi(deps: {
   const keys = config.retention.fingerprintRootKey
     ? fingerprintKeys(config.retention.fingerprintRootKey)
     : undefined;
+  // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
+  runtime.inbound.leads = {
+    resolve: notConnectedResolver,
+    intake: createLeadIntake({ clock, ...(keys ? { keys } : {}) }),
+  };
   registerErasureRoutes(server.app, server.pipeline, {
     clock,
     registry,
