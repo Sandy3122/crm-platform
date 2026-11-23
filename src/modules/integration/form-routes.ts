@@ -10,6 +10,7 @@
 // every Contact of the tenant (`contacts.view`, tenant-wide); for anyone else the list is empty.
 // Audit rows hold ids and codes only: never a form key, a target, an origin or a sample. Refusals are 400 `bad_request`
 // with an errors[] code (no new Problem code).
+// Also the leads that need attention (lead-attention.ts): ids, codes and times only, `integrations.view`.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
@@ -20,11 +21,13 @@ import {
   clearUnmappedOfField,
   type FieldMapping,
   FormMapError,
+  type FormQuestionView,
   type FormSource,
   formSourceExists,
   HOSTED_FORM_ID,
   isFormId,
   listFieldMappings,
+  listFormQuestions,
   listUnmapped,
   type MapTarget,
   parseTarget,
@@ -44,10 +47,12 @@ import {
   settingsProblem,
   updateHostedForm,
 } from '../../platform/inbound/hosted-forms.ts';
+import { type LeadAttentionItem, listLeadsNeedingAttention } from '../../platform/inbound/lead-attention.ts';
 import { INTEGRATIONS_MANAGE as MANAGE, INTEGRATIONS_VIEW as VIEW } from './permissions.ts';
 
 const HOSTED = '/v1/integrations/hosted-forms';
 const LEAD_ROUTES = '/v1/integrations/lead-ads/routes';
+const ATTENTION = '/v1/integrations/lead-attention';
 /** tenant-wide read of every Contact (the Contact module's permission): the gate for answer samples */
 const CONTACTS_VIEW = 'contacts.view';
 const DEFAULT_FORM_RATE = 60;
@@ -77,13 +82,42 @@ const fieldMapSchema = obj({
   target: { type: 'object', additionalProperties: true },
   updated_at: S,
 });
-const unmappedSchema = obj({
+// `label` (a Meta form whose questions were read; null otherwise) came later, so it is not required
+const unmappedSchema = {
+  type: 'object',
+  required: ['form_id', 'field_key', 'reason', 'count', 'last_seen', 'samples'],
+  properties: {
+    form_id: S,
+    label: { type: ['string', 'null'] },
+    field_key: S,
+    reason: S,
+    count: INT,
+    last_seen: S,
+    samples: { type: 'array', items: S },
+  },
+} as const;
+const questionSchema = obj({
   form_id: S,
   field_key: S,
-  reason: S,
-  count: INT,
+  label: S,
+  type: S,
+  mapped: { type: 'boolean' },
+  standard: { type: 'boolean' },
+  first_seen: S,
   last_seen: S,
-  samples: { type: 'array', items: S },
+});
+const NULLABLE = { type: ['string', 'null'] } as const;
+const attentionSchema = obj({
+  inbox_id: S,
+  system: S,
+  route_id: NULLABLE,
+  hosted_form_id: NULLABLE,
+  external_id: S,
+  arrived_by: S,
+  received_at: S,
+  status: S,
+  reason: NULLABLE,
+  next_try_at: NULLABLE,
 });
 const ORIGINS = {
   type: 'array',
@@ -129,11 +163,36 @@ const presentMapping = (formId: string, m: FieldMapping) => ({
 });
 const presentUnmapped = (u: UnmappedSummary, samples: boolean) => ({
   form_id: u.formId,
+  label: u.label,
   field_key: u.fieldKey,
   reason: u.reason,
   count: u.count,
   last_seen: u.lastSeen.toISOString(),
   samples: samples ? [...u.samples] : [],
+});
+
+const presentAttention = (a: LeadAttentionItem) => ({
+  inbox_id: a.inboxId,
+  system: a.system,
+  route_id: a.routeId,
+  hosted_form_id: a.hostedFormId,
+  external_id: a.externalId,
+  arrived_by: a.arrivedBy,
+  received_at: a.receivedAt.toISOString(),
+  status: a.status,
+  reason: a.reason,
+  next_try_at: a.nextTryAt ? a.nextTryAt.toISOString() : null,
+});
+
+const presentQuestion = (q: FormQuestionView) => ({
+  form_id: q.formId,
+  field_key: q.fieldKey,
+  label: q.label,
+  type: q.type,
+  mapped: q.mapped,
+  standard: q.standard,
+  first_seen: q.firstSeen.toISOString(),
+  last_seen: q.lastSeen.toISOString(),
 });
 
 /** The API target (snake_case) in the store's shape; the store checks it again (`parseTarget`). */
@@ -318,6 +377,23 @@ export function registerFormSettingsRoutes(
     },
   );
 
+  // ---- leads that need attention (M5 close note gap 2) -------------------------------------------------------------
+  // Meta leads and website submissions that have not become records some time after they arrived: dead (processing
+  // gave up) or waiting (asked again later). Ids, codes and times only, never an answer.
+
+  app.get(
+    ATTENTION,
+    { schema: { response: { 200: obj({ data: { type: 'array', items: attentionSchema }, total: INT }) } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await p.access.require(VIEW);
+        const page = await listLeadsNeedingAttention(p.tx, clock.now());
+        return { data: page.items.map(presentAttention), total: page.total };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
   // ---- field maps and unmapped answers, for a hosted form and for a Meta Page's form ------------------------------
 
   /** The source and form named by the path, or 404 (another tenant's, unknown and malformed alike). */
@@ -346,6 +422,21 @@ export function registerFormSettingsRoutes(
       unmapped: `${LEAD_ROUTES}/:id/unmapped-answers`,
     },
   ];
+
+  // a connected Page's form questions as Meta last listed them (read after each hourly sweep), mapped or not: a new
+  // question appears here before any lead answers it (M5-05). Labels and keys only, never an answer.
+  app.get<{ Params: { id: string } }>(
+    `${LEAD_ROUTES}/:id/questions`,
+    { schema: { response: { 200: list(questionSchema) } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await p.access.require(VIEW);
+        const s = await sourceOr404(p, 'route', { id: req.params.id, formId: HOSTED_FORM_ID });
+        return { data: (await listFormQuestions(p.tx, s.entityId)).map(presentQuestion) };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
 
   for (const f of families) {
     app.get<{ Params: SourceParams }>(
