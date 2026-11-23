@@ -6793,6 +6793,56 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-attention:
+    get:
+      operationId: listLeadsNeedingAttention
+      tags: [Integrations]
+      summary: Leads that need attention
+      description: >
+        Needs `integrations.view`. Meta leads and website submissions that have not become a Contact and an Inquiry
+        15 minutes or more after they arrived: `needs_action` (processing gave up; `reason` says why, for example
+        `lead_not_identified` or `route_disconnected`), `waiting` (asked again at `next_try_at`, for example a Page
+        whose access is gone), `in_progress` or `unknown`. The ones that need action first, then the oldest. At most
+        100 entries; `total` counts them all. Ids, codes and times only: never an answer, a name, a phone or an
+        e-mail. `external_id` is Meta's lead id or the website's submission id.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadAttentionList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/routes/{id}/questions:
+    get:
+      operationId: listLeadFormQuestions
+      tags: [Integrations]
+      summary: The questions of a connected Page's lead forms
+      description: >
+        Needs `integrations.view`. The questions Meta lists for the Page's active forms, read after each hourly sweep,
+        keyed by the field key (a renamed label keeps its mapping). `mapped` says a map covers it; `standard` marks a
+        name, phone or e-mail question the platform maps itself. A new question appears here before any lead answers
+        it. Labels and keys only, never an answer. Another tenant's route, an unknown id and a malformed id answer the
+        same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadFormQuestionList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps:
     get:
       operationId: listLeadFormFieldMaps
@@ -9336,6 +9386,9 @@ components:
       additionalProperties: false
       properties:
         form_id: { type: string }
+        label:
+          type: [string, 'null']
+          description: The question's label as Meta last listed it (a Meta form whose questions were read); shown only, never a key.
         field_key: { type: string }
         reason:
           type: string
@@ -9349,6 +9402,47 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/UnmappedAnswer' } }
+    LeadFormQuestion:
+      type: object
+      required: [form_id, field_key, label, type, mapped, standard, first_seen, last_seen]
+      additionalProperties: false
+      properties:
+        form_id: { type: string }
+        field_key: { type: string }
+        label: { type: string }
+        type: { type: string, description: "Meta's question type, for example CUSTOM or PHONE." }
+        mapped: { type: boolean }
+        standard: { type: boolean }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    LeadFormQuestionList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/LeadFormQuestion' } }
+    LeadAttention:
+      type: object
+      required: [inbox_id, system, route_id, hosted_form_id, external_id, arrived_by, received_at, status, reason, next_try_at]
+      additionalProperties: false
+      properties:
+        inbox_id: { type: string, format: uuid }
+        system: { type: string, enum: [meta_leadgen, hosted_form] }
+        route_id: { type: [string, 'null'], format: uuid, description: 'The Meta Page route (Meta leads).' }
+        hosted_form_id: { type: [string, 'null'], format: uuid, description: 'The website form (website submissions).' }
+        external_id: { type: string }
+        arrived_by: { type: string, enum: [webhook, sweep, hosted_form] }
+        received_at: { type: string, format: date-time }
+        status: { type: string, enum: [needs_action, waiting, in_progress, unknown] }
+        reason: { type: [string, 'null'], description: 'The processing error code, when there is one.' }
+        next_try_at: { type: [string, 'null'], format: date-time }
+    LeadAttentionList:
+      type: object
+      required: [data, total]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/LeadAttention' } }
+        total: { type: integer, minimum: 0 }
     FormSubmission:
       type: object
       required: [form_key, submission_id, fields]
