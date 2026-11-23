@@ -66,6 +66,7 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
+import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   assertConnectionRequestKindRegistered,
@@ -216,6 +217,8 @@ export function composeRuntime(
   registerCompanyKinds(registry);
   // the Unite poll: the API enqueues it when a Location is bound, the worker runs it
   registerUniteKinds(registry, { clock, bus, ...unite });
+  // the hourly lead sweep (M5-03): the API enqueues it when a Page is connected (M5-04), the worker runs it
+  registerLeadSweep(registry, { clock, resolve: notConnectedResolver });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
@@ -270,6 +273,10 @@ export function composeApi(deps: {
     registry,
     permissions,
     ...(deps.identity ? { identity: deps.identity } : {}),
+    // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
+    ...(config.meta
+      ? { webhooks: { appSecret: config.meta.appSecret, verifyToken: config.meta.verifyToken } }
+      : {}),
     // the Gallabox webhook receiver exists only with a park key: without it no provider can reach this platform
     // a status event of one of our own sends is applied through the runtime's one send path (M4 review M1)
     ...(config.http.webhookParkKey

@@ -20,6 +20,8 @@ import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
+import { sweepAlert } from '../platform/inbound/sweep.ts';
+import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
 import type { Logger } from '../platform/log/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -71,6 +73,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // module work kinds (the API registers the same set to enqueue them)
   registerContactKinds(runtime.registry, db);
   registerCompanyKinds(runtime.registry);
+  // the hourly lead sweep (M5-03) with a real alert; every Page answers "not connected" until M5-04 adds the connection
+  registerLeadSweep(runtime.registry, {
+    clock,
+    resolve: notConnectedResolver,
+    alert: sweepAlert(log, new MetricsRegistry()),
+  });
   // messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
   registerMessagingKinds(runtime.registry, {
     clock,
