@@ -1056,6 +1056,14 @@ export interface FormFieldMapTable {
   updated_at: Generated<Date>;
 }
 
+/** M5-08: a website submission's answers, apart from the inbox (deleted once processed; block 13e). */
+export interface HostedSubmissionTable {
+  tenant_id: TenantId;
+  inbox_id: string;
+  answers: unknown;
+  created_at: Generated<Date>;
+}
+
 /** M5-05: an answer no map covered, kept raw for re-mapping (personal data; erased with the Contact). */
 export interface UnmappedAnswerTable {
   tenant_id: TenantId;
@@ -1725,4 +1733,5 @@ export interface DB {
   'inbound.hosted_form': HostedFormTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
+  'inbound.hosted_submission': HostedSubmissionTable;
 }

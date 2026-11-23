@@ -632,11 +632,31 @@ grant select, insert, delete on inbound.unmapped_answer to crm_app;
 grant update (contact_id) on inbound.unmapped_answer to crm_app;
 
 ----------------------------------------------------------------------------------------------
--- 13e. M5-08 (M5-05 isolation review M3): a website submission's answers are the inbox entry's payload. Once the entry is
---      processed they live in records an erasure reaches, so processing clears the payload: crm_app may update that
---      one column (the inbox is not append-only; nothing else about an entry changes).
+-- 13e. M5-08 (isolation review M3, milestone review H1): a website submission's answers are kept apart from the inbox,
+--      in their own row keyed by the inbox entry, so the inbox stays the untouched record (crm_app never rewrites a
+--      stored payload, A10) and processing deletes the answers once they live in records an erasure reaches. The
+--      inbox entry holds the submission id only, as a Meta entry holds a pointer. (The revoke undoes an earlier draft
+--      of this block on a development database; it is a no-op on a fresh one.)
 ----------------------------------------------------------------------------------------------
-grant update (payload) on inbound.inbox to crm_app;
+revoke update (payload) on inbound.inbox from crm_app;
+do $hosted_submission$
+begin
+  if to_regclass('inbound.hosted_submission') is not null then
+    return;
+  end if;
+  create table inbound.hosted_submission (
+    tenant_id  uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    inbox_id   uuid not null,
+    answers    jsonb not null check (jsonb_typeof(answers) = 'object' and pg_column_size(answers) <= 65536),
+    created_at timestamptz not null default now(),
+    primary key (tenant_id, inbox_id),
+    foreign key (tenant_id, inbox_id) references inbound.inbox (tenant_id, id)
+  );
+  call platform.protect_tenant_table('inbound.hosted_submission');
+end
+$hosted_submission$;
+-- stored by the submit route, read and deleted by processing; never changed
+grant select, insert, delete on inbound.hosted_submission to crm_app;
 
 ----------------------------------------------------------------------------------------------
 -- 13f. M5-06 (isolation review M3): what a processed lead made, on its inbox entry, so a lead that creates nothing is
