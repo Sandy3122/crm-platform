@@ -55,7 +55,7 @@ section 3. Low items left open by choice are in TASKS-M5.md.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| 1 | Split the pending migration: commit 000039 (M4, blocks 1 to 12) and make block 13 (M5) 000040 | Do it now (steps on PR #94); the agent's `db:commit` is refused by the permission system |
+| 1 | Split the pending migration: commit 000039 (M4, blocks 1 to 12) and make block 13 (M5, now 13a to 13g) 000040. **000040 must set `schema_version` to 40, and `SUPPORTED_SCHEMA` in `src/platform/db/schema-version.ts` must become `{ min: 40, latest: 40 }`** (this build reads `inbound.form_question`; migration review 2026-11-23 late) | Do it now (steps on PR #94); the agent's `db:commit` is refused by the permission system |
 | 2 | The three `tools/checks/` edits (connector writes for the Page connection, a second connector file, the router's hosted-form read) | Approve; they unblock M5-04 and M5-07 (diffs on PR #94) |
 | 3 | The coverage proofs count every pending table as their own (`a1-m3`, `a1-m4`, `a1-m8` red) | Approve the fix on PR #94: count pending tables only while the milestone's own migration is uncommitted |
 | 4 | A list and an alert for leads in the dead letters (gap 2) | Built (API and alert); a screen follows. Later: a partial index on `platform.work_item (tenant_id, ref_id)` and a work-item purge when the table grows |
@@ -64,6 +64,8 @@ section 3. Low items left open by choice are in TASKS-M5.md.
 | 7 | A name alone does not identify a person (no Contact without a phone or e-mail) | Confirm |
 | 8 | The web bundle limit (474.8 against 420 kB) | Raise "all JavaScript" to 480 kB (all new code is lazy; the entry chunk is unchanged) or cut code |
 | 9 | Start the platform's Meta app, business verification and App Review | Now (they take weeks) |
+| 11 | Drop the scratch database `crm_audit_lateral_scratch` in the local `crm-platform-postgres-1` (synthetic data; made by the isolation audit to measure the lead-attention query; the guard hook refused the agent's drop) | `docker compose exec postgres dropdb -U postgres crm_audit_lateral_scratch` |
+| 12 | A Page with more than 50 active forms has only its first 50 read for new questions; each hourly sweep re-reads every form | Accept for launch; read only new or changed forms (or less often) before many Pages are connected |
 | 10 | Merge PR #94 | After items 1 to 3; M5 is released to `prod` only when M5-04 and M5-07 are done |
 
 ## 5. Final run

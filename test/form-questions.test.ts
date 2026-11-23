@@ -57,7 +57,7 @@ let viewerA: string;
 let viewerB: string;
 const sim = createSimulatedLeadAds({ clock });
 const channels = new Map<string, LeadAdsChannel>();
-const said: { routeId: string; count: number }[] = [];
+const said: { tenantId: string; routeId: string; count: number }[] = [];
 
 const Q = (key: string, label: string, type = 'CUSTOM'): FormQuestion => ({ key, label, type });
 let seq = 0;
@@ -165,7 +165,7 @@ describe('reading a Page form questions', () => {
   });
 
   it('says once that one new question is unmapped (not the standard or mapped ones); a second read says nothing', async () => {
-    expect(said).toEqual([{ routeId: routeA, count: 1 }]);
+    expect(said).toEqual([{ tenantId: A.tenantId, routeId: routeA, count: 1 }]);
     await reread(A, routeA);
     expect(said).toHaveLength(1);
   });
@@ -216,7 +216,7 @@ describe('reading a Page form questions', () => {
       ],
     });
     await reread(A, routeA);
-    expect(said.at(-1)).toEqual({ routeId: routeA, count: 1 });
+    expect(said.at(-1)).toEqual({ tenantId: A.tenantId, routeId: routeA, count: 1 });
     expect((await questions(A, routeA)).find((q) => q.fieldKey === 'whatsapp_updates')).toMatchObject({
       label: 'Send me offers on WhatsApp',
       mapped: false,
