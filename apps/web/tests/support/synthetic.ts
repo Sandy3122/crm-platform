@@ -115,6 +115,11 @@ export async function mockApi(page: Page, handlers: Record<string, Answer>): Pro
   const all: Record<string, Answer> = {
     '/v1/locations': page1([location()]),
     '/v1/inquiry-stages': list([stage(1, 'open'), stage(2, 'won')]),
+    // the Contact screen reads the contact-time preference: a neutral default, so no spec reaches the 500 fallback for it
+    '/v1/contacts/:id/contact-time': (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { contact_id: id('contact', 1), preference: null, effective: 'any', updated_at: null } })
+        : route.fulfill({ status: 405, body: '' }),
     ...handlers,
   };
   await page.route(/\/v1\/(?!auth\/)/, serverError); // the fallback: registered first, so it is tried last
