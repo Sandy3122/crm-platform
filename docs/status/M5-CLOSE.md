@@ -68,4 +68,16 @@ section 3. Low items left open by choice are in TASKS-M5.md.
 
 ## 5. Final run
 
-Filled in below after the last full run (run alone, with no other test load).
+`npm run ci` on the branch, run alone (2026-11-23 evening):
+
+- PASS: lint, types, repo rules, knowledge index, dependency audit, migrations + catalog (from empty), web build,
+  telemetry privacy test (app log, metrics, traces, errors, postgres covered), OpenAPI lint.
+- boundaries: one import cycle in the Lead forms page; fixed after the run (commit "the list path lives with the
+  words"), `npm run boundaries` green.
+- isolation suite, proofs, tests: 3,493 passed, 10 failed. Seven were the known connection-limit flake ("too many
+  clients", three times in the log): `messaging-send-fixes`, `messaging-templates-fixes`, `a1-m2-coverage` and one
+  `a1-m8` case pass at `--maxWorkers=3`. Three are the known coverage reds (`a1-m3`, `a1-m4`, `a1-m8`: they count every
+  pending table as their own; owner item 3).
+- web bundle budget: red, known (474.8 against 420 kB; owner item 8).
+- web a11y and the other browser checks: 2 failed of about 1,860 (`inbox.spec.ts:645` timed out, `records-activities
+  .spec.ts:92`); both pass alone; the 75 Lead forms tests pass.
