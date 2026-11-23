@@ -45,29 +45,55 @@ export interface FormQuestion {
   readonly type: string;
 }
 
-/** A list that stops at a page cap reports itself incomplete instead of looking finished. */
+/**
+ * What a list of leads gives: a pointer, never the answers (M5 review: the hourly sweep must not pull 48 hours of
+ * personal answers to build ids). The answers are read one lead at a time with `readLead` when the lead is processed.
+ */
+export interface LeadPointer {
+  readonly leadId: string;
+  readonly formId: string;
+  readonly adId: string | null;
+  readonly createdAt: Date;
+}
+
+/**
+ * A list that stops at a page cap, or that the provider cannot page to its end, reports itself incomplete instead of
+ * looking finished. Leads come newest first (as Meta returns them), so an incomplete list misses the OLDEST ones.
+ * A list item the provider sends without a usable id, form or time cannot be stored and is counted in `skipped`.
+ */
 export interface LeadPage {
-  readonly leads: readonly Lead[];
+  readonly leads: readonly LeadPointer[];
   readonly complete: boolean;
+  readonly skipped: number;
 }
 
 /** Usage reported by the provider on any answer (Meta: the app usage header, percent of the limit). */
 export type UsageObserver = (usage: { percent: number }) => void;
 
 export interface LeadAdsChannel {
-  /** Reads one lead with its answers, consents and attribution. */
+  /**
+   * Reads one lead with its answers, consents and attribution. Answers are bounded (200 answers, 50 values of 2,000
+   * characters, 50 checkboxes): more is cut. `not_found` is ambiguous at Meta (also "no permission"): a caller retries
+   * and then alerts, and never treats it as "the lead was deleted".
+   */
   readLead(leadId: string): Promise<Lead>;
-  /** Every lead form of the Page (all pages followed, up to the cap). */
+  /** Every lead form of the Page (all pages followed); a list that cannot be read in full is `unavailable`. */
   listForms(pageId: string): Promise<readonly LeadForm[]>;
-  /** The form's leads created strictly after `since`, oldest pages first as the provider returns them. */
+  /** Pointers to the form's leads created strictly after `since`, newest first. */
   listLeads(args: { formId: string; since: Date }): Promise<LeadPage>;
   /** The form's questions, for the mapping screen (PADR-037: new questions show as unmapped). */
   formQuestions(formId: string): Promise<readonly FormQuestion[]>;
-  /** true when the token can read this Page's lead forms. */
+  /**
+   * true when the token can read this Page's LEADS (not only its forms: Leads Access Manager can allow one and not the
+   * other). Only a permission refusal is `false`; any other failure throws. A Page with no form yet answers true.
+   */
   checkLeadAccess(pageId: string): Promise<boolean>;
   /** Subscribes the Page to the app's `leadgen` webhook; repeating it is harmless. */
   subscribePage(pageId: string): Promise<void>;
-  /** Removes the Page's subscription; removing one that is gone is harmless. */
+  /**
+   * Removes the Page's subscription; removing it twice is harmless. An unknown Page or a token without access THROWS:
+   * the caller must not record "removed" while Meta may still deliver.
+   */
   unsubscribePage(pageId: string): Promise<void>;
   /** true when the Page is subscribed to this app for `leadgen`. */
   pageSubscribed(pageId: string): Promise<boolean>;

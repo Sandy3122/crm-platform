@@ -19,5 +19,6 @@ export type {
   LeadConsent,
   LeadForm,
   LeadPage,
+  LeadPointer,
   UsageObserver,
 } from './types.ts';

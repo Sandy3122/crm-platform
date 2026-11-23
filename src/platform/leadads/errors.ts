@@ -7,7 +7,7 @@
 export type LeadAdsErrorCode =
   | 'auth_failed' // the token is invalid or expired (Graph code 190): the connection needs a reconnect
   | 'permission_missing' // the token lacks a permission or Page access (Graph codes 10, 200 to 299)
-  | 'rate_limited' // throttled (Graph codes 4, 17, 32, 613, 80001 to 80014, or HTTP 429)
+  | 'rate_limited' // throttled (Graph codes 4, 17, 32, 341, 613, 80000 to 80099, or HTTP 429)
   | 'not_found' // no such lead, form or Page for this token
   | 'invalid_request' // the provider says the request is wrong
   | 'unavailable'; // 5xx, no connection, a timeout or an answer that cannot be read
