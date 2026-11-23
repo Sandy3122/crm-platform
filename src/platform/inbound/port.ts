@@ -9,6 +9,7 @@
 import type { TenantTx } from '../db/index.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { FormIntake } from './form-mapping.ts';
 import type { Keyword } from './keywords.ts';
 
 /** What every call carries: the processing transaction, the registry (for feed entries) and the correlation id. */
@@ -91,4 +92,45 @@ export interface InboundIdentityPort {
    * unknown one is refused (throws) and writes nothing.
    */
   recordMessage(req: MessageRecordRequest): Promise<MessageRecorded | undefined>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leads (M5-06; PADR-014, 037, 052): a Meta lead or a website form becomes a Contact and an Inquiry through the owning
+// modules, joined at the composition root (src/app/lead-intake.ts). Called inside the processing transaction.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface LeadIntakeRequest extends InboundCall {
+  /** the tenant's map applied to the answers (form-mapping.ts); personal data, never logged */
+  readonly intake: FormIntake;
+  /** first-touch source (PADR-052): an ad, an organic Meta form, a website form */
+  readonly sourceCategory: 'meta_ads' | 'organic_social' | 'website';
+  readonly attribution: {
+    readonly formId: string | null;
+    readonly adId: string | null;
+    readonly adsetId: string | null;
+    readonly campaignId: string | null;
+    readonly organic: boolean;
+  };
+  /** the vendor's lead id (Meta) or the submission id (website): kept apart as an erasable identifier and evidence */
+  readonly leadRef: string;
+  /** the consent record's source code */
+  readonly consentSource: 'meta_lead_form' | 'website_form';
+  /** when the person sent the form (the vendor's time), the first-touch time and the consent time */
+  readonly submittedAt: Date;
+}
+
+export type LeadIntakeResult =
+  | {
+      readonly outcome: 'created';
+      readonly contactId: string;
+      readonly inquiryId: string;
+      readonly newContact: boolean;
+    }
+  /** no usable phone or e-mail: nothing is created (a name alone could never be matched again) */
+  | { readonly outcome: 'not_identified' }
+  /** the phone or e-mail belongs to an erased person (fingerprint): nothing is created */
+  | { readonly outcome: 'erased' };
+
+export interface LeadIntakePort {
+  createLead(req: LeadIntakeRequest): Promise<LeadIntakeResult>;
 }

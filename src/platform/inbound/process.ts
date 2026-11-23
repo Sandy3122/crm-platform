@@ -21,6 +21,7 @@ import type { ContactRef } from '../messaging/types.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
+import { type LeadWiring, processMetaLead } from './lead-processing.ts';
 import type { InboundIdentityPort } from './port.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
@@ -47,6 +48,13 @@ export async function enqueueInboxProcessing(
 export interface InboundWiring {
   port: () => InboundIdentityPort | undefined;
   bus: () => EventBus;
+  /**
+   * The lead path (M5-06): a Meta lead entry is read and turned into a Contact and an Inquiry. Unset (tests of the
+   * pipeline alone), a Meta lead entry is only marked processed, as before M5.
+   */
+  leads?: () => LeadWiring | undefined;
+  /** the registry, for the lead path's feed entries */
+  registry?: () => WorkRegistry;
 }
 
 interface Entry {
@@ -206,11 +214,15 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
         await ctx.completeIn(tx);
         return { status: 'done' };
       };
-      return ctx.inTenant(async (tx) => {
+      const leadWiring = wiring?.leads?.();
+      const registryOf = wiring?.registry;
+      const first = await ctx.inTenant(async (tx): Promise<Outcome | 'lead'> => {
         const entry = await lockEntry(tx, id);
         // "record not found" is an error, not "nothing to do" (PADR-019); already processed is fine
         if (!entry) return dead('inbox_entry_missing');
         if (entry.processed) return finish(tx);
+        // a Meta lead is read from Meta outside this transaction (lead-processing.ts)
+        if (entry.system === 'meta_leadgen' && leadWiring && registryOf) return 'lead';
         if (entry.system === 'gallabox') {
           const port = wiring?.port();
           if (!wiring || !port) return dead('no_identity_port');
@@ -225,6 +237,9 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
         await markProcessed(tx, clock, id);
         return finish(tx);
       });
+      if (first !== 'lead') return first;
+      if (!leadWiring || !registryOf) return dead('no_lead_wiring');
+      return processMetaLead(ctx, clock, registryOf, leadWiring, id);
     },
   };
 }
