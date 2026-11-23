@@ -39,6 +39,11 @@ export type InboundEvent =
       readonly status: MessageStatus;
       readonly at: Date | undefined;
       readonly failureCodes: readonly number[];
+      /**
+       * The recipient the provider names (`recipient_id`), as digits without "+", or undefined when it is not a phone
+       * number. Personal data: compared with the attempt's keyed hash, never stored or logged (M4 review M1).
+       */
+      readonly recipientDigits?: string;
     }
   | {
       readonly kind: 'template_status';

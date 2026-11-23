@@ -520,3 +520,23 @@ export function gallaboxChannelFromSecret(
     },
   });
 }
+
+/**
+ * The number to display that the settings route stored beside a connect's key pair (M4-10: the request row holds no
+ * number, so the worker reads it from the same secret). Only that one field is returned, never a key; undefined when
+ * the secret has none or cannot be read as one.
+ */
+export async function gallaboxStoredDisplayPhone(
+  secrets: SecretStore,
+  secretRef: string,
+): Promise<string | undefined> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]));
+  } catch {
+    return undefined;
+  }
+  if (!isObj(parsed) || typeof parsed.displayPhone !== 'string') return undefined;
+  const phone = parsed.displayPhone;
+  return phone.length > 0 && phone.length <= 50 ? phone : undefined;
+}
