@@ -21,6 +21,8 @@ import type { LeadIntakePort } from './port.ts';
 
 /** How long a lead waits when its Page is not connected (no token or no permission) before it is asked again. */
 export const NOT_CONNECTED_WAIT_MS = 3_600_000;
+/** Quick retries of a failing vendor read before the lead waits an hour between tries. */
+export const VENDOR_FAST_RETRIES = 3;
 const ID = /^[0-9A-Za-z_]{1,64}$/;
 
 export interface LeadWiring {
@@ -102,9 +104,12 @@ export async function processMetaLead(
         return { status: 'reschedule', notBefore: new Date(now + NOT_CONNECTED_WAIT_MS) };
       if (e.code === 'rate_limited' && e.retryAt && e.retryAt.getTime() > now)
         return { status: 'reschedule', notBefore: e.retryAt };
-      return { status: 'retry', errorCode: `lead_${e.code}` };
     }
-    return { status: 'retry', errorCode: 'lead_read_failed' };
+    // A vendor that keeps failing (unavailable, or Meta's ambiguous not_found) must never send a lead to the dead
+    // letters, where nobody looks: a few quick retries, then once an hour, as the sweep does (milestone review H2).
+    if (ctx.item.attempt <= VENDOR_FAST_RETRIES)
+      return { status: 'retry', errorCode: isLeadAdsError(e) ? `lead_${e.code}` : 'lead_read_failed' };
+    return { status: 'reschedule', notBefore: new Date(now + NOT_CONNECTED_WAIT_MS) };
   }
 
   // 3. the records, in one transaction with the completion
@@ -139,7 +144,8 @@ export async function processMetaLead(
       },
       leadRef: lead.leadId,
       consentSource: 'meta_lead_form',
-      submittedAt: lead.createdAt,
+      // never later than now: a vendor clock ahead of ours must not date the first touch or consent in the future
+      submittedAt: new Date(Math.min(lead.createdAt.getTime(), clock.now().getTime())),
     });
     // A lead with no usable phone or e-mail is not dropped: it goes to the clinic's dead letters (the pointer stays,
     // the lead can be read again), never `done` with nothing made (isolation review M1)
