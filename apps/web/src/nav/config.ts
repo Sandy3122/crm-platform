@@ -277,6 +277,12 @@ export const NAV: NavItem[] = [
             'integrations.view',
           ),
           page(
+            'integrations-lead-forms',
+            'lead-forms',
+            m('nav.integrationsLeadForms', 'Lead forms'),
+            'integrations.view',
+          ),
+          page(
             'integrations-attention',
             'attention',
             m('nav.integrationsAttention', 'Needs attention'),
