@@ -38,8 +38,8 @@ describe('standard fields use the platform mapping', () => {
       fullName: 'Synthetic Person',
       firstName: null,
       lastName: null,
-      phones: ['+971500000001'],
-      emails: ['person@example.invalid'],
+      phone: '+971500000001',
+      email: 'person@example.invalid',
     });
     expect(r.unmapped).toEqual([]);
   });
@@ -50,7 +50,7 @@ describe('standard fields use the platform mapping', () => {
       fields: { ...map.fields, phone_number: { kind: 'inquiry_field', fieldKey: 'x' } },
     };
     const r = applyFormMap(answers(), [], hijack);
-    expect(r.contact.phones).toEqual(['+971500000001']);
+    expect(r.contact.phone).toBe('+971500000001');
     expect(r.inquiryFields).toEqual([]);
   });
 });
@@ -142,7 +142,7 @@ describe('consent checkboxes (no consent is assumed)', () => {
       map,
     );
     expect(r.consents).toEqual([
-      { checkboxKey: 'marketing_optin', channel: 'whatsapp', purpose: 'marketing' },
+      { checkboxKey: 'marketing_optin', channel: 'whatsapp', purpose: 'marketing', contactPoint: 'phone' },
     ]);
   });
   it('an unchecked mapped box gives nothing', () => {
@@ -167,5 +167,110 @@ describe('limits', () => {
     );
     expect(r.inquiryFields[0]?.value.length).toBe(2_000);
     expect(r.unmapped).toEqual([]);
+  });
+});
+
+describe('independent review fixes', () => {
+  it('one phone and one e-mail per submission: one ticked box can never opt in many numbers', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `+9715000001${String(i).padStart(2, '0')}`);
+    const r = applyFormMap(
+      [
+        { key: 'phone', values: many },
+        { key: 'email', values: ['a@example.invalid', 'b@example.invalid'] },
+      ],
+      [{ key: 'marketing_optin', checked: true }],
+      map,
+    );
+    expect(r.contact.phone).toBe(many[0]);
+    expect(r.contact.email).toBe('a@example.invalid');
+    expect(r.consents).toEqual([
+      { checkboxKey: 'marketing_optin', channel: 'whatsapp', purpose: 'marketing', contactPoint: 'phone' },
+    ]);
+    expect(r.unmapped).toEqual([
+      { fieldKey: 'phone', values: many.slice(1), reason: 'extra_value' },
+      { fieldKey: 'email', values: ['b@example.invalid'], reason: 'extra_value' },
+    ]);
+  });
+
+  it('a ticked box with no contact point for its channel gives no consent and is listed', () => {
+    const r = applyFormMap(
+      [{ key: 'full_name', values: ['Synthetic Person'] }],
+      [{ key: 'marketing_optin', checked: true }],
+      map,
+    );
+    expect(r.consents).toEqual([]);
+    expect(r.unmapped).toEqual([
+      { fieldKey: 'marketing_optin', values: ['checked'], reason: 'consent_without_contact_point' },
+    ]);
+  });
+
+  it("a tenant's own key can go to a Contact field through identity resolution (a website form's mobile)", () => {
+    const own: FormMap = { ...map, fields: { ...map.fields, mobile: { kind: 'contact', field: 'phone' } } };
+    const r = applyFormMap([{ key: 'mobile', values: ['+971500000002'] }], [], own);
+    expect(r.contact.phone).toBe('+971500000002');
+    expect(r.inquiryFields).toEqual([]);
+  });
+
+  it('a standard key wins over a tenant key for the same Contact field; the other is listed', () => {
+    const own: FormMap = { ...map, fields: { ...map.fields, mobile: { kind: 'contact', field: 'phone' } } };
+    const r = applyFormMap(
+      [
+        { key: 'phone_number', values: ['+971500000001'] },
+        { key: 'mobile', values: ['+971500000002'] },
+      ],
+      [],
+      own,
+    );
+    expect(r.contact.phone).toBe('+971500000001');
+    expect(r.unmapped).toEqual([{ fieldKey: 'mobile', values: ['+971500000002'], reason: 'extra_value' }]);
+  });
+
+  it('a value that is not text is ignored, never a crash that blocks the lead', () => {
+    const r = applyFormMap(
+      [
+        { key: 'full_name', values: [null, 7, 'Synthetic Person'] },
+        { key: 'treatment', values: [{ x: 1 }] },
+      ],
+      [],
+      map,
+    );
+    expect(r.contact.fullName).toBe('Synthetic Person');
+    expect(r.inquiryFields).toEqual([]);
+  });
+
+  it('a key repeated in another letter case is read once (the first wins)', () => {
+    const r = applyFormMap(
+      [
+        { key: 'full_name', values: ['A Person'] },
+        { key: 'FULL_NAME', values: ['B Person'] },
+      ],
+      [],
+      map,
+    );
+    expect(r.contact.fullName).toBe('A Person');
+  });
+
+  it('a mapped clinic question left blank gives no Location (never the default); any known value counts', () => {
+    expect(applyFormMap(answers([{ key: 'which_clinic', values: ['  '] }]), [], map)).toMatchObject({
+      locationId: null,
+      locationFrom: 'none',
+    });
+    expect(
+      applyFormMap(answers([{ key: 'which_clinic', values: ['zzz', 'Jumeirah'] }]), [], map).locationId,
+    ).toBe(LOC_JUMEIRAH);
+  });
+
+  it('a submission with no name, phone or e-mail is marked not identified', () => {
+    expect(applyFormMap([{ key: 'best_time', values: ['now'] }], [], map).identified).toBe(false);
+    expect(applyFormMap(answers(), [], map).identified).toBe(true);
+  });
+
+  it('only an explicit true is a ticked box', () => {
+    const r = applyFormMap(
+      answers(),
+      [{ key: 'marketing_optin', checked: 'true' as unknown as boolean }],
+      map,
+    );
+    expect(r.consents).toEqual([]);
   });
 });

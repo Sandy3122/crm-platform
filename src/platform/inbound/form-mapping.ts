@@ -4,15 +4,27 @@
 //
 // Rules:
 //   * Standard fields (name, phone, e-mail) use the PLATFORM's mapping into identity resolution; a tenant map cannot
-//     redirect them. Phone and e-mail are returned raw: the locale component normalizes them, never this file (`05c` 66).
+//     redirect them, and a tenant may send its own keys there too (`contact` target: a website form's `mobile`).
+//     Phone and e-mail are returned raw: the locale component normalizes them, never this file (`05c` 66).
+//   * ONE phone and ONE e-mail per submission: extra values are listed, never sent to identity resolution, so one
+//     submission cannot reach many people (independent review H1).
 //   * Everything else follows the tenant's map, keyed by the form's field key, never by its label (`05c` 81).
 //   * An answer with no mapping, or a value the map does not know, never blocks the lead: it is left out of the record,
 //     kept raw in `unmapped` for later re-mapping, and no option is created by itself (`05c` 67).
-//   * A consent checkbox is evidence only when it is checked AND the tenant mapped it as opt-in evidence (`05c` 83).
-//   * The Location comes from a mapped answer, else the connection's default; an answer the map does not know gives no
-//     Location (listed for staff), never the default, so a lead is not placed in the wrong clinic.
+//   * A consent checkbox is evidence only when it is checked AND the tenant mapped it as opt-in evidence (`05c` 83), and
+//     it covers exactly ONE contact point: the submitted phone (WhatsApp, SMS) or e-mail. No point, no consent.
+//   * The Location comes from a mapped answer, else the connection's default; a mapped clinic question answered with a
+//     value the map does not know, or left blank, gives no Location (listed for staff), never the default, so a lead is
+//     not placed in the wrong clinic.
+//   * Input is untrusted (Meta's values are untyped JSON): a value that is not text is ignored, never a crash that
+//     would block the lead.
 // The answers are personal data: nothing here logs, and the result lives only for one processing run.
 
+/**
+ * The platform's standard keys (Meta's standard questions as they appear in `field_data`, and the hosted form's own
+ * names). To confirm against a live Meta form at the M5 demo (docs/status/META-LEADADS-FACTS.md section 6); a key
+ * not listed here can still reach identity resolution through the tenant's `contact` target.
+ */
 export const STANDARD_FIELDS = {
   full_name: 'full_name',
   first_name: 'first_name',
@@ -25,6 +37,8 @@ export const STANDARD_FIELDS = {
 export type ContactField = 'full_name' | 'first_name' | 'last_name' | 'phone' | 'email';
 
 export type FieldTarget =
+  /** a Contact field, through identity resolution (a tenant's own key for a phone, e-mail or name) */
+  | { readonly kind: 'contact'; readonly field: ContactField }
   /** an Inquiry custom field; `options` maps an answer value to the field's option key (select fields only) */
   | {
       readonly kind: 'inquiry_field';
@@ -37,12 +51,13 @@ export type FieldTarget =
 
 export interface ConsentTarget {
   readonly kind: 'consent';
+  /** WhatsApp opt-in is PADR-037 `05c` 83; SMS and e-mail follow the same rule for their own contact point */
   readonly channel: 'whatsapp' | 'sms' | 'email';
   readonly purpose: 'marketing';
 }
 
 export interface FormMap {
-  /** by the form's field key */
+  /** by the form's field key (build it with `Object.create(null)` or from a Map: a key may be `__proto__`) */
   readonly fields: Readonly<Record<string, FieldTarget>>;
   /** by the checkbox key; a checkbox not named here is never consent */
   readonly consents: Readonly<Record<string, ConsentTarget | { readonly kind: 'ignore' }>>;
@@ -52,14 +67,20 @@ export interface FormMap {
 
 export interface FormAnswer {
   readonly key: string;
-  readonly values: readonly string[];
+  readonly values: readonly unknown[];
 }
 export interface FormCheckbox {
   readonly key: string;
   readonly checked: boolean;
 }
 
-export type UnmappedReason = 'no_mapping' | 'unknown_option' | 'unknown_location' | 'checkbox_no_mapping';
+export type UnmappedReason =
+  | 'no_mapping'
+  | 'unknown_option'
+  | 'unknown_location'
+  | 'extra_value'
+  | 'checkbox_no_mapping'
+  | 'consent_without_contact_point';
 
 export interface UnmappedAnswer {
   readonly fieldKey: string;
@@ -73,17 +94,21 @@ export interface FormIntake {
     readonly fullName: string | null;
     readonly firstName: string | null;
     readonly lastName: string | null;
-    /** raw: the locale component normalizes them */
-    readonly phones: readonly string[];
-    readonly emails: readonly string[];
+    /** raw: the locale component normalizes it; one per submission */
+    readonly phone: string | null;
+    readonly email: string | null;
   };
+  /** false when the submission gives no name, phone or e-mail: processing creates no Contact from it */
+  readonly identified: boolean;
   readonly inquiryFields: readonly { readonly fieldKey: string; readonly value: string }[];
   readonly locationId: string | null;
   readonly locationFrom: 'answer' | 'default' | 'none';
+  /** each consent covers exactly the one contact point it names */
   readonly consents: readonly {
     readonly checkboxKey: string;
     readonly channel: ConsentTarget['channel'];
     readonly purpose: 'marketing';
+    readonly contactPoint: 'phone' | 'email';
   }[];
   readonly unmapped: readonly UnmappedAnswer[];
 }
@@ -91,14 +116,12 @@ export interface FormIntake {
 const MAX_TEXT = 2_000;
 /** Answers are compared without case or surrounding spaces ("Jumeirah " is "jumeirah"). */
 const norm = (v: string): string => v.trim().toLowerCase();
+const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
 const lookup = (table: Readonly<Record<string, string>>, value: string): string | undefined => {
   const wanted = norm(value);
   for (const [k, v] of Object.entries(table)) if (norm(k) === wanted) return v;
   return undefined;
-};
-const firstText = (values: readonly string[]): string | null => {
-  const v = values.find((x) => x.trim() !== '');
-  return v === undefined ? null : v.trim().slice(0, MAX_TEXT);
 };
 
 export function applyFormMap(
@@ -106,53 +129,63 @@ export function applyFormMap(
   checkboxes: readonly FormCheckbox[],
   map: FormMap,
 ): FormIntake {
-  let fullName: string | null = null;
-  let firstName: string | null = null;
-  let lastName: string | null = null;
-  const phones: string[] = [];
-  const emails: string[] = [];
+  const contact: Record<ContactField, string | null> = {
+    full_name: null,
+    first_name: null,
+    last_name: null,
+    phone: null,
+    email: null,
+  };
   const inquiryFields: { fieldKey: string; value: string }[] = [];
   const unmapped: UnmappedAnswer[] = [];
   let answerLocation: string | null = null;
   let locationUnknown = false;
   const seen = new Set<string>();
 
-  for (const a of answers) {
-    // a key answered twice is read once: the first wins, so a repeated key cannot overwrite a mapped answer
-    if (seen.has(a.key)) continue;
-    seen.add(a.key);
-    const values = a.values.filter((v) => v.trim() !== '').map((v) => v.slice(0, MAX_TEXT));
-    if (values.length === 0) continue;
+  /** the first value wins for each Contact field; the rest is listed, never sent to identity resolution */
+  const toContact = (fieldKey: string, field: ContactField, values: string[]) => {
+    const [first, ...rest] = values;
+    if (contact[field] === null && first !== undefined) contact[field] = first.trim();
+    else if (first !== undefined) rest.unshift(first);
+    if (rest.length > 0) unmapped.push({ fieldKey, values: rest, reason: 'extra_value' });
+  };
 
-    const standardKey = norm(a.key);
-    const standard = Object.hasOwn(STANDARD_FIELDS, standardKey)
-      ? (STANDARD_FIELDS as Readonly<Record<string, ContactField>>)[standardKey]
-      : undefined;
+  for (const a of answers) {
+    // a key answered twice (in any letter case) is read once: the first wins, a repeat cannot overwrite it
+    const keyNorm = norm(a.key);
+    if (seen.has(keyNorm)) continue;
+    seen.add(keyNorm);
+    const values = (Array.isArray(a.values) ? a.values : [])
+      .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+      .map((v) => v.slice(0, MAX_TEXT));
+
+    const standard = own<ContactField>(STANDARD_FIELDS, keyNorm);
     if (standard !== undefined) {
-      const text = firstText(values);
-      if (standard === 'full_name') fullName = text;
-      else if (standard === 'first_name') firstName = text;
-      else if (standard === 'last_name') lastName = text;
-      else if (standard === 'phone') phones.push(...values.map((v) => v.trim()));
-      else emails.push(...values.map((v) => v.trim()));
+      toContact(a.key, standard, values);
       continue;
     }
-
-    const target = Object.hasOwn(map.fields, a.key) ? map.fields[a.key] : undefined;
+    const target = own(map.fields, a.key);
     if (target === undefined) {
-      unmapped.push({ fieldKey: a.key, values, reason: 'no_mapping' });
+      if (values.length > 0) unmapped.push({ fieldKey: a.key, values, reason: 'no_mapping' });
       continue;
     }
     if (target.kind === 'ignore') continue;
+    if (target.kind === 'contact') {
+      toContact(a.key, target.field, values);
+      continue;
+    }
     if (target.kind === 'location') {
-      const id = lookup(target.values, values[0] as string);
-      if (id !== undefined && answerLocation === null) answerLocation = id;
-      else if (id === undefined) {
+      // any known value wins; a blank or unknown answer to a mapped clinic question gives no Location
+      const id = values.map((v) => lookup(target.values, v)).find((x) => x !== undefined);
+      if (id !== undefined) {
+        if (answerLocation === null) answerLocation = id;
+      } else {
         locationUnknown = true;
         unmapped.push({ fieldKey: a.key, values, reason: 'unknown_location' });
       }
       continue;
     }
+    if (values.length === 0) continue;
     // an Inquiry field: free text as given, a select field only through its options
     if (target.options === undefined) {
       inquiryFields.push({ fieldKey: target.fieldKey, value: values.join(', ').slice(0, MAX_TEXT) });
@@ -174,18 +207,24 @@ export function applyFormMap(
   for (const c of checkboxes) {
     if (seenBoxes.has(c.key)) continue;
     seenBoxes.add(c.key);
-    const target = Object.hasOwn(map.consents, c.key) ? map.consents[c.key] : undefined;
+    const target = own(map.consents, c.key);
+    const checked = c.checked === true; // only an explicit true is ticked
     if (target === undefined) {
-      // listed so the admin can map it; never treated as consent
+      // listed so the admin can map it; never treated as consent, and mapping it later never creates consent
       unmapped.push({
         fieldKey: c.key,
-        values: [c.checked ? 'checked' : 'unchecked'],
+        values: [checked ? 'checked' : 'unchecked'],
         reason: 'checkbox_no_mapping',
       });
       continue;
     }
-    if (target.kind === 'consent' && c.checked)
-      consents.push({ checkboxKey: c.key, channel: target.channel, purpose: target.purpose });
+    if (target.kind !== 'consent' || !checked) continue;
+    const contactPoint = target.channel === 'email' ? 'email' : 'phone';
+    if (contact[contactPoint] === null) {
+      unmapped.push({ fieldKey: c.key, values: ['checked'], reason: 'consent_without_contact_point' });
+      continue;
+    }
+    consents.push({ checkboxKey: c.key, channel: target.channel, purpose: target.purpose, contactPoint });
   }
 
   const locationId = answerLocation ?? (locationUnknown ? null : map.defaultLocationId);
@@ -193,7 +232,14 @@ export function applyFormMap(
     answerLocation !== null ? 'answer' : locationId !== null ? 'default' : 'none';
 
   return {
-    contact: { fullName, firstName, lastName, phones, emails },
+    contact: {
+      fullName: contact.full_name,
+      firstName: contact.first_name,
+      lastName: contact.last_name,
+      phone: contact.phone,
+      email: contact.email,
+    },
+    identified: Object.values(contact).some((v) => v !== null),
     inquiryFields,
     locationId,
     locationFrom,
