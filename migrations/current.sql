@@ -2,7 +2,8 @@
 -- kind of sender it is keyed by. M4-07 (blocks 3 to 6): the send attempt record, the Location-to-connection map, the
 -- send outbox and two template sync columns. M4-08 (block 10): the thread's assignee; (block 11) a reply's send
 -- attempt. M4-10 (block 12): connection requests, the connection checklist, contact-time windows and preferences, and
--- the template and Location-map grants of the settings screen. Expand only (PADR-025). Written
+-- the template and Location-map grants of the settings screen. M5-05 (block 13): the form field map and the unmapped
+-- answers of Meta lead forms and hosted forms. Expand only (PADR-025). Written
 -- to be safe to run twice (graphile-migrate re-runs current.sql while it is being developed).
 
 set local lock_timeout = '5s';
@@ -535,6 +536,81 @@ create trigger platform_category_guard before update of platform_category, await
 alter table inbound.connection_location alter column connection_id drop not null;
 revoke delete on inbound.connection_location from crm_app;
 grant update (connection_id) on inbound.connection_location to crm_app;
+
+----------------------------------------------------------------------------------------------
+-- 13. M5-05 (PADR-037 `05c` 65-67, 79-83): the tenant's map from form answers to records, and the answers no map
+--     covers yet. Keyed by the existing Meta route OR the hosted form (exactly one), the vendor form id and the field
+--     key, never by the question's label. Written by crm_app only (tenant configuration and processing results), so
+--     no change to the connection-setup role. The target is one of the `FieldTarget` kinds of
+--     src/platform/inbound/form-mapping.ts, its details in `target` (a small JSON object checked by the app).
+----------------------------------------------------------------------------------------------
+do $form_field_map$
+begin
+  if to_regclass('inbound.form_field_map') is not null then
+    return;
+  end if;
+  create table inbound.form_field_map (
+    tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id             uuid not null default uuidv7(),
+    route_id       uuid,
+    hosted_form_id uuid,
+    form_id        text not null check (form_id ~ '^[0-9A-Za-z_-]{1,64}$'),
+    field_key      text not null check (length(field_key) between 1 and 200),
+    kind           text not null check (kind in ('contact', 'inquiry_field', 'location', 'ignore', 'consent')),
+    target         jsonb not null default '{}'::jsonb
+                     check (jsonb_typeof(target) = 'object' and pg_column_size(target) <= 16384),
+    created_at     timestamptz not null default now(),
+    updated_at     timestamptz not null default now(),
+    primary key (tenant_id, id),
+    check (num_nonnulls(route_id, hosted_form_id) = 1),
+    foreign key (tenant_id, route_id) references inbound.route (tenant_id, id),
+    foreign key (tenant_id, hosted_form_id) references inbound.hosted_form (tenant_id, id),
+    unique nulls not distinct (tenant_id, route_id, hosted_form_id, form_id, field_key)
+  );
+  call platform.protect_tenant_table('inbound.form_field_map');
+end
+$form_field_map$;
+-- the admin maps, changes and removes a field (configuration, no history kept: the audit records who changed it)
+grant select, insert, delete on inbound.form_field_map to crm_app;
+grant update (kind, target, updated_at) on inbound.form_field_map to crm_app;
+
+-- 13b. Answers no map covered (raw, for re-mapping later; personal data). One row per lead and field. `contact_id`
+--      is set when processing made or matched the Contact: erasure deletes the rows of an erased Contact and a merge
+--      moves them (no foreign key, as for the WhatsApp conversation link of block 1). `inbox_id` names the lead.
+do $unmapped_answer$
+begin
+  if to_regclass('inbound.unmapped_answer') is not null then
+    return;
+  end if;
+  create table inbound.unmapped_answer (
+    tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id             uuid not null default uuidv7(),
+    route_id       uuid,
+    hosted_form_id uuid,
+    form_id        text not null check (form_id ~ '^[0-9A-Za-z_-]{1,64}$'),
+    field_key      text not null check (length(field_key) between 1 and 200),
+    reason         text not null check (reason in ('no_mapping', 'unknown_option', 'unknown_location', 'extra_value',
+                     'checkbox_no_mapping', 'consent_without_contact_point', 'duplicate_key')),
+    raw_values     text[] not null default '{}' check (cardinality(raw_values) <= 50),
+    inbox_id       uuid not null,
+    contact_id     uuid,
+    created_at     timestamptz not null default now(),
+    primary key (tenant_id, id),
+    check (num_nonnulls(route_id, hosted_form_id) = 1),
+    foreign key (tenant_id, route_id) references inbound.route (tenant_id, id),
+    foreign key (tenant_id, hosted_form_id) references inbound.hosted_form (tenant_id, id),
+    foreign key (tenant_id, inbox_id) references inbound.inbox (tenant_id, id),
+    unique (tenant_id, inbox_id, field_key, reason)
+  );
+  call platform.protect_tenant_table('inbound.unmapped_answer');
+  -- the unmapped list counts by form and field; erasure and merge find a person's rows
+  create index unmapped_answer_form_idx on inbound.unmapped_answer (tenant_id, route_id, hosted_form_id, form_id, field_key);
+  create index unmapped_answer_contact_idx on inbound.unmapped_answer (tenant_id, contact_id) where contact_id is not null;
+end
+$unmapped_answer$;
+-- written by processing, read by the admin, deleted when re-mapped or erased; only the Contact link may change (merge)
+grant select, insert, delete on inbound.unmapped_answer to crm_app;
+grant update (contact_id) on inbound.unmapped_answer to crm_app;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
