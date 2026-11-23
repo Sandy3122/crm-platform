@@ -608,6 +608,12 @@ begin
   create index unmapped_answer_contact_idx on inbound.unmapped_answer (tenant_id, contact_id) where contact_id is not null;
 end
 $unmapped_answer$;
+-- Raw values only with a Contact: an erasure finds a person's rows by contact_id, so a row without one may keep the
+-- field and the reason (counts) but never the answers (isolation review M1). Added apart so a database that already
+-- has the table gets it too.
+alter table inbound.unmapped_answer drop constraint if exists unmapped_answer_values_need_contact;
+alter table inbound.unmapped_answer add constraint unmapped_answer_values_need_contact
+  check (contact_id is not null or cardinality(raw_values) = 0);
 -- written by processing, read by the admin, deleted when re-mapped or erased; only the Contact link may change (merge)
 grant select, insert, delete on inbound.unmapped_answer to crm_app;
 grant update (contact_id) on inbound.unmapped_answer to crm_app;
