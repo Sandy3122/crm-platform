@@ -6566,6 +6566,400 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/hosted-forms:
+    get:
+      operationId: listHostedForms
+      tags: [Integrations]
+      summary: The hosted forms
+      description: >
+        Needs `integrations.view`. Every hosted form of the tenant with its key (the website names it), the websites
+        allowed to post to it, its two rate limits and its status.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedFormList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createHostedForm
+      tags: [Integrations]
+      summary: Create a hosted form
+      description: >
+        Needs `integrations.manage`. The server makes the form key (32 random characters); the caller never chooses it.
+        Each allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; refused values answer
+        400 with an errors[] entry naming the field. Limits default to 60 a minute for the form and 10 a minute per source.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostedFormCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedForm' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/hosted-forms/{id}:
+    get:
+      operationId: getHostedForm
+      tags: [Integrations]
+      summary: One hosted form
+      description: >
+        Needs `integrations.view`. Another tenant's form, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedForm' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: updateHostedForm
+      tags: [Integrations]
+      summary: Change a hosted form
+      description: >
+        Needs `integrations.manage`. Replaces the status (`active` or `disabled`), the allowed origins and the two
+        limits. A disabled form refuses every submission exactly as an unknown key does. The key never changes.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostedFormUpdate' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedForm' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/hosted-forms/{id}/field-maps:
+    get:
+      operationId: listHostedFormFieldMaps
+      tags: [Integrations]
+      summary: The field map of a hosted form
+      description: >
+        Needs `integrations.view`. One entry per mapped field key (never the question's label). Another tenant's
+        source, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FormFieldMapList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/hosted-forms/{id}/field-maps/{fieldKey}:
+    put:
+      operationId: setHostedFormFieldMap
+      tags: [Integrations]
+      summary: Map a field of a hosted form
+      description: >
+        Needs `integrations.manage`. The target is checked by its kind (`contact`, `inquiry_field`, `location`,
+        `consent`, `ignore`); a target that does not fit answers 400 errors[] `target`/`invalid`, and a Location that
+        is not the tenant's 400 `target.values`/`unknown_location`. The field's listed unmapped answers are removed
+        (the next answers follow the map). The audit row holds ids and codes only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: fieldKey
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FormFieldMapSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FormFieldMap' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeHostedFormFieldMap
+      tags: [Integrations]
+      summary: Remove the mapping of a field of a hosted form
+      description: >
+        Needs `integrations.manage`. The field's next answers are listed as unmapped. A field with no mapping
+        answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: fieldKey
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/hosted-forms/{id}/unmapped-answers:
+    get:
+      operationId: listHostedFormUnmappedAnswers
+      tags: [Integrations]
+      summary: Unmapped answers of a hosted form
+      description: >
+        Needs `integrations.view`. Answers no map covers yet, counted by form, field and reason. `samples` (at most
+        five short distinct answers, only for an unknown option or clinic) are shown only to a caller who also holds
+        `contacts.view` tenant-wide; for anyone else they are empty.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnmappedAnswerList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps:
+    get:
+      operationId: listLeadFormFieldMaps
+      tags: [Integrations]
+      summary: The field map of a Meta lead form
+      description: >
+        Needs `integrations.view`. One entry per mapped field key (never the question's label). Another tenant's
+        source, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: formId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FormFieldMapList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps/{fieldKey}:
+    put:
+      operationId: setLeadFormFieldMap
+      tags: [Integrations]
+      summary: Map a field of a Meta lead form
+      description: >
+        Needs `integrations.manage`. The target is checked by its kind (`contact`, `inquiry_field`, `location`,
+        `consent`, `ignore`); a target that does not fit answers 400 errors[] `target`/`invalid`, and a Location that
+        is not the tenant's 400 `target.values`/`unknown_location`. The field's listed unmapped answers are removed
+        (the next answers follow the map). The audit row holds ids and codes only.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: formId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: fieldKey
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FormFieldMapSet' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FormFieldMap' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeLeadFormFieldMap
+      tags: [Integrations]
+      summary: Remove the mapping of a field of a Meta lead form
+      description: >
+        Needs `integrations.manage`. The field's next answers are listed as unmapped. A field with no mapping
+        answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: formId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: fieldKey
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/routes/{id}/unmapped-answers:
+    get:
+      operationId: listLeadRouteUnmappedAnswers
+      tags: [Integrations]
+      summary: Unmapped answers of a connected Meta Page
+      description: >
+        Needs `integrations.view`. Answers no map covers yet, counted by form, field and reason. `samples` (at most
+        five short distinct answers, only for an unknown option or clinic) are shown only to a caller who also holds
+        `contacts.view` tenant-wide; for anyone else they are empty.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnmappedAnswerList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/form-submissions:
+    post:
+      operationId: submitForm
+      tags: [Integrations]
+      summary: Send a website form entry (server-side client)
+      description: >
+        Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by
+        its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same
+        404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same
+        Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no
+        e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an
+        Inquiry (source `website`) asynchronously.
+      security:
+        - bearerToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FormSubmission' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FormSubmissionAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/contact-time:
     get:
       operationId: getContactTimePreference
@@ -8873,3 +9267,110 @@ components:
       additionalProperties: false
       properties:
         preference: { type: [string, 'null'], enum: [any, morning, afternoon, evening, null] }
+    HostedForm:
+      type: object
+      required: [id, form_key, allowed_origins, rate_limit_per_minute, rate_limit_per_source_per_minute, status, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        form_key: { type: string, description: 'Made by the server; the website or the server-side client names it.' }
+        allowed_origins: { type: array, items: { type: string } }
+        rate_limit_per_minute: { type: integer, minimum: 1 }
+        rate_limit_per_source_per_minute: { type: integer, minimum: 1 }
+        status: { type: string, enum: [active, disabled] }
+        created_at: { type: string, format: date-time }
+    HostedFormList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/HostedForm' } }
+    HostedFormCreate:
+      type: object
+      required: [allowed_origins]
+      additionalProperties: false
+      properties:
+        allowed_origins: { type: array, minItems: 1, maxItems: 20, items: { type: string, maxLength: 200 } }
+        rate_limit_per_minute: { type: integer, minimum: 1, maximum: 10000 }
+        rate_limit_per_source_per_minute: { type: integer, minimum: 1, maximum: 1000 }
+    HostedFormUpdate:
+      type: object
+      required: [status, allowed_origins, rate_limit_per_minute, rate_limit_per_source_per_minute]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [active, disabled] }
+        allowed_origins: { type: array, minItems: 1, maxItems: 20, items: { type: string, maxLength: 200 } }
+        rate_limit_per_minute: { type: integer, minimum: 1, maximum: 10000 }
+        rate_limit_per_source_per_minute: { type: integer, minimum: 1, maximum: 1000 }
+    FormFieldMap:
+      type: object
+      required: [form_id, field_key, kind, target, updated_at]
+      additionalProperties: false
+      properties:
+        form_id: { type: string, description: 'The Meta form id, or `hosted` for a hosted form.' }
+        field_key: { type: string }
+        kind: { type: string, enum: [contact, inquiry_field, location, consent, ignore] }
+        target:
+          type: object
+          description: >
+            By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field
+            `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id);
+            consent `{channel, purpose}` (whatsapp, sms or email; marketing); ignore `{}`.
+        updated_at: { type: string, format: date-time }
+    FormFieldMapList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/FormFieldMap' } }
+    FormFieldMapSet:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [contact, inquiry_field, location, consent, ignore] }
+        target: { type: object, description: 'As in FormFieldMap; omitted means an empty object.' }
+    UnmappedAnswer:
+      type: object
+      required: [form_id, field_key, reason, count, last_seen, samples]
+      additionalProperties: false
+      properties:
+        form_id: { type: string }
+        field_key: { type: string }
+        reason:
+          type: string
+          enum: [no_mapping, unknown_option, unknown_location, extra_value, checkbox_no_mapping, consent_without_contact_point, duplicate_key]
+        count: { type: integer, minimum: 1 }
+        last_seen: { type: string, format: date-time }
+        samples: { type: array, maxItems: 5, items: { type: string } }
+    UnmappedAnswerList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/UnmappedAnswer' } }
+    FormSubmission:
+      type: object
+      required: [form_key, submission_id, fields]
+      additionalProperties: false
+      properties:
+        form_key: { type: string, minLength: 1, maxLength: 100 }
+        submission_id: { type: string, pattern: '^[A-Za-z0-9_-]{8,64}$', description: 'The id the website gives this entry.' }
+        fields:
+          type: object
+          description: Field key (lower case, `^[a-z][a-z0-9_]{0,99}$`) to a text answer or a list of up to 20.
+          additionalProperties:
+            oneOf:
+              - { type: string, maxLength: 2000 }
+              - { type: array, maxItems: 20, items: { type: string, maxLength: 2000 } }
+        consents:
+          type: object
+          description: Checkbox key to whether it was ticked. Consent is recorded only for a box mapped as opt-in.
+          additionalProperties: { type: boolean }
+    FormSubmissionAccepted:
+      type: object
+      required: [submission_id, status]
+      additionalProperties: false
+      properties:
+        submission_id: { type: string }
+        status: { type: string, enum: [accepted] }
