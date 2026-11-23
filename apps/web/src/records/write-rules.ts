@@ -51,11 +51,30 @@ export interface KeyKeeper {
   settle(outcome: Outcome): void;
 }
 
+/**
+ * A short fingerprint of the canonical body (cyrb53, 53 bits), so the keeper compares bodies without keeping one. A body
+ * can hold a secret (a connection key): only this number stays in memory after a submit with an unknown outcome, never
+ * the text. It is not a security hash; a collision would only reuse a key, and the server refuses the same key with a
+ * different body (422 idempotency_key_reused), so it is safe.
+ */
+export function fingerprint(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
 export function createKeyKeeper(newKey: () => string = () => crypto.randomUUID()): KeyKeeper {
   let last: { key: string; body: string; unknown: boolean } | null = null;
   return {
     begin(body) {
-      const canonical = canonicalBody(body);
+      const canonical = fingerprint(canonicalBody(body));
       if (last?.unknown && last.body === canonical) {
         last.unknown = false; // in flight again: it counts as unknown only if this attempt also ends unknown
         return last.key;
