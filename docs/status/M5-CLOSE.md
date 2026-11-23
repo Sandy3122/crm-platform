@@ -83,3 +83,11 @@ section 3. Low items left open by choice are in TASKS-M5.md.
 - web bundle budget: red, known (474.8 against 420 kB; owner item 8).
 - web a11y and the other browser checks: 2 failed of about 1,860 (`inbox.spec.ts:645` timed out, `records-activities
   .spec.ts:92`); both pass alone; the 75 Lead forms tests pass.
+
+**Run of 2026-11-23 late (after gaps 2 and 4).** `npm run ci`: PASS lint, types, boundaries, repo rules, knowledge
+index, dependency audit, migrations + catalog, web build, OpenAPI lint. The test stage ran while a reviewer ran its own
+full suite (connection limit): re-run alone at 3 workers, 3,521 passed and 3 failed, the known coverage reds (`a1-m3`,
+`a1-m4`, `a1-m8`, owner item 3). Privacy scan after that re-run: OK (app log, metrics, traces, errors; the PostgreSQL
+log capture was empty, so that channel was not covered). Browser checks: 6 timed out under that load and all pass alone
+(9 tests). Web bundle: red, 476.91 kB against 420 kB (entry chunk 138.36 kB against 170); this work added no web
+runtime code (only generated API types). oasdiff against `origin/main`: no breaking change.
