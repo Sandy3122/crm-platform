@@ -71,6 +71,11 @@ export interface WorkKind {
   leaseMs: number;
   timeoutMs: number;
   deadLetterOwner: DeadLetterOwner;
+  /**
+   * Optional: called once an item of this kind is committed as dead (the handler said so, or its retries ran out),
+   * never for a lost claim. For an alert to the dead-letter owner; ids and codes only. A throw is ignored.
+   */
+  onDeadLetter?: (item: ClaimedItem, errorCode: string) => void;
   handler: (ctx: WorkContext) => Promise<Outcome>;
 }
 

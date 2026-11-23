@@ -391,6 +391,7 @@ export class WorkerPool {
 
   async #record(item: ClaimedItem, kind: WorkKind, outcome: Outcome): Promise<void> {
     const now = this.#clock.now();
+    let deadCode: string | undefined;
     const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
       let set: Updateable<WorkItemTable>;
       switch (outcome.status) {
@@ -444,6 +445,7 @@ export class WorkerPool {
           break;
         }
       }
+      if (set.state === 'dead') deadCode = (set.last_error_code as string | null | undefined) ?? 'dead';
       const r = await tx.db
         .updateTable('platform.work_item')
         .set(set)
@@ -454,5 +456,14 @@ export class WorkerPool {
       return r.numUpdatedRows !== 1n;
     });
     this.#o.onOutcome?.(item, fenced ? { status: 'fenced' } : outcome);
+    // the kind's own dead-letter hook: after the dead state is committed (never for a lost claim), whether the handler
+    // returned dead or the retries ran out (a throw or a timeout). A hook that throws changes nothing here.
+    if (!fenced && deadCode !== undefined && kind.onDeadLetter) {
+      try {
+        kind.onDeadLetter(item, deadCode);
+      } catch {
+        // an alert must never fail the queue
+      }
+    }
   }
 }
