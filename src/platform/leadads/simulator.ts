@@ -95,19 +95,33 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
     },
     async listLeads({ formId, since }): Promise<LeadPage> {
       gate();
+      if (Number.isNaN(since.getTime())) throw new LeadAdsError('invalid_request');
       form(formId);
+      // newest first, as Meta returns them: a capped list misses the oldest
       const all = [...leads.values()]
         .filter((l) => l.formId === formId && l.createdAt.getTime() > since.getTime())
-        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       const cap = opts.maxLeadsPerList ?? Number.POSITIVE_INFINITY;
-      return { leads: all.slice(0, cap).map(copyLead), complete: all.length <= cap };
+      return {
+        leads: all
+          .slice(0, cap)
+          .map((l) => ({ leadId: l.leadId, formId: l.formId, adId: l.adId, createdAt: l.createdAt })),
+        complete: all.length <= cap,
+        skipped: 0,
+      };
     },
     async formQuestions(formId) {
       gate();
       return form(formId).questions.map((q) => ({ ...q }));
     },
     async checkLeadAccess(pageId) {
-      gate();
+      try {
+        gate();
+      } catch (e) {
+        // only a permission refusal is "no access"; every other failure throws (as the Graph client)
+        if (e instanceof LeadAdsError && e.code === 'permission_missing') return false;
+        throw e;
+      }
       if (!pages.has(pageId)) throw new LeadAdsError('not_found');
       return !revoked.has(pageId);
     },
@@ -118,7 +132,7 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
     },
     async unsubscribePage(pageId) {
       gate();
-      if (!pages.has(pageId)) throw new LeadAdsError('not_found');
+      page(pageId); // unknown: not_found; no access: permission_missing (never "removed" while Meta may deliver)
       subscribed.delete(pageId);
     },
     async pageSubscribed(pageId) {

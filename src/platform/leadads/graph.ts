@@ -22,6 +22,7 @@ import type {
   LeadConsent,
   LeadForm,
   LeadPage,
+  LeadPointer,
   UsageObserver,
 } from './types.ts';
 
@@ -35,6 +36,8 @@ const MAX_VALUES = 50;
 const MAX_VALUE_CHARS = 2_000;
 const ID = /^[0-9A-Za-z_]{1,64}$/;
 const VERSION = /^v\d{1,3}\.\d{1,2}$/;
+/** A list asks only for what a pointer needs: no answers, no consents (data minimisation, M5-02 review). */
+const POINTER_FIELDS = 'id,created_time,form_id,ad_id';
 const LEAD_FIELDS =
   'id,created_time,form_id,ad_id,adset_id,campaign_id,is_organic,field_data,custom_disclaimer_responses';
 
@@ -86,6 +89,7 @@ export function classifyGraphError(
     code === 4 ||
     code === 17 ||
     code === 32 ||
+    code === 341 ||
     code === 613 ||
     (code !== undefined && code >= 80000 && code <= 80099)
   )
@@ -303,8 +307,10 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       if (!isObj(res) || !Array.isArray(res.data)) throw new LeadAdsError('unavailable');
       items.push(...res.data);
       const paging = isObj(res.paging) ? res.paging : undefined;
-      const cursor = isObj(paging?.cursors) ? str(paging.cursors.after, 1_000) : undefined;
-      if (!paging?.next || !cursor || res.data.length === 0) return { items, complete: true };
+      // no `next`: the list has ended. A `next` we cannot follow with a cursor is NOT the end: the list is incomplete
+      if (!paging?.next) return { items, complete: true };
+      const cursor = isObj(paging.cursors) ? str(paging.cursors.after, 1_000) : undefined;
+      if (!cursor || res.data.length === 0) return { items, complete: false };
       after = cursor;
     }
     return { items, complete: false };
@@ -326,13 +332,30 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       return out;
     },
     async listLeads({ formId, since }): Promise<LeadPage> {
+      if (Number.isNaN(since.getTime())) throw new LeadAdsError('invalid_request');
       const sinceSeconds = Math.floor(since.getTime() / 1000);
       const filtering = JSON.stringify([
         { field: 'time_created', operator: 'GREATER_THAN', value: sinceSeconds },
       ]);
-      const { items, complete } = await pages(`${checkId(formId)}/leads`, { fields: LEAD_FIELDS, filtering });
-      const leads = items.map(parseLead).filter((l) => l.createdAt.getTime() > since.getTime());
-      return { leads, complete };
+      const { items, complete } = await pages(`${checkId(formId)}/leads`, {
+        fields: POINTER_FIELDS,
+        filtering,
+      });
+      // one malformed item must not stop the whole Page: it cannot be stored anyway, so it is counted and skipped
+      const leads: LeadPointer[] = [];
+      let skipped = 0;
+      for (const item of items) {
+        const leadId = isObj(item) ? idOf(item.id) : undefined;
+        const itemForm = isObj(item) ? idOf(item.form_id) : undefined;
+        const createdAt = isObj(item) ? parseGraphTime(item.created_time) : undefined;
+        if (!leadId || !createdAt || (itemForm !== undefined && itemForm !== formId) || !isObj(item)) {
+          skipped += 1;
+          continue;
+        }
+        if (createdAt.getTime() <= since.getTime()) continue;
+        leads.push({ leadId, formId, adId: idOf(item.ad_id) ?? null, createdAt });
+      }
+      return { leads, complete, skipped };
     },
     async formQuestions(formId) {
       const res = await call('GET', checkId(formId), { query: { fields: 'id,questions' } });
@@ -347,7 +370,16 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
     },
     async checkLeadAccess(pageId) {
       try {
-        await call('GET', `${checkId(pageId)}/leadgen_forms`, { query: { fields: 'id', limit: '1' } });
+        // reading forms is not reading leads (Leads Access Manager): read one lead pointer of the first form
+        const forms = await call('GET', `${checkId(pageId)}/leadgen_forms`, {
+          query: { fields: 'id', limit: '1' },
+        });
+        const first =
+          isObj(forms) && Array.isArray(forms.data) && isObj(forms.data[0])
+            ? idOf(forms.data[0].id)
+            : undefined;
+        if (first === undefined) return true; // no form yet: nothing can be refused
+        await call('GET', `${first}/leads`, { query: { fields: 'id', limit: '1' } });
         return true;
       } catch (e) {
         if (e instanceof LeadAdsError && e.code === 'permission_missing') return false;
@@ -362,12 +394,10 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
         throw new LeadAdsError('unavailable');
     },
     async unsubscribePage(pageId) {
-      try {
-        await call('DELETE', `${checkId(pageId)}/subscribed_apps`);
-      } catch (e) {
-        if (e instanceof LeadAdsError && e.code === 'not_found') return; // already gone
-        throw e;
-      }
+      // `not_found` is NOT swallowed: at Meta it also means "no permission", and Meta would keep delivering
+      const res = await call('DELETE', `${checkId(pageId)}/subscribed_apps`);
+      if (!isObj(res) || (res.success !== true && res.success !== 'true'))
+        throw new LeadAdsError('unavailable');
     },
     async pageSubscribed(pageId) {
       const res = await call('GET', `${checkId(pageId)}/subscribed_apps`);
