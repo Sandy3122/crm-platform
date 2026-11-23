@@ -956,6 +956,8 @@ export interface InboxTable {
   system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
   vendor_event_id: string;
   event_type: string;
+  /** M5-06: what a processed lead made (`created`, `erased`); null for other entries */
+  lead_outcome: Generated<'created' | 'erased' | null>;
   payload: Generated<unknown>;
   received_at: Generated<Date>;
   processed: Generated<boolean>;

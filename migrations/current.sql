@@ -638,5 +638,22 @@ grant update (contact_id) on inbound.unmapped_answer to crm_app;
 ----------------------------------------------------------------------------------------------
 grant update (payload) on inbound.inbox to crm_app;
 
+----------------------------------------------------------------------------------------------
+-- 13f. M5-06 (isolation review M3): what a processed lead made, on its inbox entry, so a lead that creates nothing is
+--      counted (ids and a code only): `created`, or `erased` (the phone or e-mail of an erased person). A lead with no
+--      usable phone or e-mail is not marked: it goes to the clinic's dead letters with its entry untouched.
+----------------------------------------------------------------------------------------------
+alter table inbound.inbox add column if not exists lead_outcome text;
+do $inbox_lead_outcome$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'inbox_lead_outcome_check'
+                 and conrelid = 'inbound.inbox'::regclass) then
+    alter table inbound.inbox add constraint inbox_lead_outcome_check
+      check (lead_outcome is null or lead_outcome in ('created', 'erased'));
+  end if;
+end
+$inbox_lead_outcome$;
+grant update (lead_outcome) on inbound.inbox to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';

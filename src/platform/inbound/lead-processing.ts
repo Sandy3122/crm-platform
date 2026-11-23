@@ -15,7 +15,7 @@ import type { TenantTx } from '../db/index.ts';
 import { isLeadAdsError } from '../leadads/errors.ts';
 import type { Lead, LeadAdsResolver } from '../leadads/types.ts';
 import type { Outcome, WorkContext, WorkRegistry } from '../work/index.ts';
-import { loadFormMap, recordUnmapped } from './form-map-store.ts';
+import { loadFormMap, recordUnmapped, withoutRestrictedValues } from './form-map-store.ts';
 import { applyFormMap } from './form-mapping.ts';
 import type { LeadIntakePort } from './port.ts';
 
@@ -141,6 +141,15 @@ export async function processMetaLead(
       consentSource: 'meta_lead_form',
       submittedAt: lead.createdAt,
     });
+    // A lead with no usable phone or e-mail is not dropped: it goes to the clinic's dead letters (the pointer stays,
+    // the lead can be read again), never `done` with nothing made (isolation review M1)
+    if (result.outcome === 'not_identified') return dead('lead_not_identified');
+    // what the lead made, counted on the entry (ids and a code only, isolation review M3)
+    await tx.db
+      .updateTable('inbound.inbox')
+      .set({ lead_outcome: result.outcome })
+      .where('id', '=', pointer.entryId)
+      .execute();
     // Unmapped answers are listed for the admin. Raw values are kept only with a Contact (so an erasure can find and
     // remove them); without one only the field and the reason are kept (counts); an erased person's lead keeps nothing.
     if (result.outcome !== 'erased')
@@ -151,7 +160,7 @@ export async function processMetaLead(
         contactId: result.outcome === 'created' ? result.contactId : null,
         unmapped:
           result.outcome === 'created'
-            ? [...intake.unmapped, ...(result.unmapped ?? [])]
+            ? await withoutRestrictedValues(tx, map, [...intake.unmapped, ...(result.unmapped ?? [])])
             : intake.unmapped.map((u) => ({ ...u, values: [] })),
       });
     await tx.db
