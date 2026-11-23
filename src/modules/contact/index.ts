@@ -34,6 +34,7 @@ export {
   type UpdateContactInput,
   updateContact,
 } from './commands.ts';
+export { activeContactsForSend } from './contact-time.ts';
 export {
   CONTACT_ERASURE_KIND,
   type ContactSnapshotRow,
