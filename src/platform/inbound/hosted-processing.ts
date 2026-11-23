@@ -98,7 +98,12 @@ export async function processHostedEntry(
       contactId: result.outcome === 'created' ? result.contactId : null,
       unmapped:
         result.outcome === 'created'
-          ? await withoutRestrictedValues(tx, map, [...intake.unmapped, ...(result.unmapped ?? [])])
+          ? [
+              // the mapper's entries are keyed by the question (checked against the map); the intake's own are
+              // already safe (it lists a field it may not fill without the value)
+              ...(await withoutRestrictedValues(tx, map, intake.unmapped)),
+              ...(result.unmapped ?? []),
+            ]
           : intake.unmapped.map((u) => ({ ...u, values: [] })),
     });
   return undefined;
