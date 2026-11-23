@@ -17,7 +17,7 @@ const STATES: [string, () => ReturnType<typeof world>][] = [
 ];
 
 async function openMap(page: Page) {
-  await page.locator(`li[data-form-id="${formId(1)}"]`).getByRole('button', { name: 'Field mapping' }).click();
+  await page.locator(`li[data-form-id="${formId(1)}"]`).getByRole('link', { name: /Field mapping/ }).click();
   await expect(page.locator('[data-section="unmapped"] li[data-unmapped]').first()).toBeVisible();
 }
 

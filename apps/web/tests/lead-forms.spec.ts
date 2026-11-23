@@ -12,7 +12,7 @@ test.describe('the page', () => {
     const page = await visit(browser, world());
     const meta = page.locator('[data-section="meta"]');
     await expect(heading(page, 'Meta Pages')).toBeVisible();
-    await expect(meta).toContainText('is not switched on yet');
+    await expect(meta).toContainText('cannot be connected yet');
     await expect(meta.getByRole('button')).toHaveCount(0);
     await expect(meta.getByRole('link')).toHaveCount(0);
   });
@@ -22,10 +22,11 @@ test.describe('the page', () => {
     const cards = page.locator('li[data-form-id]');
     await expect(cards).toHaveCount(2);
     const first = cards.first();
-    await expect(first).toContainText('Taking entries');
+    await expect(first.locator('[data-status]')).toHaveText('On');
+    await expect(first.locator('[data-form-name]')).toHaveText(/clinic1\.example\W+and 1 more/);
     await expect(first).toContainText('https://clinic1.example');
-    await expect(first).toContainText(/60.*a minute/);
-    await expect(first).toContainText(/10.*a minute/);
+    await expect(first).toContainText(/60.*per minute/);
+    await expect(first).toContainText(/10.*per minute/);
     await expect(cards.nth(1)).toContainText('Turned off');
     await expect(cards.nth(1)).toContainText('http://localhost:5173');
   });
@@ -70,7 +71,7 @@ test.describe('create and change a form', () => {
     await expect(dialog).toContainText('is not a website address');
     expect(w.sent).toHaveLength(0);
     await dialog.getByLabel('Websites allowed to send entries').fill('https://clinic.example\nhttp://localhost:5173');
-    await dialog.getByLabel('Entries a minute, one visitor').fill('5');
+    await dialog.getByLabel('Per-visitor limit').fill('5');
     await dialog.getByRole('button', { name: 'Create form' }).click();
     const embed = page.locator('[data-embed]');
     await expect(embed).toBeVisible();
@@ -89,7 +90,7 @@ test.describe('create and change a form', () => {
     await page.locator('[data-state="empty"]').getByRole('button', { name: 'Create a website form' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Websites allowed to send entries').fill('https://clinic.example');
-    await dialog.getByLabel('Entries a minute, whole form').fill('20000');
+    await dialog.getByLabel('Per-form limit').fill('20000');
     await dialog.getByRole('button', { name: 'Create form' }).click();
     await expect(dialog).toContainText('Enter a whole number from 1 to 10');
     expect(w.sent).toHaveLength(0);
@@ -99,9 +100,9 @@ test.describe('create and change a form', () => {
     const w = world();
     const page = await visit(browser, w);
     await page.locator('li[data-form-id]').getByRole('button', { name: 'Edit' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Edit website form' });
+    const dialog = page.getByRole('dialog', { name: /Edit .*clinic1\.example/ });
     await expect(dialog.getByLabel('Websites allowed to send entries')).toHaveValue('https://clinic1.example\nhttps://www.clinic.example');
-    await dialog.getByLabel('Entries a minute, whole form').fill('120');
+    await dialog.getByLabel('Per-form limit').fill('120');
     await dialog.getByRole('button', { name: /Status/ }).click();
     await page.getByRole('option', { name: 'Turned off' }).click();
     await dialog.getByRole('button', { name: 'Save changes' }).click();
@@ -124,10 +125,10 @@ test.describe('create and change a form', () => {
     const page = await visit(browser, w);
     await page.locator('li[data-form-id]').getByRole('button', { name: 'Edit' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Entries a minute, whole form').fill('90');
+    await dialog.getByLabel('Per-form limit').fill('90');
     await dialog.getByRole('button', { name: 'Save changes' }).click();
     await expect(dialog.getByRole('alert')).toBeVisible();
-    await expect(dialog.getByLabel('Entries a minute, whole form')).toHaveValue('90');
+    await expect(dialog.getByLabel('Per-form limit')).toHaveValue('90');
   });
 });
 
@@ -142,9 +143,9 @@ test.describe('the key and the embed code', () => {
     expect(code).toContain('crypto.randomUUID()');
     expect(code).toContain('elapsed_ms');
     expect(code).toMatch(/name="website"[\s\S]*autocomplete="off"[\s\S]*tabindex="-1"[\s\S]*aria-hidden="true"/);
-    await expect(dialog.locator('[data-embed-waiting]')).toContainText('not enabled yet');
+    await expect(dialog.locator('[data-embed-waiting]')).toContainText('not switched on yet');
     // text only: the snippet is never put into the page
-    await expect(page.locator('form#clinic-enquiry')).toHaveCount(0);
+    await expect(page.locator('form#clinic-form')).toHaveCount(0);
     await expect(page.locator('input[name="website"]')).toHaveCount(0);
   });
 
@@ -157,7 +158,7 @@ test.describe('the key and the embed code', () => {
     await expect(dialog.getByRole('status').first()).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('TESTKEY_FORM_1_ABCDEFGHIJKLMNOP');
     await dialog.getByRole('button', { name: 'Copy code' }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="clinic-enquiry"');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="clinic-form"');
   });
 
   test('says when copying is not possible instead of failing silently', async ({ browser }) => {
@@ -182,7 +183,7 @@ test.describe('the key and the embed code', () => {
 test.describe('the field mapping screen', () => {
   const open = async (browser: import('@playwright/test').Browser, w = busy()) => {
     const page = await visit(browser, w);
-    await page.locator(`li[data-form-id="${formId(1)}"]`).getByRole('button', { name: 'Field mapping' }).click();
+    await page.locator(`li[data-form-id="${formId(1)}"]`).getByRole('link', { name: /Field mapping/ }).click();
     await expect(page.getByRole('heading', { name: 'Field mapping', level: 1 })).toBeVisible();
     return { page, w };
   };
@@ -192,7 +193,7 @@ test.describe('the field mapping screen', () => {
     const mapped = page.locator('[data-section="mapped"] li[data-mapped]');
     await expect(mapped).toHaveCount(6);
     await expect(page.locator('[data-mapped="phone"]')).toContainText('Contact: Phone number');
-    await expect(page.locator('[data-mapped="treatment"]')).toContainText('Enquiry field: treatment');
+    await expect(page.locator('[data-mapped="treatment"]')).toContainText('Lead field: Treatment wanted');
     await expect(page.locator('[data-mapped="clinic"]')).toContainText('Location: Test Location Marina');
     await expect(page.locator('[data-mapped="offers_ok"]')).toContainText('Consent to be contacted by WhatsApp');
     await expect(page.locator('[data-mapped="referrer_note"]')).toContainText('Ignored');
@@ -238,8 +239,8 @@ test.describe('the field mapping screen', () => {
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Question key').fill('service');
     await dialog.getByRole('button', { name: /Where the answer goes/ }).click();
-    await page.getByRole('option', { name: 'A custom field of the enquiry' }).click();
-    await dialog.getByRole('button', { name: /Custom field of the enquiry/ }).click();
+    await page.getByRole('option', { name: 'A custom field of the lead' }).click();
+    await dialog.getByRole('button', { name: /Custom field of the lead/ }).click();
     await page.getByRole('option', { name: 'Treatment wanted' }).click();
     await expect(dialog.getByLabel('Implants')).toBeVisible();
     await expect(dialog.getByLabel('Old option')).toHaveCount(0);
@@ -342,10 +343,10 @@ test.describe('the field mapping screen', () => {
     await expect(second.page.locator('[data-state="not-permitted"]')).toBeVisible();
   });
 
-  test('Back returns to the list with focus on the button that opened the mapping', async ({ browser }) => {
+  test('Back returns to the list with focus on the link that opened the mapping', async ({ browser }) => {
     const { page } = await open(browser);
-    await page.getByRole('button', { name: 'Back to forms' }).click();
-    await expect(page.locator(`li[data-form-id="${formId(1)}"] [data-action="map"]`)).toBeFocused();
+    await page.getByRole('link', { name: 'Back to forms' }).click();
+    await expect(page.locator(`[data-map-link="${formId(1)}"]`)).toBeFocused();
   });
 
   test('the mapping screen holds no answer in the address, the title or storage', async ({ browser }) => {
@@ -357,3 +358,138 @@ test.describe('the field mapping screen', () => {
   });
 });
 
+test.describe('review fixes', () => {
+  const open = async (browser: import('@playwright/test').Browser, w = busy()) => {
+    const page = await visit(browser, w);
+    await page.locator(`li[data-form-id="${formId(1)}"]`).getByRole('link', { name: /Field mapping/ }).click();
+    await expect(page.getByRole('heading', { name: /Field mapping/, level: 1 })).toBeVisible();
+    return { page, w };
+  };
+
+  test('the mapping is at ?form=<id> only, survives a reload, and a bad value shows the list', async ({ browser }) => {
+    const { page } = await open(browser);
+    expect(new URL(page.url()).search).toBe(`?form=${formId(1)}`);
+    await page.reload();
+    await expect(page.locator('[data-section="mapped"] li[data-mapped]')).toHaveCount(6);
+    await page.goto('/settings/integrations/lead-forms?form=not-an-id');
+    await expect(page.locator('li[data-form-id]').first()).toBeVisible();
+    await page.goto(`/settings/integrations/lead-forms?form=${formId(9)}`);
+    await expect(page.getByText('We could not find this form')).toBeVisible();
+  });
+
+  test('opening the mapping puts focus on its heading, and Back puts it on the link, by keyboard alone', async ({ browser }) => {
+    const page = await visit(browser, busy());
+    await page.keyboard.press('Tab');
+    const link = page.locator(`[data-map-link="${formId(1)}"]`);
+    for (let i = 0; i < 80 && !(await link.evaluate((n) => n === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    const back = page.getByRole('link', { name: 'Back to forms' });
+    for (let i = 0; i < 20 && !(await back.evaluate((n) => n === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(link).toBeFocused();
+  });
+
+  test('the mapping screen shows the offline banner', async ({ browser }) => {
+    const { page } = await open(browser);
+    await page.context().setOffline(true);
+    await expect(page.locator('[data-state="offline"]')).toBeVisible();
+  });
+
+  test('a form is named by its first website, in the card, the buttons and the sheet titles', async ({ browser }) => {
+    const page = await visit(browser, busy());
+    const card = page.locator(`li[data-form-id="${formId(1)}"]`);
+    await expect(card.getByRole('heading', { level: 3 })).toContainText(/clinic1\.example\W+and 1 more/);
+    await expect(card.getByRole('link', { name: /Field mapping for .*clinic1\.example\W+and 1 more/ })).toBeVisible();
+    await expect(card.getByRole('button', { name: /Key and embed code for .*clinic1\.example/ })).toBeVisible();
+    await card.getByRole('button', { name: /Edit .*clinic1\.example/ }).click();
+    const dialog = page.getByRole('dialog', { name: /Edit .*clinic1\.example\W+and 1 more/ });
+    await expect(dialog).toContainText('The key stays the same');
+    await expect(dialog).not.toContainText('as soon as the form is created');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(`li[data-form-id="${formId(2)}"] [data-form-name]`)).toHaveText(/localhost:5173/);
+  });
+
+  test('the states are neutral: On and Turned off both use the secondary badge, never a success colour', async ({ browser }) => {
+    const page = await visit(browser, busy());
+    const on = page.locator('[data-status="active"]');
+    const off = page.locator('[data-status="disabled"]');
+    await expect(on).toHaveText('On');
+    await expect(off).toHaveText('Turned off');
+    expect(await on.getAttribute('class')).toBe(await off.getAttribute('class'));
+    expect(await on.getAttribute('class')).not.toMatch(/success|warning/);
+  });
+
+  test('says once that the code must be copied again, and never promises it will work unchanged', async ({ browser }) => {
+    const page = await visit(browser, world());
+    expect(await page.locator('main').innerText()).not.toMatch(/with no change|once that is enabled/i);
+    await page.locator('li[data-form-id]').getByRole('button', { name: /Key and embed code/ }).click();
+    const text = await page.getByRole('dialog').innerText();
+    expect(text).toContain('Copy the code again once it is switched on');
+    expect(text.match(/again/g)?.length).toBe(1);
+    expect(text).not.toMatch(/no change/i);
+  });
+
+  test('a 404 on a write reads the lists again; a 422 and a request in progress use the shared words', async ({ browser }) => {
+    const w = world({ refuse: { update: refuse(404, 'not_found', 'Not found') } });
+    const page = await visit(browser, w);
+    let reads = 0;
+    page.on('request', (r) => { if (r.method() === 'GET' && new URL(r.url()).pathname === '/v1/integrations/hosted-forms') reads++; });
+    await page.locator('li[data-form-id]').getByRole('button', { name: /Edit/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('could not be found');
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    w.refuse.update = refuse(422, 'idempotency_key_reused', 'x');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog.getByRole('alert')).not.toContainText('latest state');
+    w.refuse.update = refuse(409, 'request_in_progress', 'x');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog.getByRole('alert')).not.toContainText('latest state');
+  });
+
+  test('the summary names the field by its label and the Location by its name; the rows say what to do', async ({ browser }) => {
+    const { page } = await open(browser);
+    await expect(page.locator('[data-mapped="treatment"]')).toContainText('Treatment wanted');
+    await expect(page.locator('[data-mapped="treatment"]')).not.toContainText('Enquiry');
+    await expect(page.locator('[data-unmapped="treatment"]').getByRole('button')).toContainText('Add answers to the mapping');
+    await expect(page.locator('[data-unmapped="clinic"]').getByRole('button')).toContainText('Add answers to the mapping');
+    await expect(page.locator('[data-unmapped="budget"]').getByRole('button')).toContainText('Map this question');
+  });
+
+  test('the key chip does not stretch, and each section is one panel with divided rows', async ({ browser }) => {
+    const { page } = await open(browser);
+    const chip = page.locator('[data-mapped="full_name"] [data-field-key]');
+    const row = page.locator('[data-mapped="full_name"]');
+    const [c, r] = await Promise.all([chip.boundingBox(), row.boundingBox()]);
+    expect((c?.width ?? 0) < (r?.width ?? 0) / 2).toBe(true);
+    await expect(page.locator('[data-section="mapped"] li[data-mapped]').first()).toBeVisible();
+    await expect(page.locator('[data-section="mapped"]').locator('li[data-mapped] li[data-mapped]')).toHaveCount(0);
+  });
+
+  test('a group error is tied to its fieldset and takes focus', async ({ browser }) => {
+    const { page } = await open(browser);
+    await page.getByRole('button', { name: 'Map a question' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Question key').fill('branch');
+    await dialog.getByRole('button', { name: /Where the answer goes/ }).click();
+    await page.getByRole('option', { name: 'The Location' }).click();
+    await dialog.getByRole('button', { name: 'Map this question' }).click();
+    const error = dialog.getByRole('alert').filter({ hasText: 'Match at least one answer to a Location' });
+    await expect(error).toBeFocused();
+    const id = await error.getAttribute('id');
+    await expect(dialog.getByRole('group', { name: 'Which answers mean which Location' })).toHaveAttribute('aria-describedby', id ?? 'none');
+  });
+
+  test('the words use the tenant’s record words, not fixed ones', async ({ browser }) => {
+    const { page } = await open(browser);
+    await page.getByRole('button', { name: 'Map a question' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /Where the answer goes/ }).click();
+    const options = await page.getByRole('option').allInnerTexts();
+    expect(options.join(' ')).toMatch(/A field of the contact/);
+    expect(options.join(' ')).toMatch(/A custom field of the lead/);
+    expect(options.join(' ')).not.toMatch(/enquiry/i);
+  });
+});
