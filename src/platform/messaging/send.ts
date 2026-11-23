@@ -19,7 +19,7 @@
 //     point is named the port still checks that the Contact may be messaged at all (erased, merged and held Contacts
 //     get nothing) and that the point is the recipient's;
 //   * reply and transactional are never deferred; a deferrable send gets `not_before` from `earliestSendTime` (the
-//     contact-time seam, M4-10 builds the preference) and a `drop_after`;
+//     contact-time preference of M4-10, read in this transaction) and a `drop_after`;
 //   * an optional idempotency key: the same key again in the tenant returns the same attempt (`duplicate: true`) and
 //     enqueues nothing more (a unique index decides between two at once).
 // It writes the attempt row (`queued`, the recipient only as a keyed hash), keeps the recipient and the content in
@@ -52,7 +52,7 @@
 //
 // No personal data (number, text, name, provider id, sender key) in any log line, error, work item, metric label,
 // alert or staff-task argument: ids and fixed codes only.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
@@ -196,7 +196,17 @@ export interface SendDeps {
     /** the sweep: deletes up to `limit` rows whose `expiresAt` is at or before `now`; answers how many */
     purgeExpired?(tx: TenantTx, now: Date, limit: number): Promise<number>;
   };
-  earliestSendTime(contactPointId: string | undefined, now: Date): Promise<Date>;
+  /**
+   * The contact-time preference (PADR-035, M4-10): the earliest time a DEFERRABLE send to this recipient may go, at or
+   * after `now`. Read in the caller's transaction (`tx`, never a new one) with the send's Location (its time zone and
+   * windows) and the Contact when the caller names one. Never asked for a reply or a transactional send.
+   */
+  earliestSendTime(
+    contactPointId: string | undefined,
+    now: Date,
+    tx?: TenantTx,
+    at?: { locationId: string; contactId?: string },
+  ): Promise<Date>;
   staffTask(tx: TenantTx, a: StaffTaskRequest): Promise<void>;
   alert(a: SendAlert): void;
   /**
@@ -210,8 +220,25 @@ export interface SendPath {
   requestSend(tx: TenantTx, req: OutboundSend): Promise<SendResult>;
   applyDeliveryStatus(
     tx: TenantTx,
-    ev: { providerMessageId: string; status: string; failureCodes: readonly number[]; at: Date },
+    ev: {
+      providerMessageId: string;
+      status: string;
+      failureCodes: readonly number[];
+      at: Date;
+      /** the attempt `matchesAttempt` found (a webhook): the update names it and its connection, not only the id */
+      attempt?: { id: string; connectionId: string };
+    },
   ): Promise<{ changed: boolean }>;
+  /**
+   * A status event names one of THIS connection's attempts (M4 review M1): an attempt of the connection with this
+   * provider id whose recipient, hashed with the platform key, is the recipient the event names (compared in constant
+   * time). Read under RLS, so another tenant's attempt never matches. The recipient is compared only, never stored or
+   * logged. Answers the attempt's id, or undefined.
+   */
+  matchesAttempt(
+    tx: TenantTx,
+    a: { connectionId: string; providerMessageId: string; recipientDigits: string | undefined },
+  ): Promise<string | undefined>;
 }
 
 const HOUR = 3_600_000;
@@ -468,7 +495,10 @@ export function createSendPath(deps: SendDeps): SendPath {
       let dropAfter: Date;
       if (req.category === 'deferrable') {
         const base = req.notBefore && req.notBefore.getTime() > now.getTime() ? req.notBefore : now;
-        const earliest = await deps.earliestSendTime(req.contactPointId, base);
+        const earliest = await deps.earliestSendTime(req.contactPointId, base, tx, {
+          locationId: req.locationId,
+          ...(req.contactId !== undefined ? { contactId: req.contactId } : {}),
+        });
         notBefore = earliest.getTime() > base.getTime() ? earliest : base;
         dropAfter = req.dropAfter ?? new Date(notBefore.getTime() + DEFERRABLE_DROP_MS);
       } else {
@@ -533,15 +563,36 @@ export function createSendPath(deps: SendDeps): SendPath {
       return { ok: true, attemptId };
     },
 
+    async matchesAttempt(tx, a) {
+      if (a.recipientDigits === undefined || typeof a.providerMessageId !== 'string') return undefined;
+      if (a.providerMessageId.length === 0 || a.providerMessageId.length > 255) return undefined;
+      const row = await tx.db
+        .selectFrom('inbound.message_attempt')
+        .select(['id', 'recipient_hash'])
+        .where('connection_id', '=', a.connectionId)
+        .where('provider_message_id', '=', a.providerMessageId)
+        .executeTakeFirst();
+      if (!row) return undefined;
+      const want = Buffer.from(
+        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps)),
+        'hex',
+      );
+      const got = Buffer.from(row.recipient_hash, 'hex');
+      return got.length === want.length && timingSafeEqual(got, want) ? row.id : undefined;
+    },
     async applyDeliveryStatus(tx, ev) {
       if (typeof ev.providerMessageId !== 'string' || ev.providerMessageId.length === 0)
         return { changed: false };
       if (!(MESSAGE_STATUSES as readonly string[]).includes(ev.status)) return { changed: false };
       const incoming = ev.status as MessageStatus;
-      const row = await tx.db
+      let q = tx.db
         .selectFrom('inbound.message_attempt')
         .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id'])
-        .where('provider_message_id', '=', ev.providerMessageId)
+        .where('provider_message_id', '=', ev.providerMessageId);
+      // a webhook names the attempt it matched (and its connection); the reconcile reads by the provider id alone
+      if (ev.attempt)
+        q = q.where('id', '=', ev.attempt.id).where('connection_id', '=', ev.attempt.connectionId);
+      const row = await q
         .forUpdate() // two events at once: one wins, the other sees the result
         .executeTakeFirst();
       if (!row) return { changed: false };
