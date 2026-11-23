@@ -1038,7 +1038,6 @@ export interface WhatsAppConsentTable {
   recorded_at: Generated<Date>;
 }
 
-/** Which connection sends for a Location (000039, M4-07): one per Location, never a fallback. */
 /** M5-05 (PADR-037): the tenant's map from a form field to a record (migration block 13). */
 export interface FormFieldMapTable {
   tenant_id: TenantId;
@@ -1077,6 +1076,7 @@ export interface UnmappedAnswerTable {
   created_at: Generated<Date>;
 }
 
+/** Which connection sends for a Location (000039, M4-07): one per Location, never a fallback. */
 export interface ConnectionLocationTable {
   tenant_id: TenantId;
   id: Generated<string>;

@@ -28,6 +28,11 @@ const CHANNELS: readonly ConsentTarget['channel'][] = ['whatsapp', 'sms', 'email
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TABLE = 500;
 const MAX_SAMPLES = 5;
+/** a sample is a hint for mapping a choice, never the answer in full */
+const MAX_SAMPLE_CHARS = 100;
+const FORM_ID = /^[0-9A-Za-z_-]{1,64}$/;
+/** PostgreSQL text cannot hold NUL; a value with one would fail the whole lead */
+const clean = (v: string): string => v.split(String.fromCharCode(0)).join('').slice(0, 2_000);
 const SAMPLE_REASONS: readonly UnmappedReason[] = ['unknown_option', 'unknown_location'];
 
 type Obj = Record<string, unknown>;
@@ -136,17 +141,29 @@ export async function setFieldMapping(
   target: MapTarget,
   now: Date,
 ): Promise<void> {
-  if (!/^[0-9A-Za-z_-]{1,64}$/.test(formId) || !text(fieldKey, 200)) throw new FormMapError('invalid_key');
+  if (!FORM_ID.test(formId) || !text(fieldKey, 200)) throw new FormMapError('invalid_key');
   const { kind, ...details } = target;
-  if (parseTarget(kind, details) === undefined) throw new FormMapError('invalid_target');
+  const checked = parseTarget(kind, details);
+  if (checked === undefined) throw new FormMapError('invalid_target');
+  // what is stored is the checked target, never the caller's object (extra keys would be stored as configuration)
+  const { kind: _k, ...clean } = checked;
+  const stored = JSON.stringify(clean);
   const cols = sourceCols(source);
   await tx.db
     .insertInto('inbound.form_field_map')
-    .values({ ...cols, form_id: formId, field_key: fieldKey, kind, target: JSON.stringify(details) })
+    .values({
+      ...cols,
+      form_id: formId,
+      field_key: fieldKey,
+      kind,
+      target: stored,
+      created_at: now,
+      updated_at: now,
+    })
     .onConflict((oc) =>
       oc
         .columns(['tenant_id', 'route_id', 'hosted_form_id', 'form_id', 'field_key'])
-        .doUpdateSet({ kind, target: JSON.stringify(details), updated_at: now }),
+        .doUpdateSet({ kind, target: stored, updated_at: now }),
     )
     .execute();
 }
@@ -184,16 +201,26 @@ export async function recordUnmapped(
   },
 ): Promise<number> {
   if (input.unmapped.length === 0) return 0;
+  if (!FORM_ID.test(input.formId)) throw new FormMapError('invalid_key');
   const cols = sourceCols(input.source);
+  // the source must be the inbox entry's own route or hosted form (never another form of the tenant)
+  const entry = await tx.db
+    .selectFrom('inbound.inbox')
+    .select(['route_id', 'hosted_form_id'])
+    .where('id', '=', input.inboxId)
+    .executeTakeFirst();
+  if (!entry || entry.route_id !== cols.route_id || entry.hosted_form_id !== cols.hosted_form_id)
+    throw new FormMapError('invalid_key');
   const r = await tx.db
     .insertInto('inbound.unmapped_answer')
     .values(
       input.unmapped.map((u) => ({
         ...cols,
         form_id: input.formId,
-        field_key: u.fieldKey.slice(0, 200),
+        field_key: clean(u.fieldKey).slice(0, 200) || '_',
         reason: u.reason,
-        raw_values: u.values.slice(0, 50).map((v) => v.slice(0, 2_000)),
+        // raw values only with a Contact, so an erasure can find them (the database refuses otherwise)
+        raw_values: input.contactId === null ? [] : u.values.slice(0, 50).map(clean),
         inbox_id: input.inboxId,
         contact_id: input.contactId,
       })),
@@ -217,33 +244,53 @@ export interface UnmappedSummary {
 /** The unmapped list of one source: counts by form, field and reason (the exit criterion "unmapped answers listed"). */
 export async function listUnmapped(tx: TenantTx, source: FormSource): Promise<UnmappedSummary[]> {
   const cols = sourceCols(source);
-  let q = tx.db
+  let counts = tx.db
     .selectFrom('inbound.unmapped_answer')
-    .select(['form_id', 'field_key', 'reason', 'raw_values', 'created_at']);
-  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
-  q =
+    .select((eb) => [
+      'form_id',
+      'field_key',
+      'reason',
+      eb.fn.countAll<string>().as('n'),
+      eb.fn.max('created_at').as('last'),
+    ])
+    .groupBy(['form_id', 'field_key', 'reason']);
+  counts =
+    cols.route_id === null
+      ? counts.where('route_id', 'is', null)
+      : counts.where('route_id', '=', cols.route_id);
+  counts =
     cols.hosted_form_id === null
-      ? q.where('hosted_form_id', 'is', null)
-      : q.where('hosted_form_id', '=', cols.hosted_form_id);
-  const rows = await q.orderBy('created_at', 'desc').limit(5_000).execute();
-  const by = new Map<string, { s: Omit<UnmappedSummary, 'samples'>; samples: Set<string> }>();
-  for (const r of rows) {
+      ? counts.where('hosted_form_id', 'is', null)
+      : counts.where('hosted_form_id', '=', cols.hosted_form_id);
+  const groups = await counts.execute();
+  // samples: only for choice answers (an unknown option or clinic), the newest few, cut short; never free text
+  let sq = tx.db
+    .selectFrom('inbound.unmapped_answer')
+    .select(['form_id', 'field_key', 'reason', 'raw_values'])
+    .where('reason', 'in', [...SAMPLE_REASONS])
+    .where('contact_id', 'is not', null);
+  sq = cols.route_id === null ? sq.where('route_id', 'is', null) : sq.where('route_id', '=', cols.route_id);
+  sq =
+    cols.hosted_form_id === null
+      ? sq.where('hosted_form_id', 'is', null)
+      : sq.where('hosted_form_id', '=', cols.hosted_form_id);
+  const sampleRows = await sq.orderBy('created_at', 'desc').limit(500).execute();
+  const samples = new Map<string, Set<string>>();
+  for (const r of sampleRows) {
     const key = JSON.stringify([r.form_id, r.field_key, r.reason]);
-    const cur = by.get(key) ?? {
-      s: { formId: r.form_id, fieldKey: r.field_key, reason: r.reason, count: 0, lastSeen: r.created_at },
-      samples: new Set<string>(),
-    };
-    cur.s = {
-      ...cur.s,
-      count: cur.s.count + 1,
-      lastSeen: r.created_at > cur.s.lastSeen ? r.created_at : cur.s.lastSeen,
-    };
-    if (SAMPLE_REASONS.includes(r.reason))
-      for (const v of r.raw_values) if (cur.samples.size < MAX_SAMPLES) cur.samples.add(v);
-    by.set(key, cur);
+    const set = samples.get(key) ?? new Set<string>();
+    for (const v of r.raw_values) if (set.size < MAX_SAMPLES) set.add(v.slice(0, MAX_SAMPLE_CHARS));
+    samples.set(key, set);
   }
-  return [...by.values()]
-    .map(({ s, samples }) => ({ ...s, samples: [...samples] }))
+  return groups
+    .map((g) => ({
+      formId: g.form_id,
+      fieldKey: g.field_key,
+      reason: g.reason,
+      count: Number(g.n),
+      lastSeen: new Date(g.last as unknown as string | Date),
+      samples: [...(samples.get(JSON.stringify([g.form_id, g.field_key, g.reason])) ?? [])],
+    }))
     .sort((a, b) => b.count - a.count || a.fieldKey.localeCompare(b.fieldKey));
 }
 
