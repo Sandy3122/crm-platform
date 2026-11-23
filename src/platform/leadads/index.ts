@@ -8,6 +8,14 @@ export {
   graphLeadAdsFromSecret,
   parseGraphTime,
 } from './graph.ts';
+export {
+  enqueueQuestionRead,
+  MAX_FORMS_PER_READ,
+  type QuestionAlert,
+  questionAlert,
+  READ_FORM_QUESTIONS_KIND,
+  readFormQuestionsKind,
+} from './questions.ts';
 export { createSimulatedLeadAds, type SimulatorControls, type SimulatorOptions } from './simulator.ts';
 export { createLeadLister, type LeadAdsResolver, notConnectedResolver, registerLeadSweep } from './sweep.ts';
 export type {
