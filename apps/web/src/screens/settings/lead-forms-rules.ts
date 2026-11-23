@@ -2,6 +2,11 @@
 // (lead-forms-rules.test.ts). They mirror what the server checks (hosted-forms.ts, form-mapping.ts) so a person is told
 // before a send; the server still decides. Nothing here holds an answer a lead gave.
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The `?form=` value is an id and nothing else: anything else is ignored and the list is shown. */
+export const isFormId = (value: string | null | undefined): value is string =>
+  typeof value === 'string' && UUID.test(value);
+
 export const MAX_ORIGINS = 20;
 export const MAX_ORIGIN_CHARS = 200;
 export const MAX_FORM_RATE = 10_000;
@@ -117,26 +122,40 @@ export function parsePairs(text: string): { pairs: Record<string, string>; badLi
   return { pairs, badLine };
 }
 
-/** The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it. */
+/**
+ * The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it.
+ * Its body is our own contract (hosted-submission.ts): `fields` are string arrays (a repeated name keeps every answer),
+ * tick boxes go in `consents` as true or false and never in `fields`, `submission_id` and `elapsed_ms` are always sent,
+ * and `website` is the honeypot, always empty for a person.
+ */
 export function embedSnippet(formKey: string, origin: string): string {
   const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey)}/submissions`;
-  return `<form id="clinic-enquiry" novalidate>
+  return `<form id="clinic-form">
   <label>Full name <input name="full_name" required></label>
   <label>Phone <input name="phone" type="tel" required></label>
+  <!-- A consent box: the name is the question key you map as consent.
+  <label><input type="checkbox" name="offers_ok"> I agree to be contacted about offers</label>
+  -->
   <input type="text" name="${HONEYPOT}" value="" autocomplete="off" tabindex="-1" aria-hidden="true"
     style="position:absolute;inset-inline-start:-10000px">
   <button type="submit">Send</button>
 </form>
 <script>
 (function () {
-  var form = document.getElementById('clinic-enquiry');
+  var form = document.getElementById('clinic-form');
   var shownAt = Date.now();
   var submissionId = crypto.randomUUID();
   form.addEventListener('submit', function (event) {
     event.preventDefault();
-    var fields = {};
+    if (!form.reportValidity()) return;
+    var fields = Object.create(null);
+    var consents = Object.create(null);
+    form.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+      consents[box.name] = box.checked;
+    });
     new FormData(form).forEach(function (value, key) {
-      if (key !== '${HONEYPOT}') fields[key] = [String(value)];
+      if (key === '${HONEYPOT}' || key in consents) return;
+      (fields[key] = fields[key] || []).push(String(value));
     });
     fetch('${url}', {
       method: 'POST',
@@ -145,10 +164,18 @@ export function embedSnippet(formKey: string, origin: string): string {
         submission_id: submissionId,
         elapsed_ms: Date.now() - shownAt,
         ${HONEYPOT}: form.elements.${HONEYPOT}.value,
-        fields: fields
+        fields: fields,
+        consents: consents
       })
+    }).then(function (response) {
+      if (response.ok) {
+        // Show your own thank-you message here.
+      } else {
+        // Show your own message here: the entry was not sent.
+      }
+    }).catch(function () {
+      // Show your own message here: the entry was not sent.
     });
-    // Show your own thank-you message here.
   });
 })();
 </script>`;
