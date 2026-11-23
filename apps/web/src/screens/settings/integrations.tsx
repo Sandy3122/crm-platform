@@ -1,9 +1,11 @@
 // Settings > Integrations > Overview (UI1-11, first slice). The hub: one card per connector, grouped, in the layout
 // of a connector hub (name, what it does, status, one action). No connector has a configuration API yet, so every
 // card says "Not available yet" and names the milestone that builds it; it offers no button that would do nothing
-// and never shows "Connected". When the server reports a state per connector, that state replaces the badge here.
+// and never shows "Connected". When the server reports a state per connector, that state replaces the badge here
+// (WhatsApp does since M4-10).
 // A connector that has a Settings page (Unite EMR, M3-12) links to it and reads its own state there; the hub itself
-// still never says "Connected". Secrets will be write-only on the connector pages (shown as "Set", never returned): see LEADSAKA_ADAPTATION.md §6.
+// still never says "Connected" for it. WhatsApp's card shows the state the connection list reports (and only then): see
+// WhatsAppState below. Secrets will be write-only on the connector pages (shown as "Set", never returned): see LEADSAKA_ADAPTATION.md §6.
 import { Plug } from 'lucide-react';
 import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +13,8 @@ import { Icon } from '@/components/ui/icon';
 import { t } from '@/records/t';
 import { SettingsPage } from './frame';
 import { CONNECTORS, type ConnectorGroup, groupedConnectors } from './integrations-catalogue';
+import { useConnections } from './whatsapp-data';
+import { overviewState } from './whatsapp-rules';
 
 function groupWord(group: ConnectorGroup): string {
   switch (group) {
@@ -28,6 +32,43 @@ function groupWord(group: ConnectorGroup): string {
       return t('integrations.group.developer', 'For developers');
     case 'ai':
       return t('integrations.group.ai', 'AI');
+  }
+}
+
+/**
+ * The badge of the WhatsApp card, from the connection list the server answered. While the list loads, or when it is
+ * refused or fails, it says only "Set up in Settings": a state is never guessed.
+ */
+function WhatsAppState() {
+  const list = useConnections({ quiet: true });
+  const state = overviewState(list.data);
+  switch (state.kind) {
+    case 'unknown':
+      return <Badge variant="secondary">{t('integrations.status.setUp', 'Set up in Settings')}</Badge>;
+    case 'none':
+      return (
+        <Badge variant="secondary" data-state="none">
+          {t('integrations.status.notConnected', 'Not connected')}
+        </Badge>
+      );
+    case 'connected':
+      return (
+        <Badge variant="success" data-state="connected">
+          {t('integrations.status.connected', 'Connected')}
+        </Badge>
+      );
+    case 'paused':
+      return (
+        <Badge variant="warning" data-state="paused">
+          {t('integrations.status.paused', 'Paused')}
+        </Badge>
+      );
+    case 'attention':
+      return (
+        <Badge variant="warning" data-state="attention">
+          {t('integrations.status.attention', 'Needs attention')}
+        </Badge>
+      );
   }
 }
 
@@ -63,11 +104,15 @@ export function Component() {
                       </span>
                       <h3 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{c.name}</h3>
                     </div>
-                    <Badge variant="secondary">
-                      {c.page
-                        ? t('integrations.status.setUp', 'Set up in Settings')
-                        : t('integrations.status.unavailable', 'Not available yet')}
-                    </Badge>
+                    {c.id === 'whatsapp' ? (
+                      <WhatsAppState />
+                    ) : (
+                      <Badge variant="secondary">
+                        {c.page
+                          ? t('integrations.status.setUp', 'Set up in Settings')
+                          : t('integrations.status.unavailable', 'Not available yet')}
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
                     {t(c.summary.id, c.summary.message)}
