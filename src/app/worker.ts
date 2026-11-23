@@ -14,163 +14,213 @@ import {
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import { registerTaskAutomation } from '../modules/task/index.ts';
+import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
+import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
+import type { Logger } from '../platform/log/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import {
+  assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
   createSilenceAlert,
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
+import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
-import { registerMessagingCheckPorts } from './template-ports.ts';
+import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 
-const config = loadConfig();
-const rootLogger = createLogger({ clock: systemClock });
-const log = rootLogger.with({
-  tenantId: 'platform',
-  correlationId: 'worker-process',
-});
-const db = new Database(config.db);
-const runtime = buildRuntime(systemClock);
-// the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
-runtime.inbound.port = createInboundIdentity({ clock: systemClock });
-// module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
-registerContactGuards(runtime.automation);
-// module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
-registerTaskAutomation(runtime.automation, { clock: systemClock, registry: runtime.registry });
-// module work kinds (the API registers the same set to enqueue them)
-registerContactKinds(runtime.registry, db);
-registerCompanyKinds(runtime.registry);
-// messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
-registerMessagingKinds(runtime.registry, {
-  clock: systemClock,
-  alert: createSilenceAlert({ logger: log, metrics: new MetricsRegistry() }),
-});
-// the credential store is the same one the API uses (development file store only; the real one is a go-live item)
-const secrets = config.devSecrets
-  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-  : undefined;
-// the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
-const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
-registerSendPath(runtime, {
-  clock: systemClock,
-  logger: rootLogger,
-  metrics: new MetricsRegistry(),
-  ...(secrets ? { secrets } : {}),
-  ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
-});
-// the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
-// registers the same kinds); the rotation builds the webhook address from the public base URL
-registerMessagingCheckPorts(runtime, {
-  db,
-  clock: systemClock,
-  logger: rootLogger,
-  metrics: new MetricsRegistry(),
-  ...(secrets ? { secrets } : {}),
-  ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
-});
-// a missing messaging kind would leave connections without their checks: a loud failure at start
-assertMessagingKindsRegistered(runtime.registry);
-// the Unite poll (the API registers the same kind to enqueue it)
-registerUniteKinds(runtime.registry, {
-  clock: systemClock,
-  bus: runtime.bus,
-  secrets,
-  hosts: config.unite,
-  // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
-  alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),
-});
-// the same inactivity config the API uses (src/app/inquiry-config.ts)
-registerInquiryKinds(runtime.registry, {
-  clock: systemClock,
-  reporting: runtime.reporting,
-  bus: runtime.bus,
-  inactivity,
-});
-const workers = startWorkers(db, runtime, systemClock, { workerId: randomUUID(), log });
-log.info('worker.started');
+/** What the worker process is built from; tests pass their own (a test clock, a test database, a dev secret store). */
+export interface WorkerDeps {
+  readonly config: Config;
+  readonly db: Database;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  /** the credential store (the same one the API uses); absent = connections cannot reach the provider here */
+  readonly secrets?: SecretStore;
+  /** a Gallabox base address for tests (the local fake); production always talks to Gallabox itself */
+  readonly gallaboxBaseUrl?: string;
+}
 
-// Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
-// hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
-// logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-const baseLog = createLogger({ clock: systemClock });
-const errorCode = (e: unknown): string => {
-  const c = (e as { code?: unknown }).code;
-  return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
-};
-const armSweeps = async () => {
-  // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
-  const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
-  for (const t of tenants) {
-    const correlationId = uuidv7();
-    try {
-      await db.withTenant(t.id, (tx) =>
-        ensureInactivitySweep(tx, runtime.registry, systemClock, correlationId),
-      );
-    } catch (e) {
-      baseLog
-        .with({ tenantId: t.id, correlationId })
-        .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
-    }
-    // search rows of an older pack or engine version are rewritten in the background (M8-04)
-    try {
-      await db.withTenant(t.id, (tx) =>
-        ensureContactSearchCurrent(tx, runtime.registry, systemClock, correlationId),
-      );
-    } catch (e) {
-      baseLog
-        .with({ tenantId: t.id, correlationId })
-        .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
-    }
-    // the same for Companies and Leads (M8-09); a Lead's row is also stale when its Contact changed after it
-    try {
-      await db.withTenant(t.id, (tx) =>
-        ensureCompanySearchCurrent(tx, runtime.registry, systemClock, correlationId),
-      );
-    } catch (e) {
-      baseLog
-        .with({ tenantId: t.id, correlationId })
-        .warn('company.search_rebuild_arm_failed', { error_code: errorCode(e) });
-    }
-    try {
-      await db.withTenant(t.id, (tx) =>
-        ensureInquirySearchCurrent(tx, runtime.registry, systemClock, correlationId),
-      );
-    } catch (e) {
-      baseLog
-        .with({ tenantId: t.id, correlationId })
-        .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
-    }
-  }
-  // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
-  await ensureMessagingChecks(db, runtime.registry, systemClock, (tenantId, e) =>
-    baseLog
-      .with({ tenantId, correlationId: uuidv7() })
-      .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
-  );
-};
-const armAll = () =>
-  void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));
-armAll();
-const sweepTimer = setInterval(armAll, 3_600_000);
-sweepTimer.unref();
-
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    clearInterval(sweepTimer);
-    workers.stop().then(
-      () => db.close().then(() => process.exit(0)),
-      () => process.exit(1),
-    );
+/**
+ * The worker's runtime with every work kind registered and asserted, exactly as the process runs it (M4 review M6:
+ * exported so a test can boot the API and the worker compositions together). Starts nothing.
+ */
+export function composeWorkerRuntime(d: WorkerDeps): Runtime {
+  const { config, db, clock } = d;
+  const rootLogger = d.logger;
+  const log = rootLogger.with({ tenantId: 'platform', correlationId: 'worker-process' });
+  const secrets = d.secrets;
+  const runtime = buildRuntime(clock);
+  // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
+  runtime.inbound.port = createInboundIdentity({ clock });
+  // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
+  registerContactGuards(runtime.automation);
+  // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
+  registerTaskAutomation(runtime.automation, { clock, registry: runtime.registry });
+  // module work kinds (the API registers the same set to enqueue them)
+  registerContactKinds(runtime.registry, db);
+  registerCompanyKinds(runtime.registry);
+  // messaging: the silent-connection check (the API registers the same kind to enqueue it); a real alert: an event code, the id and a counter
+  registerMessagingKinds(runtime.registry, {
+    clock,
+    alert: createSilenceAlert({ logger: log, metrics: new MetricsRegistry() }),
   });
+  // the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
+  const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
+  registerSendPath(runtime, {
+    clock,
+    logger: rootLogger,
+    metrics: new MetricsRegistry(),
+    ...(secrets ? { secrets } : {}),
+    ...(sendRecipient ? { recipientKey: sendRecipient } : {}),
+    ...(d.gallaboxBaseUrl ? { gallaboxBaseUrl: d.gallaboxBaseUrl } : {}),
+  });
+  // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
+  // registers the same kinds); the rotation builds the webhook address from the public base URL
+  registerMessagingCheckPorts(runtime, {
+    db,
+    clock,
+    logger: rootLogger,
+    metrics: new MetricsRegistry(),
+    ...(secrets ? { secrets } : {}),
+    ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
+    ...(d.gallaboxBaseUrl ? { gallaboxBaseUrl: d.gallaboxBaseUrl } : {}),
+  });
+  // a missing messaging kind would leave connections without their checks: a loud failure at start
+  assertMessagingKindsRegistered(runtime.registry);
+  assertConnectionRequestKindRegistered(runtime.registry);
+  // a worker that cannot reach the provider for a connection is visible at start (M4 review M5)
+  for (const code of messagingConfigWarnings({
+    publicBaseUrl: config.http.publicBaseUrl,
+    webhookParkKey: config.http.webhookParkKey,
+    secrets: secrets !== undefined,
+  }))
+    log.warn('messaging.config_incomplete', { reason_code: code });
+  // the Unite poll (the API registers the same kind to enqueue it)
+  registerUniteKinds(runtime.registry, {
+    clock,
+    bus: runtime.bus,
+    secrets,
+    hosts: config.unite,
+    // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
+    alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),
+  });
+  // the same inactivity config the API uses (src/app/inquiry-config.ts)
+  registerInquiryKinds(runtime.registry, {
+    clock,
+    reporting: runtime.reporting,
+    bus: runtime.bus,
+    inactivity,
+  });
+  return runtime;
+}
+
+// ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
+if (import.meta.main) {
+  const config = loadConfig();
+  const rootLogger = createLogger({ clock: systemClock });
+  const log = rootLogger.with({
+    tenantId: 'platform',
+    correlationId: 'worker-process',
+  });
+  const db = new Database(config.db);
+  // the credential store is the same one the API uses (development file store only; the real one is a go-live item)
+  const secrets = config.devSecrets
+    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
+    : undefined;
+  const runtime = composeWorkerRuntime({
+    config,
+    db,
+    clock: systemClock,
+    logger: rootLogger,
+    ...(secrets ? { secrets } : {}),
+  });
+  const workers = startWorkers(db, runtime, systemClock, { workerId: randomUUID(), log });
+  log.info('worker.started');
+
+  // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
+  // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
+  // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
+  const baseLog = createLogger({ clock: systemClock });
+  const errorCode = (e: unknown): string => {
+    const c = (e as { code?: unknown }).code;
+    return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
+  };
+  const armSweeps = async () => {
+    // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+    const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
+    for (const t of tenants) {
+      const correlationId = uuidv7();
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureInactivitySweep(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+      }
+      // search rows of an older pack or engine version are rewritten in the background (M8-04)
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureContactSearchCurrent(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('contact.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+      // the same for Companies and Leads (M8-09); a Lead's row is also stale when its Contact changed after it
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureCompanySearchCurrent(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('company.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureInquirySearchCurrent(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
+      }
+    }
+    // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
+    await ensureMessagingChecks(db, runtime.registry, systemClock, (tenantId, e) =>
+      baseLog
+        .with({ tenantId, correlationId: uuidv7() })
+        .warn('messaging.checks_arm_failed', { error_code: errorCode(e) }),
+    );
+  };
+  const armAll = () =>
+    void armSweeps().catch((e) => log.warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) }));
+  armAll();
+  const sweepTimer = setInterval(armAll, 3_600_000);
+  sweepTimer.unref();
+
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      clearInterval(sweepTimer);
+      workers.stop().then(
+        () => db.close().then(() => process.exit(0)),
+        () => process.exit(1),
+      );
+    });
+  }
 }

@@ -20,7 +20,7 @@ import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
-import { registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
+import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
@@ -56,6 +56,11 @@ export function buildServer(deps: {
   registry?: WorkRegistry;
   /** Meta webhook receiver; /webhooks/meta exists only when the app secret is given */
   webhooks?: { appSecret: string };
+  /**
+   * Gallabox webhook receiver (PADR-081): `/webhooks/gallabox/:token` is served when this is given, with or without the
+   * Meta secret. `parkKey` keys the hashes of parked events.
+   */
+  gallabox?: { parkKey: string; delivery?: DeliveryStatusPort };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -169,14 +174,19 @@ export function buildServer(deps: {
       appSecret: deps.webhooks.appSecret,
       limiter: new RateLimiter(clock, config.rateLimit),
     });
-    // Gallabox (PADR-081): one path token per connection; the platform's webhook secret also keys the hashes of parked events
+  }
+  const gallaboxKey = deps.gallabox?.parkKey ?? deps.webhooks?.appSecret;
+  if (gallaboxKey) {
+    if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
+    // Gallabox (PADR-081): one path token per connection; a platform key also keys the hashes of parked events
     registerGallaboxWebhookRoute(app, {
       db,
       log,
       clock,
       registry: deps.registry,
       limiter: new RateLimiter(clock, config.rateLimit),
-      parkKey: deps.webhooks.appSecret,
+      parkKey: gallaboxKey,
+      ...(deps.gallabox?.delivery ? { delivery: deps.gallabox.delivery } : {}),
     });
   }
 

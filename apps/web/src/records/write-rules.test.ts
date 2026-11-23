@@ -7,6 +7,7 @@ import { ApiError } from '../api/errors';
 import {
   canonicalBody,
   createKeyKeeper,
+  fingerprint,
   isUnknownOutcome,
   isWrongState,
   placeFieldErrors,
@@ -142,5 +143,25 @@ describe('isWrongState: a 400 that says the record is not in the state the actio
     expect(isWrongState(bad('title', 'too_long'))).toBe(false);
     expect(isWrongState(new ApiError({ status: 409, code: 'deal_closed' }))).toBe(false);
     expect(isWrongState(new Error('x'))).toBe(false);
+  });
+});
+
+describe('fingerprint (the keeper holds no body text)', () => {
+  it('is stable, differs for another text and never contains the text', () => {
+    const secret = canonicalBody({ api_secret: 'TEST-SECRET-MARKER-0002' });
+    expect(fingerprint(secret)).toBe(fingerprint(secret));
+    expect(fingerprint(secret)).not.toBe(
+      fingerprint(canonicalBody({ api_secret: 'TEST-SECRET-MARKER-0003' })),
+    );
+    expect(fingerprint(secret)).not.toContain('MARKER');
+    expect(fingerprint(secret)).toMatch(/^[0-9a-f]+$/);
+  });
+  it('still reuses the key for an identical body after an unknown outcome, and not for a changed one', () => {
+    const keeper = createKeyKeeper(() => `k-${Math.random()}`);
+    const first = keeper.begin({ api_secret: 'a' });
+    keeper.settle('unknown');
+    expect(keeper.begin({ api_secret: 'a' })).toBe(first);
+    keeper.settle('unknown');
+    expect(keeper.begin({ api_secret: 'b' })).not.toBe(first);
   });
 });

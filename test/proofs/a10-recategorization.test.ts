@@ -127,10 +127,11 @@ describe('A10 (h) Meta re-categorization', () => {
     expect((await template(A.tenantId, 'follow_up')).effectiveCategory).toBe('transactional');
   });
 
-  it('the app can write meta_category but still not platform_category, effective_category or the name', async () => {
+  it('the app can write meta_category; platform_category only on a template waiting for it; never the name or the connection', async () => {
     const app = await t.raw('crm_app');
     try {
-      for (const col of ['platform_category', 'template_name', 'connection_id']) {
+      // the name and the connection stay closed to the app
+      for (const col of ['template_name', 'connection_id']) {
         await expect(app.query(`update inbound.whatsapp_template set ${col} = ${col}`)).rejects.toThrow(
           /permission denied/,
         );
@@ -141,5 +142,26 @@ describe('A10 (h) Meta re-categorization', () => {
     } finally {
       await app.end();
     }
+    // M4-10: platform_category may change only while the template waits for staff to choose it, and the waiting
+    // flag can never be set back (trigger inbound.whatsapp_template_category_guard): a staff relabel of a
+    // template that is not waiting is refused by the database itself
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.whatsapp_template')
+          .set({ platform_category: 'marketing' })
+          .where('template_name', '=', 'follow_up')
+          .execute(),
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      t.db.withTenant(A.tenantId, (tx) =>
+        tx.db
+          .updateTable('inbound.whatsapp_template')
+          .set({ awaiting_platform_category: true })
+          .where('template_name', '=', 'follow_up')
+          .execute(),
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
   });
 });

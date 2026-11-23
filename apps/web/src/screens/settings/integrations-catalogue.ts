@@ -1,9 +1,10 @@
 // The connectors the Integrations page lists (UI1-11, docs/ui/LEADSAKA_ADAPTATION.md §6). Pure data, no React, so the
 // rules are tested in plain node (integrations-catalogue.test.ts).
 //
-// HONESTY RULE: a connector has no configuration API yet, so every card says it is not available yet and names the
-// milestone that builds it. The state of a connector must come from the server one day (`not_set_up`, `connected`,
-// `needs_attention`); until then nothing here may claim a connection. `milestone` is the plan's milestone
+// HONESTY RULE: nothing in this file may claim a connection. A connector with no configuration API says it is not
+// available yet and names the milestone that builds it. A connector with a Settings page links to it; the hub may show
+// that connector's state only when the server reported it (WhatsApp: settings/whatsapp-rules.ts overviewState), and
+// until it has, the card says only that it is set up in Settings. `milestone` is the plan's milestone
 // (docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md), or null when no milestone holds it yet.
 export type ConnectorGroup = 'clinic' | 'messaging' | 'capture' | 'calls' | 'email' | 'developer' | 'ai';
 
@@ -53,6 +54,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Talk to people in one inbox and send approved message templates.',
     },
     milestone: 'M4',
+    page: '/settings/integrations/whatsapp',
   },
   {
     id: 'meta-lead-ads',

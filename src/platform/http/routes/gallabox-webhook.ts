@@ -6,6 +6,9 @@
 //   2 the body is read up to a fixed cap (WEBHOOK_BODY_CAP_BYTES) and only then parsed;
 //   3 the connection and the tenant come from the token's route, never from the payload;
 //   4 each event is checked for authenticity (account and channel, own message, listed template) before it is stored;
+//     a status event for one of THIS connection's own attempts, to the same recipient, is applied at once through the
+//     send path (never backwards; M4 review M1); a `failed` one also queues a reconcile read of the connection's
+//     statuses (the verdict's `readBack` advice, honoured where the change matters most);
 //   5 anything that fails a check, or that is not understood, is PARKED with keyed hashes only, never dropped;
 //   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later.
 // Nothing from the body, the token or the ids is ever written to a log.
@@ -24,7 +27,8 @@ import {
   webhookTokenDigest,
 } from '../../messaging/index.ts';
 import { parkedIdentifier } from '../../messaging/limits.ts';
-import { hasMessagingChecks, scheduleTemplateSync } from '../../messaging/templates.ts';
+import type { SendPath } from '../../messaging/send.ts';
+import { hasMessagingChecks, scheduleReconcile, scheduleTemplateSync } from '../../messaging/templates.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
@@ -41,6 +45,9 @@ interface Resolved {
 }
 const resolved = new WeakMap<FastifyRequest, Resolved>();
 
+/** The send path's two delivery functions (the runtime's one send path; M4 review M1). */
+export type DeliveryStatusPort = Pick<SendPath, 'matchesAttempt' | 'applyDeliveryStatus'>;
+
 export function registerGallaboxWebhookRoute(
   app: FastifyInstance,
   deps: {
@@ -51,9 +58,15 @@ export function registerGallaboxWebhookRoute(
     limiter: RateLimiter;
     /** The platform's key for the hashes kept with a parked notification (at least 16 characters). */
     parkKey: string;
+    /**
+     * The send path's delivery functions: a status event for one of this connection's own attempts (same provider id,
+     * same recipient) is applied at once (never backwards, a duplicate changes nothing). Absent: every status event is
+     * parked and the reconcile reads statuses back, as before.
+     */
+    delivery?: DeliveryStatusPort;
   },
 ): void {
-  const { db, log, clock, registry, limiter, parkKey } = deps;
+  const { db, log, clock, registry, limiter, parkKey, delivery } = deps;
   if (parkKey.length < MIN_KEY_LENGTH) throw new Error('gallabox webhook park key is missing or too short');
   registry.get(INBOUND_PROCESS_KIND);
   // a Template.Status event is a reason to read the templates back at once (M4-06); a registry without the connection
@@ -108,6 +121,7 @@ export function registerGallaboxWebhookRoute(
 
       // 3 and 4. the connection from the route, then the per-event check
       const event = parseGallaboxInbound(body);
+      let matched: string | undefined;
       const outcome = await db.withTenant(ctx.tenantId, async (tx) => {
         const conn = await tx.db
           .selectFrom('inbound.whatsapp_connection')
@@ -118,8 +132,17 @@ export function registerGallaboxWebhookRoute(
         const facts: ConnectionFacts = {
           accountId: conn.provider_account_id ?? '',
           channelId: conn.provider_channel_id ?? '',
-          // A status event is not trusted from the webhook yet (the reconcile reads statuses back), so it is parked.
-          hasMessage: async () => false,
+          // a status event must name one of this connection's own attempts, to the same recipient; without the send
+          // path's port it is parked (the reconcile reads statuses back)
+          hasMessage: async (providerMessageId) => {
+            if (delivery === undefined) return false;
+            matched = await delivery.matchesAttempt(tx, {
+              connectionId: conn.id,
+              providerMessageId,
+              recipientDigits: event.kind === 'message_status' ? event.recipientDigits : undefined,
+            });
+            return matched !== undefined;
+          },
           // a template event must name a template this connection has listed (the sync stores the provider's id)
           hasTemplate: async (providerTemplateId) =>
             syncOnTemplateEvent &&
@@ -135,6 +158,26 @@ export function registerGallaboxWebhookRoute(
         if (event.kind === 'template_status') {
           // never trusted as it stands (readBack): the sync reads the template list back, at once, and applies that
           await scheduleTemplateSync(tx, registry, clock, conn.id, req.id, clock.now());
+          await tx.db
+            .updateTable('inbound.whatsapp_connection')
+            .set({ last_event_at: clock.now() })
+            .where('id', '=', conn.id)
+            .execute();
+          return { kind: 'stored' as const, duplicate: false };
+        }
+        if (event.kind === 'message_status' && delivery && matched !== undefined) {
+          // our own attempt to the same recipient: applied through the one send path, by the attempt's id and
+          // connection (never moving backwards, a repeated or late event changes nothing), dated by the provider's time
+          await delivery.applyDeliveryStatus(tx, {
+            providerMessageId: event.providerMessageId,
+            status: event.status,
+            failureCodes: event.failureCodes,
+            at: event.at ?? clock.now(),
+            attempt: { id: matched, connectionId: conn.id },
+          });
+          // a failure (a staff task, an alert) is read back from the provider at once as well
+          if (event.status === 'failed' && hasMessagingChecks(registry))
+            await scheduleReconcile(tx, registry, clock, conn.id, req.id, clock.now());
           await tx.db
             .updateTable('inbound.whatsapp_connection')
             .set({ last_event_at: clock.now() })
@@ -179,7 +222,12 @@ export function registerGallaboxWebhookRoute(
             vendor_event_id: vendorEventId,
           }),
         );
-        log.warn('inbound.webhook_parked', { reason_code: outcome.reason, count: 1 });
+        // a status event for an id we do not know is expected now and then (it can arrive before our own record of
+        // the send, and the reconcile reads statuses back later): info, so a flood of forged ones is still visible
+        // without crying wolf; every other parked event stays a warning
+        if (event.kind === 'message_status')
+          log.info('inbound.webhook_parked', { reason_code: outcome.reason, count: 1 });
+        else log.warn('inbound.webhook_parked', { reason_code: outcome.reason, count: 1 });
         return reply.code(200).send({});
       }
       log.info('inbound.webhook_accepted', { count: outcome.duplicate ? 0 : 1 });

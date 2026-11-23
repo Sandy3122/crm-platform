@@ -51,3 +51,35 @@ export function ensureDevSignInSettings(path: string = ENV_FILE): string[] {
   chmodSync(path, 0o600); // a file created by the append above
   return missing.map(([name]) => name);
 }
+
+/** Where the development secret store keeps its files (git-ignored under `.local/`). */
+export const DEV_SECRETS_DIR_DEFAULT = '.local/dev-secrets';
+
+/**
+ * Makes sure `.env.local` has what WhatsApp (Gallabox) needs locally (M4 review H4), adding only what is missing:
+ * CRM_WEBHOOK_PARK_KEY (random; it turns the webhook receiver on and keys the hashes of parked events) and
+ * CRM_DEV_SECRETS_DIR (the development secret store that holds a connection's key pair). CRM_PUBLIC_BASE_URL cannot be
+ * made up here: it must be a public https address Gallabox can reach (a tunnel to the local API), so only a commented
+ * line is written; until it is set, connecting WhatsApp answers 503 and the API and the worker warn at start.
+ */
+export function ensureDevWhatsAppSettings(path: string = ENV_FILE): string[] {
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  // a real setting only: a commented-out line does not count (M4 review L8)
+  const has = (name: string) => new RegExp(`^\\s*${name}=`, 'm').test(text);
+  // the placeholder is written once: a real or a commented line both mean it is there
+  const mentioned = (name: string) => new RegExp(`^\\s*#?\\s*${name}=`, 'm').test(text);
+  const wanted: [string, () => string][] = [
+    ['CRM_WEBHOOK_PARK_KEY', () => randomBytes(36).toString('base64url')],
+    ['CRM_DEV_SECRETS_DIR', () => DEV_SECRETS_DIR_DEFAULT],
+  ];
+  const missing = wanted.filter(([name]) => !has(name));
+  const lines = missing.map(([name, make]) => `${name}=${make()}`);
+  const addBase = !mentioned('CRM_PUBLIC_BASE_URL');
+  if (addBase) lines.push('# CRM_PUBLIC_BASE_URL=https://your-tunnel.example.com');
+  if (lines.length === 0) return [];
+  const lead = text.length > 0 && !text.endsWith('\n') ? '\n' : '';
+  const block = `${lead}# WhatsApp (setup:dev): the webhook receiver key and the dev secret store; set CRM_PUBLIC_BASE_URL to a public\n# https tunnel to the API (see docs/build/CLOUD.md, "WhatsApp locally") to connect a Gallabox number\n${lines.join('\n')}\n`;
+  appendFileSync(path, block, { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return missing.map(([name]) => name);
+}

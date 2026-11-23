@@ -1,7 +1,8 @@
 -- M4-05 (PADR-014, 048, 081 item 11): the platform's WhatsApp conversation row links to its staff thread and says what
 -- kind of sender it is keyed by. M4-07 (blocks 3 to 6): the send attempt record, the Location-to-connection map, the
 -- send outbox and two template sync columns. M4-08 (block 10): the thread's assignee; (block 11) a reply's send
--- attempt. Expand only (PADR-025). Written
+-- attempt. M4-10 (block 12): connection requests, the connection checklist, contact-time windows and preferences, and
+-- the template and Location-map grants of the settings screen. Expand only (PADR-025). Written
 -- to be safe to run twice (graphile-migrate re-runs current.sql while it is being developed).
 
 set local lock_timeout = '5s';
@@ -293,6 +294,247 @@ create unique index if not exists message_stub_attempt_uq
   on conversation.message_stub (tenant_id, attempt_id) where attempt_id is not null;
 create index if not exists message_stub_arrival_idx
   on conversation.message_stub (tenant_id, conversation_id, created_at, id);
+
+----------------------------------------------------------------------------------------------
+-- 12. M4-10 (PADR-081 items 2, 3 and 9, PADR-035): the WhatsApp settings over HTTP.
+--
+-- 12a. A staff request to change a messaging connection (tenant table). The route checks the permission and the input,
+--      queues one work item and answers 202 with this row. The worker reads and updates this row as crm_app (in the
+--      work item's tenant transactions); only the connection service it calls in between, outside any transaction,
+--      uses crm_connector for the route and the connection. It records `done` or `failed` with one fixed code, so the
+--      screen can say "connecting" and why it failed. A request whose work item can no longer run (dropped or
+--      dead-lettered) is ended `failed` by the request sweep, which also removes its secret. No key, URL, number or secret in any row: a connect's key pair
+--      (and the number to display) is in the secret store, the row holds only the reference, and the reference is
+--      cleared when the request ends (from then on only the connection holds it). The account and channel ids are the
+--      provider's identifiers, as on the connection row. The caller's Idempotency-Key is unique per tenant.
+----------------------------------------------------------------------------------------------
+do $connection_request$
+begin
+  if to_regclass('inbound.connection_request') is not null then
+    return;
+  end if;
+  create table inbound.connection_request (
+    tenant_id               uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id                      uuid not null default uuidv7(),
+    kind                    text not null check (kind in ('connect', 'pause', 'resume', 'rotate', 'remove')),
+    connection_id           uuid,
+    status                  text not null default 'pending' check (status in ('pending', 'done', 'failed')),
+    error_code              text check (error_code in
+                              ('keys_refused', 'channel_unavailable', 'provider_failed', 'invalid_input', 'not_found')),
+    idempotency_key         text not null check (length(idempotency_key) between 1 and 255),
+    secret_ref              text check (secret_ref is null or length(secret_ref) between 1 and 200),
+    provider_account_id     text check (provider_account_id is null or provider_account_id ~ '^[A-Za-z0-9_-]{1,255}$'),
+    provider_channel_id     text check (provider_channel_id is null or provider_channel_id ~ '^[A-Za-z0-9_-]{1,255}$'),
+    requested_by_membership uuid,
+    created_at              timestamptz not null,
+    updated_at              timestamptz not null,
+    completed_at            timestamptz,
+    primary key (tenant_id, id),
+    foreign key (tenant_id, connection_id) references inbound.whatsapp_connection (tenant_id, id),
+    unique (tenant_id, idempotency_key),
+    -- a connect names its channel and holds its secret until it ends; every other kind names its connection
+    check (kind = 'connect' or connection_id is not null),
+    check (kind <> 'connect' or (provider_account_id is not null and provider_channel_id is not null)),
+    check ((status = 'failed') = (error_code is not null)),
+    check (status = 'pending' or (completed_at is not null and secret_ref is null))
+  );
+  call platform.protect_tenant_table('inbound.connection_request');
+  create index connection_request_connection_idx on inbound.connection_request (tenant_id, connection_id, created_at);
+end
+$connection_request$;
+
+grant select, insert on inbound.connection_request to crm_app;
+grant update (status, error_code, connection_id, secret_ref, updated_at, completed_at)
+  on inbound.connection_request to crm_app;
+
+-- the request's work item, written right after the insert in the same transaction; the request sweep reads it by its
+-- primary key (no foreign key: finished work items are pruned), as the send sweep does for an attempt (block 5b)
+alter table inbound.connection_request add column if not exists work_item_id uuid;
+grant update (work_item_id) on inbound.connection_request to crm_app;
+
+-- the requester is a Membership of the same tenant (two-column key, as the assignee of block 10)
+do $connection_request_member$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'inbound.connection_request'::regclass and conname = 'connection_request_requested_by_fkey'
+  ) then
+    alter table inbound.connection_request
+      add constraint connection_request_requested_by_fkey
+      foreign key (tenant_id, requested_by_membership) references iam.membership (tenant_id, id);
+  end if;
+end
+$connection_request_member$;
+
+-- crm_app may only end what a request holds: the secret reference only to null, the connection and the work item only
+-- from none to one, and an ended request never changes status again
+create or replace function inbound.connection_request_guard() returns trigger
+  language plpgsql as $$
+begin
+  if new.secret_ref is distinct from old.secret_ref and new.secret_ref is not null then
+    raise exception 'a request''s secret reference can only be cleared' using errcode = '23514';
+  end if;
+  if new.connection_id is distinct from old.connection_id and old.connection_id is not null then
+    raise exception 'a request''s connection cannot be changed' using errcode = '23514';
+  end if;
+  if new.work_item_id is distinct from old.work_item_id and old.work_item_id is not null then
+    raise exception 'a request''s work item cannot be changed' using errcode = '23514';
+  end if;
+  if old.status <> 'pending' then
+    raise exception 'an ended request cannot be changed' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists connection_request_guard on inbound.connection_request;
+create trigger connection_request_guard before update on inbound.connection_request
+  for each row execute function inbound.connection_request_guard();
+
+-- 12b. The connection checklist (PADR-081 item 9): Gallabox's own bots, auto-reply, welcome, away and re-engagement
+--      messages, working-hours rules, assignment rules, agent inbox and its automatic opt-in or opt-out update (and
+--      its reply text) must be off for the number; no API changes them, so the tenant admin confirms each one. One row
+--      per confirmed item with who and when; withdrawing a confirmation deletes its row. Codes and ids only.
+do $connection_checklist$
+begin
+  if to_regclass('inbound.connection_checklist') is not null then
+    return;
+  end if;
+  create table inbound.connection_checklist (
+    tenant_id                uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    connection_id            uuid not null,
+    item                     text not null check (item in (
+                               'bots', 'auto_reply', 'welcome_message', 'away_message', 're_engagement',
+                               'working_hours', 'assignment_rules', 'agent_inbox', 'opt_in_out_update',
+                               'opt_in_out_reply')),
+    confirmed_by_membership  uuid,
+    confirmed_at             timestamptz not null,
+    primary key (tenant_id, connection_id, item),
+    foreign key (tenant_id, connection_id) references inbound.whatsapp_connection (tenant_id, id)
+  );
+  call platform.protect_tenant_table('inbound.connection_checklist');
+end
+$connection_checklist$;
+
+grant select, insert, delete on inbound.connection_checklist to crm_app;
+
+do $connection_checklist_member$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'inbound.connection_checklist'::regclass and conname = 'connection_checklist_confirmed_by_fkey'
+  ) then
+    alter table inbound.connection_checklist
+      add constraint connection_checklist_confirmed_by_fkey
+      foreign key (tenant_id, confirmed_by_membership) references iam.membership (tenant_id, id);
+  end if;
+end
+$connection_checklist_member$;
+
+-- 12c. The contact-time windows of a Location (PADR-035: "what Morning means at each Location" is a bounded tenant
+--      value). A Location without a row uses the platform's defaults (morning 09:00-12:00, afternoon 12:00-17:00,
+--      evening 17:00-20:00). Minutes after local midnight in the Location's time zone; each window inside its own
+--      bounds, at least an hour long.
+do $contact_time_window$
+begin
+  if to_regclass('inbound.contact_time_window') is not null then
+    return;
+  end if;
+  create table inbound.contact_time_window (
+    tenant_id     uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    location_id   uuid not null,
+    time_window   text not null check (time_window in ('morning', 'afternoon', 'evening')),
+    start_minute  integer not null,
+    end_minute    integer not null,
+    updated_at    timestamptz not null,
+    primary key (tenant_id, location_id, time_window),
+    foreign key (tenant_id, location_id) references platform.location (tenant_id, id),
+    check (end_minute - start_minute >= 60),
+    check (
+      (time_window = 'morning' and start_minute >= 360 and end_minute <= 780) or
+      (time_window = 'afternoon' and start_minute >= 660 and end_minute <= 1080) or
+      (time_window = 'evening' and start_minute >= 960 and end_minute <= 1320))
+  );
+  call platform.protect_tenant_table('inbound.contact_time_window');
+end
+$contact_time_window$;
+
+-- no delete: a window is set (insert, then update); the revoke only undoes an earlier draft on a development database
+revoke delete on inbound.contact_time_window from crm_app;
+grant select, insert on inbound.contact_time_window to crm_app;
+grant update (start_minute, end_minute, updated_at) on inbound.contact_time_window to crm_app;
+
+-- 12d. A Contact's contact-time preference (PADR-035): the window deferrable messages to this person wait for. Kept
+--      by the platform's contact-time component beside the windows (the contact module's routes write it through
+--      that component; the contact schema's own tables are unchanged). No row = the tenant default (a tenant
+--      parameter). No foreign key to the Contact, like the thread link of block 1: the platform does not key its rows
+--      to a module's table. An erasure overwrites the Contact in place (it keeps its id), so the erasure hook of the
+--      composition root deletes the erased Contacts' rows here, and a merge moves the loser's row to the survivor when
+--      the survivor has none (then deletes it). A preference of a Contact that is not active is ignored by the send
+--      path.
+do $contact_time_preference$
+begin
+  if to_regclass('inbound.contact_time_preference') is not null then
+    return;
+  end if;
+  create table inbound.contact_time_preference (
+    tenant_id              uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    contact_id             uuid not null,
+    time_window            text not null check (time_window in ('any', 'morning', 'afternoon', 'evening')),
+    updated_by_membership  uuid,
+    updated_at             timestamptz not null,
+    primary key (tenant_id, contact_id)
+  );
+  call platform.protect_tenant_table('inbound.contact_time_preference');
+end
+$contact_time_preference$;
+
+grant select, insert, delete on inbound.contact_time_preference to crm_app;
+grant update (time_window, updated_by_membership, updated_at) on inbound.contact_time_preference to crm_app;
+
+do $contact_time_preference_member$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'inbound.contact_time_preference'::regclass
+       and conname = 'contact_time_preference_updated_by_fkey'
+  ) then
+    alter table inbound.contact_time_preference
+      add constraint contact_time_preference_updated_by_fkey
+      foreign key (tenant_id, updated_by_membership) references iam.membership (tenant_id, id);
+  end if;
+end
+$contact_time_preference_member$;
+
+-- 12e. Staff set the platform category of a template the sync registered blocked (block 7), which clears the flag.
+--      The grant is column-wide, so the rule is in a trigger: the platform category changes only while the template
+--      awaits it (a template the provider has categorized is never relabelled: PADR-035's misclassification risk),
+--      and the flag only goes from true to false (set on insert only, as block 7 says).
+grant update (platform_category, awaiting_platform_category) on inbound.whatsapp_template to crm_app;
+
+create or replace function inbound.whatsapp_template_category_guard() returns trigger
+  language plpgsql as $$
+begin
+  if new.platform_category is distinct from old.platform_category and not old.awaiting_platform_category then
+    raise exception 'the platform category is set only while the template awaits it' using errcode = '23514';
+  end if;
+  if new.awaiting_platform_category and not old.awaiting_platform_category then
+    raise exception 'a template cannot be put back to awaiting its category' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists platform_category_guard on inbound.whatsapp_template;
+create trigger platform_category_guard before update of platform_category, awaiting_platform_category
+  on inbound.whatsapp_template
+  for each row execute function inbound.whatsapp_template_category_guard();
+
+-- 12f. The Location map of block 4 is edited by staff: set points a Location's row at another connection, unset leaves
+--      the row with no connection (a send there is `no_connection`, as for a Location without a row). crm_app still
+--      may not delete a row or move it to another Location: only `connection_id` may change. (The revoke only undoes
+--      an earlier draft of this block on a development database; it is a no-op on a fresh one.)
+alter table inbound.connection_location alter column connection_id drop not null;
+revoke delete on inbound.connection_location from crm_app;
+grant update (connection_id) on inbound.connection_location to crm_app;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';

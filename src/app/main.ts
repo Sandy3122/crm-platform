@@ -10,6 +10,7 @@ import { unconfiguredMailer } from '../platform/mail/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
 import { createDevFileMailer } from './dev-mail.ts';
+import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
 const logger = createLogger({ clock: systemClock });
@@ -36,6 +37,14 @@ const secrets = config.devSecrets
   ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
   : undefined;
 if (secrets) log.warn('app.dev_secrets_enabled');
+
+// WhatsApp needs the webhook address, the receiver and the secret store together: a half-set configuration is loud
+for (const code of messagingConfigWarnings({
+  publicBaseUrl: config.http.publicBaseUrl,
+  webhookParkKey: config.http.webhookParkKey,
+  secrets: secrets !== undefined,
+}))
+  log.warn('messaging.config_incomplete', { reason_code: code });
 
 const { server } = composeApi({
   db,

@@ -34,6 +34,7 @@ import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
+import { MESSAGING_SILENCE_KIND, scheduleSilenceCheck } from './silence.ts';
 import {
   type ChannelHealth,
   type MessageStatusRead,
@@ -280,8 +281,8 @@ export function assertMessagingKindsRegistered(registry: WorkRegistry): void {
 }
 
 /**
- * Every live connection of every active or suspended tenant gets its three check chains (template sync, health,
- * reconcile): a chain with no ready or running item (never started, or its item died) is armed again. Idempotent: a
+ * Every live connection of every active or suspended tenant gets its check chains (template sync, health,
+ * reconcile, and the silence check where it is registered): a chain with no ready or running item (never started, or its item died) is armed again. Idempotent: a
  * connection whose chains wait gets nothing. Each tenant in its own transaction under its own RLS; a removed connection
  * gets nothing. A tenant that fails is reported through `onError` and the others still get theirs. Runs hourly in the
  * worker. Returns the number of chains armed.
@@ -294,11 +295,15 @@ export async function ensureMessagingChecks(
 ): Promise<number> {
   if (!hasMessagingChecks(registry)) return 0;
   const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
-  const chains: readonly [string, (tx: TenantTx, id: string, c: string) => Promise<void>][] = [
+  const chains: [string, (tx: TenantTx, id: string, c: string) => Promise<void>][] = [
     [TEMPLATE_SYNC_KIND, (tx, id, c) => scheduleTemplateSync(tx, registry, clock, id, c, clock.now())],
     [HEALTH_KIND, (tx, id, c) => scheduleHealthCheck(tx, registry, clock, id, c)],
     [RECONCILE_KIND, (tx, id, c) => scheduleReconcile(tx, registry, clock, id, c)],
   ];
+  // the hourly silence check (M4-03) is a chain of its own: a dead one is armed again too (M4 review M4), where
+  // this registry runs it
+  if (hasKind(registry, MESSAGING_SILENCE_KIND))
+    chains.push([MESSAGING_SILENCE_KIND, (tx, id, c) => scheduleSilenceCheck(tx, registry, clock, id, c)]);
   let armed = 0;
   for (const t of tenants) {
     try {

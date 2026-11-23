@@ -30,7 +30,9 @@ import {
   rotateWebhookToken,
   setConnectionPaused,
 } from '../platform/messaging/connection.ts';
-import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
+import { consentMirrorKind } from '../platform/messaging/consent-mirror.ts';
+import { gallaboxChannelFromSecret, gallaboxStoredDisplayPhone } from '../platform/messaging/gallabox.ts';
+import { registerConnectionRequestKind } from '../platform/messaging/settings.ts';
 import {
   type AffectedBooking,
   type MessagingCheckAlert,
@@ -117,8 +119,56 @@ export interface CheckPortOptions {
   secrets?: SecretStore;
   /** the public https base URL of this platform (config `http.publicBaseUrl`); absent = the rotate is unavailable */
   publicBaseUrl?: string;
+  /** the Gallabox base address (tests: the local fake); absent = Gallabox itself */
+  gallaboxBaseUrl?: string;
   /** the runtime's send path, read when a status is applied (registered before this) */
   send: () => Runtime['messaging']['send'];
+}
+
+/**
+ * The connection service's dependencies for a stored connection (rotate, remove, the asynchronous connect of M4-10):
+ * the public base URL, the secret store and the Gallabox channel of a stored secret. Undefined without a base URL or a
+ * secret store (this process cannot reach the provider for a connection).
+ */
+export function connectionDeps(
+  o: Pick<CheckPortOptions, 'db' | 'clock' | 'registry' | 'secrets' | 'publicBaseUrl' | 'gallaboxBaseUrl'>,
+): ConnectDeps | undefined {
+  const base = o.publicBaseUrl;
+  const secrets = o.secrets;
+  if (!base || !secrets) return undefined;
+  return {
+    db: o.db,
+    secrets,
+    clock: o.clock,
+    registry: o.registry,
+    callbackBase: base,
+    // credentials in hand are never used here: every connect of M4-10 reads its pair from the secret store
+    channelFromCredentials: () => {
+      throw new CheckPortError('not_a_connect');
+    },
+    openChannel: (secretRef, target) =>
+      gallaboxChannelFromSecret(secrets, secretRef, target, {
+        clock: o.clock,
+        ...(o.gallaboxBaseUrl ? { baseUrl: o.gallaboxBaseUrl } : {}),
+      }),
+  };
+}
+
+/**
+ * What is missing for WhatsApp connections to work end to end in this process (M4 review H4 and M5), as fixed codes
+ * for a warning at start: the webhook needs both the public base URL (its address) and the park key (the receiver);
+ * the connection service needs the base URL and a secret store. Empty when all is set or nothing is (WhatsApp off).
+ */
+export function messagingConfigWarnings(o: {
+  publicBaseUrl: string | undefined;
+  webhookParkKey: string | undefined;
+  secrets: boolean;
+}): string[] {
+  const out: string[] = [];
+  if (o.publicBaseUrl && !o.webhookParkKey) out.push('park_key_missing');
+  if (!o.publicBaseUrl && o.webhookParkKey) out.push('public_base_url_missing');
+  if ((o.publicBaseUrl || o.webhookParkKey) && !o.secrets) out.push('secret_store_missing');
+  return out;
 }
 
 /** The real ports of the connection checks. */
@@ -128,7 +178,7 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
     clock: o.clock,
     metrics: o.metrics,
     logger: o.logger,
-    channelFor: channelForPort(o.clock, o.secrets),
+    channelFor: channelForPort(o.clock, o.secrets, o.gallaboxBaseUrl),
     tasks: {
       deadlineTasks: async (tx, input) => {
         const c: TaskCtx = {
@@ -152,22 +202,8 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
           .executeTakeFirst()
       )?.provider_webhook_id ?? undefined,
     rotate: async ({ tenantId, connectionId }) => {
-      const base = o.publicBaseUrl;
-      const secrets = o.secrets;
-      if (!base || !secrets) return 'unavailable';
-      const deps: ConnectDeps = {
-        db: o.db,
-        secrets,
-        clock: o.clock,
-        registry: o.registry,
-        callbackBase: base,
-        // a rotation never connects new credentials
-        channelFromCredentials: () => {
-          throw new CheckPortError('not_a_connect');
-        },
-        openChannel: (secretRef, target) =>
-          gallaboxChannelFromSecret(secrets, secretRef, target, { clock: o.clock }),
-      };
+      const deps = connectionDeps(o);
+      if (!deps) return 'unavailable';
       try {
         await rotateWebhookToken(deps, tenantId, connectionId);
       } catch (e) {
@@ -187,13 +223,30 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
   };
 }
 
-/** Registers the four connection kinds with their ports (the API and the worker call this alike). */
+/**
+ * Registers the four connection kinds with their ports and the settings screen's request kind (M4-10: connect, pause,
+ * resume, rotate, remove), so the API and the worker register them alike.
+ */
 export function registerMessagingCheckPorts(
   runtime: Runtime,
   o: Omit<CheckPortOptions, 'registry' | 'send'>,
 ): void {
-  registerMessagingChecks(
-    runtime.registry,
-    createCheckDeps({ ...o, registry: runtime.registry, send: () => runtime.messaging.send }),
+  const checkDeps = createCheckDeps({ ...o, registry: runtime.registry, send: () => runtime.messaging.send });
+  registerMessagingChecks(runtime.registry, checkDeps);
+  // the consent mirror (PADR-081 item 9(d)): the provider's flags follow a recorded STOP or START, best effort
+  runtime.registry.register(
+    consentMirrorKind({ clock: o.clock, logger: o.logger, channelFor: checkDeps.channelFor }),
   );
+  const secrets = o.secrets;
+  registerConnectionRequestKind(runtime.registry, {
+    db: o.db,
+    registry: runtime.registry,
+    clock: o.clock,
+    logger: o.logger,
+    connectDeps: connectionDeps({ ...o, registry: runtime.registry }),
+    displayPhoneOf: async (ref) => (secrets ? gallaboxStoredDisplayPhone(secrets, ref) : undefined),
+    ...(secrets
+      ? { removeSecret: (ref: string) => secrets.remove(ref as Parameters<SecretStore['remove']>[0]) }
+      : {}),
+  });
 }
