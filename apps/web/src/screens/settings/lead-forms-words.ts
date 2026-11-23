@@ -1,6 +1,8 @@
 // The words of the Lead forms settings that need no record word (M5-09), apart from the React files so a plain-node test
 // can load them. A reason code is never shown as a code: each is told in plain words with what to do about it.
-import { t } from '../../records/t';
+import { i18n } from '@lingui/core';
+import { entityLabel } from '../../nav/labels';
+import { lower, t } from '../../records/t';
 import type { Channel, ContactField, MapKind, Reason } from './lead-forms-rules';
 
 export function reasonWords(reason: Reason): { title: string; help: string } {
@@ -64,12 +66,28 @@ export function reasonWords(reason: Reason): { title: string; help: string } {
   }
 }
 
+/** The button on an unmapped row: some reasons add answers to a mapping that exists, the others make the first mapping. */
+export function mapActionWords(reason: Reason): string {
+  return reason === 'unknown_option' || reason === 'unknown_location'
+    ? t('leadForms.unmapped.addAnswers', 'Add answers to the mapping')
+    : t('leadForms.unmapped.map', 'Map this question');
+}
+
+/** A list in the active language: "A, B and C". */
+export function listWords(items: readonly string[]): string {
+  return new Intl.ListFormat(i18n.locale || undefined, { style: 'long', type: 'conjunction' }).format(items);
+}
+
 export function kindWords(kind: MapKind): string {
   switch (kind) {
     case 'contact':
-      return t('leadForms.kind.contact', 'A field of the contact');
+      return t('leadForms.kind.contact', 'A field of the {contact}', {
+        contact: lower(entityLabel('contact', 'one')),
+      });
     case 'inquiry_field':
-      return t('leadForms.kind.inquiry', 'A custom field of the enquiry');
+      return t('leadForms.kind.inquiry', 'A custom field of the {lead}', {
+        lead: lower(entityLabel('inquiry', 'one')),
+      });
     case 'location':
       return t('leadForms.kind.location', 'The Location');
     case 'consent':
@@ -107,3 +125,24 @@ export function channelWords(channel: Channel): string {
 
 /** Text in the middle of a sentence that must keep its own direction (a key, an address) in a right-to-left page. */
 export const isolate = (text: string): string => `⁨${text}⁩`;
+
+/** What a form is called: its first allowed website, and how many others it has. Never a key. */
+export function formName(origins: readonly string[]): string {
+  const first = origins[0];
+  if (!first) return t('leadForms.name.none', 'Website form');
+  let site = first;
+  try {
+    site = new URL(first).host;
+  } catch {
+    // an address the server stored is shown as it is
+  }
+  const more = origins.length - 1;
+  return more > 0
+    ? t('leadForms.name.more', '{site} and {count, plural, one {# more} other {# more}}', {
+        site: isolate(site),
+        count: more,
+      })
+    : isolate(site);
+}
+
+export const FORM_PARAM = 'form';

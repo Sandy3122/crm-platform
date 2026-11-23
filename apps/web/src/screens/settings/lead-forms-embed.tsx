@@ -89,7 +89,7 @@ export function EmbedSheetBody({ form, onClose }: { form: HostedForm; onClose: (
         <p role="note" data-embed-waiting className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
           {t(
             'leadForms.embed.waiting',
-            'The page that receives entries is not enabled yet. Until it is, entries sent from this code are not accepted. It starts working as soon as it is enabled, with no change to the code.',
+            'The page that receives entries is not switched on yet, so entries sent from this code are not accepted. Copy the code again once it is switched on.',
           )}
         </p>
       </section>
