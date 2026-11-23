@@ -135,6 +135,8 @@ export function registerWebhookRoutes(
     if (verifyToken !== undefined)
       scope.get(META_WEBHOOK_PATH, async (req, reply) => {
         reply.header('cache-control', 'no-store');
+        // unauthenticated by design (Meta's protocol): limited per address so failures cannot flood the logs
+        limiter.preAuth(req.ip, 'meta-verify');
         const q = (req.query ?? {}) as Record<string, unknown>;
         const challenge = q['hub.challenge'];
         if (

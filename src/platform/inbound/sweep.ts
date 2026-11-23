@@ -42,10 +42,23 @@ export interface VendorLead {
   payload: unknown;
 }
 
-/** The vendor's own list of leads for one Page (Meta: every form of the Page, filtered by time created). */
+/**
+ * The vendor's own list of leads for one Page (Meta: every form of the Page, filtered by time created). It is given
+ * the work item's tenant and route, so it finds that route's own connection and token in that tenant only, never by
+ * the Page id alone (M5-03 isolation review). `deadline`: stop and throw before it, so the run never times out.
+ */
 export interface VendorLeadLister {
-  listLeads(args: { routeId?: string; pageExternalId: string; since: Date }): Promise<VendorLead[]>;
+  listLeads(args: {
+    tenantId: string;
+    routeId: string;
+    pageExternalId: string;
+    since: Date;
+    deadline: Date;
+  }): Promise<VendorLead[]>;
 }
+
+/** How long one run may spend on the vendor: well inside the kind's timeout, so a slow Page retries, never dies. */
+export const SWEEP_VENDOR_BUDGET_MS = 240_000;
 
 /** Start the hourly sweep for a connected Page. Call it where the route is connected (the M5-04 Page connect). */
 export async function scheduleSweep(
@@ -83,8 +96,10 @@ export function inboundSweepKind(
     },
     pause: { maintenance: 'hold', suspended: 'hold' },
     retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 900_000 },
-    leaseMs: 120_000,
-    timeoutMs: 60_000,
+    // a Page with many forms makes many sequential calls (each up to 15 s): the lister stops at its budget, well
+    // inside this timeout, so a slow Page goes through the catch below (retry, then hourly) and never dead-letters
+    leaseMs: 360_000,
+    timeoutMs: 300_000,
     deadLetterOwner: 'platform_operations',
     handler: async (ctx) => {
       const details = await ctx.details();
@@ -108,14 +123,20 @@ export function inboundSweepKind(
       let leads: VendorLead[];
       try {
         leads = await lister.listLeads({
+          tenantId: ctx.item.tenantId,
           routeId,
           pageExternalId: route.external_id,
           since: new Date(now.getTime() - SWEEP_LOOKBACK_MS),
+          deadline: new Date(now.getTime() + SWEEP_VENDOR_BUDGET_MS),
         });
-      } catch {
+      } catch (e) {
         // A third failure in a row (attempt counts this chain of tries; a success makes a fresh item) is an alert,
         // then once an hour while it lasts. Nothing from the error is kept.
         if (ctx.item.attempt >= SWEEP_ALERT_AFTER) alert?.failing({ consecutive: ctx.item.attempt, routeId });
+        // a throttled vendor names when to come back: wait until then instead of the short backoff
+        const retryAt = (e as { retryAt?: unknown } | null)?.retryAt;
+        if (retryAt instanceof Date && retryAt.getTime() > now.getTime())
+          return { status: 'reschedule', notBefore: retryAt };
         // Retry a few times with backoff, then keep trying once an hour: the sweep must never end in the dead
         // letters, or that Page would silently stop being swept. Nothing is kept from the error text.
         if (ctx.item.attempt <= SWEEP_FAST_RETRIES)
@@ -123,6 +144,18 @@ export function inboundSweepKind(
         return { status: 'reschedule', notBefore: new Date(now.getTime() + SWEEP_INTERVAL_MS) };
       }
       return ctx.inTenant(async (tx) => {
+        // The route may have been disconnected (and the Page connected by another tenant) while the vendor was read:
+        // read it again in the storing transaction, so no lead is stored for a Page this tenant no longer has
+        // (isolation review). Not FOR SHARE: that needs UPDATE rights, which crm_app must not have on routes. What is
+        // left is a window of milliseconds between this read and the commit, instead of the whole vendor call.
+        const still = await tx.db
+          .selectFrom('inbound.route')
+          .select('id')
+          .where('id', '=', routeId)
+          .where('status', '=', 'active')
+          .executeTakeFirst();
+        // dropped, not done: the runtime records it; nothing was stored and no next sweep is scheduled
+        if (!still) return { status: 'dropped' as const, reason: 'route_not_sweepable' };
         for (const lead of leads) {
           // a lead the database would refuse must not stop the sweep (a failed statement aborts the transaction)
           if (lead.leadId.length > 255 || JSON.stringify(lead.payload).length > 60_000) continue;

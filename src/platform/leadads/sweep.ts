@@ -16,33 +16,50 @@ import type { WorkRegistry } from '../work/index.ts';
 import { LeadAdsError } from './errors.ts';
 import type { LeadAdsChannel } from './types.ts';
 
-/** The channel of the connection behind one routed Page (M5-04 reads its token from the secret store). */
-export type LeadAdsResolver = (route: { routeId: string; pageExternalId: string }) => Promise<LeadAdsChannel>;
+/**
+ * The channel of the connection behind one routed Page. It is given the work item's tenant and route: M5-04 reads
+ * that route's ACTIVE connection with `withTenant(tenantId)`, takes the secret reference from that row only, checks the
+ * row's Page id equals `pageExternalId`, and never keys anything (a cache included) by the Page id alone.
+ */
+export type LeadAdsResolver = (route: {
+  tenantId: string;
+  routeId: string;
+  pageExternalId: string;
+}) => Promise<LeadAdsChannel>;
 
 /** Until a Page connection exists (M5-04) every route answers "not connected": the sweep retries and alerts. */
 export const notConnectedResolver: LeadAdsResolver = async () => {
   throw new LeadAdsError('auth_failed');
 };
 
-export function createLeadLister(resolve: LeadAdsResolver): VendorLeadLister {
+export function createLeadLister(resolve: LeadAdsResolver, clock: Clock): VendorLeadLister {
   return {
-    async listLeads({ routeId, pageExternalId, since }) {
-      if (routeId === undefined) throw new LeadAdsError('invalid_request');
-      const channel = await resolve({ routeId, pageExternalId });
+    async listLeads({ tenantId, routeId, pageExternalId, since, deadline }) {
+      // stop before the run's budget, never in the middle of the kind's timeout (that would skip the sweep's catch)
+      const inTime = () => {
+        if (clock.now().getTime() >= deadline.getTime()) throw new LeadAdsError('unavailable');
+      };
+      inTime();
+      const channel = await resolve({ tenantId, routeId, pageExternalId });
+      inTime();
       const forms = await channel.listForms(pageExternalId);
       const out: VendorLead[] = [];
       for (const form of forms) {
+        inTime();
         const page = await channel.listLeads({ formId: form.formId, since });
+        // a short list that looked complete would lose leads silently: retry and alert instead. A form with more
+        // than the client's cap (5,000) in 48 hours cannot be swept in one run and alerts each hour (stated, accepted)
         if (!page.complete) throw new LeadAdsError('unavailable');
         for (const lead of page.leads)
           out.push({
             leadId: lead.leadId,
             createdAt: lead.createdAt,
-            // the webhook's own shape (docs/status/META-LEADADS-FACTS.md section 1): a pointer, no answers
+            // the webhook's own shape (docs/status/META-LEADADS-FACTS.md section 1): a pointer, no answers; the form
+            // is the one we asked about, never a value from the answer
             payload: {
               leadgen_id: lead.leadId,
               page_id: pageExternalId,
-              form_id: lead.formId,
+              form_id: form.formId,
               ...(lead.adId ? { ad_id: lead.adId } : {}),
               created_time: Math.floor(lead.createdAt.getTime() / 1000),
             },
@@ -58,5 +75,7 @@ export function registerLeadSweep(
   registry: WorkRegistry,
   deps: { clock: Clock; resolve: LeadAdsResolver; alert?: SweepAlert },
 ): void {
-  registry.register(inboundSweepKind(deps.clock, createLeadLister(deps.resolve), () => registry, deps.alert));
+  registry.register(
+    inboundSweepKind(deps.clock, createLeadLister(deps.resolve, deps.clock), () => registry, deps.alert),
+  );
 }
