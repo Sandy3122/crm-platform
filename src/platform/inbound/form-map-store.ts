@@ -1,0 +1,272 @@
+// The tenant's form maps and the answers no map covers yet (PADR-037 `05c` 65-67, 79-83; M5-05). The tables are in
+// migration block 13; `applyFormMap` (form-mapping.ts) is the pure rule this store feeds.
+//
+// Rules:
+//   * A map row is keyed by its source (a Meta route OR a hosted form), the vendor form id and the field key, never by
+//     the question's label. A stored target is checked again when it is read: a row that does not fit its kind is
+//     treated as no mapping (the answer is listed, never mis-filed).
+//   * Maps are built on null-prototype objects: a field key may be `__proto__` or `constructor`.
+//   * Unmapped answers are personal data: they are kept raw only for re-mapping, never logged, listed with counts,
+//     shown as samples only for choice answers (an unknown option or clinic), deleted with an erased Contact and moved
+//     to the survivor of a merge.
+//   * Every call runs in the caller's tenant transaction (RLS); the source ids come from the route or the hosted form
+//     the caller already resolved in that tenant, never from a request body.
+import type { TenantTx } from '../db/index.ts';
+import type {
+  ConsentTarget,
+  ContactField,
+  FieldTarget,
+  FormMap,
+  UnmappedAnswer,
+  UnmappedReason,
+} from './form-mapping.ts';
+
+export type FormSource = { readonly routeId: string } | { readonly hostedFormId: string };
+
+const CONTACT_FIELDS: readonly ContactField[] = ['full_name', 'first_name', 'last_name', 'phone', 'email'];
+const CHANNELS: readonly ConsentTarget['channel'][] = ['whatsapp', 'sms', 'email'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_TABLE = 500;
+const MAX_SAMPLES = 5;
+const SAMPLE_REASONS: readonly UnmappedReason[] = ['unknown_option', 'unknown_location'];
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const text = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.length > 0 && v.length <= max;
+
+/** A string table (answer value -> option key or Location id) on a null prototype, or undefined when malformed. */
+function table(v: unknown, value: (x: unknown) => boolean): Readonly<Record<string, string>> | undefined {
+  if (!isObj(v)) return undefined;
+  const entries = Object.entries(v);
+  if (entries.length === 0 || entries.length > MAX_TABLE) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  for (const [k, x] of entries) {
+    if (!text(k, 500) || !value(x)) return undefined;
+    out[k] = x as string;
+  }
+  return out;
+}
+
+export type MapTarget = FieldTarget | ConsentTarget;
+
+/** Checks a target against its kind; anything that does not fit is `undefined` (treated as no mapping). */
+export function parseTarget(kind: string, target: unknown): MapTarget | undefined {
+  const t = isObj(target) ? target : undefined;
+  if (!t) return undefined;
+  switch (kind) {
+    case 'ignore':
+      return { kind: 'ignore' };
+    case 'contact':
+      return CONTACT_FIELDS.includes(t.field as ContactField)
+        ? { kind: 'contact', field: t.field as ContactField }
+        : undefined;
+    case 'inquiry_field': {
+      if (!text(t.fieldKey, 100) || !/^[a-z][a-z0-9_]*$/.test(t.fieldKey)) return undefined;
+      if (t.options === undefined) return { kind: 'inquiry_field', fieldKey: t.fieldKey };
+      const options = table(t.options, (x) => text(x, 100));
+      return options ? { kind: 'inquiry_field', fieldKey: t.fieldKey, options } : undefined;
+    }
+    case 'location': {
+      const values = table(t.values, (x) => typeof x === 'string' && UUID.test(x));
+      return values ? { kind: 'location', values } : undefined;
+    }
+    case 'consent':
+      return CHANNELS.includes(t.channel as ConsentTarget['channel']) && t.purpose === 'marketing'
+        ? { kind: 'consent', channel: t.channel as ConsentTarget['channel'], purpose: 'marketing' }
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+const sourceCols = (s: FormSource) =>
+  'routeId' in s
+    ? { route_id: s.routeId, hosted_form_id: null }
+    : { route_id: null, hosted_form_id: s.hostedFormId };
+
+/** The map of one form, ready for `applyFormMap`. A malformed stored target is left out (its answers are listed). */
+export async function loadFormMap(
+  tx: TenantTx,
+  source: FormSource,
+  formId: string,
+  defaultLocationId: string | null,
+): Promise<FormMap> {
+  const cols = sourceCols(source);
+  let q = tx.db
+    .selectFrom('inbound.form_field_map')
+    .select(['field_key', 'kind', 'target'])
+    .where('form_id', '=', formId);
+  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
+  q =
+    cols.hosted_form_id === null
+      ? q.where('hosted_form_id', 'is', null)
+      : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  const rows = await q.execute();
+  const fields: Record<string, FieldTarget> = Object.create(null);
+  const consents: Record<string, ConsentTarget | { kind: 'ignore' }> = Object.create(null);
+  for (const r of rows) {
+    const t = parseTarget(r.kind, r.target);
+    if (t === undefined) continue;
+    if (t.kind === 'consent') consents[r.field_key] = t;
+    else if (t.kind === 'ignore') {
+      // an ignored key is ignored as a question and as a checkbox (the two key spaces never mean different things)
+      fields[r.field_key] = t;
+      consents[r.field_key] = t;
+    } else fields[r.field_key] = t;
+  }
+  return { fields, consents, defaultLocationId };
+}
+
+export class FormMapError extends Error {
+  readonly code: 'invalid_target' | 'invalid_key';
+  constructor(code: 'invalid_target' | 'invalid_key') {
+    super(`form map: ${code}`);
+    this.name = 'FormMapError';
+    this.code = code;
+  }
+}
+
+/** Maps one field (or changes its mapping). The target is checked before it is stored. */
+export async function setFieldMapping(
+  tx: TenantTx,
+  source: FormSource,
+  formId: string,
+  fieldKey: string,
+  target: MapTarget,
+  now: Date,
+): Promise<void> {
+  if (!/^[0-9A-Za-z_-]{1,64}$/.test(formId) || !text(fieldKey, 200)) throw new FormMapError('invalid_key');
+  const { kind, ...details } = target;
+  if (parseTarget(kind, details) === undefined) throw new FormMapError('invalid_target');
+  const cols = sourceCols(source);
+  await tx.db
+    .insertInto('inbound.form_field_map')
+    .values({ ...cols, form_id: formId, field_key: fieldKey, kind, target: JSON.stringify(details) })
+    .onConflict((oc) =>
+      oc
+        .columns(['tenant_id', 'route_id', 'hosted_form_id', 'form_id', 'field_key'])
+        .doUpdateSet({ kind, target: JSON.stringify(details), updated_at: now }),
+    )
+    .execute();
+}
+
+/** Removes a field's mapping; its next answers are listed as unmapped. Answers true when a row was removed. */
+export async function removeFieldMapping(
+  tx: TenantTx,
+  source: FormSource,
+  formId: string,
+  fieldKey: string,
+): Promise<boolean> {
+  const cols = sourceCols(source);
+  let q = tx.db
+    .deleteFrom('inbound.form_field_map')
+    .where('form_id', '=', formId)
+    .where('field_key', '=', fieldKey);
+  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
+  q =
+    cols.hosted_form_id === null
+      ? q.where('hosted_form_id', 'is', null)
+      : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  const r = await q.executeTakeFirst();
+  return r.numDeletedRows > 0n;
+}
+
+/** Keeps a lead's unmapped answers (idempotent per lead, field and reason: a retried run adds nothing). */
+export async function recordUnmapped(
+  tx: TenantTx,
+  input: {
+    source: FormSource;
+    formId: string;
+    inboxId: string;
+    contactId: string | null;
+    unmapped: readonly UnmappedAnswer[];
+  },
+): Promise<number> {
+  if (input.unmapped.length === 0) return 0;
+  const cols = sourceCols(input.source);
+  const r = await tx.db
+    .insertInto('inbound.unmapped_answer')
+    .values(
+      input.unmapped.map((u) => ({
+        ...cols,
+        form_id: input.formId,
+        field_key: u.fieldKey.slice(0, 200),
+        reason: u.reason,
+        raw_values: u.values.slice(0, 50).map((v) => v.slice(0, 2_000)),
+        inbox_id: input.inboxId,
+        contact_id: input.contactId,
+      })),
+    )
+    .onConflict((oc) => oc.columns(['tenant_id', 'inbox_id', 'field_key', 'reason']).doNothing())
+    .returning('id')
+    .execute();
+  return r.length;
+}
+
+export interface UnmappedSummary {
+  readonly formId: string;
+  readonly fieldKey: string;
+  readonly reason: UnmappedReason;
+  readonly count: number;
+  readonly lastSeen: Date;
+  /** distinct answers, only for choice answers (an unknown option or clinic) and at most five; free text never */
+  readonly samples: readonly string[];
+}
+
+/** The unmapped list of one source: counts by form, field and reason (the exit criterion "unmapped answers listed"). */
+export async function listUnmapped(tx: TenantTx, source: FormSource): Promise<UnmappedSummary[]> {
+  const cols = sourceCols(source);
+  let q = tx.db
+    .selectFrom('inbound.unmapped_answer')
+    .select(['form_id', 'field_key', 'reason', 'raw_values', 'created_at']);
+  q = cols.route_id === null ? q.where('route_id', 'is', null) : q.where('route_id', '=', cols.route_id);
+  q =
+    cols.hosted_form_id === null
+      ? q.where('hosted_form_id', 'is', null)
+      : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  const rows = await q.orderBy('created_at', 'desc').limit(5_000).execute();
+  const by = new Map<string, { s: Omit<UnmappedSummary, 'samples'>; samples: Set<string> }>();
+  for (const r of rows) {
+    const key = JSON.stringify([r.form_id, r.field_key, r.reason]);
+    const cur = by.get(key) ?? {
+      s: { formId: r.form_id, fieldKey: r.field_key, reason: r.reason, count: 0, lastSeen: r.created_at },
+      samples: new Set<string>(),
+    };
+    cur.s = {
+      ...cur.s,
+      count: cur.s.count + 1,
+      lastSeen: r.created_at > cur.s.lastSeen ? r.created_at : cur.s.lastSeen,
+    };
+    if (SAMPLE_REASONS.includes(r.reason))
+      for (const v of r.raw_values) if (cur.samples.size < MAX_SAMPLES) cur.samples.add(v);
+    by.set(key, cur);
+  }
+  return [...by.values()]
+    .map(({ s, samples }) => ({ ...s, samples: [...samples] }))
+    .sort((a, b) => b.count - a.count || a.fieldKey.localeCompare(b.fieldKey));
+}
+
+/** Erasure: an erased Contact's unmapped answers go with it. Answers the number of rows deleted. */
+export async function deleteUnmappedOfContacts(tx: TenantTx, contactIds: readonly string[]): Promise<number> {
+  if (contactIds.length === 0) return 0;
+  const r = await tx.db
+    .deleteFrom('inbound.unmapped_answer')
+    .where('contact_id', 'in', [...contactIds])
+    .executeTakeFirst();
+  return Number(r.numDeletedRows);
+}
+
+/** Merge: the loser's unmapped answers now belong to the survivor. */
+export async function moveUnmappedToSurvivor(
+  tx: TenantTx,
+  loserId: string,
+  survivorId: string,
+): Promise<number> {
+  const r = await tx.db
+    .updateTable('inbound.unmapped_answer')
+    .set({ contact_id: survivorId })
+    .where('contact_id', '=', loserId)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
+}
