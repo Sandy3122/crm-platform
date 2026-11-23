@@ -79,12 +79,13 @@ for the platform's Meta app (item 3).
 | (b) unknown Page parked, identifiers only | PASS | `test/proofs/a10-webhook.test.ts` "an unknown Page answers 200 and is parked with identifiers only" |
 | (c) a second tenant cannot connect a routed Page | PARTIAL | the database refuses a second active route (`route_active_unique`, `a10-hardening`); the connect command with its refusal is M5-04, blocked on `tools/checks/` item 2a/2b |
 | (d) a duplicate lead creates nothing | PASS | inbox dedupe (`a10-webhook` "the same event sent again"); webhook + sweep store one entry (`test/leadads-sweep.test.ts`); one Inquiry from both (`test/lead-processing.test.ts` "A10 d") |
-| (e) a lost webhook is recovered by the sweep | PASS (simulator) | `test/leadads-sweep.test.ts` with the real lister over `LeadAdsChannel` (a lost webhook comes back once; a new form is swept; a disconnected Page stores nothing); live Meta at the demo |
+| (e) a lost webhook is recovered by the sweep | PASS (simulator) | `test/leadads-sweep.test.ts` with the real lister (a lost webhook comes back once; a new form is swept; a disconnected Page stores nothing); sweep then processing to Contact and Inquiry in `test/lead-processing.test.ts`. In production the sweep has no first caller until M5-04's connect; live Meta at the demo |
 | (f) a paused tenant still stores | PASS | `test/proofs/a10-pause-and-optout.test.ts` "accepted and stored, but not processed while paused" |
 | (g) hosted form rejects bad origins and over-limit sources | PARTIAL | the reader and the enforced per-form and per-source limits (`test/hosted-submission.test.ts`); the public route is M5-07, blocked on `tools/checks/` item 2c |
 | Exit: a test lead becomes Contact + Inquiry with attribution | PASS (simulator) | `test/lead-processing.test.ts` (attribution, lead id apart, consent on its point, unmapped listed); website forms `test/form-submissions-api.test.ts` |
-| Exit: unmapped answers listed | PASS | `test/form-map-store.test.ts`, `test/form-settings-api.test.ts`, the Lead forms page (`apps/web/tests/lead-forms.spec.ts`) |
-| A1 for the M5 tables | PASS | `test/proofs/a1-m5-coverage.test.ts` |
+| Exit: unmapped answers listed | PASS for hosted forms; PARTIAL for Meta (a question appears only after a lead answers it: form questions are not read yet) | `test/form-map-store.test.ts`, `test/form-settings-api.test.ts`, the Lead forms page (`apps/web/tests/lead-forms.spec.ts`) |
+| A1 for the M5 tables | PASS | `test/proofs/a1-m5-coverage.test.ts` (form maps, unmapped answers, website submissions) |
+| A10 isolation: stored payloads cannot be rewritten by the app | PASS | `test/proofs/a10-inbound-pipeline.test.ts`; red for a few hours on this branch (block 13e granted a payload update), fixed by keeping website answers in `inbound.hosted_submission` |
 
 ## M1-20 re-run and labels (2026-11-12, PADR-073 points 3 and 6)
 
