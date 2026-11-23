@@ -248,6 +248,14 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             entry,
           );
           if (stop) return stop;
+          // The answers now live in records an erasure reaches (the Contact, the Inquiry, the unmapped answers with
+          // their Contact) or were refused: the inbox copy is cleared in the same transaction, so no unerasable copy of
+          // a website visitor's answers stays behind (M5-05 isolation review M3).
+          await tx.db
+            .updateTable('inbound.inbox')
+            .set({ payload: JSON.stringify({ cleared: true }) })
+            .where('id', '=', id)
+            .execute();
         }
         if (entry.system === 'gallabox') {
           const port = wiring?.port();

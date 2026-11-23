@@ -100,7 +100,7 @@ const entries = (tenant: Tenant) =>
   t.db.withTenant(tenant.tenantId, (tx) =>
     tx.db
       .selectFrom('inbound.inbox')
-      .select(['id', 'vendor_event_id', 'processed', 'hosted_form_id'])
+      .select(['id', 'vendor_event_id', 'processed', 'hosted_form_id', 'payload'])
       .execute(),
   );
 const contactsByPhone = (tenant: Tenant, e164: string) =>
@@ -136,6 +136,8 @@ describe('a website form entry becomes a Contact and an Inquiry', () => {
     expect(stored).toMatchObject({ hosted_form_id: formA, processed: false });
     await drain();
     expect((await entries(A)).find((e) => e.id === stored?.id)?.processed).toBe(true);
+    // the answers now live in erasable records: the inbox copy is cleared (no unerasable copy of the visitor's answers)
+    expect((await entries(A)).find((e) => e.id === stored?.id)?.payload).toEqual({ cleared: true });
     const [contactId, ...more] = await contactsByPhone(A, '+971500000801');
     expect(more).toEqual([]);
     const inquiries = await inquiriesOf(A, contactId as string);

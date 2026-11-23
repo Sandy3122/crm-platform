@@ -631,5 +631,12 @@ $unmapped_answer_checks$;
 grant select, insert, delete on inbound.unmapped_answer to crm_app;
 grant update (contact_id) on inbound.unmapped_answer to crm_app;
 
+----------------------------------------------------------------------------------------------
+-- 13e. M5-08 (M5-05 isolation review M3): a website submission's answers are the inbox entry's payload. Once the entry is
+--      processed they live in records an erasure reaches, so processing clears the payload: crm_app may update that
+--      one column (the inbox is not append-only; nothing else about an entry changes).
+----------------------------------------------------------------------------------------------
+grant update (payload) on inbound.inbox to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 39';
