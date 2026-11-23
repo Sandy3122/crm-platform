@@ -3,42 +3,48 @@
 // for people allowed to read every contact, and are shown only then (nothing is said about the others). Examples are a
 // lead's own words: they are never put in the address, the title, a storage or a log.
 import { ArrowLeft, CircleAlert, Pencil, Plus, Trash2, Waypoints } from 'lucide-react';
-import { useRef, useState } from 'react';
-import { LoadingState } from '@/components/patterns/states';
+import { type Ref, useState } from 'react';
+import { Link } from 'react-router';
+import { LoadingState, OfflineBanner } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { formatDateTime } from '@/lib/format';
+import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { SettingsPage } from './frame';
+import { LIST_PATH } from './lead-forms';
 import {
   type FieldMap,
   type HostedForm,
   removeMap,
   type Unmapped,
   useFieldMaps,
+  useInquiryFields,
   useLeadFormsWrite,
   useUnmapped,
 } from './lead-forms-data';
 import { MapForm, targetSummary } from './lead-forms-map-form';
 import { fixableByMapping } from './lead-forms-rules';
-import { isolate, reasonWords } from './lead-forms-words';
+import { formName, isolate, listWords, mapActionWords, reasonWords } from './lead-forms-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+const PANEL =
+  'flex flex-col gap-3 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
 const ROW =
-  'flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
+  'flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-[var(--color-line)] py-3 first:pt-0 last:border-b-0 last:pb-0';
 
 function Key({ value }: { value: string }) {
   return (
     <code
       dir="ltr"
       data-field-key
-      className="break-all rounded-[var(--radius-control)] bg-[var(--color-canvas)] px-1.5 py-0.5 font-mono text-[length:var(--text-sm)] text-[var(--color-ink)]"
+      className="w-fit self-start break-all rounded-[var(--radius-control)] bg-[var(--color-canvas)] px-1.5 py-0.5 font-mono text-[length:var(--text-sm)] text-[var(--color-ink)]"
     >
       {value}
     </code>
@@ -49,22 +55,20 @@ function MappedRow({
   map,
   onChange,
   onRemove,
-  locationName,
+  labels,
   zone,
 }: {
   map: FieldMap;
   onChange: () => void;
   onRemove: () => void;
-  locationName: (id: string) => string | undefined;
+  labels: Parameters<typeof targetSummary>[1];
   zone: Parameters<typeof formatDateTime>[1];
 }) {
   return (
     <li data-mapped={map.field_key} className={ROW}>
       <div className="flex min-w-0 flex-col gap-1">
         <Key value={map.field_key} />
-        <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-          {targetSummary(map, locationName)}
-        </p>
+        <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">{targetSummary(map, labels)}</p>
         <p className={QUIET}>
           {t('leadForms.map.changed', 'Changed {when}', {
             when: isolate(formatDateTime(map.updated_at, zone)),
@@ -146,45 +150,55 @@ function UnmappedRow({
         <Button
           variant="outline"
           size="sm"
-          aria-label={t('leadForms.unmapped.mapFor', 'Map the question {key}', {
+          aria-label={t('leadForms.unmapped.actionFor', '{action}: {key}', {
+            action: mapActionWords(row.reason),
             key: isolate(row.field_key),
           })}
           onPress={onMap}
         >
           <Icon icon={Waypoints} name="Waypoints" className="size-4" />
-          {t('leadForms.unmapped.map', 'Map this question')}
+          {mapActionWords(row.reason)}
         </Button>
       ) : null}
     </li>
   );
 }
 
-export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => void }) {
+export function MapScreen({ form, headingRef }: { form: HostedForm; headingRef: Ref<HTMLHeadingElement> }) {
   const maps = useFieldMaps(form.id);
   const unmapped = useUnmapped(form.id);
   const locations = useLocations();
+  const inquiryFields = useInquiryFields(true);
   const zone = locations.placeFor(null);
+  const name = formName(form.allowed_origins);
   const [editing, setEditing] = useState<{ key: string | null } | null>(null);
   const [removing, setRemoving] = useState<FieldMap | null>(null);
   const remove = useLeadFormsWrite(removeMap(form.id, removing?.field_key ?? ''));
-  const heading = useRef<HTMLHeadingElement>(null);
   const existing = editing?.key ? maps.data?.find((m) => m.field_key === editing.key) : undefined;
   const loading = maps.status === 'pending' || unmapped.status === 'pending';
+  const labels = {
+    locationName: (id: string) => locations.nameOf(id),
+    fieldLabel: (key: string) => inquiryFields.data?.find((f) => f.key === key)?.label,
+  };
 
   return (
     <SettingsPage
-      title={t('leadForms.map.title', 'Field mapping')}
+      title={t('leadForms.map.titleFor', 'Field mapping for {name}', { name })}
       description={t(
         'leadForms.map.description',
-        'Say where each question of this form goes. Answers with no place are listed below, so nothing is lost without you seeing it.',
+        'Choose where each answer goes. Answers with no place are listed below, so nothing is lost without you seeing it.',
       )}
-      headingRef={heading}
+      headingRef={headingRef}
       actions={
         <>
-          <Button variant="outline" onPress={onBack}>
+          <Link
+            to={LIST_PATH}
+            data-back
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-4 text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)] outline-none hover:border-[color:var(--color-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+          >
             <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
             {t('leadForms.map.back', 'Back to forms')}
-          </Button>
+          </Link>
           <Button onPress={() => setEditing({ key: null })}>
             <Icon icon={Plus} name="Plus" className="size-4" />
             {t('leadForms.map.add', 'Map a question')}
@@ -192,9 +206,10 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
         </>
       }
     >
+      <OfflineBanner />
       <p className={QUIET}>
-        {t('leadForms.map.formOrigins', 'Form for {origins}', {
-          origins: isolate(form.allowed_origins.join(', ')),
+        {t('leadForms.map.formOrigins', 'Websites: {origins}', {
+          origins: isolate(listWords(form.allowed_origins)),
         })}
       </p>
       {loading ? (
@@ -203,7 +218,7 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
         <RecordProblem error={maps.error} onRetry={() => void maps.refetch()} />
       ) : (
         <>
-          <section aria-labelledby="mapped-h" className="flex flex-col gap-3" data-section="mapped">
+          <section aria-labelledby="mapped-h" className={PANEL} data-section="mapped">
             <h2 id="mapped-h" className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
               {t('leadForms.mapped.title', 'Mapped questions')}
               <Badge variant="secondary" className="ms-2">
@@ -217,17 +232,21 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
                 title={t('leadForms.mapped.empty.title', 'No questions mapped yet')}
                 description={t(
                   'leadForms.mapped.empty.description',
-                  'Until a question is mapped, its answers are kept but not placed on the contact or the enquiry. Map the phone number and name first.',
+                  'Until a question is mapped, its answers are kept but not placed on the {contact} or the {lead}. Map the phone number and name first.',
+                  {
+                    contact: lower(entityLabel('contact', 'one')),
+                    lead: lower(entityLabel('inquiry', 'one')),
+                  },
                 )}
               />
             ) : (
-              <ul className="flex flex-col gap-3" aria-labelledby="mapped-h">
+              <ul aria-labelledby="mapped-h">
                 {maps.data.map((m) => (
                   <MappedRow
                     key={m.field_key}
                     map={m}
                     zone={zone}
-                    locationName={(id) => locations.nameOf(id)}
+                    labels={labels}
                     onChange={() => setEditing({ key: m.field_key })}
                     onRemove={() => setRemoving(m)}
                   />
@@ -235,7 +254,7 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
               </ul>
             )}
           </section>
-          <section aria-labelledby="unmapped-h" className="flex flex-col gap-3" data-section="unmapped">
+          <section aria-labelledby="unmapped-h" className={PANEL} data-section="unmapped">
             <h2
               id="unmapped-h"
               className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]"
@@ -254,7 +273,7 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
                 {t('leadForms.unmapped.empty', 'Every answer received so far has a place.')}
               </p>
             ) : (
-              <ul className="flex flex-col gap-3" aria-labelledby="unmapped-h">
+              <ul aria-labelledby="unmapped-h">
                 {unmapped.data.map((u) => (
                   <UnmappedRow
                     key={`${u.field_key}:${u.reason}`}
@@ -307,7 +326,7 @@ export function MapScreen({ form, onBack }: { form: HostedForm; onBack: () => vo
         pendingLabel={t('leadForms.map.remove.pending', 'Removing…')}
         destructive
         write={remove}
-        fallbackFocus={() => heading.current}
+        fallbackFocus={() => document.querySelector<HTMLElement>('h1')}
         onConfirm={() =>
           void remove.submit({}).then((r) => {
             if (r !== null) setRemoving(null);

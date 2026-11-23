@@ -1,16 +1,17 @@
-// The sheet that maps one question of a hosted form (M5-09): to a field of the contact, a custom field of the enquiry
+// The sheet that maps one question of a hosted form (M5-09): to a field of the contact, a custom field of the lead record
 // (a choice field with its answers matched to its choices), a Location (answers matched to Locations), consent (the
 // channel), or nothing. The question key is typed only for a question that has not arrived yet; one that did arrive comes
 // filled in. Answers typed here are the clinic's own setup words, not a lead's answers.
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { entityLabel } from '@/nav/labels';
 import { SelectField } from '@/records/form-fields';
 import { SheetForm } from '@/records/form-sheet';
 import { useLocationsQuery } from '@/records/lookups';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import {
   type CustomField,
   type FieldMap,
@@ -27,7 +28,7 @@ import {
   KINDS,
   type MapKind,
 } from './lead-forms-rules';
-import { channelWords, contactFieldWords, kindWords } from './lead-forms-words';
+import { channelWords, contactFieldWords, kindWords, listWords } from './lead-forms-words';
 
 type Target = Record<string, unknown>;
 const NONE = '';
@@ -87,6 +88,19 @@ export function MapForm({
   const write = useLeadFormsWrite(setMap(formId, key.trim()), (f) =>
     f === 'field_key' ? 'key' : f.startsWith('target') ? 'target' : null,
   );
+
+  // a problem that belongs to a whole group of boxes (not one of them): the fieldset names it, and focus goes to it
+  const optionsErrorId = useId();
+  const valuesErrorId = useId();
+  const optionsError = useRef<HTMLParagraphElement>(null);
+  const valuesError = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (errors.key || errors.inquiry) return;
+    const target = errors.options ? optionsError.current : errors.values ? valuesError.current : null;
+    if (!target) return;
+    const frame = requestAnimationFrame(() => target.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [errors]);
 
   const choicesFor = (rows: { id: string; label: string }[], text: Record<string, string>) => {
     const out: Record<string, string> = {};
@@ -178,7 +192,7 @@ export function MapForm({
       {kind === 'contact' ? (
         <SelectField
           name="contact"
-          label={t('leadForms.map.contact', 'Contact field')}
+          label={t('leadForms.map.contact', '{contact} field', { contact: entityLabel('contact', 'one') })}
           description={t(
             'leadForms.map.contact.help',
             'A phone number or e-mail is also how the CRM finds a person it already knows.',
@@ -192,7 +206,9 @@ export function MapForm({
         <>
           <SelectField
             name="inquiry"
-            label={t('leadForms.map.inquiry', 'Custom field of the enquiry')}
+            label={t('leadForms.map.inquiry', 'Custom field of the {lead}', {
+              lead: lower(entityLabel('inquiry', 'one')),
+            })}
             value={inquiry}
             placeholder={
               fields.isPending
@@ -215,19 +231,23 @@ export function MapForm({
             <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
               {t(
                 'leadForms.map.inquiry.none',
-                'There are no custom fields for enquiries yet. Add one under Settings, Customisation.',
+                'There are no custom fields for {leads} yet. Add one under Settings, Customisation.',
+                { leads: lower(entityLabel('inquiry', 'many')) },
               )}
             </p>
           ) : null}
           {isChoice ? (
-            <fieldset className="flex flex-col gap-3">
+            <fieldset
+              className="flex flex-col gap-3"
+              aria-describedby={errors.options ? optionsErrorId : undefined}
+            >
               <legend className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
                 {t('leadForms.map.options', 'Which answers mean which choice')}
               </legend>
               <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
                 {t(
                   'leadForms.map.options.help',
-                  'Type the answers the form can send for each choice, one a line. An answer left out is listed as not matched.',
+                  'Type the answers the form can send for each choice, one per line. An answer left out is listed as not matched.',
                 )}
               </p>
               {(chosen?.options ?? [])
@@ -245,7 +265,13 @@ export function MapForm({
                   </FormField>
                 ))}
               {errors.options ? (
-                <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+                <p
+                  id={optionsErrorId}
+                  ref={optionsError}
+                  tabIndex={-1}
+                  role="alert"
+                  className="text-[length:var(--text-sm)] text-[var(--color-danger)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+                >
                   {errors.options}
                 </p>
               ) : null}
@@ -254,14 +280,17 @@ export function MapForm({
         </>
       ) : null}
       {kind === 'location' ? (
-        <fieldset className="flex flex-col gap-3">
+        <fieldset
+          className="flex flex-col gap-3"
+          aria-describedby={errors.values ? valuesErrorId : undefined}
+        >
           <legend className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
             {t('leadForms.map.locations', 'Which answers mean which Location')}
           </legend>
           <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t(
               'leadForms.map.locations.help',
-              'For a question like “Which clinic?”. Type the answers the form can send for each Location, one a line.',
+              'For a question like “Which clinic?”. Type the answers the form can send for each Location, one per line.',
             )}
           </p>
           {locations.isError ? (
@@ -285,7 +314,13 @@ export function MapForm({
             </FormField>
           ))}
           {errors.values ? (
-            <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+            <p
+              id={valuesErrorId}
+              ref={valuesError}
+              tabIndex={-1}
+              role="alert"
+              className="text-[length:var(--text-sm)] text-[var(--color-danger)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+            >
               {errors.values}
             </p>
           ) : null}
@@ -317,27 +352,41 @@ export function MapForm({
 }
 
 /** Where a saved mapping sends its question, in a few words (never the answers of any lead). */
-export function targetSummary(map: FieldMap, locationName: (id: string) => string | undefined): string {
+export function targetSummary(
+  map: FieldMap,
+  labels: {
+    locationName: (id: string) => string | undefined;
+    fieldLabel: (key: string) => string | undefined;
+  },
+): string {
   const target = map.target as Target;
   switch (map.kind) {
     case 'contact':
-      return t('leadForms.summary.contact', 'Contact: {field}', {
+      return t('leadForms.summary.contact', '{contact}: {field}', {
+        contact: entityLabel('contact', 'one'),
         field: contactFieldWords(
           (CONTACT_FIELDS.find((f) => f === target.field) ?? 'full_name') as ContactField,
         ),
       });
-    case 'inquiry_field':
-      return t('leadForms.summary.inquiry', 'Enquiry field: {field}', {
-        field: typeof target.field_key === 'string' ? target.field_key : '',
+    case 'inquiry_field': {
+      const key = typeof target.field_key === 'string' ? target.field_key : '';
+      return t('leadForms.summary.inquiry', '{lead} field: {field}', {
+        lead: entityLabel('inquiry', 'one'),
+        field: labels.fieldLabel(key) ?? key,
       });
+    }
     case 'location': {
-      const ids = new Set(Object.values((target.values ?? {}) as Record<string, string>));
-      const names = [...ids].map((id) => locationName(id)).filter((n): n is string => Boolean(n));
+      const values = (target.values ?? {}) as Record<string, string>;
+      const names = [...new Set(Object.values(values))]
+        .map((id) => labels.locationName(id))
+        .filter((n): n is string => Boolean(n));
       return names.length > 0
-        ? t('leadForms.summary.location', 'Location: {names}', { names: names.join(', ') })
-        : t('leadForms.summary.locationCount', 'Location, {count} matched answers', {
-            count: Object.keys((target.values ?? {}) as object).length,
-          });
+        ? t('leadForms.summary.location', 'Location: {names}', { names: listWords(names) })
+        : t(
+            'leadForms.summary.locationCount',
+            'Location, {count, plural, one {# matched answer} other {# matched answers}}',
+            { count: Object.keys(values).length },
+          );
     }
     case 'consent':
       return t('leadForms.summary.consent', 'Consent to be contacted by {channel}', {
