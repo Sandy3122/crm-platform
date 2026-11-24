@@ -12,7 +12,7 @@
 //  3. contact.search_rebuild: running it for A never reads or writes B's rows; the work item carries no personal data.
 //  4. markSearchStale in A leaves B's rows untouched.
 //  5. platform.word_similarity / word_similar: callable by crm_app, read no table.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   COMPANY_SEARCH_REBUILD_KIND,
@@ -577,11 +577,15 @@ describe('A1 M8: platform.search_entry, name_text and index_version', () => {
       ['name_text', 'NO'],
     ]);
     // a table added by M8 (still pending in current.sql) needs its own isolation tests: this guard fails until they exist
-    const pending = [
-      ...readFileSync('migrations/current.sql', 'utf8').matchAll(
-        /create table (?:if not exists )?(\w+\.\w+)/gi,
-      ),
-    ];
+    // only while M8's own migration (000037) is uncommitted: a later milestone's pending table is pinned by its proof
+    const m8Committed = readdirSync('migrations/committed').some((f) => /^000037[-.]/.test(f));
+    const pending = m8Committed
+      ? []
+      : [
+          ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+            /create table (?:if not exists )?(\w+\.\w+)/gi,
+          ),
+        ];
     expect(pending.map((m) => m[1])).toEqual([]);
   });
 

@@ -126,13 +126,19 @@ describe('A1 M4 tables (migration 000039)', () => {
           ),
         ].map((m) => m[1] as string),
       );
-    // while 000039 is still pending, its tables are in current.sql (empty again once it is committed)
-    const pending = [
-      ...readFileSync('migrations/current.sql', 'utf8').matchAll(
-        /create table (?:if not exists )?(\w+\.\w+)/gi,
-      ),
-    ].map((m) => m[1] as string);
-    expect([...new Set([...fromCommitted, ...pending])].sort()).toEqual([...EXPECTED, ...M5_IN_000039].sort());
+    // while 000039 is still pending, its tables are in current.sql; once it is committed a pending table belongs to a
+    // later milestone, which pins it in its own proof
+    const m4Committed = readdirSync('migrations/committed').some((f) => /^000039[-.]/.test(f));
+    const pending = m4Committed
+      ? []
+      : [
+          ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+            /create table (?:if not exists )?(\w+\.\w+)/gi,
+          ),
+        ].map((m) => m[1] as string);
+    expect([...new Set([...fromCommitted, ...pending])].sort()).toEqual(
+      [...EXPECTED, ...M5_IN_000039].sort(),
+    );
   });
 
   it.each(EXPECTED)(
