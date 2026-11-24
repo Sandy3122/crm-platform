@@ -1065,6 +1065,19 @@ export interface HostedSubmissionTable {
 }
 
 /** M5-05: an answer no map covered, kept raw for re-mapping (personal data; erased with the Contact). */
+/** Migration block 13g (M5-05): a Meta lead form's question, keyed by its field key; the label is shown only. */
+export interface FormQuestionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  route_id: string;
+  form_id: string;
+  field_key: string;
+  label: string;
+  question_type: string;
+  first_seen_at: Timestamp;
+  last_seen_at: Timestamp;
+}
+
 export interface UnmappedAnswerTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -1733,5 +1746,6 @@ export interface DB {
   'inbound.hosted_form': HostedFormTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
+  'inbound.form_question': FormQuestionTable;
   'inbound.hosted_submission': HostedSubmissionTable;
 }

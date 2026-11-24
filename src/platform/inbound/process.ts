@@ -23,6 +23,7 @@ import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work
 import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
+import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, processMetaLead } from './lead-processing.ts';
 import type { InboundIdentityPort } from './port.ts';
 
@@ -57,6 +58,8 @@ export interface InboundWiring {
   leads?: () => LeadWiring | undefined;
   /** the registry, for the lead path's feed entries */
   registry?: () => WorkRegistry;
+  /** said when an entry is committed as dead (late-bound: the worker sets it with its logger) */
+  deadLetter?: () => InboxDeadLetterAlert | undefined;
 }
 
 interface Entry {
@@ -218,6 +221,11 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
     leaseMs: 60_000,
     timeoutMs: 20_000,
     deadLetterOwner: 'clinic_needs_attention',
+    // every entry that ends in the dead letters is said (lead-attention.ts), also when its retries ran out
+    onDeadLetter: (item, errorCode) =>
+      wiring
+        ?.deadLetter?.()
+        ?.deadLettered({ tenantId: item.tenantId, workItemId: item.id, reason: errorCode }),
     handler: async (ctx) => {
       const details = await ctx.details();
       if (details.refType !== 'inbox_entry' || !details.refId) return dead('bad_work_item');

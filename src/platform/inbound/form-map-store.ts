@@ -11,8 +11,9 @@
 //     to the survivor of a merge.
 //   * Every call runs in the caller's tenant transaction (RLS); the source ids come from the route or the hosted form
 //     the caller already resolved in that tenant, never from a request body.
-import type { TenantTx } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { listFieldDefinitions } from '../fields/index.ts';
+import type { FormQuestion } from '../leadads/types.ts';
 import type {
   ConsentTarget,
   ContactField,
@@ -21,6 +22,7 @@ import type {
   UnmappedAnswer,
   UnmappedReason,
 } from './form-mapping.ts';
+import { STANDARD_FIELDS } from './form-mapping.ts';
 
 export type FormSource = { readonly routeId: string } | { readonly hostedFormId: string };
 
@@ -324,6 +326,8 @@ export async function recordUnmapped(
 
 export interface UnmappedSummary {
   readonly formId: string;
+  /** the question's label as Meta last listed it (a Meta form only; shown, never a key); null when not read yet */
+  readonly label: string | null;
   readonly fieldKey: string;
   readonly reason: UnmappedReason;
   readonly count: number;
@@ -373,16 +377,144 @@ export async function listUnmapped(tx: TenantTx, source: FormSource): Promise<Un
     for (const v of r.raw_values) if (set.size < MAX_SAMPLES) set.add(v.slice(0, MAX_SAMPLE_CHARS));
     samples.set(key, set);
   }
+  // a Meta form's labels as Meta last listed them (block 13g); shown only, never a key
+  const labels = new Map<string, string>();
+  if (cols.route_id !== null)
+    for (const q of await tx.db
+      .selectFrom('inbound.form_question')
+      .select(['form_id', 'field_key', 'label'])
+      .where('route_id', '=', cols.route_id)
+      .limit(MAX_QUESTIONS_LISTED)
+      .execute())
+      labels.set(JSON.stringify([q.form_id, q.field_key]), q.label);
   return groups
-    .map((g) => ({
-      formId: g.form_id,
-      fieldKey: g.field_key,
-      reason: g.reason,
-      count: Number(g.n),
-      lastSeen: new Date(g.last as unknown as string | Date),
-      samples: [...(samples.get(JSON.stringify([g.form_id, g.field_key, g.reason])) ?? [])],
-    }))
+    .map(
+      (g): UnmappedSummary => ({
+        formId: g.form_id,
+        label: labels.get(JSON.stringify([g.form_id, g.field_key])) ?? null,
+        fieldKey: g.field_key,
+        reason: g.reason,
+        count: Number(g.n),
+        lastSeen: new Date(g.last as unknown as string | Date),
+        samples: [...(samples.get(JSON.stringify([g.form_id, g.field_key, g.reason])) ?? [])],
+      }),
+    )
     .sort((a, b) => b.count - a.count || a.fieldKey.localeCompare(b.fieldKey));
+}
+
+export interface FormQuestionView {
+  readonly formId: string;
+  readonly fieldKey: string;
+  readonly label: string;
+  readonly type: string;
+  /** a tenant map row covers it */
+  readonly mapped: boolean;
+  /** a platform standard field (name, phone, e-mail): identity resolution takes it, no map is needed */
+  readonly standard: boolean;
+  readonly firstSeen: Date;
+  readonly lastSeen: Date;
+}
+
+/** A connected Page's form questions as Meta last listed them, with whether each is mapped (the admin's to-do list). */
+export async function listFormQuestions(tx: TenantTx, routeId: string): Promise<FormQuestionView[]> {
+  const rows = await tx.db
+    .selectFrom('inbound.form_question as q')
+    .leftJoin('inbound.form_field_map as m', (j) =>
+      j
+        .onRef('m.tenant_id', '=', 'q.tenant_id')
+        .onRef('m.route_id', '=', 'q.route_id')
+        .onRef('m.form_id', '=', 'q.form_id')
+        .onRef('m.field_key', '=', 'q.field_key'),
+    )
+    .select([
+      'q.form_id',
+      'q.field_key',
+      'q.label',
+      'q.question_type',
+      'q.first_seen_at',
+      'q.last_seen_at',
+      'm.id as map_id',
+    ])
+    .where('q.route_id', '=', routeId)
+    .orderBy('q.form_id')
+    .orderBy('q.first_seen_at')
+    .orderBy('q.field_key')
+    .limit(MAX_QUESTIONS_LISTED)
+    .execute();
+  return rows.map((r) => ({
+    formId: r.form_id,
+    fieldKey: r.field_key,
+    label: r.label,
+    type: r.question_type,
+    mapped: r.map_id !== null,
+    standard: isStandardKey(r.field_key),
+    firstSeen: new Date(r.first_seen_at as unknown as string | Date),
+    lastSeen: new Date(r.last_seen_at as unknown as string | Date),
+  }));
+}
+
+/** At most this many questions of one Page are listed (a Page has a handful of forms of a few questions each). */
+const MAX_QUESTIONS_LISTED = 2_000;
+const MAX_LABEL = 500;
+const MAX_FIELD_KEY = 200;
+const MAX_TYPE = 50;
+const isStandardKey = (key: string): boolean => Object.hasOwn(STANDARD_FIELDS, key);
+
+/**
+ * Records the questions Meta lists for one form of a connected Page (block 13g): a new question is added, a known one
+ * gets its current label and type (the mapping is keyed by the field key, so a renamed label keeps its mapping). Answers
+ * the keys seen for the first time that are neither a standard field nor mapped: the admin is told about them. A
+ * question with a key the table would refuse is skipped, never a failure of the whole form.
+ */
+export async function recordFormQuestions(
+  tx: TenantTx,
+  routeId: string,
+  formId: string,
+  questions: readonly FormQuestion[],
+  now: Date,
+): Promise<string[]> {
+  if (!FORM_ID.test(formId)) throw new FormMapError('invalid_key');
+  const byKey = new Map<string, { label: string; type: string }>();
+  for (const q of questions) {
+    if (typeof q?.key !== 'string' || q.key.length < 1 || q.key.length > MAX_FIELD_KEY) continue;
+    if (byKey.has(q.key)) continue;
+    const label =
+      clean(typeof q.label === 'string' ? q.label : '')
+        .trim()
+        .slice(0, MAX_LABEL) || clean(q.key);
+    const type =
+      clean(typeof q.type === 'string' ? q.type : '')
+        .trim()
+        .slice(0, MAX_TYPE) || 'CUSTOM';
+    byKey.set(clean(q.key), { label, type });
+  }
+  const fresh: string[] = [];
+  for (const [key, q] of byKey) {
+    if (key.length < 1) continue;
+    // PostgreSQL 18's RETURNING OLD: no old row means this statement inserted it (migration review L1)
+    const r = await sql<{ inserted: boolean }>`
+      insert into inbound.form_question (route_id, form_id, field_key, label, question_type, first_seen_at, last_seen_at)
+      values (${routeId}, ${formId}, ${key}, ${q.label}, ${q.type}, ${now}, ${now})
+      on conflict (tenant_id, route_id, form_id, field_key)
+      do update set label = excluded.label, question_type = excluded.question_type,
+                    -- two overlapping reads: the older one finishing last never moves the time back (review L2)
+                    last_seen_at = greatest(form_question.last_seen_at, excluded.last_seen_at)
+      returning (old.id is null) as inserted`.execute(tx.db);
+    if (r.rows[0]?.inserted) fresh.push(key);
+  }
+  if (fresh.length === 0) return [];
+  const mapped = new Set(
+    (
+      await tx.db
+        .selectFrom('inbound.form_field_map')
+        .select('field_key')
+        .where('route_id', '=', routeId)
+        .where('form_id', '=', formId)
+        .where('field_key', 'in', fresh)
+        .execute()
+    ).map((m) => m.field_key),
+  );
+  return fresh.filter((k) => !mapped.has(k) && !isStandardKey(k));
 }
 
 /** Erasure: an erased Contact's unmapped answers go with it. Answers the number of rows deleted. */

@@ -3203,6 +3203,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/lead-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Leads that need attention
+         * @description Needs `integrations.view`. Meta leads and website submissions that have not become a Contact and an Inquiry 15 minutes or more after they arrived: `needs_action` (processing gave up; `reason` says why, for example `lead_not_identified` or `route_disconnected`), `waiting` (asked again at `next_try_at`, for example a Page whose access is gone), `in_progress` or `unknown`. The ones that need action first, then the oldest. At most 100 entries; `total` counts them all. Ids, codes and times only: never an answer, a name, a phone or an e-mail. `external_id` is Meta's lead id or the website's submission id.
+         */
+        get: operations["listLeadsNeedingAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/routes/{id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The questions of a connected Page's lead forms
+         * @description Needs `integrations.view`. The questions Meta lists for the Page's active forms, read after each hourly sweep, keyed by the field key (a renamed label keeps its mapping). `mapped` says a map covers it; `standard` marks a name, phone or e-mail question the platform maps itself. A new question appears here before any lead answers it. Labels and keys only, never an answer. Another tenant's route, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["listLeadFormQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/lead-ads/routes/{id}/forms/{formId}/field-maps": {
         parameters: {
             query?: never;
@@ -5067,6 +5107,8 @@ export interface components {
         };
         UnmappedAnswer: {
             form_id: string;
+            /** @description The question's label as Meta last listed it (a Meta form whose questions were read); shown only, never a key. */
+            label?: string | null;
             field_key: string;
             /** @enum {string} */
             reason: "no_mapping" | "unknown_option" | "unknown_location" | "extra_value" | "checkbox_no_mapping" | "consent_without_contact_point" | "duplicate_key";
@@ -5077,6 +5119,53 @@ export interface components {
         };
         UnmappedAnswerList: {
             data: components["schemas"]["UnmappedAnswer"][];
+        };
+        LeadFormQuestion: {
+            form_id: string;
+            field_key: string;
+            label: string;
+            /** @description Meta's question type, for example CUSTOM or PHONE. */
+            type: string;
+            mapped: boolean;
+            standard: boolean;
+            /** Format: date-time */
+            first_seen: string;
+            /** Format: date-time */
+            last_seen: string;
+        };
+        LeadFormQuestionList: {
+            data: components["schemas"]["LeadFormQuestion"][];
+        };
+        LeadAttention: {
+            /** Format: uuid */
+            inbox_id: string;
+            /** @enum {string} */
+            system: "meta_leadgen" | "hosted_form";
+            /**
+             * Format: uuid
+             * @description The Meta Page route (Meta leads).
+             */
+            route_id: string | null;
+            /**
+             * Format: uuid
+             * @description The website form (website submissions).
+             */
+            hosted_form_id: string | null;
+            external_id: string;
+            /** @enum {string} */
+            arrived_by: "webhook" | "sweep" | "hosted_form";
+            /** Format: date-time */
+            received_at: string;
+            /** @enum {string} */
+            status: "needs_action" | "waiting" | "in_progress" | "unknown";
+            /** @description The processing error code, when there is one. */
+            reason: string | null;
+            /** Format: date-time */
+            next_try_at: string | null;
+        };
+        LeadAttentionList: {
+            data: components["schemas"]["LeadAttention"][];
+            total: number;
         };
         FormSubmission: {
             form_key: string;
@@ -12317,6 +12406,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnmappedAnswerList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listLeadsNeedingAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadAttentionList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listLeadFormQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadFormQuestionList"];
                 };
             };
             400: components["responses"]["Problem"];
