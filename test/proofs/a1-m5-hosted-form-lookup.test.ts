@@ -215,10 +215,13 @@ describe('A1: the router role itself reads the approved columns and nothing else
   it('what a failed attempt left behind: nothing changed', async () => {
     const found = await lookup(t.db, keyA);
     expect(found).toMatchObject({ status: 'active', formId: formA });
-    expect(
-      await t.db.withTenant(B.tenantId, (tx) =>
-        tx.db.selectFrom('inbound.hosted_form').select('form_key').execute(),
-      ),
-    ).toEqual([{ form_key: keyB }]);
+    // tenant B holds other forms by now (the shared-key blocks above add some): check what the attempts could have
+    // touched, not the whole list: keyB is still there and active, no key was rewritten, no form 'k' was inserted
+    const forms = await t.db.withTenant(B.tenantId, (tx) =>
+      tx.db.selectFrom('inbound.hosted_form').select(['form_key', 'status']).execute(),
+    );
+    expect(forms.find((f) => f.form_key === keyB)).toMatchObject({ status: 'active' });
+    expect(forms.some((f) => f.form_key === 'hijack' || f.form_key === 'k')).toBe(false);
+    expect(forms.every((f) => f.status === 'active' || f.status === 'disabled')).toBe(true);
   });
 });
