@@ -1,0 +1,89 @@
+// The ports of the Meta lead ads Page connection (M5-04): the composition root's one place that joins the Page
+// commands, the resolver and the request kind to the Graph client and the app's secret store. The API and the worker
+// both call `registerLeadAdsPagePorts`, so a request the API enqueues is a kind the worker runs with the same ports, and
+// the sweep and lead processing read Pages through the same resolver.
+//
+// Choices:
+//  * A Page channel is the Graph client over the stored Page token (`graphLeadAdsFromSecret`, the one lead ads reader
+//    of the secret store). It needs the platform's Meta app (config `meta`, with its app id) and a secret store; without
+//    either every Page answers "not connected" (`notConnectedResolver`, the sweep retries and alerts) and a request ends
+//    `provider_failed`. Nothing new is read from the environment here.
+//  * The request kind is registered unconditionally: the API enqueues it, the worker runs it.
+import type { Clock } from '../platform/clock/index.ts';
+import type { Config } from '../platform/config/index.ts';
+import type { Database } from '../platform/db/index.ts';
+import {
+  createPageResolver,
+  graphLeadAdsFromSecret,
+  type LeadAdsChannel,
+  LeadAdsError,
+  type LeadAdsResolver,
+  notConnectedResolver,
+  pageAlert,
+  pageRequestKind,
+} from '../platform/leadads/index.ts';
+import type { Logger } from '../platform/log/index.ts';
+import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
+import type { WorkRegistry } from '../platform/work/index.ts';
+
+const unreachable = async (): Promise<never> => {
+  throw new LeadAdsError('unavailable');
+};
+/** A channel for a process that cannot reach Meta: every call is `unavailable` (a request ends provider_failed). */
+const unreachableChannel: LeadAdsChannel = {
+  readLead: unreachable,
+  listForms: unreachable,
+  listLeads: unreachable,
+  formQuestions: unreachable,
+  checkLeadAccess: unreachable,
+  subscribePage: unreachable,
+  unsubscribePage: unreachable,
+  pageSubscribed: unreachable,
+};
+const noStore = async (): Promise<never> => {
+  throw new SecretError('invalid');
+};
+/** A secret store for a process without one: nothing can be stored or read; removing is a no-op. */
+const noSecrets: SecretStore = {
+  put: noStore,
+  reveal: noStore,
+  rotate: noStore,
+  remove: async () => undefined,
+};
+
+export interface LeadAdsPagePorts {
+  /** the resolver the sweep and lead processing use */
+  readonly resolve: LeadAdsResolver;
+}
+
+export function registerLeadAdsPagePorts(
+  registry: WorkRegistry,
+  d: {
+    db: Database;
+    clock: Clock;
+    logger: Logger;
+    meta: Config['meta'];
+    secrets: SecretStore | undefined;
+  },
+): LeadAdsPagePorts {
+  const { db, clock, secrets } = d;
+  const appId = d.meta?.appId;
+  const graphVersion = d.meta?.graphVersion;
+  const openChannel =
+    secrets && appId !== undefined && graphVersion !== undefined
+      ? (secretRef: string): LeadAdsChannel =>
+          graphLeadAdsFromSecret(secrets, secretRef, { version: graphVersion, appId, clock })
+      : undefined;
+  registry.register(
+    pageRequestKind({
+      db,
+      clock,
+      registry,
+      secrets: secrets ?? noSecrets,
+      openChannel: openChannel ?? (() => unreachableChannel),
+      alert: pageAlert(d.logger),
+      logger: d.logger,
+    }),
+  );
+  return { resolve: openChannel ? createPageResolver({ db, openChannel }) : notConnectedResolver };
+}
