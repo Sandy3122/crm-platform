@@ -21,7 +21,7 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { copyFieldMappingsFromEarlierRoute } from '../inbound/form-map-store.ts';
 import { connectRoute, disconnectRoute } from '../inbound/index.ts';
-import { endSweep, scheduleSweep } from '../inbound/sweep.ts';
+import { endSweep, ensureSweep } from '../inbound/sweep.ts';
 import type { Logger } from '../log/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -55,10 +55,24 @@ export class MetaPageError extends Error {
   }
 }
 
-/** Said when Meta could not confirm a remove (ids of the connection only). */
+/**
+ * An operations alert (ids of the connection only): Meta could not confirm a remove, or the undo of a failed connect
+ * could not be written (the claim may still be held: an operator must look).
+ */
 export interface PageAlertEvent {
-  readonly event: 'leadads.unsubscribe_unconfirmed';
+  readonly event: 'leadads.unsubscribe_unconfirmed' | 'leadads.release_failed';
   readonly connectionId: string;
+}
+
+/**
+ * A connect stopped because its work item's time ran out (`signal`): nothing more is done and nothing is undone. Before
+ * the claim the token is kept for the next attempt; after it, the next attempt finishes the connect (`finishMetaPageConnect`).
+ */
+export class MetaPageAborted extends Error {
+  constructor() {
+    super('meta page: aborted');
+    this.name = 'MetaPageAborted';
+  }
 }
 
 export interface PageDeps {
@@ -112,6 +126,36 @@ type Ref = Parameters<SecretStore['remove']>[0];
 
 const dropSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string): Promise<void> =>
   deps.secrets.remove(ref as Ref).catch(() => undefined);
+
+/** The live connection (active or paused) of this tenant that holds this secret reference, if any. */
+export async function connectionHolding(
+  db: Database,
+  tenantId: string,
+  secretRef: string,
+): Promise<string | undefined> {
+  const r = await db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('inbound.meta_page_connection')
+      .select('id')
+      .where('secret_ref', '=', secretRef)
+      .where('status', 'in', ['active', 'paused'])
+      .executeTakeFirst(),
+  );
+  return r?.id;
+}
+
+/**
+ * Deletes a token unless a live connection holds it: a connect retried while an earlier attempt of the same request
+ * claimed the Page with this token must never delete that connection's token. A failed check keeps the token (an
+ * orphan secret is a smaller harm than a connection without its token).
+ */
+async function dropUnlessHeld(deps: PageDeps, tenantId: string, ref: string): Promise<void> {
+  const held = await connectionHolding(deps.db, tenantId, ref).then(
+    (id) => id !== undefined,
+    () => true,
+  );
+  if (!held) await dropSecret(deps, ref);
+}
 
 /** A failure from Meta (or from reading the token) as one fixed code; nothing of the error is kept. */
 function fromMeta(e: unknown): MetaPageError {
@@ -266,11 +310,15 @@ export async function connectMetaPage(
   deps: PageDeps,
   tenantId: string,
   req: PageConnectRequest,
+  opts: { signal?: AbortSignal } = {},
 ): Promise<PageView> {
   const { secretRef } = req;
   const fail = async (e: MetaPageError): Promise<never> => {
-    await dropSecret(deps, secretRef);
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
+  };
+  const stopIfAborted = () => {
+    if (opts.signal?.aborted) throw new MetaPageAborted();
   };
 
   // 1. the input, before any call to Meta
@@ -305,7 +353,8 @@ export async function connectMetaPage(
     return fail(fromMeta(e));
   }
 
-  // 3. the claim
+  // 3. the claim (not after the work item's time ran out: a later attempt may already be running)
+  stopIfAborted();
   let claim: { connectionId: string; routeId: string };
   try {
     claim = await deps.db.withConnector(tenantId, async (tx) => {
@@ -338,9 +387,11 @@ export async function connectMetaPage(
     if (isUniqueViolation(e)) return fail(new MetaPageError('page_unavailable'));
     // a value the database refuses: one fixed code, never the database's own message, which can quote a row
     if (isDataError(e)) return fail(new MetaPageError('invalid_input'));
-    await dropSecret(deps, secretRef);
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   }
+  // after the claim, a timed-out attempt stops: the next attempt finds the claim and finishes it
+  stopIfAborted();
 
   // 4. the subscription, the sweep, the question read and the copy of earlier maps. A failure undoes everything.
   let subscribed = false;
@@ -349,7 +400,7 @@ export async function connectMetaPage(
     subscribed = true;
     await deps.db.withTenant(tenantId, async (tx) => {
       const correlationId = uuidv7();
-      await scheduleSweep(tx, deps.registry, deps.clock, claim.routeId, correlationId);
+      await ensureSweep(tx, deps.registry, deps.clock, claim.routeId, correlationId);
       await enqueueQuestionRead(tx, deps.registry, deps.clock, claim.routeId, correlationId);
       // a remove-then-connect makes a new route: the maps of the earlier route of this Page are copied to it
       await copyFieldMappingsFromEarlierRoute(
@@ -383,7 +434,45 @@ async function release(
         .where('id', '=', claim.connectionId)
         .execute();
     })
-    .catch(() => undefined);
+    .catch(() =>
+      deps.alert?.({ event: 'leadads.release_failed', connectionId: claim.connectionId }, tenantId),
+    );
+}
+
+/**
+ * Finishes a connect whose claim exists (the route and the connection were written, then the attempt stopped: a
+ * crash, a lost lease or a timeout). Every step is safe to repeat: the Page is subscribed if Meta says it is not, the
+ * hourly sweep is scheduled unless one is waiting or running, the form-question read is queued (coalesced), and the
+ * maps of an earlier route are copied (existing rows are kept). A failure is one fixed code; nothing is undone here.
+ */
+export async function finishMetaPageConnect(
+  deps: PageDeps,
+  tenantId: string,
+  connectionId: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<PageView> {
+  if (opts.signal?.aborted) throw new MetaPageAborted();
+  const stored = await loadLive(deps.db, tenantId, connectionId);
+  if (!stored) throw new MetaPageError('not_found');
+  const channel = deps.openChannel(stored.secretRef);
+  try {
+    const subscribed = await channel.pageSubscribed(stored.pageId).catch(() => false);
+    if (!subscribed) await channel.subscribePage(stored.pageId);
+  } catch (e) {
+    throw fromMeta(e);
+  }
+  if (opts.signal?.aborted) throw new MetaPageAborted();
+  await deps.db.withTenant(tenantId, async (tx) => {
+    const correlationId = uuidv7();
+    await ensureSweep(tx, deps.registry, deps.clock, stored.routeId, correlationId);
+    await enqueueQuestionRead(tx, deps.registry, deps.clock, stored.routeId, correlationId);
+    await copyFieldMappingsFromEarlierRoute(
+      tx,
+      { routeId: stored.routeId, pageId: stored.pageId },
+      deps.clock.now(),
+    );
+  });
+  return viewOrNotFound(deps.db, tenantId, connectionId);
 }
 
 /**
@@ -427,6 +516,10 @@ export async function reconnectMetaPage(
     throw e;
   }
   if (stored.secretRef !== secretRef) await dropSecret(deps, stored.secretRef);
+  // a reconnect also repairs a Page whose sweep chain ended (it is scheduled unless one is waiting or running)
+  await deps.db
+    .withTenant(tenantId, (tx) => ensureSweep(tx, deps.registry, deps.clock, stored.routeId, uuidv7()))
+    .catch(() => undefined);
   return viewOrNotFound(deps.db, tenantId, connectionId);
 }
 

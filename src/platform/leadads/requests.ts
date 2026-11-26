@@ -10,15 +10,19 @@
 // The work kind `leadads.page_request` (pool a: an external write):
 //   1. a tenant transaction reads the request (another tenant's id is missing: dead `request_missing`, nothing is
 //      called); a request that already ended completes the item and nothing else;
-//   2. a connect claimed again (`attempt > 1`) is not run again: a live connection holding the request's secret is the
-//      earlier run's success (`done`); otherwise the secret is deleted and the request is `failed` `provider_failed`;
+//   2. a connect whose token a live connection already holds (an earlier attempt got past the claim: a crash, a lost
+//      lease or a timeout) is FINISHED, not run again: subscribe if Meta says it is not, the sweep, the question read
+//      and the map copy, each safe to repeat; only then `done`. Otherwise the connect runs; a run that stops on the
+//      item's time (`ctx.signal`) does nothing more and leaves the rest to the next attempt;
 //   3. the command runs outside any transaction (its own connector and tenant transactions);
 //   4. a second tenant transaction records the result, fenced by the claim, and completes the item.
-// Reconnect, pause, resume and remove may run again after an unexpected error (each is safe to repeat); after the last
-// attempt the request is `failed` `provider_failed`, so no request stays `pending` for ever.
+// Every kind may run again after an unexpected error (each is safe to repeat); after the last attempt the request is
+// `failed` `provider_failed`. A request whose item can never run (dropped because the requester's Membership was
+// removed, dead-lettered, gone) is ended by the dead-letter hook at once, or by the hourly request sweep below, so no
+// request stays `pending` for ever and no token stays behind (unless a live connection holds it).
 // Work items, logs and request rows carry ids and fixed codes only: no token, no secret reference, no Meta text.
 import type { Clock } from '../clock/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import type { MetaPageRequestTable } from '../db/schema.ts';
 import { isUuid } from '../ids.ts';
 import type { Logger } from '../log/index.ts';
@@ -26,6 +30,8 @@ import { createAccess, platformPermissions } from '../policy/index.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import {
   connectMetaPage,
+  finishMetaPageConnect,
+  MetaPageAborted,
   MetaPageError,
   type MetaPageErrorCode,
   type PageDeps,
@@ -35,6 +41,12 @@ import {
 } from './connection.ts';
 
 export const PAGE_REQUEST_KIND = 'leadads.page_request';
+export const PAGE_REQUEST_SWEEP_KIND = 'leadads.page_request_sweep';
+/** How often the request sweep runs while a request of the tenant is pending. */
+export const PAGE_REQUEST_SWEEP_INTERVAL_MS = 3_600_000;
+/** A pending request younger than this is never the sweep's (its item may simply not have run yet). */
+export const PAGE_REQUEST_STALE_MS = 30 * 60_000;
+const SWEEP_BATCH = 100;
 export const PAGE_REQUEST_KINDS = ['connect', 'reconnect', 'pause', 'resume', 'remove'] as const;
 export type PageRequestKind = (typeof PAGE_REQUEST_KINDS)[number];
 /** The secret store's purpose code of a Page token. */
@@ -158,6 +170,8 @@ export async function createPageRequest(
       .set({ work_item_id: itemId })
       .where('id', '=', row.id)
       .execute();
+  // the tenant's request sweep (coalesced: one waiting at most): ends this request if its item can never run
+  await schedulePageRequestSweep(tx, registry, clock, input.correlationId);
   return requestView(row);
 }
 
@@ -225,6 +239,11 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
     leaseMs: 240_000,
     timeoutMs: 180_000,
     deadLetterOwner: 'platform_operations',
+    // a dead item ends its request at once (failed provider_failed, the token deleted unless a connection holds it):
+    // the screen does not wait for the hourly sweep
+    onDeadLetter: (item) => {
+      void endRequestOfDeadItem(deps, item.tenantId, item.id).catch(() => undefined);
+    },
     handler: async (ctx) => {
       const details = await ctx.details();
       if (details.refType !== 'meta_page_request' || !isUuid(details.refId))
@@ -253,27 +272,31 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
       const req = loaded.row;
 
       let result: Result;
-      if (!loaded.permitted) {
-        // the requester lost integrations.manage since asking: nothing is done, and a stored token goes
-        result = failed('not_found');
-        await drop(req.secret_ref);
-      } else if (req.kind === 'connect' && ctx.item.attempt > 1) {
-        result = await reconcileConnect(ctx, req.secret_ref, drop);
-      } else {
-        try {
+      try {
+        if (!loaded.permitted) {
+          // the requester lost integrations.manage since asking: nothing is done (the token goes below)
+          result = failed('not_found');
+        } else if (req.kind === 'connect') {
+          result = await runConnect(deps, ctx, tenantId, req);
+        } else {
           result = await run(deps, tenantId, req);
-        } catch {
-          // an unexpected error (a database or secret store failure): a connect is never run again (it deleted its
-          // secret already); the others are safe to repeat, until the last attempt
-          const last = req.kind === 'connect' || (await isLastTry(ctx));
-          log(tenantId, correlationId)?.warn('leadads.page_request_error', {
-            ref_type: 'meta_page_request',
-            ref_id: requestId,
-            error_code: 'unexpected',
-          });
-          if (!last) return { status: 'retry', errorCode: 'unexpected' };
-          result = failed('provider_failed');
         }
+      } catch (e) {
+        // the item's time ran out: the pool has already recorded the attempt; the next one finishes or runs again
+        if (e instanceof MetaPageAborted) return { status: 'retry', errorCode: 'timeout' };
+        // an unexpected error (a database or secret store failure): every kind is safe to repeat (a connect that got
+        // past its claim is finished by the next attempt), until the last attempt
+        const last = await isLastTry(ctx);
+        log(tenantId, correlationId)?.warn('leadads.page_request_error', {
+          ref_type: 'meta_page_request',
+          ref_id: requestId,
+          error_code: 'unexpected',
+        });
+        if (!last) return { status: 'retry', errorCode: 'unexpected' };
+        // a connect whose claim exists is the connection's, not a failure (its token stays with it)
+        const held =
+          req.kind === 'connect' && req.secret_ref !== null ? await heldBy(ctx, req.secret_ref) : undefined;
+        result = held ? { status: 'done', connectionId: held } : failed('provider_failed');
       }
       // a failed request keeps no token behind (the commands delete theirs; this covers every other path), but never
       // one a live connection holds (a command that did its work and failed only afterwards)
@@ -317,31 +340,69 @@ async function endRequest(tx: TenantTx, clock: Clock, requestId: string, result:
 
 /** The live connection (active or paused) that holds this secret reference, if any. */
 async function heldBy(ctx: WorkContext, secretRef: string): Promise<string | undefined> {
-  const r = await ctx.inTenant((tx) =>
-    tx.db
-      .selectFrom('inbound.meta_page_connection')
-      .select('id')
-      .where('secret_ref', '=', secretRef)
-      .where('status', 'in', ['active', 'paused'])
-      .executeTakeFirst(),
-  );
+  return ctx.inTenant((tx) => heldIn(tx, secretRef));
+}
+async function heldIn(tx: TenantTx, secretRef: string): Promise<string | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.meta_page_connection')
+    .select('id')
+    .where('secret_ref', '=', secretRef)
+    .where('status', 'in', ['active', 'paused'])
+    .executeTakeFirst();
   return r?.id;
 }
 
 /**
- * A connect claimed again: it is not run again. A live connection holding the request's secret is the earlier run's
- * success. Otherwise the secret is deleted and the request fails, so staff connect again.
+ * A connect. A live connection holding the request's token means an earlier attempt got past the claim: it is finished
+ * (each step safe to repeat), never claimed again. Otherwise the connect runs; if it is refused but a connection now
+ * holds the token (an attempt that overlapped this one won the claim), that connection is finished instead.
  */
-async function reconcileConnect(
+async function runConnect(
+  deps: PageDeps,
   ctx: WorkContext,
-  secretRef: string | null,
-  drop: (ref: string | null) => Promise<void>,
+  tenantId: string,
+  req: {
+    secret_ref: string | null;
+    page_id: string | null;
+    page_name: string | null;
+    default_location_id: string | null;
+  },
 ): Promise<Result> {
-  if (secretRef === null) return failed('provider_failed');
-  const held = await heldBy(ctx, secretRef);
-  if (held) return { status: 'done', connectionId: held };
-  await drop(secretRef);
-  return failed('provider_failed');
+  if (req.secret_ref === null || req.page_id === null || req.page_name === null)
+    return failed('invalid_input');
+  const secretRef = req.secret_ref;
+  let held = await heldBy(ctx, secretRef);
+  if (held === undefined) {
+    try {
+      const view = await connectMetaPage(
+        deps,
+        tenantId,
+        {
+          secretRef,
+          pageId: req.page_id,
+          pageName: req.page_name,
+          defaultLocationId: req.default_location_id,
+        },
+        { signal: ctx.signal },
+      );
+      return { status: 'done', connectionId: view.id };
+    } catch (e) {
+      if (!(e instanceof MetaPageError)) throw e;
+      held = await heldBy(ctx, secretRef);
+      if (held === undefined) return failed(e.code);
+    }
+  }
+  try {
+    await finishMetaPageConnect(deps, tenantId, held, { signal: ctx.signal });
+    return { status: 'done', connectionId: held };
+  } catch (e) {
+    if (e instanceof MetaPageAborted) throw e;
+    // the claim stays while attempts remain (the next one finishes it); on the last one it is undone (the Page is
+    // removed, its token deleted) so staff connect again
+    if (!(await isLastTry(ctx))) throw e instanceof MetaPageError ? new Error('finish_failed') : e;
+    await removeMetaPage(deps, tenantId, held).catch(() => undefined);
+    return failed(e instanceof MetaPageError ? e.code : 'provider_failed');
+  }
 }
 
 /** One request through the Page commands, outside any transaction. A MetaPageError is a result, not an error. */
@@ -359,17 +420,8 @@ async function run(
 ): Promise<Result> {
   try {
     switch (req.kind) {
-      case 'connect': {
-        if (req.secret_ref === null || req.page_id === null || req.page_name === null)
-          return failed('invalid_input');
-        const view = await connectMetaPage(deps, tenantId, {
-          secretRef: req.secret_ref,
-          pageId: req.page_id,
-          pageName: req.page_name,
-          defaultLocationId: req.default_location_id,
-        });
-        return { status: 'done', connectionId: view.id };
-      }
+      case 'connect':
+        return failed('invalid_input'); // a connect goes through runConnect
       case 'reconnect':
         if (req.connection_id === null) return failed('not_found');
         if (req.secret_ref === null) return failed('invalid_input');
@@ -389,4 +441,134 @@ async function run(
     if (e instanceof MetaPageError) return failed(e.code);
     throw e;
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ending requests whose item can never run: the dead-letter hook and the request sweep (M5-04 isolation audit)
+
+/**
+ * Ends the pending request of a dead work item (the item's tenant, by the item id): `failed` `provider_failed`, and
+ * after the commit its token is deleted unless a live connection holds it. Answers whether a request was ended.
+ */
+export async function endRequestOfDeadItem(
+  deps: Pick<PageDeps, 'db' | 'clock' | 'secrets'>,
+  tenantId: string,
+  itemId: string,
+): Promise<boolean> {
+  if (!isUuid(itemId)) return false;
+  const ref = await deps.db.withTenant(tenantId, async (tx) => {
+    const r = await tx.db
+      .selectFrom('inbound.meta_page_request')
+      .select(['id', 'secret_ref'])
+      .where('work_item_id', '=', itemId)
+      .where('status', '=', 'pending')
+      .forUpdate()
+      .executeTakeFirst();
+    if (!r) return undefined;
+    await endRequest(tx, deps.clock, r.id, failed('provider_failed'));
+    return {
+      ref: r.secret_ref,
+      keep: r.secret_ref !== null && (await heldIn(tx, r.secret_ref)) !== undefined,
+    };
+  });
+  if (!ref) return false;
+  // after the commit: a rolled-back end never deletes a token a request still names
+  if (ref.ref !== null && !ref.keep) await removeSecret(deps, ref.ref);
+  return true;
+}
+
+const removeSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string) =>
+  deps.secrets.remove(ref as Parameters<PageDeps['secrets']['remove']>[0]).catch(() => undefined);
+
+/**
+ * One item per tenant, armed when a request is made and re-armed hourly by itself while a request of the tenant is
+ * pending. It ends every pending request older than 30 minutes whose work item can no longer run (missing, dropped,
+ * dead or finished without ending the request) as `failed` `provider_failed`, clears its token reference and, after the
+ * commit, deletes the token unless a live connection holds it. A request whose item is ready or claimed is the request
+ * kind's, never the sweep's.
+ */
+export function pageRequestSweepKind(deps: PageRequestDeps): WorkKind {
+  return {
+    name: PAGE_REQUEST_SWEEP_KIND,
+    // housekeeping, not a Meta call; not pool a, so a run sees the request items that pool already dropped
+    pool: 'b',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a late sweep still ends the same requests; ending the chain early would leave them pending',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 8, baseDelayMs: 30_000, maxDelayMs: 15 * 60_000 },
+    leaseMs: 120_000,
+    timeoutMs: 60_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const d = await ctx.details();
+      const refs: string[] = [];
+      let ended = 0;
+      await ctx.inTenant(async (tx): Promise<void> => {
+        if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
+        const cutoff = new Date(deps.clock.now().getTime() - PAGE_REQUEST_STALE_MS);
+        const rows = await sql<{ id: string; secret_ref: string | null }>`
+          select r.id, r.secret_ref
+            from inbound.meta_page_request r
+            left join platform.work_item w on w.id = r.work_item_id
+           where r.status = 'pending'
+             and r.created_at < ${cutoff}
+             and (w.id is null or w.state not in ('ready', 'claimed'))
+           order by r.created_at
+           limit ${SWEEP_BATCH}
+           for update of r skip locked`.execute(tx.db);
+        for (const r of rows.rows) {
+          await endRequest(tx, deps.clock, r.id, failed('provider_failed'));
+          ended++;
+          // a token a live connection holds is that connection's: never deleted here
+          if (r.secret_ref !== null && (await heldIn(tx, r.secret_ref)) === undefined)
+            refs.push(r.secret_ref);
+        }
+        const left = await tx.db
+          .selectFrom('inbound.meta_page_request')
+          .select('id')
+          .where('status', '=', 'pending')
+          .limit(1)
+          .executeTakeFirst();
+        if (left) await schedulePageRequestSweep(tx, deps.registry, deps.clock, d.correlationId);
+        await ctx.completeIn(tx);
+      });
+      // after the commit: a rolled-back sweep never deletes a token a request still names
+      for (const ref of refs) await removeSecret(deps, ref);
+      if (ended > 0)
+        deps.logger
+          ?.with({ tenantId: ctx.item.tenantId, correlationId: d.correlationId })
+          .info('leadads.page_request_swept', {
+            ref_type: 'meta_page_request',
+            count: ended,
+            reason_code: 'item_not_runnable',
+          });
+      return { status: 'done' };
+    },
+  };
+}
+
+/** The tenant's one waiting request sweep (coalesced), an interval from now; nothing where the kind is not registered. */
+export async function schedulePageRequestSweep(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  correlationId: string,
+): Promise<void> {
+  if (!registry.all().some((k) => k.name === PAGE_REQUEST_SWEEP_KIND)) return;
+  await enqueue(tx, registry, clock, {
+    kind: PAGE_REQUEST_SWEEP_KIND,
+    correlationId,
+    dedupeKey: 'page_request_sweep',
+    notBefore: new Date(clock.now().getTime() + PAGE_REQUEST_SWEEP_INTERVAL_MS),
+  });
+}
+
+/** Registers the request kind and its sweep (the composition root: the API enqueues them, the worker runs them). */
+export function registerPageRequestKinds(registry: WorkRegistry, deps: PageRequestDeps): void {
+  registry.register(pageRequestKind(deps));
+  registry.register(pageRequestSweepKind(deps));
 }
