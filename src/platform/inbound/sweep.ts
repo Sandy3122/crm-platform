@@ -96,6 +96,28 @@ export async function scheduleSweep(
 }
 
 /**
+ * Start the hourly sweep of a Page unless its chain is alive (an item waiting or running): a repeated connect step or a
+ * reconnect repairs a Page whose chain ended, and never starts a second chain beside a running one (whose own
+ * reschedule would then clash with the waiting copy).
+ */
+export async function ensureSweep(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  routeId: string,
+  correlationId: string,
+): Promise<void> {
+  const alive = await tx.db
+    .selectFrom('platform.work_item')
+    .select('id')
+    .where('kind', '=', INBOUND_SWEEP_KIND)
+    .where('dedupe_key', '=', `sweep:${routeId}`)
+    .where('state', 'in', ['ready', 'claimed'])
+    .executeTakeFirst();
+  if (!alive) await scheduleSweep(tx, registry, clock, routeId, correlationId);
+}
+
+/**
  * End the hourly sweep of a Page whose route was disconnected (the M5-04 Page remove), in the remove's tenant
  * transaction: the waiting item is dropped at once (`route_not_sweepable`, as the kind itself would record it), so a
  * removed Page leaves nothing queued. An item already claimed sees the disconnected route and drops itself.
