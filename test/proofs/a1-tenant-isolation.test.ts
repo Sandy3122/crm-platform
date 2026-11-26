@@ -329,6 +329,21 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /meta_page_connection\.secret_ref: crm_app has UPDATE/,
     ],
     [
+      'the app role may delete a Meta Page connection',
+      `grant delete on inbound.meta_page_connection to crm_app`,
+      /inbound\.meta_page_connection: crm_app has DELETE \(only crm_connector writes connections\)/,
+    ],
+    [
+      'the app role may delete a messaging connection',
+      `grant delete on inbound.whatsapp_connection to crm_app`,
+      /inbound\.whatsapp_connection: crm_app has DELETE \(only crm_connector writes connections\)/,
+    ],
+    [
+      'the provisioning role may insert a Meta Page connection',
+      `grant insert on inbound.meta_page_connection to crm_provisioner`,
+      /inbound\.meta_page_connection: crm_provisioner has INSERT \(only crm_connector writes connections\)/,
+    ],
+    [
       'the setup role may delete a Meta Page connection',
       `grant delete on inbound.meta_page_connection to crm_connector`,
       /inbound\.meta_page_connection: crm_connector has DELETE/,

@@ -443,6 +443,16 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
             fail(`${tableId}: ${role} has ${priv} (only crm_connector may write routes)`);
           if (role === 'crm_connector' && has && !CONNECTOR_WRITES[tableId]?.includes(priv))
             fail(`${tableId}: crm_connector has ${priv} outside its approved list`);
+          // a connection table (not the route, which has its own rule above): no other role inserts or deletes, and
+          // only crm_app updates, and then only the bookkeeping columns checked below (isolation audit M2, 2026-11-26)
+          if (
+            CONNECTOR_WRITES[tableId] &&
+            tableId !== 'inbound.route' &&
+            role !== 'crm_connector' &&
+            has &&
+            !(role === 'crm_app' && priv === 'UPDATE' && APP_CONNECTION_COLUMNS[tableId])
+          )
+            fail(`${tableId}: ${role} has ${priv} (only crm_connector writes connections)`);
         }
       }
       // the messaging connection (PADR-081) and the Meta Page connection (M5-04): crm_app may not insert, and may
