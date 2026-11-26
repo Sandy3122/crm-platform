@@ -6,7 +6,9 @@
 // No token, no session, no pipeline: the key in the path and the page's Origin are the only credentials, and the
 // tenant comes from the key's form (the router role's approved read, hosted-form-public.ts), never from the body.
 //
-// Order matters and is the point of this file (an onRequest hook does 1 to 3 before any body is read):
+// Order matters and is the point of this file (an onRequest hook does 0 to 3 before any body is read):
+//   0 a per-source limit BEFORE the key is read (as the Gallabox receiver): a stranger's guesses cost no router read
+//      once the source is over it; that 429 has no CORS headers (the origin is not checked yet);
 //   1 the key: unknown, ambiguous (in two tenants) or disabled answers one 404, byte-identical, with no CORS headers;
 //   2 the Origin must equal one of the form's allowed origins exactly; a bad or missing one answers the SAME 404;
 //      only now are CORS headers set (the origin echoed, never `*`, with Vary: Origin), so the page's JavaScript can
@@ -16,13 +18,17 @@
 //   4 the body, under the route's own 64 KiB limit: the honeypot and the fill time come first, and a caught bot gets
 //      exactly the accepted answer (counted per form and reason, ids only); a body outside the contract is 400;
 //   5 in ONE transaction of the form's tenant, the acceptance path shared with POST /v1/form-submissions
-//      (hosted-accept.ts): not identified is 400, a resubmission or a concurrent double post stores nothing new.
+//      (hosted-accept.ts), after the form's status is read again by id there (a form disabled since the router read
+//      answers the unknown key's 404): not identified is 400, a resubmission or a concurrent double post stores
+//      nothing new.
+// The route owns its rate limiter (composition root): a flood of rotating sources here cannot evict the sign-in or
+// pipeline buckets of the server's limiter.
 // Nothing from the body, the key, the origin or the address is ever logged, counted or audited.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Database } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
-import type { RateLimiter } from '../../platform/http/rate-limit.ts';
+import { type RateLimiter, sourceKey } from '../../platform/http/rate-limit.ts';
 import { acceptHostedSubmission } from '../../platform/inbound/hosted-accept.ts';
 import { lookupHostedFormByKey, type PublicHostedForm } from '../../platform/inbound/hosted-form-public.ts';
 import { readHostedSubmission } from '../../platform/inbound/hosted-submission.ts';
@@ -44,7 +50,7 @@ export interface PublicFormDeps {
   clock: Clock;
   /** the runtime's registry: `inbound.process_inbox` is registered there */
   registry: WorkRegistry;
-  /** the server's one rate limiter */
+  /** this route's own rate limiter (the pre-lookup source limit and the forms' limits) */
   limiter: RateLimiter;
   metrics: MetricsRegistry;
 }
@@ -59,6 +65,8 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
 
   /** Steps 1 and 2: the form and the Origin, or the one 404 an unknown key gets. */
   const admit = async (req: FastifyRequest, reply: FastifyReply): Promise<PublicHostedForm> => {
+    // before any database work: one bucket per source (IPv6 by /64) for every key, known or not
+    limiter.preAuth(sourceKey(req.ip), 'hosted_form');
     const key = (req.params as { form_key?: unknown } | undefined)?.form_key;
     const origin = req.headers.origin;
     const form =
@@ -114,8 +122,15 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
         drops.inc({ form_id: form.formId, outcome: read.reason });
         return reply.code(202).send(ACCEPTED);
       }
-      const stored = await db.withTenant(form.tenantId, (tx) =>
-        acceptHostedSubmission(
+      const stored = await db.withTenant(form.tenantId, async (tx) => {
+        // the router read is outside this transaction: a form disabled since then accepts nothing
+        const now = await tx.db
+          .selectFrom('inbound.hosted_form')
+          .select('status')
+          .where('id', '=', form.formId)
+          .executeTakeFirst();
+        if (now?.status !== 'active') return { kind: 'gone' } as const;
+        return acceptHostedSubmission(
           tx,
           { clock, registry, correlationId: String(req.id) },
           {
@@ -124,8 +139,14 @@ export function registerPublicFormRoutes(app: FastifyInstance, deps: PublicFormD
             answers: read.answers,
             checkboxes: read.checkboxes,
           },
-        ),
-      );
+        );
+      });
+      if (stored.kind === 'gone') {
+        // the same answer as an unknown key: no CORS headers
+        reply.removeHeader('access-control-allow-origin');
+        reply.removeHeader('vary');
+        throw new ProblemError('not_found');
+      }
       if (stored.kind === 'not_identified')
         throw new ProblemError('bad_request', { errors: [{ field: 'fields', code: 'not_identified' }] });
       return reply.code(202).send(ACCEPTED);

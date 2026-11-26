@@ -68,6 +68,7 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
@@ -402,14 +403,15 @@ export function composeApi(deps: {
     metaReady: pages.metaReady,
   });
   registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
-  // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read),
-  // the server's one rate limiter and the platform's metrics (drops per form id and reason)
+  // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
+  // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
+  // The platform's metrics count drops per form id and reason.
   registerPublicFormRoutes(server.app, {
     db,
     log,
     clock,
     registry,
-    limiter: server.limiter,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
   });
   registerMergeRoutes(server.app, server.pipeline, {
