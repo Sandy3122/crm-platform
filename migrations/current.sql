@@ -122,15 +122,45 @@ begin
     check (kind = 'connect' or connection_id is not null),
     check (kind <> 'connect' or (page_id is not null and page_name is not null)),
     check ((status = 'failed') = (error_code is not null)),
-    check (status = 'pending' or (completed_at is not null and secret_ref is null))
+    check (status = 'pending' or (completed_at is not null and secret_ref is null)),
+    -- a pending connect or reconnect holds the Page token's reference until it ends
+    check (status <> 'pending' or kind not in ('connect', 'reconnect') or secret_ref is not null)
   );
   call platform.protect_tenant_table('inbound.meta_page_request');
   create index meta_page_request_connection_idx on inbound.meta_page_request (tenant_id, connection_id, created_at);
+  -- a request sweep reads the requests that stayed pending, across tenants, by age
+  create index meta_page_request_pending_idx on inbound.meta_page_request (created_at) where status = 'pending';
 end
 $meta_page_request$;
 grant select, insert on inbound.meta_page_request to crm_app;
 grant update (status, error_code, connection_id, secret_ref, work_item_id, updated_at, completed_at)
   on inbound.meta_page_request to crm_app;
+
+-- A request's end is final and its bookkeeping columns move once (as inbound.connection_request does, 000039): an ended
+-- request cannot be reopened, the token reference can only be cleared (never pointed at another secret), the
+-- connection and the work item are set once. (Migration review of block 3, 2026-11-26.)
+create or replace function inbound.meta_page_request_guard() returns trigger
+  language plpgsql as $$
+begin
+  if old.status <> 'pending' then
+    raise exception 'an ended request cannot be changed' using errcode = '23514';
+  end if;
+  if new.secret_ref is distinct from old.secret_ref and new.secret_ref is not null then
+    raise exception 'a request''s secret reference can only be cleared' using errcode = '23514';
+  end if;
+  if new.connection_id is distinct from old.connection_id and old.connection_id is not null then
+    raise exception 'a request''s connection cannot be changed' using errcode = '23514';
+  end if;
+  if new.work_item_id is distinct from old.work_item_id and old.work_item_id is not null then
+    raise exception 'a request''s work item cannot be changed' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists meta_page_request_guard on inbound.meta_page_request;
+create trigger meta_page_request_guard before update on inbound.meta_page_request
+  for each row execute function inbound.meta_page_request_guard();
+
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 40';
