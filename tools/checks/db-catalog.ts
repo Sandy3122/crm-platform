@@ -93,6 +93,16 @@ const APPROVED_POLICIES: Approved[] = [
     check: null,
   },
   {
+    // 05f 7.1 item 17 (owner-approved 2026-11-23): the public hosted-form route has no tenant in the request, so the
+    // router reads a form by its key: identifiers, origins and limits only (ROUTER_COLUMNS), never an answer
+    table: 'inbound.hosted_form',
+    policy: 'router_read',
+    cmd: 'r',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
     table: 'inbound.parked_notification',
     policy: 'router_write',
     cmd: 'a',
@@ -162,12 +172,32 @@ const DISPATCHER_COLUMNS: Record<string, { select: string[]; update: string[] }>
 const CONNECTOR_WRITES: Record<string, string[]> = {
   'inbound.route': ['INSERT', 'UPDATE'],
   'inbound.whatsapp_connection': ['INSERT', 'UPDATE'],
+  'inbound.meta_page_connection': ['INSERT', 'UPDATE'],
+};
+
+// The only columns of a connection table that crm_app may update (bookkeeping); crm_app never inserts one.
+const APP_CONNECTION_COLUMNS: Record<string, string[]> = {
+  'inbound.whatsapp_connection': ['last_event_at', 'silence_alert_open'],
+  'inbound.meta_page_connection': ['default_location_id', 'last_success_at', 'health'],
 };
 
 // Column privileges the router may hold (PADR-053 A1: routing identifiers only, no personal data).
 const ROUTER_COLUMNS: Record<string, { select: string[]; insert: string[]; update: string[] }> = {
   'inbound.route': {
     select: ['id', 'tenant_id', 'system', 'external_id', 'status'],
+    insert: [],
+    update: [],
+  },
+  'inbound.hosted_form': {
+    select: [
+      'id',
+      'tenant_id',
+      'form_key',
+      'status',
+      'allowed_origins',
+      'rate_limit_per_minute',
+      'rate_limit_per_source_per_minute',
+    ],
     insert: [],
     update: [],
   },
@@ -415,8 +445,10 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
             fail(`${tableId}: crm_connector has ${priv} outside its approved list`);
         }
       }
-      // the messaging connection (PADR-081): crm_app may not insert, and may update only the two bookkeeping columns
-      if (tableId === 'inbound.whatsapp_connection') {
+      // the messaging connection (PADR-081) and the Meta Page connection (M5-04): crm_app may not insert, and may
+      // update only the listed bookkeeping columns (never the status or the secret reference)
+      const appUpdatable = APP_CONNECTION_COLUMNS[tableId];
+      if (appUpdatable) {
         const ins = (
           await db.query(`select has_any_column_privilege('crm_app', $1::regclass, 'INSERT') as h`, [tableId])
         ).rows[0].h;
@@ -427,7 +459,7 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
               where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped
                 and has_column_privilege('crm_app', a.attrelid, a.attnum, 'UPDATE')
                 and a.attname <> all($2)`,
-            [tableId, ['last_event_at', 'silence_alert_open']],
+            [tableId, appUpdatable],
           )
         ).rows;
         for (const c of upd)
