@@ -1218,7 +1218,8 @@ export interface MetaPageConnectionTable {
   status: Generated<'active' | 'paused' | 'removed' | 'unsubscribe_unconfirmed'>;
   health: Generated<'ok' | 'token_rejected' | 'no_lead_access'>;
   last_success_at: Timestamp | null;
-  connected_at: Generated<Timestamp>;
+  /** set by the connect command from the platform clock (the database default is only a fallback) */
+  connected_at: ColumnType<Date, Date | string | undefined, Date | string>;
   removed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
 }

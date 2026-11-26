@@ -160,12 +160,13 @@ describe('connect', () => {
     expect((await workFor(A, id)).map((w) => w.state)).toEqual(['done']);
   });
 
-  it.each([
-    ['token_refused', (s: Sim) => s.controls.failAll('auth_failed')],
-    ['no_lead_access', (s: Sim, p: string) => s.controls.revokeAccess(p)],
-    ['provider_failed', (s: Sim) => s.controls.failAll('unavailable')],
-    ['page_unavailable', (_s: Sim, p: string) => void p, 'unknown'],
-  ] as const)(
+  const refusals: [string, (s: Sim, p: string) => void, 'unknown' | undefined][] = [
+    ['token_refused', (s) => s.controls.failAll('auth_failed'), undefined],
+    ['no_lead_access', (s, p) => s.controls.revokeAccess(p), undefined],
+    ['provider_failed', (s) => s.controls.failAll('unavailable'), undefined],
+    ['page_unavailable', (_s, p) => void p, 'unknown'],
+  ];
+  it.each(refusals)(
     'a refused connect ends failed with the fixed code %s, no connection, the secret deleted',
     async (code, arrange, mode) => {
       const pageId = nextPage();
