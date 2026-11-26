@@ -50,6 +50,7 @@ import {
   registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
+  registerMetaPageRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
@@ -93,6 +94,7 @@ import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/view
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
+import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 
@@ -239,7 +241,7 @@ export function composeRuntime(
     resolve: (r) => (runtime.inbound.leads?.resolve ?? notConnectedResolver)(r),
   });
   // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
-  // until M5-04 resolves a route to its connection. composeApi adds the erasure fingerprint keys.
+  // here; composeApi sets the Page resolver (M5-04) and adds the erasure fingerprint keys.
   runtime.inbound.leads = {
     resolve: notConnectedResolver,
     intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
@@ -289,6 +291,15 @@ export function composeApi(deps: {
     },
   );
   const { registry, bus, reporting } = runtime;
+  // M5-04: the Page requests the routes below enqueue, and the resolver the sweep and lead processing use (the Graph
+  // client over the stored Page token when the Meta app and a secret store are configured; else "not connected")
+  const pages = registerLeadAdsPagePorts(registry, {
+    db,
+    clock,
+    logger: deps.logger ?? createLogger({ clock }),
+    meta: config.meta,
+    secrets: deps.secrets,
+  });
   const permissions = buildPermissionCatalogue();
   const server = buildServer({
     db,
@@ -381,6 +392,14 @@ export function composeApi(deps: {
   // Hosted forms, form maps and unmapped answers (M5-05, M5-07 settings); website servers send form entries through
   // service clients (M5-08): the inbox and the processing are the inbound pipeline's, with the runtime's registry
   registerFormSettingsRoutes(server.app, server.pipeline, { clock });
+  // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
+  // in the secret store
+  registerMetaPageRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    secrets: deps.secrets,
+    metaReady: pages.metaReady,
+  });
   registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
@@ -411,7 +430,7 @@ export function composeApi(deps: {
     : undefined;
   // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
   runtime.inbound.leads = {
-    resolve: notConnectedResolver,
+    resolve: pages.resolve,
     intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
   };
   registerErasureRoutes(server.app, server.pipeline, {

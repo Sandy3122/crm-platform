@@ -34,6 +34,8 @@ const MAX_ANSWER_BYTES = 1_048_576;
 const MAX_ANSWERS = 200;
 const MAX_VALUES = 50;
 const MAX_VALUE_CHARS = 2_000;
+/** The lead access check tries at most this many listed forms past stale ones (each try is one call). */
+const MAX_ACCESS_FORMS = 25;
 const ID = /^[0-9A-Za-z_]{1,64}$/;
 const VERSION = /^v\d{1,3}\.\d{1,2}$/;
 /** A list asks only for what a pointer needs: no answers, no consents (data minimisation, M5-02 review). */
@@ -385,17 +387,28 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
     },
     async checkLeadAccess(pageId) {
       try {
-        // reading forms is not reading leads (Leads Access Manager): read one lead pointer of the first form
-        const forms = await call('GET', `${checkId(pageId)}/leadgen_forms`, {
-          query: { fields: 'id', limit: '1' },
-        });
-        const first =
-          isObj(forms) && Array.isArray(forms.data) && isObj(forms.data[0])
-            ? idOf(forms.data[0].id)
-            : undefined;
-        if (first === undefined) return true; // no form yet: nothing can be refused
-        await call('GET', `${first}/leads`, { query: { fields: 'id', limit: '1' } });
-        return true;
+        // reading forms is not reading leads (Leads Access Manager): read one lead pointer of a listed form. The
+        // forms list itself is never swallowed: an unknown Page stays `not_found`.
+        const { items } = await pages(`${checkId(pageId)}/leadgen_forms`, { fields: 'id' });
+        const formIds: string[] = [];
+        for (const f of items) {
+          const id = isObj(f) ? idOf(f.id) : undefined;
+          if (id !== undefined) formIds.push(id);
+        }
+        if (formIds.length === 0) return true; // no form yet: nothing can be refused
+        // a STALE form (listed, but its leads answer `not_found`) is tried past (M5-02 review condition c); a real
+        // refusal (`permission_missing`) and a dead token (`auth_failed`) are never swallowed by that
+        for (const formId of formIds.slice(0, MAX_ACCESS_FORMS)) {
+          try {
+            await call('GET', `${formId}/leads`, { query: { fields: 'id', limit: '1' } });
+            return true;
+          } catch (e) {
+            if (e instanceof LeadAdsError && e.code === 'not_found') continue;
+            throw e;
+          }
+        }
+        // every form tried was stale: access cannot be confirmed, so the Page answers as Meta did (`not_found`)
+        throw new LeadAdsError('not_found');
       } catch (e) {
         if (e instanceof LeadAdsError && e.code === 'permission_missing') return false;
         throw e;

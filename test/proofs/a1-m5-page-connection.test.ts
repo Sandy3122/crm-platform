@@ -171,4 +171,104 @@ describe('A1 M5-04: inbound.meta_page_connection', () => {
     );
     await expect(setStatus('active', null)).rejects.toThrow(/cannot be changed back/);
   });
+
+  it("inbound.meta_page_request: standard policy, own rows only, and a request cannot name another tenant's connection", async () => {
+    const root = await t.raw('postgres');
+    const r = await root.query(
+      `select c.relrowsecurity, c.relforcerowsecurity,
+              (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
+              (select pg_get_expr(p.polqual, p.polrelid) from pg_policy p where p.polrelid = c.oid limit 1) as expr
+         from pg_class c where c.oid = 'inbound.meta_page_request'::regclass`,
+    );
+    expect(r.rows[0]).toMatchObject({
+      relrowsecurity: true,
+      relforcerowsecurity: true,
+      policies: 1,
+      expr: '(tenant_id = platform.current_tenant_id())',
+    });
+    const add = (s: Side, connectionId: string) =>
+      t.db.withTenant(
+        s.tenantId,
+        async ({ db }) =>
+          (
+            await sql<{ id: string }>`
+            insert into inbound.meta_page_request (kind, connection_id, idempotency_key, created_at, updated_at)
+            values ('pause', ${connectionId}, ${`k-${Math.random()}`}, now(), now()) returning id`.execute(db)
+          ).rows[0],
+      );
+    const reqA = await add(A, A.connectionId);
+    await add(B, B.connectionId);
+    const seen = await t.db.withTenant(
+      A.tenantId,
+      async ({ db }) =>
+        (await sql<{ tenant_id: string }>`select tenant_id from inbound.meta_page_request`.execute(db)).rows,
+    );
+    expect(new Set(seen.map((x) => x.tenant_id))).toEqual(new Set([A.tenantId]));
+    // B cannot read or change A's request, and cannot name A's connection in its own
+    const touched = await t.db.withTenant(B.tenantId, async ({ db }) =>
+      Number(
+        (
+          await sql`update inbound.meta_page_request set status = 'done', completed_at = now()
+                     where id = ${reqA?.id}`.execute(db)
+        ).numAffectedRows ?? 0,
+      ),
+    );
+    expect(touched).toBe(0);
+    await expect(add(B, A.connectionId)).rejects.toThrow(/foreign key/);
+    // the app role cannot delete a request or change its kind, Page or token reference after the insert
+    await expect(
+      t.db.withTenant(A.tenantId, ({ db }) => sql`delete from inbound.meta_page_request`.execute(db)),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      t.db.withTenant(A.tenantId, ({ db }) =>
+        sql`update inbound.meta_page_request set kind = 'remove'`.execute(db),
+      ),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it('a request that ended cannot be reopened, its token reference can only be cleared, its connection and work item are set once', async () => {
+    const side = await seed('M5 Page D');
+    const other = await seed('M5 Page E');
+    const mk = (kind: string, extra = '') =>
+      t.db.withTenant(
+        side.tenantId,
+        async ({ db }) =>
+          (
+            await sql<{ id: string }>`
+            insert into inbound.meta_page_request (kind, connection_id, idempotency_key, secret_ref, created_at, updated_at)
+            values (${kind}, ${side.connectionId}, ${`g-${Math.random()}${extra}`}, 'ref-live', now(), now()) returning id`.execute(
+              db,
+            )
+          ).rows[0],
+      );
+    const upd = (id: string | undefined, set: ReturnType<typeof sql>) =>
+      t.db.withTenant(side.tenantId, ({ db }) =>
+        sql`update inbound.meta_page_request set ${set} where id = ${id}`.execute(db),
+      );
+    const r1 = await mk('reconnect');
+    // a pending connect or reconnect without a token reference is refused at insert
+    await expect(
+      t.db.withTenant(side.tenantId, ({ db }) =>
+        sql`insert into inbound.meta_page_request (kind, connection_id, idempotency_key, created_at, updated_at)
+            values ('reconnect', ${side.connectionId}, 'no-ref', now(), now())`.execute(db),
+      ),
+    ).rejects.toThrow(/check constraint/);
+    // the token reference cannot be pointed at another secret, only cleared
+    await expect(upd(r1?.id, sql`secret_ref = 'ref-of-another-connection'`)).rejects.toThrow(
+      /can only be cleared/,
+    );
+    // the connection (here: set already) cannot be moved
+    await expect(upd(r1?.id, sql`connection_id = ${other.connectionId}`)).rejects.toThrow(
+      /foreign key|cannot be changed/,
+    );
+    // the work item is set once
+    await upd(r1?.id, sql`work_item_id = gen_random_uuid()`);
+    await expect(upd(r1?.id, sql`work_item_id = gen_random_uuid()`)).rejects.toThrow(/cannot be changed/);
+    // the end is final: done clears the reference, and then nothing can reopen it
+    await upd(r1?.id, sql`status = 'done', secret_ref = null, completed_at = now(), updated_at = now()`);
+    await expect(upd(r1?.id, sql`status = 'pending', completed_at = null`)).rejects.toThrow(
+      /ended request cannot be changed/,
+    );
+    await expect(upd(r1?.id, sql`updated_at = now()`)).rejects.toThrow(/ended request cannot be changed/);
+  });
 });

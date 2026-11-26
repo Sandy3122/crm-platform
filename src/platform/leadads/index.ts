@@ -1,4 +1,28 @@
 // Lead ads (PADR-045; M5): the provider-neutral channel, its typed errors, the simulator and the Meta Graph client.
+export {
+  connectionHolding,
+  connectMetaPage,
+  createPageResolver,
+  finishMetaPageConnect,
+  getMetaPage,
+  getMetaPageIn,
+  listMetaPages,
+  listMetaPagesIn,
+  META_PAGE_ERRORS,
+  MetaPageAborted,
+  MetaPageError,
+  type MetaPageErrorCode,
+  type PageAlertEvent,
+  type PageConnectRequest,
+  type PageDeps,
+  type PageStatus,
+  type PageView,
+  pageAlert,
+  reconnectMetaPage,
+  removeMetaPage,
+  setMetaPageDefaultLocation,
+  setMetaPagePaused,
+} from './connection.ts';
 export { isLeadAdsError, LeadAdsError, type LeadAdsErrorCode } from './errors.ts';
 export {
   classifyGraphError,
@@ -16,6 +40,26 @@ export {
   READ_FORM_QUESTIONS_KIND,
   readFormQuestionsKind,
 } from './questions.ts';
+export {
+  createPageRequest,
+  endRequestOfDeadItem,
+  getPageRequest,
+  META_PAGE_TOKEN_PURPOSE,
+  type NewPageRequest,
+  PAGE_REQUEST_KIND,
+  PAGE_REQUEST_KINDS,
+  PAGE_REQUEST_STALE_MS,
+  PAGE_REQUEST_SWEEP_INTERVAL_MS,
+  PAGE_REQUEST_SWEEP_KIND,
+  type PageRequestDeps,
+  PageRequestKeyUsed,
+  type PageRequestKind,
+  type PageRequestView,
+  pageRequestKind,
+  pageRequestSweepKind,
+  registerPageRequestKinds,
+  schedulePageRequestSweep,
+} from './requests.ts';
 export { createSimulatedLeadAds, type SimulatorControls, type SimulatorOptions } from './simulator.ts';
 export { createLeadLister, type LeadAdsResolver, notConnectedResolver, registerLeadSweep } from './sweep.ts';
 export type {

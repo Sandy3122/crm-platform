@@ -259,6 +259,60 @@ export async function listFieldMappings(
 }
 
 /**
+ * A Page connected again after a remove gets a NEW route (a route row never changes, M5-05 review): the form maps of
+ * this tenant's newest earlier route of the same Page that has maps are COPIED to the new route (rows of their own;
+ * the old route keeps its maps). Runs in the connect's tenant transaction (RLS: another tenant's routes are never
+ * seen). Answers the number of rows copied; a Page with no earlier route copies nothing.
+ */
+export async function copyFieldMappingsFromEarlierRoute(
+  tx: TenantTx,
+  route: { readonly routeId: string; readonly pageId: string },
+  now: Date,
+): Promise<number> {
+  const earlier = await tx.db
+    .selectFrom('inbound.route as r')
+    .select('r.id')
+    .where('r.system', '=', 'meta_leadgen')
+    .where('r.external_id', '=', route.pageId)
+    .where('r.id', '<>', route.routeId)
+    .where((eb) =>
+      eb.exists(
+        eb.selectFrom('inbound.form_field_map as m').select('m.id').whereRef('m.route_id', '=', 'r.id'),
+      ),
+    )
+    .orderBy('r.id', 'desc') // uuidv7: the newest route first
+    .limit(1)
+    .executeTakeFirst();
+  if (!earlier) return 0;
+  const rows = await tx.db
+    .selectFrom('inbound.form_field_map')
+    .select(['form_id', 'field_key', 'kind', 'target'])
+    .where('route_id', '=', earlier.id)
+    .where('hosted_form_id', 'is', null)
+    .execute();
+  if (rows.length === 0) return 0;
+  await tx.db
+    .insertInto('inbound.form_field_map')
+    .values(
+      rows.map((r) => ({
+        route_id: route.routeId,
+        hosted_form_id: null,
+        form_id: r.form_id,
+        field_key: r.field_key,
+        kind: r.kind,
+        target: JSON.stringify(r.target),
+        created_at: now,
+        updated_at: now,
+      })),
+    )
+    .onConflict((oc) =>
+      oc.columns(['tenant_id', 'route_id', 'hosted_form_id', 'form_id', 'field_key']).doNothing(),
+    )
+    .execute();
+  return rows.length;
+}
+
+/**
  * A field was mapped: its unmapped rows of that form go (all reasons). Their raw values are not applied to earlier
  * leads; the next answers follow the new mapping. Answers the number of rows deleted.
  */

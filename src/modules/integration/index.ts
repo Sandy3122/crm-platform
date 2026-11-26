@@ -10,6 +10,7 @@ export {
 } from './connections.ts';
 export { type FormRouteDeps, registerFormSettingsRoutes } from './form-routes.ts';
 export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-submission-route.ts';
+export { type MetaPageRouteDeps, registerMetaPageRoutes } from './meta-page-routes.ts';
 export {
   FORMS_SUBMIT,
   INTEGRATIONS_MANAGE,

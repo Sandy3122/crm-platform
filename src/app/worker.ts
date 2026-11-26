@@ -43,6 +43,7 @@ import { buildPermissionCatalogue } from './compose.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
+import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 
@@ -77,7 +78,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // module work kinds (the API registers the same set to enqueue them)
   registerContactKinds(runtime.registry, db);
   registerCompanyKinds(runtime.registry);
-  // the hourly lead sweep (M5-03) with a real alert; every Page answers "not connected" until M5-04 adds the connection
+  // the hourly lead sweep (M5-03) with a real alert; the resolver is the lead wiring's (the Page connection, below)
   registerLeadSweep(runtime.registry, {
     clock,
     // one resolver for the sweep and for processing: whatever the lead wiring holds (M5-04 sets the real one there)
@@ -88,9 +89,18 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
+  // M5-04: the Page requests run here, and the resolver opens a Page's channel from its stored token (when the Meta app
+  // and a secret store are configured; else every Page answers "not connected")
+  const pages = registerLeadAdsPagePorts(runtime.registry, {
+    db,
+    clock,
+    logger: rootLogger,
+    meta: config.meta,
+    secrets,
+  });
   // M5-06: Meta leads become Contacts and Inquiries here (the API only stores them); erased people are refused
   runtime.inbound.leads = {
-    resolve: notConnectedResolver,
+    resolve: pages.resolve,
     intake: createLeadIntake({
       clock,
       permissions: buildPermissionCatalogue(),
