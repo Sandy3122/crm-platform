@@ -22,18 +22,9 @@ import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Pipeline } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
-import { HOSTED_FORM_ID, loadFormMap } from '../../platform/inbound/form-map-store.ts';
-import { applyFormMap } from '../../platform/inbound/form-mapping.ts';
-import {
-  HOSTED_EVENT_TYPE,
-  hostedPayload,
-  hostedVendorEventId,
-  storeHostedAnswers,
-} from '../../platform/inbound/hosted-processing.ts';
+import { acceptHostedSubmission } from '../../platform/inbound/hosted-accept.ts';
 import { readFormAnswers } from '../../platform/inbound/hosted-submission.ts';
-import { getHostedForm, storeInboxEntry } from '../../platform/inbound/index.ts';
-import { isIdentified, leadIdentity } from '../../platform/inbound/lead-identity.ts';
-import { enqueueInboxProcessing } from '../../platform/inbound/process.ts';
+import { getHostedForm } from '../../platform/inbound/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { FORMS_SUBMIT } from './permissions.ts';
 
@@ -113,28 +104,13 @@ export function registerFormSubmissionRoute(
         if (!read) throw refuse('fields', 'invalid');
         const form = (await getHostedForm(p.tx, b.form_key)) ?? null;
         if (!form) throw new ProblemError('not_found');
-        const map = await loadFormMap(p.tx, { hostedFormId: form.id }, HOSTED_FORM_ID, null);
-        // the exact rule processing applies (lead-identity.ts): an accepted submission is never dropped later for a
-        // phone or an e-mail the sender could have been told about now
-        if (!isIdentified(await leadIdentity(p.tx, applyFormMap(read.answers, read.checkboxes, map))))
-          throw refuse('fields', 'not_identified');
-        const stored = await storeInboxEntry(p.tx, {
-          hostedFormId: form.id,
-          system: 'hosted_form',
-          vendorEventId: hostedVendorEventId(form.id, b.submission_id),
-          eventType: HOSTED_EVENT_TYPE,
-          // the inbox keeps the submission id only (it is never rewritten); the answers go in their own row
-          payload: { submission_id: b.submission_id },
-          source: 'hosted_form',
-        });
-        if (!stored.duplicate) {
-          await storeHostedAnswers(
-            p.tx,
-            stored.id,
-            hostedPayload({ submissionId: b.submission_id, submittedAt: clock.now(), ...read }),
-          );
-          await enqueueInboxProcessing(p.tx, registry, clock, stored.id, String(req.id));
-        }
+        // the one acceptance path, shared with the public hosted-form route (hosted-accept.ts)
+        const stored = await acceptHostedSubmission(
+          p.tx,
+          { clock, registry, correlationId: String(req.id) },
+          { hostedFormId: form.id, submissionId: b.submission_id, ...read },
+        );
+        if (stored.kind === 'not_identified') throw refuse('fields', 'not_identified');
         await audit(p.tx, {
           actorType: 'service_client',
           actorId: p.principal.id,
@@ -142,7 +118,7 @@ export function registerFormSubmissionRoute(
           action: 'integration.form_submission.received',
           entityType: 'hosted_form',
           entityId: form.id,
-          data: { inbox_id: stored.id, duplicate: stored.duplicate },
+          data: { inbox_id: stored.inboxId, duplicate: stored.duplicate },
         });
         return { status: 202, body: { submission_id: b.submission_id, status: 'accepted' } };
       });

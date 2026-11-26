@@ -3327,6 +3327,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/forms/{form_key}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hosted form's public key (from the form's settings and its embed snippet). */
+                form_key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a hosted form entry from a clinic's own page (public, no token)
+         * @description Called by the embed snippet in the visitor's browser; no token and no session. The key and the page's `Origin` are the only credentials, and the tenant comes from the key's form. An unknown key, a disabled form, a key that matches forms in more than one tenant, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`, on 202, 400 and 429 alike. Limits: per source address before the key is read, then the form's own per-form and per-source limits (429 with Retry-After; nothing stored). The body is capped at 64 KiB. A filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         */
+        post: operations["submitPublicForm"];
+        delete?: never;
+        /**
+         * CORS preflight for the hosted form entry
+         * @description Answers 204 with `Access-Control-Allow-Origin` equal to the origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Vary: Origin` only for an active form whose allowed origins include the `Origin`; anything else answers the same 404 as an unknown key, with no CORS headers.
+         */
+        options: operations["preflightPublicForm"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/contact-time": {
         parameters: {
             query?: never;
@@ -5380,6 +5407,26 @@ export interface components {
             consents?: {
                 [key: string]: boolean;
             };
+        };
+        PublicFormSubmission: {
+            /** @description The page's own id for this entry. */
+            submission_id: string;
+            /** @description Milliseconds from showing the form to sending it. */
+            elapsed_ms: number;
+            /** @description The honeypot: always empty for a person. */
+            website?: string;
+            /** @description Field key (lower case, `^[a-z][a-z0-9_]{0,99}$`, not `website`) to a text answer or a list of up to 20; at most 50. */
+            fields: {
+                [key: string]: string | string[];
+            };
+            /** @description Checkbox key to whether it was ticked (at most 20). Consent is recorded only for a box mapped as opt-in. */
+            consents?: {
+                [key: string]: boolean;
+            };
+        };
+        PublicFormAccepted: {
+            /** @enum {string} */
+            status: "accepted";
         };
         FormSubmissionAccepted: {
             submission_id: string;
@@ -12833,6 +12880,70 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    submitPublicForm: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The page's origin; must equal one of the form's allowed origins exactly. */
+                Origin: string;
+            };
+            path: {
+                /** @description The hosted form's public key (from the form's settings and its embed snippet). */
+                form_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicFormSubmission"];
+            };
+        };
+        responses: {
+            /** @description Accepted (or dropped as a bot; the two answer alike). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFormAccepted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    preflightPublicForm: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: string;
+            };
+            path: {
+                /** @description The hosted form's public key (from the form's settings and its embed snippet). */
+                form_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The origin may post to this form. */
+            204: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Access-Control-Allow-Methods"?: string;
+                    "Access-Control-Allow-Headers"?: string;
+                    "Access-Control-Max-Age"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

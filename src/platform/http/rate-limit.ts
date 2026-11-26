@@ -2,6 +2,7 @@
 // bucket for the staff UI so partner traffic can never starve it. Buckets live in memory in each API
 // copy and every limit is divided by the number of copies (a shared store only on the PADR-055 E trigger).
 // Time comes from the platform clock. A 429 carries Retry-After. Per-IP limits proper sit at the WAF.
+import { isIP } from 'node:net';
 import type { Clock } from '../clock/index.ts';
 import { DEFAULT_SEARCH_PER_USER_PER_MINUTE } from '../limits/index.ts';
 import { ProblemError } from './problems.ts';
@@ -31,9 +32,42 @@ interface Bucket {
 export const MAX_BUCKETS = 50_000;
 const EVICT_COUNT = 5_000;
 const SWEEP_EVERY_MS = 10_000;
+/**
+ * Per-form buckets live in their own map, so a flood of new source addresses (attacker-chosen keys) cannot evict
+ * them (M5-07 review). Their keys are form ids read from the database, so the map is bounded by the number of forms;
+ * the cap is a safety net that drops only buckets idle for over a minute (a bucket refills fully within a minute, so
+ * dropping one loses nothing).
+ */
+export const MAX_PINNED_BUCKETS = 50_000;
+const PINNED_IDLE_MS = 60_000;
+
+/**
+ * The bucket key of a source address: an IPv6 address by its /64 (one subscriber's whole network), an IPv4 address
+ * (also written as an IPv4-mapped IPv6 address) whole. Anything that is not an address is kept as it is.
+ */
+export function sourceKey(source: string): string {
+  const bare = source.split('%')[0] ?? source;
+  if (isIP(bare) !== 6) return source;
+  const lower = bare.toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  if (mapped?.[1] && isIP(mapped[1]) === 4) return mapped[1];
+  const [head = '', tail = ''] = lower.split('::', 2) as [string, string?];
+  const left = head === '' ? [] : head.split(':');
+  const right = !lower.includes('::') || tail === '' ? [] : tail.split(':');
+  // an embedded IPv4 tail counts as two groups; only the first four groups matter here
+  const width = (g: string[]) => g.reduce((n, x) => n + (x.includes('.') ? 2 : 1), 0);
+  const groups = lower.includes('::')
+    ? [...left, ...Array.from({ length: 8 - width(left) - width(right) }, () => '0'), ...right]
+    : left;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => Number.parseInt(g, 16).toString(16))
+    .join(':')}::/64`;
+}
 
 export class RateLimiter {
   readonly #buckets = new Map<string, Bucket>();
+  readonly #pinned = new Map<string, Bucket>();
   readonly #clock: Clock;
   readonly #cfg: RateLimitConfig;
   #lastSweep = 0;
@@ -47,20 +81,26 @@ export class RateLimiter {
     return this.#buckets.size;
   }
 
-  /** Spend one token from every bucket, or spend none and throw 429 with the longest wait. */
-  #take(limits: [key: string, perMinute: number][]): void {
+  /**
+   * Spend one token from every bucket, or spend none and throw 429 with the longest wait. A pinned bucket lives in the
+   * separate map that evictions of the main map never touch.
+   */
+  #take(limits: [key: string, perMinute: number, pinned?: boolean][]): void {
     const now = this.#clock.now().getTime();
-    const state = limits.map(([key, perMinute]) => {
+    const state = limits.map(([key, perMinute, pinned = false]) => {
       const perCopy = Math.max(1, Math.ceil(perMinute / this.#cfg.copies));
       const ratePerMs = perCopy / 60_000;
-      const b = this.#buckets.get(key) ?? { tokens: perCopy, at: now };
+      const b = (pinned ? this.#pinned : this.#buckets).get(key) ?? { tokens: perCopy, at: now };
       b.tokens = Math.min(perCopy, b.tokens + (now - b.at) * ratePerMs);
       b.at = now;
-      return { key, b, ratePerMs };
+      return { key, b, ratePerMs, pinned };
     });
     const empty = state.filter((s) => s.b.tokens < 1);
     if (empty.length === 0) for (const s of state) s.b.tokens -= 1;
-    for (const s of state) this.#store(s.key, s.b, now);
+    for (const s of state) {
+      if (s.pinned) this.#storePinned(s.key, s.b, now);
+      else this.#store(s.key, s.b, now);
+    }
     if (empty.length > 0) {
       const wait = Math.max(...empty.map((s) => (1 - s.b.tokens) / s.ratePerMs / 1000));
       throw new ProblemError('rate_limited', undefined, Math.max(1, Math.ceil(wait)));
@@ -70,6 +110,14 @@ export class RateLimiter {
   #store(key: string, b: Bucket, now: number): void {
     if (!this.#buckets.has(key) && this.#buckets.size >= MAX_BUCKETS) this.#makeRoom(now);
     this.#buckets.set(key, b);
+  }
+
+  #storePinned(key: string, b: Bucket, now: number): void {
+    if (!this.#pinned.has(key) && this.#pinned.size >= MAX_PINNED_BUCKETS)
+      for (const [k, old] of this.#pinned) if (now - old.at > PINNED_IDLE_MS) this.#pinned.delete(k);
+    // still full of buckets in use: the new one is not kept (it is spent this once and starts full next time)
+    if (!this.#pinned.has(key) && this.#pinned.size >= MAX_PINNED_BUCKETS) return;
+    this.#pinned.set(key, b);
   }
 
   /** A hard cap: attacker-chosen keys cannot grow the map, and the scan runs at most every few seconds. */
@@ -124,7 +172,8 @@ export class RateLimiter {
 
   /**
    * One public hosted-form submission (M5-07; PADR-045 `05c` 299): the form's own bucket and the sender's bucket for
-   * that form, both from the form's settings. Checked after the key and origin, before anything is stored.
+   * that form, both from the form's settings. Checked after the key and origin, before anything is stored. The form's
+   * bucket is pinned (a flood of new sources cannot evict it); the source is keyed by `sourceKey` (IPv6 by /64).
    */
   hostedForm(formId: string, perFormPerMinute: number, source: string, perSourcePerMinute: number): void {
     // a limit that was never read (undefined, NaN, 0) must not mean "no limit": a wiring fault fails closed and loud
@@ -132,8 +181,8 @@ export class RateLimiter {
       if (typeof n !== 'number' || !Number.isFinite(n) || n < 1)
         throw new Error('hosted form rate limit is missing or not a positive number');
     this.#take([
-      [`form:${formId}`, perFormPerMinute],
-      [`form:${formId}:${source}`, perSourcePerMinute],
+      [`form:${formId}`, perFormPerMinute, true],
+      [`form:${formId}:${sourceKey(source)}`, perSourcePerMinute],
     ]);
   }
 

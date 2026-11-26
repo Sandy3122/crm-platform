@@ -33,6 +33,9 @@ export const METRIC_LABELS = [
   'status_class',
   'result',
   'category', // a send's category: reply, transactional or deferrable (M4-07); never an id
+  // a hosted form's id (M5-07 drop counter): a uuidv7 made by the database, never the form key, an origin or an address;
+  // the label set is bounded by the number of forms
+  'form_id',
 ] as const;
 export type MetricLabelName = (typeof METRIC_LABELS)[number];
 
