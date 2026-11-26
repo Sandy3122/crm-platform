@@ -63,6 +63,26 @@ export async function enqueue(
   return r.rows[0]?.id ?? null;
 }
 
+/**
+ * Drop the waiting (ready, not claimed) item of a kind with this dedupe key, in the caller's (business) transaction:
+ * the work it stood for has ended (a removed Page's sweep). A claimed item is left to its handler, which sees the
+ * same change. Answers how many items were dropped; `reason` is a fixed code, recorded as the item's last error code.
+ */
+export async function dropWaiting(
+  tx: TenantTx,
+  clock: Clock,
+  input: { kind: string; dedupeKey: string; reason: string },
+): Promise<number> {
+  const r = await tx.db
+    .updateTable('platform.work_item')
+    .set({ state: 'dropped', finished_at: clock.now(), lease_until: null, last_error_code: input.reason })
+    .where('kind', '=', input.kind)
+    .where('dedupe_key', '=', input.dedupeKey)
+    .where('state', '=', 'ready')
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
+}
+
 export interface ClaimOptions {
   pool: Pool;
   workerId: string;

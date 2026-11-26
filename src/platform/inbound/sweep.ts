@@ -5,7 +5,7 @@
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import type { BoundLogger, MetricsRegistry } from '../log/index.ts';
-import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { dropWaiting, enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { storeInboxEntry } from './index.ts';
 import { enqueueInboxProcessing } from './process.ts';
 
@@ -92,6 +92,19 @@ export async function scheduleSweep(
     refId: routeId,
     dedupeKey: `sweep:${routeId}`,
     ...(notBefore ? { notBefore } : {}),
+  });
+}
+
+/**
+ * End the hourly sweep of a Page whose route was disconnected (the M5-04 Page remove), in the remove's tenant
+ * transaction: the waiting item is dropped at once (`route_not_sweepable`, as the kind itself would record it), so a
+ * removed Page leaves nothing queued. An item already claimed sees the disconnected route and drops itself.
+ */
+export async function endSweep(tx: TenantTx, clock: Clock, routeId: string): Promise<void> {
+  await dropWaiting(tx, clock, {
+    kind: INBOUND_SWEEP_KIND,
+    dedupeKey: `sweep:${routeId}`,
+    reason: 'route_not_sweepable',
   });
 }
 
