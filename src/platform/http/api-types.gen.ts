@@ -3351,6 +3351,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/lead-ads/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected Facebook Pages (lead ads)
+         * @description Needs `integrations.view` for the whole tenant. The tenant's live Page connections (active or paused), oldest first. Never a token or its secret reference.
+         */
+        get: operations["listMetaPages"];
+        put?: never;
+        /**
+         * Connect a Facebook Page for lead ads (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. The Page token (from the admin's Facebook Login) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks that the token can read the Page's leads, claims the Page, subscribes it to the app and schedules the hourly sweep, then records `done` with the connection id, or `failed` with one fixed code (`invalid_input`, `token_refused`, `no_lead_access`, `page_unavailable`, `provider_failed`). A Page another tenant holds answers `page_unavailable`, exactly like an unknown Page. Poll `GET .../requests/{id}`. Without a secret store the request is refused with 503 `database_unavailable` and nothing is stored.
+         */
+        post: operations["connectMetaPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A connected Facebook Page
+         * @description Needs `integrations.view` for the whole tenant. A removed connection is still shown (status `removed` or `unsubscribe_unconfirmed`). The ETag is the value `If-Match` takes on `PATCH`. Another tenant's, unknown and malformed ids answer the same 404.
+         */
+        get: operations["getMetaPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a Page's default Location (JSON Merge Patch)
+         * @description Needs `integrations.manage` and `If-Match` (428 without, 412 when stale). Synchronous: the default Location for the Page's leads is a bookkeeping column. A Location that is not this tenant's is 400 `bad_request` with the errors code `not_found`. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        patch: operations["updateMetaPage"];
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a Page (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `pause` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. Leads are still stored; nothing reads or processes them until it is resumed. Meta's subscription and the token are not touched. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["pauseMetaPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a Page (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `resume` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. Leads are read and processed again. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["resumeMetaPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a Page (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. Queues a `remove` request (202, `pending`); poll `GET .../requests/{id}` for `done` or `failed` with a fixed code. Unsubscribes the Page, stops routing and the sweep and deletes the token. If Meta refuses the unsubscribe (a dead token) the Page is still stopped and the token deleted; the connection says unsubscribe_unconfirmed. A removed, unknown, malformed or another tenant's id answers the same 404.
+         */
+        post: operations["removeMetaPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/{id}/reconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a Page a new token (asynchronous)
+         * @description Needs `integrations.manage` for the whole tenant. The new token goes to the secret store and nowhere else; a `reconnect` request is queued (202, `pending`). The worker checks the new token can read this Page's leads, then swaps it in (the same connection and route keep working) and deletes the old token; on any failure nothing changes and the new token is deleted. A removed, unknown, malformed or another tenant's id answers the same 404 and stores nothing. Without a secret store: 503 `database_unavailable`.
+         */
+        post: operations["reconnectMetaPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/lead-ads/pages/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The status of a Page request
+         * @description Needs `integrations.view` for the whole tenant. `pending` until the worker ran it, then `done` (with the connection id) or `failed` with one fixed code. Another tenant's, unknown and malformed ids answer the same 404.
+         */
+        get: operations["getMetaPageRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4954,6 +5102,59 @@ export interface components {
             checklist_complete: boolean;
             checklist: components["schemas"]["WhatsAppChecklistEntry"][];
             latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
+        };
+        MetaPage: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            route_id: string;
+            page_id: string;
+            page_name: string;
+            /** @enum {string} */
+            status: "active" | "paused" | "removed" | "unsubscribe_unconfirmed";
+            /** @enum {string} */
+            health: "ok" | "token_rejected" | "no_lead_access";
+            /** Format: uuid */
+            default_location_id: string | null;
+            /** Format: date-time */
+            last_success_at: string | null;
+            /** Format: date-time */
+            connected_at: string;
+        };
+        MetaPageList: {
+            data: components["schemas"]["MetaPage"][];
+        };
+        MetaPageRequest: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "connect" | "reconnect" | "pause" | "resume" | "remove";
+            /** Format: uuid */
+            connection_id: string | null;
+            /** @enum {string} */
+            status: "pending" | "done" | "failed";
+            /** @enum {string|null} */
+            error_code: "invalid_input" | "token_refused" | "no_lead_access" | "page_unavailable" | "provider_failed" | "not_found" | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            completed_at: string | null;
+        };
+        MetaPageConnectRequest: {
+            page_id: string;
+            page_name: string;
+            access_token: string;
+            /** Format: uuid */
+            default_location_id?: string | null;
+        };
+        MetaPageReconnectRequest: {
+            access_token: string;
+        };
+        MetaPagePatch: {
+            /** Format: uuid */
+            default_location_id: string | null;
         };
         WhatsAppConnectRequest: {
             account_id: string;
@@ -12710,6 +12911,312 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listMetaPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    connectMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetaPageConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getMetaPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetaPagePatch"];
+            };
+        };
+        responses: {
+            /** @description The Page after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    pauseMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    resumeMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    reconnectMetaPage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetaPageReconnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getMetaPageRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaPageRequest"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
