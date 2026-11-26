@@ -51,6 +51,7 @@ import {
   registerIntegrationPermissions,
   registerIntegrationRoutes,
   registerMetaPageRoutes,
+  registerPublicFormRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
@@ -401,6 +402,16 @@ export function composeApi(deps: {
     metaReady: pages.metaReady,
   });
   registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
+  // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read),
+  // the server's one rate limiter and the platform's metrics (drops per form id and reason)
+  registerPublicFormRoutes(server.app, {
+    db,
+    log,
+    clock,
+    registry,
+    limiter: server.limiter,
+    metrics,
+  });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
     registry,
