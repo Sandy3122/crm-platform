@@ -27,11 +27,13 @@ begin
     status              text not null default 'active'
                           check (status in ('active', 'paused', 'removed', 'unsubscribe_unconfirmed')),
     health              text not null default 'ok'
-                          check (health in ('ok', 'token_rejected', 'no_lead_access', 'unsubscribe_unconfirmed')),
+                          check (health in ('ok', 'token_rejected', 'no_lead_access')),
     last_success_at     timestamptz,
     connected_at        timestamptz not null default now(),
     removed_at          timestamptz,
     created_at          timestamptz not null default now(),
+    -- the end states (removed, or removed with Meta's unsubscribe not confirmed) and removed_at say the same thing
+    check ((status in ('removed', 'unsubscribe_unconfirmed')) = (removed_at is not null)),
     primary key (tenant_id, id),
     unique (tenant_id, route_id),
     foreign key (tenant_id, route_id) references inbound.route (tenant_id, id),
@@ -43,7 +45,27 @@ $meta_page_connection$;
 grant select on inbound.meta_page_connection to crm_app;
 grant update (default_location_id, last_success_at, health) on inbound.meta_page_connection to crm_app;
 grant select, insert on inbound.meta_page_connection to crm_connector;
-grant update (status, secret_ref, health, removed_at) on inbound.meta_page_connection to crm_connector;
+grant update (page_name, status, secret_ref, health, removed_at) on inbound.meta_page_connection to crm_connector;
+
+-- A removed connection stays removed (as a disconnected route does, and as inbound.whatsapp_connection does): it cannot
+-- be switched back on, so the sweep's resolver can trust an `active` row. `unsubscribe_unconfirmed` (Meta may still
+-- deliver) may later move on to `removed` once the unsubscribe is confirmed, and nowhere else. Connecting the same
+-- Page again makes a new route and a new connection.
+create or replace function inbound.meta_page_connection_keep_removed() returns trigger
+  language plpgsql as $$
+begin
+  if old.status in ('removed', 'unsubscribe_unconfirmed') and new.status not in ('removed', 'unsubscribe_unconfirmed') then
+    raise exception 'a removed Page connection cannot be changed back' using errcode = '23514';
+  end if;
+  if old.status = 'removed' and new.status <> 'removed' then
+    raise exception 'a removed Page connection cannot be changed back' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists keep_removed on inbound.meta_page_connection;
+create trigger keep_removed before update on inbound.meta_page_connection
+  for each row execute function inbound.meta_page_connection_keep_removed();
 
 ----------------------------------------------------------------------------------------------
 -- 2. M5-07 (`05f` §7.1 item 17, owner-approved 2026-11-23): the public hosted-form key lookup has no tenant in the
