@@ -61,4 +61,25 @@ describe('logging repository rules', () => {
       expect(checkFiles([{ path: 'src/modules/reports/index.ts', text: ok }])).toEqual([]);
     }
   });
+
+  it('a crm_connector transaction opens only in the two connection commands and the db helper', () => {
+    const text = 'await db.withConnector(tenantId, async (tx) => connect(tx));';
+    for (const allowed of [
+      'src/platform/db/index.ts',
+      'src/platform/messaging/connection.ts',
+      'src/platform/leadads/connection.ts',
+    ])
+      expect(checkFiles([{ path: allowed, text }]), allowed).toEqual([]);
+    // any other file is refused, including look-alike paths next to the allowed ones
+    for (const refused of [
+      'src/modules/integration/routes.ts',
+      'src/platform/leadads/sweep.ts',
+      'src/platform/leadads/connection-helpers.ts',
+      'src/platform/messaging/connection.test.ts',
+    ])
+      expect(
+        checkFiles([{ path: refused, text }]).some((p) => p.includes('[connector-only-in-connection-setup]')),
+        refused,
+      ).toBe(true);
+  });
 });

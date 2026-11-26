@@ -83,9 +83,10 @@ export const RULES: Rule[] = [
     // so only the connect-WhatsApp command (and the helper itself) may open its transaction.
     id: 'connector-only-in-connection-setup',
     appliesTo: /^src\/.*\.ts$/,
-    allowIn: /^src\/platform\/(db\/index|messaging\/connection)\.ts$/,
+    allowIn: /^src\/platform\/(db\/index|messaging\/connection|leadads\/connection)\.ts$/,
     pattern: /\bwithConnector\s*\(/,
-    message: 'only src/platform/messaging/connection.ts opens a crm_connector transaction',
+    message:
+      'only src/platform/messaging/connection.ts and src/platform/leadads/connection.ts open a crm_connector transaction',
   },
   {
     id: 'migrations-never-weaken-rls',

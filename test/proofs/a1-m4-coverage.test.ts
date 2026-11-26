@@ -106,9 +106,19 @@ afterAll(async () => {
 });
 
 describe('A1 M4 tables (migration 000039)', () => {
-  it('the tables migration 000039 creates are exactly the eight M4 tables', () => {
+  // 000039 was committed in one piece (2026-11-24): the M4 blocks 1 to 12 and the M5 blocks 13 to 13g. The four M5
+  // tables are pinned by their own proofs (a1-m5-coverage, a1-m5-questions-coverage); a table in 000039 that is in
+  // neither list still fails here.
+  const M5_IN_000039 = [
+    'inbound.form_field_map',
+    'inbound.form_question',
+    'inbound.hosted_submission',
+    'inbound.unmapped_answer',
+  ];
+
+  it('the tables migration 000039 creates are exactly the eight M4 tables and the four M5 tables', () => {
     const fromCommitted = readdirSync('migrations/committed')
-      .filter((f) => /^000039-/.test(f))
+      .filter((f) => /^000039[-.]/.test(f))
       .flatMap((f) =>
         [
           ...readFileSync(`migrations/committed/${f}`, 'utf8').matchAll(
@@ -116,13 +126,19 @@ describe('A1 M4 tables (migration 000039)', () => {
           ),
         ].map((m) => m[1] as string),
       );
-    // while 000039 is still pending, its tables are in current.sql (empty again once it is committed)
-    const pending = [
-      ...readFileSync('migrations/current.sql', 'utf8').matchAll(
-        /create table (?:if not exists )?(\w+\.\w+)/gi,
-      ),
-    ].map((m) => m[1] as string);
-    expect([...new Set([...fromCommitted, ...pending])].sort()).toEqual([...EXPECTED].sort());
+    // while 000039 is still pending, its tables are in current.sql; once it is committed a pending table belongs to a
+    // later milestone, which pins it in its own proof
+    const m4Committed = readdirSync('migrations/committed').some((f) => /^000039[-.]/.test(f));
+    const pending = m4Committed
+      ? []
+      : [
+          ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+            /create table (?:if not exists )?(\w+\.\w+)/gi,
+          ),
+        ].map((m) => m[1] as string);
+    expect([...new Set([...fromCommitted, ...pending])].sort()).toEqual(
+      [...EXPECTED, ...M5_IN_000039].sort(),
+    );
   });
 
   it.each(EXPECTED)(

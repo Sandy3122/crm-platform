@@ -314,6 +314,51 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /whatsapp_connection\.status: crm_app has UPDATE/,
     ],
     [
+      'the app role regains the right to insert a Meta Page connection',
+      `grant insert on inbound.meta_page_connection to crm_app`,
+      /inbound\.meta_page_connection: crm_app has INSERT \(only crm_connector may write connections\)/,
+    ],
+    [
+      'the app role regains the right to change a Meta Page connection status',
+      `grant update (status) on inbound.meta_page_connection to crm_app`,
+      /meta_page_connection\.status: crm_app has UPDATE \(only crm_connector may write connections\)/,
+    ],
+    [
+      'the app role regains the right to change a Meta Page token reference',
+      `grant update (secret_ref) on inbound.meta_page_connection to crm_app`,
+      /meta_page_connection\.secret_ref: crm_app has UPDATE/,
+    ],
+    [
+      'the app role may delete a Meta Page connection',
+      `grant delete on inbound.meta_page_connection to crm_app`,
+      /inbound\.meta_page_connection: crm_app has DELETE \(only crm_connector writes connections\)/,
+    ],
+    [
+      'the app role may delete a messaging connection',
+      `grant delete on inbound.whatsapp_connection to crm_app`,
+      /inbound\.whatsapp_connection: crm_app has DELETE \(only crm_connector writes connections\)/,
+    ],
+    [
+      'the provisioning role may insert a Meta Page connection',
+      `grant insert on inbound.meta_page_connection to crm_provisioner`,
+      /inbound\.meta_page_connection: crm_provisioner has INSERT \(only crm_connector writes connections\)/,
+    ],
+    [
+      'the setup role may delete a Meta Page connection',
+      `grant delete on inbound.meta_page_connection to crm_connector`,
+      /inbound\.meta_page_connection: crm_connector has DELETE/,
+    ],
+    [
+      'the router role reads a column of a hosted form beyond the approved list',
+      `grant select (created_at) on inbound.hosted_form to crm_router`,
+      /inbound\.hosted_form\.created_at: crm_router SELECT=true/,
+    ],
+    [
+      'the router role may change a hosted form',
+      `grant update (status) on inbound.hosted_form to crm_router`,
+      /inbound\.hosted_form\.status: crm_router UPDATE=true/,
+    ],
+    [
       'the router role may write a route',
       `grant insert on inbound.route to crm_router`,
       /inbound\.route: crm_router has INSERT \(only crm_connector may write routes\)/,

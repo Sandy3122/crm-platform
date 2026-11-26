@@ -104,12 +104,16 @@ describe('A1 M3 tables (migration 000034)', () => {
           ),
       ),
     ];
-    // a migration still pending in current.sql counts too (it is empty once 000035 is committed)
-    const pending = [
-      ...readFileSync('migrations/current.sql', 'utf8').matchAll(
-        /create table (?:if not exists )?(\w+\.\w+)/gi,
-      ),
-    ].map((m) => m[1] as string);
+    // a migration still pending in current.sql counts too, but only while M3's own last migration (000035) is
+    // uncommitted: after that a pending table belongs to a later milestone, which pins it in its own proof
+    const m3Committed = readdirSync('migrations/committed').some((f) => /^000035[-.]/.test(f));
+    const pending = m3Committed
+      ? []
+      : [
+          ...readFileSync('migrations/current.sql', 'utf8').matchAll(
+            /create table (?:if not exists )?(\w+\.\w+)/gi,
+          ),
+        ].map((m) => m[1] as string);
     const source = [...new Set([...fromMigration, ...pending])];
     expect([...source].sort()).toEqual([...EXPECTED].sort());
   });
