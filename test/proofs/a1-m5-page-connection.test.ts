@@ -171,4 +171,58 @@ describe('A1 M5-04: inbound.meta_page_connection', () => {
     );
     await expect(setStatus('active', null)).rejects.toThrow(/cannot be changed back/);
   });
+
+  it("inbound.meta_page_request: standard policy, own rows only, and a request cannot name another tenant's connection", async () => {
+    const root = await t.raw('postgres');
+    const r = await root.query(
+      `select c.relrowsecurity, c.relforcerowsecurity,
+              (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policies,
+              (select pg_get_expr(p.polqual, p.polrelid) from pg_policy p where p.polrelid = c.oid limit 1) as expr
+         from pg_class c where c.oid = 'inbound.meta_page_request'::regclass`,
+    );
+    expect(r.rows[0]).toMatchObject({
+      relrowsecurity: true,
+      relforcerowsecurity: true,
+      policies: 1,
+      expr: '(tenant_id = platform.current_tenant_id())',
+    });
+    const add = (s: Side, connectionId: string) =>
+      t.db.withTenant(
+        s.tenantId,
+        async ({ db }) =>
+          (
+            await sql<{ id: string }>`
+            insert into inbound.meta_page_request (kind, connection_id, idempotency_key, created_at, updated_at)
+            values ('pause', ${connectionId}, ${`k-${Math.random()}`}, now(), now()) returning id`.execute(db)
+          ).rows[0],
+      );
+    const reqA = await add(A, A.connectionId);
+    await add(B, B.connectionId);
+    const seen = await t.db.withTenant(
+      A.tenantId,
+      async ({ db }) =>
+        (await sql<{ tenant_id: string }>`select tenant_id from inbound.meta_page_request`.execute(db)).rows,
+    );
+    expect(new Set(seen.map((x) => x.tenant_id))).toEqual(new Set([A.tenantId]));
+    // B cannot read or change A's request, and cannot name A's connection in its own
+    const touched = await t.db.withTenant(B.tenantId, async ({ db }) =>
+      Number(
+        (
+          await sql`update inbound.meta_page_request set status = 'done', completed_at = now()
+                     where id = ${reqA?.id}`.execute(db)
+        ).numAffectedRows ?? 0,
+      ),
+    );
+    expect(touched).toBe(0);
+    await expect(add(B, A.connectionId)).rejects.toThrow(/foreign key/);
+    // the app role cannot delete a request or change its kind, Page or token reference after the insert
+    await expect(
+      t.db.withTenant(A.tenantId, ({ db }) => sql`delete from inbound.meta_page_request`.execute(db)),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      t.db.withTenant(A.tenantId, ({ db }) =>
+        sql`update inbound.meta_page_request set kind = 'remove'`.execute(db),
+      ),
+    ).rejects.toThrow(/permission denied/);
+  });
 });

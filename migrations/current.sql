@@ -82,5 +82,55 @@ $hosted_form_router$;
 grant select (id, tenant_id, form_key, status, allowed_origins, rate_limit_per_minute, rate_limit_per_source_per_minute)
   on inbound.hosted_form to crm_router;
 
+----------------------------------------------------------------------------------------------
+-- 3. M5-04: the admin's requests to connect, reconnect, pause, resume, change or remove a Page, as asynchronous work
+--    (a request's own transaction cannot open the crm_connector transaction). One row per request: the route
+--    handler stores the Page token in the secret store, writes this row (`pending`) and queues one work item; the
+--    work kind runs the command and ends the row `done` or `failed` with one fixed code. The row holds the token's
+--    secret reference only until it ends (then null); it never holds the token or any text from Meta.
+----------------------------------------------------------------------------------------------
+do $meta_page_request$
+begin
+  if to_regclass('inbound.meta_page_request') is not null then
+    return;
+  end if;
+  create table inbound.meta_page_request (
+    tenant_id               uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id                      uuid not null default uuidv7(),
+    kind                    text not null check (kind in ('connect', 'reconnect', 'pause', 'resume', 'remove')),
+    connection_id           uuid,
+    status                  text not null default 'pending' check (status in ('pending', 'done', 'failed')),
+    error_code              text check (error_code in
+                              ('invalid_input', 'token_refused', 'no_lead_access', 'page_unavailable',
+                               'provider_failed', 'not_found')),
+    idempotency_key         text not null check (length(idempotency_key) between 1 and 255),
+    secret_ref              text check (secret_ref is null or length(secret_ref) between 1 and 200),
+    page_id                 text check (page_id is null or page_id ~ '^[0-9]{1,64}$'),
+    page_name               text check (page_name is null or length(page_name) between 1 and 200),
+    default_location_id     uuid,
+    requested_by_membership uuid,
+    work_item_id            uuid,
+    created_at              timestamptz not null,
+    updated_at              timestamptz not null,
+    completed_at            timestamptz,
+    primary key (tenant_id, id),
+    unique (tenant_id, idempotency_key),
+    foreign key (tenant_id, connection_id) references inbound.meta_page_connection (tenant_id, id),
+    foreign key (tenant_id, default_location_id) references platform.location (tenant_id, id),
+    foreign key (tenant_id, requested_by_membership) references iam.membership (tenant_id, id),
+    -- a connect names its Page; every other kind names its connection
+    check (kind = 'connect' or connection_id is not null),
+    check (kind <> 'connect' or (page_id is not null and page_name is not null)),
+    check ((status = 'failed') = (error_code is not null)),
+    check (status = 'pending' or (completed_at is not null and secret_ref is null))
+  );
+  call platform.protect_tenant_table('inbound.meta_page_request');
+  create index meta_page_request_connection_idx on inbound.meta_page_request (tenant_id, connection_id, created_at);
+end
+$meta_page_request$;
+grant select, insert on inbound.meta_page_request to crm_app;
+grant update (status, error_code, connection_id, secret_ref, work_item_id, updated_at, completed_at)
+  on inbound.meta_page_request to crm_app;
+
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 40';
