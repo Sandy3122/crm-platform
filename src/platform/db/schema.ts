@@ -1203,6 +1203,54 @@ export interface ConnectionRequestTable {
   work_item_id: string | null;
 }
 
+/**
+ * A tenant's connected Facebook Page (pending 000040, M5-04). Written by crm_connector only; crm_app updates
+ * `default_location_id`, `last_success_at` and `health`. The Page token is in the secret store: only its reference is here.
+ */
+export interface MetaPageConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  route_id: string;
+  page_id: string;
+  page_name: string;
+  secret_ref: string;
+  default_location_id: string | null;
+  status: Generated<'active' | 'paused' | 'removed' | 'unsubscribe_unconfirmed'>;
+  health: Generated<'ok' | 'token_rejected' | 'no_lead_access'>;
+  last_success_at: Timestamp | null;
+  connected_at: Generated<Timestamp>;
+  removed_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+}
+
+/** The admin's asynchronous request to connect, reconnect, pause, resume or remove a Page (pending 000040, M5-04). */
+export interface MetaPageRequestTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  kind: 'connect' | 'reconnect' | 'pause' | 'resume' | 'remove';
+  connection_id: string | null;
+  status: Generated<'pending' | 'done' | 'failed'>;
+  error_code:
+    | 'invalid_input'
+    | 'token_refused'
+    | 'no_lead_access'
+    | 'page_unavailable'
+    | 'provider_failed'
+    | 'not_found'
+    | null;
+  idempotency_key: string;
+  /** the Page token in the secret store until the request ends, then null */
+  secret_ref: string | null;
+  page_id: string | null;
+  page_name: string | null;
+  default_location_id: string | null;
+  requested_by_membership: string | null;
+  work_item_id: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  completed_at: Timestamp | null;
+}
+
 export type ChecklistItem =
   | 'bots'
   | 'auto_reply'
@@ -1740,6 +1788,8 @@ export interface DB {
   'inbound.message_outbox': MessageOutboxTable;
   'inbound.connection_health': ConnectionHealthTable;
   'inbound.connection_request': ConnectionRequestTable;
+  'inbound.meta_page_connection': MetaPageConnectionTable;
+  'inbound.meta_page_request': MetaPageRequestTable;
   'inbound.connection_checklist': ConnectionChecklistTable;
   'inbound.contact_time_window': ContactTimeWindowTable;
   'inbound.contact_time_preference': ContactTimePreferenceTable;
