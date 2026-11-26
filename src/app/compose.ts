@@ -72,6 +72,7 @@ import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
+import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -248,6 +249,18 @@ export function composeRuntime(
     resolve: notConnectedResolver,
     intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
   };
+  // M5 gap 6: the answers purge of website submissions that never became a Contact; the API arms it when it stores
+  // answers, the worker runs it (with the same alert)
+  registerHostedAnswersPurge(registry, {
+    clock,
+    alert: purgeAlert(
+      (send?.logger ?? createLogger({ clock })).with({
+        tenantId: 'platform',
+        correlationId: 'answers-purge',
+      }),
+      new MetricsRegistry(),
+    ),
+  });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
