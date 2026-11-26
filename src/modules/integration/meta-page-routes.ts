@@ -106,11 +106,15 @@ const presentRequest = (r: PageRequestView) => ({
   completed_at: iso(r.completedAt),
 });
 
-/** A strong ETag from the state a PATCH can change (the table has no version column): 9 digits, as other routes. */
-const etagOf = (v: Pick<PageView, 'defaultLocationId'>): string =>
+/**
+ * A strong ETag from the connection's id and the state a PATCH can change (the table has no version column), 9 digits
+ * as other routes: two connections with the same Location differ. The sweep's bookkeeping (last success) is not in it,
+ * so a sweep never makes an admin's PATCH stale.
+ */
+const etagOf = (v: Pick<PageView, 'id' | 'defaultLocationId'>): string =>
   `"${
     createHash('sha256')
-      .update(`default_location_id:${v.defaultLocationId ?? ''}`)
+      .update(`meta_page_connection:${v.id}:default_location_id:${v.defaultLocationId ?? ''}`)
       .digest()
       .readUInt32BE(0) % 1_000_000_000
   }"`;
@@ -132,6 +136,12 @@ export interface MetaPageRouteDeps {
   registry: WorkRegistry;
   /** where Page tokens are kept; absent = connect and reconnect answer 503 */
   secrets: SecretStore | undefined;
+  /**
+   * Whether this process can reach Meta for a Page (the platform's Meta app with its id, config `meta`): without it a
+   * connect or reconnect would only end `provider_failed`, so they answer the same 503 as a missing secret store. The
+   * composition root always passes the real value; absent means the caller wired Meta itself (tests).
+   */
+  metaReady?: boolean;
 }
 
 export function registerMetaPageRoutes(
@@ -160,7 +170,7 @@ export function registerMetaPageRoutes(
     return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
   };
   const secretsReady = (): SecretStore => {
-    if (!deps.secrets) throw new ProblemError(UNAVAILABLE);
+    if (!deps.secrets || deps.metaReady === false) throw new ProblemError(UNAVAILABLE);
     return deps.secrets;
   };
   const pageOr404 = async (p: PipelineContext, id: string) => (await getMetaPageIn(p.tx, id)) ?? notFound();
@@ -238,7 +248,10 @@ export function registerMetaPageRoutes(
       for (const s of stored) await s.secrets.remove(s.ref).catch(() => undefined);
       throw e;
     }
-    for (const s of stored.slice(0, -1)) await s.secrets.remove(s.ref).catch(() => undefined);
+    // a replay answers with a request committed by ANOTHER call (a concurrent duplicate won): none of this call's
+    // secrets is named by it. Otherwise only the last run's secret is the committed request's.
+    const keep = r.replayed ? undefined : stored.at(-1);
+    for (const s of stored) if (s !== keep) await s.secrets.remove(s.ref).catch(() => undefined);
     return r;
   }
 
@@ -391,6 +404,7 @@ export function registerMetaPageRoutes(
         reply.header(
           'etag',
           etagOf({
+            id: (r.body as { id: string }).id,
             defaultLocationId: (r.body as { default_location_id: string | null }).default_location_id,
           }),
         );

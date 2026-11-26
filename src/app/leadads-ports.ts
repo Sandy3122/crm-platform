@@ -20,7 +20,7 @@ import {
   type LeadAdsResolver,
   notConnectedResolver,
   pageAlert,
-  pageRequestKind,
+  registerPageRequestKinds,
 } from '../platform/leadads/index.ts';
 import type { Logger } from '../platform/log/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
@@ -54,6 +54,8 @@ const noSecrets: SecretStore = {
 export interface LeadAdsPagePorts {
   /** the resolver the sweep and lead processing use */
   readonly resolve: LeadAdsResolver;
+  /** whether this process can reach Meta for a Page (the Meta app with its id and a secret store) */
+  readonly metaReady: boolean;
 }
 
 export function registerLeadAdsPagePorts(
@@ -74,16 +76,18 @@ export function registerLeadAdsPagePorts(
       ? (secretRef: string): LeadAdsChannel =>
           graphLeadAdsFromSecret(secrets, secretRef, { version: graphVersion, appId, clock })
       : undefined;
-  registry.register(
-    pageRequestKind({
-      db,
-      clock,
-      registry,
-      secrets: secrets ?? noSecrets,
-      openChannel: openChannel ?? (() => unreachableChannel),
-      alert: pageAlert(d.logger),
-      logger: d.logger,
-    }),
-  );
-  return { resolve: openChannel ? createPageResolver({ db, openChannel }) : notConnectedResolver };
+  // the request kind and its hourly sweep (the API enqueues them, the worker runs them)
+  registerPageRequestKinds(registry, {
+    db,
+    clock,
+    registry,
+    secrets: secrets ?? noSecrets,
+    openChannel: openChannel ?? (() => unreachableChannel),
+    alert: pageAlert(d.logger),
+    logger: d.logger,
+  });
+  return {
+    resolve: openChannel ? createPageResolver({ db, openChannel }) : notConnectedResolver,
+    metaReady: openChannel !== undefined,
+  };
 }

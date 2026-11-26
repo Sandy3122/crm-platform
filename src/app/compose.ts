@@ -394,7 +394,12 @@ export function composeApi(deps: {
   registerFormSettingsRoutes(server.app, server.pipeline, { clock });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
-  registerMetaPageRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets });
+  registerMetaPageRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    secrets: deps.secrets,
+    metaReady: pages.metaReady,
+  });
   registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
