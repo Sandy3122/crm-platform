@@ -7076,6 +7076,281 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages:
+    get:
+      operationId: listMetaPages
+      tags: [Integrations]
+      summary: List connected Facebook Pages (lead ads)
+      description: >
+        Needs `integrations.view` for the whole tenant. The tenant's live Page connections (active or paused), oldest
+        first. Never a token or its secret reference.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: connectMetaPage
+      tags: [Integrations]
+      summary: Connect a Facebook Page for lead ads (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. The Page token (from the admin's Facebook Login) goes to the
+        secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks
+        that the token can read the Page's leads, claims the Page, subscribes it to the app and schedules the hourly
+        sweep, then records `done` with the connection id, or `failed` with one fixed code (`invalid_input`,
+        `token_refused`, `no_lead_access`, `page_unavailable`, `provider_failed`). A Page another tenant holds answers
+        `page_unavailable`, exactly like an unknown Page. Poll `GET .../requests/{id}`. Without a secret store the
+        request is refused with 503 `database_unavailable` and nothing is stored.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetaPageConnectRequest' }
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/{id}:
+    get:
+      operationId: getMetaPage
+      tags: [Integrations]
+      summary: A connected Facebook Page
+      description: >
+        Needs `integrations.view` for the whole tenant. A removed connection is still shown (status `removed` or
+        `unsubscribe_unconfirmed`). The ETag is the value `If-Match` takes on `PATCH`. Another tenant's, unknown and
+        malformed ids answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateMetaPage
+      tags: [Integrations]
+      summary: Change a Page's default Location (JSON Merge Patch)
+      description: >
+        Needs `integrations.manage` and `If-Match` (428 without, 412 when stale). Synchronous: the default Location for
+        the Page's leads is a bookkeeping column. A Location that is not this tenant's is 400 `bad_request` with the
+        errors code `not_found`. A removed, unknown, malformed or another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetaPagePatch' }
+      responses:
+        '200':
+          description: The Page after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/{id}/pause:
+    post:
+      operationId: pauseMetaPage
+      tags: [Integrations]
+      summary: Pause a Page (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `pause` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. Leads are still stored; nothing reads or processes them until it is resumed. Meta's subscription and the token are not touched. A removed, unknown, malformed or
+        another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/{id}/resume:
+    post:
+      operationId: resumeMetaPage
+      tags: [Integrations]
+      summary: Resume a Page (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `resume` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. Leads are read and processed again. A removed, unknown, malformed or
+        another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/{id}/remove:
+    post:
+      operationId: removeMetaPage
+      tags: [Integrations]
+      summary: Remove a Page (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. Queues a `remove` request (202, `pending`); poll
+        `GET .../requests/{id}` for `done` or `failed` with a fixed code. Unsubscribes the Page, stops routing and the sweep and deletes the token. If Meta refuses the unsubscribe (a dead token) the Page is still stopped and the token deleted; the connection says unsubscribe_unconfirmed. A removed, unknown, malformed or
+        another tenant's id answers the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/{id}/reconnect:
+    post:
+      operationId: reconnectMetaPage
+      tags: [Integrations]
+      summary: Give a Page a new token (asynchronous)
+      description: >
+        Needs `integrations.manage` for the whole tenant. The new token goes to the secret store and nowhere else; a
+        `reconnect` request is queued (202, `pending`). The worker checks the new token can read this Page's leads, then
+        swaps it in (the same connection and route keep working) and deletes the old token; on any failure nothing
+        changes and the new token is deleted. A removed, unknown, malformed or another tenant's id answers the same 404
+        and stores nothing. Without a secret store: 503 `database_unavailable`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetaPageReconnectRequest' }
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-ads/pages/requests/{id}:
+    get:
+      operationId: getMetaPageRequest
+      tags: [Integrations]
+      summary: The status of a Page request
+      description: >
+        Needs `integrations.view` for the whole tenant. `pending` until the worker ran it, then `done` (with the
+        connection id) or `failed` with one fixed code. Another tenant's, unknown and malformed ids answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetaPageRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -9192,6 +9467,62 @@ components:
           oneOf:
             - $ref: '#/components/schemas/WhatsAppConnectionRequest'
             - type: 'null'
+    MetaPage:
+      type: object
+      required: [id, route_id, page_id, page_name, status, health, default_location_id, last_success_at, connected_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        route_id: { type: string, format: uuid }
+        page_id: { type: string, pattern: '^[0-9]{1,64}$' }
+        page_name: { type: string }
+        status: { type: string, enum: [active, paused, removed, unsubscribe_unconfirmed] }
+        health: { type: string, enum: [ok, token_rejected, no_lead_access] }
+        default_location_id: { type: [string, 'null'], format: uuid }
+        last_success_at: { type: [string, 'null'], format: date-time }
+        connected_at: { type: string, format: date-time }
+    MetaPageList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/MetaPage' } }
+    MetaPageRequest:
+      type: object
+      required: [id, kind, connection_id, status, error_code, created_at, updated_at, completed_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [connect, reconnect, pause, resume, remove] }
+        connection_id: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [pending, done, failed] }
+        error_code:
+          type: [string, 'null']
+          enum: [invalid_input, token_refused, no_lead_access, page_unavailable, provider_failed, not_found, null]
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+    MetaPageConnectRequest:
+      type: object
+      required: [page_id, page_name, access_token]
+      additionalProperties: false
+      properties:
+        page_id: { type: string, pattern: '^[0-9]{1,64}$' }
+        page_name: { type: string, minLength: 1, maxLength: 200 }
+        access_token: { type: string, minLength: 1, maxLength: 1000, writeOnly: true }
+        default_location_id: { type: [string, 'null'], format: uuid }
+    MetaPageReconnectRequest:
+      type: object
+      required: [access_token]
+      additionalProperties: false
+      properties:
+        access_token: { type: string, minLength: 1, maxLength: 1000, writeOnly: true }
+    MetaPagePatch:
+      type: object
+      required: [default_location_id]
+      additionalProperties: false
+      properties:
+        default_location_id: { type: [string, 'null'], format: uuid }
     WhatsAppConnectRequest:
       type: object
       required: [account_id, channel_id, api_key, api_secret, display_phone]
