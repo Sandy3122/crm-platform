@@ -106,8 +106,69 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
 - **Still open before this task can be called fully done:** `db:commit` of 000041 is the owner's; a real product kind proven on `deliverIn` (none exists yet in M6); the permission half; the patient-data-deletion gap. Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
 
 ## M6-03 Workflow versions and lifecycle tables
-Status: todo · Depends on: M6-01; the owner's `db:commit` of 000040 · Migration: 000041 · Decisions: PADR-051 (`05d` 81-83, 113-118), 009
-Steps: `/new-tenant-table` for: `workflow_version` (immutable once published; definition jsonb, content hash, published by, published at), `workflow` gets state `draft | published | paused | archived` and a pointer to the live version; runs pin the version they started on; a run-history table (ids and outcomes only, 90 days) and the run-facts read view (ids and outcomes, 13 months). Draft editing never touches a published version. Commands: create draft, edit draft, publish (makes a version), pause, resume, archive, "cancel in-flight" (optional flag on publish).
+Status: todo · Depends on: M6-01 (met); the owner's `db:commit` of 000040 (met, PR #100) · Migration: 000041 (same
+file as M6-02, appended; stays one 000041, `latest` stays 41) · Decisions: PADR-051 (`05d` 81-83, 89, 113-118, 134-138,
+170), 009
+
+**Design (settled 2026-11-28, context-scout brief + advisor), before coding:**
+- **Shape chosen: narrow (not a full read-path rewrite).** Grepped every read of `platform.workflow`'s
+  `definition`/`trigger_event`/`allow_chained` in `src/platform/automation/engine.ts`: the cycle check (227), the
+  event-consumer's `startRuns` (359-360), the breaker (567-568, not touched by M6-03) and the **one and only**
+  in-flight step read (478-487, inside the `workflow.event`/`workflow.timer` handler) all read the live row by
+  `workflow_id` alone — none of them pin to a version today. `publishWorkflow` (207-267) inserts a brand-new
+  `platform.workflow` row on every call (no update path), so a second publish of the same name would just throw
+  `duplicate` — this has to change.
+- **`platform.workflow` stays the live copy.** Add nullable `draft_definition jsonb`, `draft_trigger_event text`,
+  `draft_allow_chained boolean`, `draft_updated_at timestamptz` columns. A draft never touches the live
+  `definition`/`trigger_event`/`allow_chained`/`version` columns.
+- **Status values:** widen the existing CHECK from `('active','paused')` to `('draft','active','paused','archived')`.
+  `'active'` keeps meaning "published and live" — no rename of the stored value, so the cycle check (227), the
+  consumer (360) and the breaker (568) need no change. The API (M6-15) presents `'active'` to callers as
+  `"published"`; this is a representation choice, not a PADR-051 amendment (PADR-051 names the states
+  draft/published/paused/archived; `'active'` is this build's internal spelling of "published").
+- **`platform.workflow_version`:** `tenant_id`, `id`, `workflow_id` (fk `(tenant_id, workflow_id)` →
+  `workflow(tenant_id, id)`), `version integer`, `definition jsonb`, `trigger_event text`, `allow_chained boolean`,
+  `content_hash text`, `published_by` (membership id, nullable for system), `published_at timestamptz`. Unique
+  `(tenant_id, workflow_id, version)`. **Immutable by grant**: `grant select, insert on platform.workflow_version to
+  crm_app` — no update, no delete. A mutation test confirms a raw UPDATE/DELETE from `crm_app` fails 42501. Adding
+  this table to `tools/checks/db-catalog.ts`'s `APPEND_ONLY` list is the owner's (changes to `tools/checks/` need
+  approval) — left as an open item below; the grant alone already proves the acceptance criterion ("the grant...
+  refuses it").
+- **Publish command (rewritten, replaces the current insert-only `publishWorkflow`):** validates the **draft**
+  columns (falling back to the live columns on the very first publish of a still-`'draft'`-status workflow);
+  requires `workflows.publish` (+ `workflows.publish_chained`); the cycle check now reads `others.definition` from
+  the **live** columns of every other `active` workflow (unchanged — a draft cannot cause a cycle until it
+  publishes); inserts one `workflow_version` row (version = `workflow.version + 1`, or `1` on first publish);
+  copies that version's `definition`/`trigger_event`/`allow_chained` onto `workflow`'s own live columns; bumps
+  `workflow.version`; sets `status = 'active'` if it was `'draft'` (no-op if already `'active'`); clears the
+  `draft_*` columns (now equal to the live ones — avoids a stale draft implying unpublished changes); same audit
+  entry as before. No backfill needed: the test template migrates from empty, so there is no existing `workflow`
+  row without a `workflow_version` row to reconcile (confirmed with `migration-reviewer`, not just assumed).
+- **The one in-flight read that must change (engine.ts ~478-487):** instead of `select ... from platform.workflow
+  where id = run.workflow_id`, join `workflow_version` on `(workflow_id, version) = (run.workflow_id,
+  run.workflow_version)` for the `definition`/`trigger_event`/`allow_chained` the step actually runs on; keep
+  reading `workflow.status` from the live row (a paused workflow still stops in-flight runs, unchanged logic at
+  483-486) — status is a workflow-level switch, not a version-level one. **This one change is the entire fix for
+  criterion 2** ("a run on v1 keeps running v1 after v2 publishes"); nothing else in the engine needs to move.
+- **Draft commands (plain state changes only, M6-03's part — what pause/resume do to *existing waiting runs*, and
+  "cancel in-flight", are M6-05, not here):** `createDraft` (status already `'draft'` on a brand-new workflow, or
+  sets `draft_*` on an existing one without touching live columns), `editDraft` (updates `draft_*` only, any
+  status), `pause`/`resume` (flip `status` between `'active'`/`'paused'`, no other effect yet), `archive` (sets
+  `status = 'archived'`, blocks new runs via `startRuns`'s existing `status = 'active'` filter — no code change
+  needed there).
+- **Run history and run facts — tables and view only, not wired to write anything yet (the actual history writes
+  are M6-11's "history writers", named explicitly in the risk section):**
+  - `platform.workflow_run_step`: per-step history row (ids, step id, outcome code, time only — no message text or
+    personal data, per the rules-for-every-M6-task section). Will be pruned at 90 days by M6-11 (PADR-051 05d 113-118).
+  - `rv_workflow_run_fact`: a `security_invoker = true` read view over `platform.workflow_run` (ids and outcomes
+    only), following the `rv_*` naming and shape of `migrations/committed/000009` (`rv_funnel_inquiry`,
+    `rv_invoice_visit`) and the `security_invoker` pattern of `000035`'s `platform.booking_sync_state`.
+  - **Open question for the owner, flagged here rather than guessed past:** PADR-051 (`05d` 170) says run facts
+    are "kept 13 months" but a view over `workflow_run` cannot outlive whatever prunes `workflow_run` itself (90
+    days, if that reading of `05d` 113-118 includes run rows, not just the per-step history). Recommendation:
+    `workflow_run` itself is pruned at 13 months (facts live as long as the runs do, since the view is just a
+    projection), and `workflow_run_step` (the per-step detail) is pruned at 90 days. M6-11 builds both pruners;
+    this is noted on the owner-decision list so M6-11 doesn't have to guess.
 - [ ] Publishing makes an immutable version; a published version cannot be updated (a mutation check: the grant or a trigger refuses it). Evidence: test and catalog check.
 - [ ] A run started on version 1 keeps running version 1 after version 2 is published. Evidence: test.
 - [ ] Every new table has the standard RLS and an A1 entry; a second tenant sees nothing. Evidence: `test/proofs/a1-m6-coverage.test.ts`.
