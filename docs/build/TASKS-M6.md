@@ -69,16 +69,23 @@ Status: APPROVED 2026-11-28 (owner, via `/next-task`: own-words check asked and 
 ---
 
 ## M6-01 Own-words check and PADR-082
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-051, 009 · gate: own-words workflow-loops
+Status: done — the own-words check was asked and answered 2026-11-28 (recorded in `STAGE17.md` as "picked the
+offered explanation, not typed independently", 0/4, not counted); PADR-082 is drafted in `05f` §16 (PROPOSED, on
+the owner-decision list), reviewed by independent-reviewer against its cited sources (three medium misreadings
+found and fixed, plus line-number slips), committed on `m6-slice-a-foundation`. Not yet accepted — that is the
+owner's. The locator (`PADR_LOCATOR.md`) was rebuilt but does not list PADR-082 yet: it reads the `docs/knowledge/`
+snapshot, which only changes at the next `/sync-knowledge`; this is expected, not a gap. · Depends on: none ·
+Migration: no · Decisions: PADR-051, 009 · gate: own-words workflow-loops
 Steps: (1) `/own-words-check workflow-loops` (a loop through an outside system: what each of the six loop layers cannot see; why a Unite poll that sees our own write is the dangerous case); stop until the owner answers; (2) `decision-recorder` drafts **PADR-082** (PROPOSED) with owner items 3, 4, 5, 6, 7 and 10 as separate numbered points and the amendments they make to PADR-051, 022, 062 and 065; the owner decides. No code.
-- [ ] The own-words check is asked, answered and recorded in `STAGE17.md` (score only the owner's own words).
-- [ ] PADR-082 exists in `05f` with every required heading and is on the owner-decision list. Evidence: the file and `PADR_LOCATOR.md` rebuilt.
-Reviewers: independent-reviewer (the decision record).
+- [x] The own-words check is asked, answered and recorded in `STAGE17.md` (score only the owner's own words). Evidence: `STAGE17.md` own-words table, 2026-11-28 row.
+- [x] PADR-082 exists in `05f` with every required heading and is on the owner-decision list. Evidence: `05f` §16; `STAGE17.md` owner-decision list item 17; `PADR_LOCATOR.md` rebuilt (does not yet index PADR-082 — snapshot-based, see above).
+Reviewers: independent-reviewer (ran on the decision record's citations; three medium findings fixed).
 
 ## M6-02 A2-F: the delivery fence on product code
-Status: PARTIAL — Membership half built on `m6-slice-a-foundation` (committing is unblocked now; not yet committed
-in this pass); the permission half of PADR-074 Decision 3 ("and the kind's permission again") is NOT built. Depends
-on: M6-01 (owner item 7) · Migration: yes, 000041 (`work_item_state_check` widened to add `withheld`;
+Status: PARTIAL — Membership half built and committed on `m6-slice-a-foundation`; the permission half of PADR-074
+Decision 3 ("and the kind's permission again") is NOT built, and no real product kind uses the fence yet (test
+kinds only). Depends on: M6-01 (owner item 7); its other dependency, the owner's `db:commit` of 000040, is now met
+(PR #100 merged 2026-11-28) · Migration: yes, 000041 (`work_item_state_check` widened to add `withheld`;
 `SUPPORTED_SCHEMA` raised to `{min:41, latest:41}`) · Decisions: PADR-074 (`05f` 577-625), 040, PADR-082 point 5
 Steps: (1) read how work-item states are declared (`src/platform/work/index.ts`) and whether a new state needs a migration; (2) at completion and at the delivery fence of a **user-started** item (one carrying a Membership id), re-check Membership and permission in the same transaction; a removed person's result is withheld (state `withheld`, audit code `membership_removed`), the handler that was already running still finishes; system work (workflow runs) is unaffected; (3) correct the comment at `src/platform/work/index.ts:317` ("A removed person's work delivers nothing"); (4) flip the pinned expectation in `test/proofs/a2-identity.test.ts` (about line 242); (5) PROOFS.md A2 row.
 - [x] A Membership removed while a handler runs: the handler finishes, its result is not delivered, the state and audit code are recorded. Evidence: `test/proofs/a2-identity.test.ts` "a handler already mid-execution when Membership is removed finishes", green 5/5 runs.
