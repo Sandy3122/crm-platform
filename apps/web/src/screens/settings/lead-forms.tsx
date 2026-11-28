@@ -1,15 +1,18 @@
-// Settings > Integrations > Lead forms (M5-09). API: /v1/integrations/hosted-forms (+ field-maps, unmapped-answers);
-// `integrations.view` to read, `integrations.manage` to change. The browser has no permission source yet (nav/config.ts),
-// so the buttons show for everyone and a refusal is said in words, like the WhatsApp and Unite pages.
+// Settings > Integrations > Lead forms (M5-09). API: /v1/integrations/hosted-forms (+ field-maps, unmapped-answers) and
+// /v1/integrations/lead-ads/pages (the Meta half); `integrations.view` to read, `integrations.manage` to change. The
+// browser has no permission source yet (nav/config.ts), so the buttons show for everyone and a refusal is said in words,
+// like the WhatsApp and Unite pages.
 //
-// Two sections. Meta Pages: connecting one is not available yet, and the page says so with no button. Website forms: the
-// hosted forms with their state, allowed websites and limits, the key with a copy button and the embed snippet, and one
-// mapping screen per form at `?form=<id>` (an id and nothing else, like Unite's `?connection=`). The public page that
-// receives entries is not live yet, so a form's state is worded neutrally ("On"), never as a success.
-// Designed states: loading, empty, error with retry, no permission, offline. Nothing about a lead goes in the address, the
-// title or storage; the key is the website's public name for a form, not a secret, and is held only in the page.
+// Two sections. Meta Pages (lead-forms-meta.tsx): the connected Pages with their health, connect, reconnect, pause and
+// resume, the default Location and remove. Website forms: the hosted forms with their state, allowed websites and
+// limits, the key with a copy button and the embed snippet, and one mapping screen per form at `?form=<id>` (an id and
+// nothing else, like Unite's `?connection=`). The public page that receives entries is not live yet, so a form's state
+// is worded neutrally ("On"), never as a success.
+// Designed states: loading, empty, error with retry, no permission, offline (each section has its own). Nothing about a
+// lead goes in the address, the title or storage; the key is the website's public name for a form, not a secret, and is
+// held only in the page.
 
-import { Code, Globe, Pause, Pencil, Plus, Power, PowerOff, Waypoints } from 'lucide-react';
+import { Code, Globe, Pencil, Plus, Power, PowerOff, Waypoints } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useSession } from '@/api/session';
@@ -30,6 +33,7 @@ import { type HostedForm, useHostedForms } from './lead-forms-data';
 import { EmbedSheetBody } from './lead-forms-embed';
 import { HostedFormForm } from './lead-forms-forms';
 import { MapScreen } from './lead-forms-map';
+import { MetaSection } from './lead-forms-meta';
 import { isFormId } from './lead-forms-rules';
 import { FORM_PARAM, formName, isolate, LIST_PATH } from './lead-forms-words';
 import { useFocusHeading } from './unite-detail';
@@ -38,29 +42,6 @@ const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const PANEL = 'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
 const LINK =
   'inline-flex h-8 items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)] outline-none transition-controls duration-[var(--duration-normal)] hover:border-[color:var(--color-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
-
-function MetaSection() {
-  return (
-    <section aria-labelledby="meta-h" data-section="meta" className={`flex flex-col gap-2 ${PANEL}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="meta-h" className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
-          {t('leadForms.meta.title', 'Meta Pages')}
-        </h2>
-        <Badge variant="secondary" data-meta-state="not-available" className="gap-1.5">
-          <Icon icon={Pause} name="Pause" className="size-3.5" />
-          {t('leadForms.meta.badge', 'Not available yet')}
-        </Badge>
-      </div>
-      <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-        {t(
-          'leadForms.meta.body',
-          'Meta Pages cannot be connected yet. Connected Pages and their {lead} forms will be listed here.',
-          { lead: lower(entityLabel('inquiry', 'one')) },
-        )}
-      </p>
-    </section>
-  );
-}
 
 export function StatusBadge({ status }: { status: HostedForm['status'] }) {
   const on = status === 'active';
@@ -195,16 +176,18 @@ function FormList({ headingRef }: { headingRef: React.Ref<HTMLHeadingElement> })
         { leads: lower(entityLabel('inquiry', 'many')) },
       )}
       headingRef={headingRef}
-      {...(list.status === 'success' && forms.length > 0 ? { actions: add } : {})}
     >
       <OfflineBanner />
       <MetaSection />
       <section aria-labelledby="hosted-h" data-section="hosted" className={`flex flex-col gap-3 ${PANEL}`}>
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 id="hosted-h" className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
-            {t('leadForms.hosted.title', 'Website forms')}
-          </h2>
-          {list.status === 'success' ? <Badge variant="secondary">{num(forms.length)}</Badge> : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="hosted-h" className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
+              {t('leadForms.hosted.title', 'Website forms')}
+            </h2>
+            {list.status === 'success' ? <Badge variant="secondary">{num(forms.length)}</Badge> : null}
+          </div>
+          {list.status === 'success' && forms.length > 0 ? add : null}
         </div>
         <p className={QUIET}>
           {t(

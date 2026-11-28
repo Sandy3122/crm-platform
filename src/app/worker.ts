@@ -20,9 +20,15 @@ import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
+import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
-import { notConnectedResolver, questionAlert, registerLeadSweep } from '../platform/leadads/index.ts';
+import {
+  notConnectedResolver,
+  pageDefaultLocation,
+  questionAlert,
+  registerLeadSweep,
+} from '../platform/leadads/index.ts';
 import type { Logger } from '../platform/log/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import {
@@ -86,6 +92,14 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     alert: sweepAlert(log, new MetricsRegistry()),
     questionAlert: questionAlert(rootLogger, new MetricsRegistry()),
   });
+  // M5 gap 6: website answers that never became a Contact are deleted after 30 days, warned from day 23, said out loud
+  // (the API registers the same kind to arm it)
+  registerHostedAnswersPurge(runtime.registry, {
+    clock,
+    db,
+    // the root logger: each line is written with the purged tenant's id
+    alert: purgeAlert(rootLogger, new MetricsRegistry()),
+  });
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
@@ -100,6 +114,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // M5-06: Meta leads become Contacts and Inquiries here (the API only stores them); erased people are refused
   runtime.inbound.leads = {
+    // the Page's default Location for its leads (M5-04; M5 exit demo D1)
+    defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
     intake: createLeadIntake({
       clock,

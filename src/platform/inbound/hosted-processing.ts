@@ -45,10 +45,16 @@ export async function storeHostedAnswers(
   tx: TenantTx,
   inboxId: string,
   answers: Record<string, unknown>,
+  /** the platform clock's time: the 30-day purge counts from it, so storage and retention use one clock */
+  storedAt?: Date,
 ): Promise<void> {
   await tx.db
     .insertInto('inbound.hosted_submission')
-    .values({ inbox_id: inboxId, answers: JSON.stringify(answers) })
+    .values({
+      inbox_id: inboxId,
+      answers: JSON.stringify(answers),
+      ...(storedAt ? { created_at: storedAt } : {}),
+    })
     .execute();
 }
 
@@ -98,7 +104,8 @@ export async function processHostedEntry(
     submittedAt: new Date(Math.min(read.submittedAt.getTime(), deps.clock.now().getTime())),
   });
   // an accepted submission the intake cannot identify (a map changed since submit): kept for staff, never dropped; the
-  // whole transaction rolls back, so the payload stays (isolation review M1)
+  // whole transaction rolls back, so the payload stays (isolation review M1) until the answers purge deletes it 30 days
+  // after it was stored (hosted-purge.ts); a retry after that goes dead with `payload_unreadable`
   if (result.outcome === 'not_identified') return { status: 'dead', errorCode: 'lead_not_identified' };
   // The answers now live in records an erasure reaches (the Contact, the Inquiry, the unmapped answers with their
   // Contact) or were refused for an erased person: the separate copy goes in the same transaction (review M3, H1).

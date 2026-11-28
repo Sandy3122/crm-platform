@@ -65,6 +65,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Bring in the people who fill in your Facebook and Instagram forms, as they arrive.',
     },
     milestone: 'M5',
+    page: '/settings/integrations/lead-forms',
   },
   {
     id: 'google-lead-forms',
@@ -85,6 +86,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Hosted forms you can share or place on your website.',
     },
     milestone: 'M5',
+    page: '/settings/integrations/lead-forms',
   },
   {
     id: 'inbound-webhook',

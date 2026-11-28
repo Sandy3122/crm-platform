@@ -24,6 +24,18 @@ export interface SweepAlert {
    * skipped would look like "no new leads", so it is said out loud (count and route id only). Optional for older alerts.
    */
   skipped?(info: { count: number; routeId: string }): void;
+  /** The Page's read health could not be written (route id and a code only); the sweep goes on. Optional. */
+  healthNotWritten?(info: { routeId: string }): void;
+}
+
+/**
+ * What the sweep tells the connection about each vendor read (M5-04 condition (v): health is written by the sweep's
+ * success and failure paths only). Each call runs in its own short tenant transaction, never the storing one, and a
+ * failure is said, never thrown: a write that cannot be made must not fail or stall the sweep.
+ */
+export interface SweepReadHealth {
+  ok(tx: TenantTx, routeId: string, at: Date): Promise<void>;
+  failed(tx: TenantTx, routeId: string, error: unknown): Promise<void>;
 }
 
 /** The production alert: one event code and one counter, IDs and numbers only. */
@@ -46,6 +58,9 @@ export function sweepAlert(log: BoundLogger, metrics: MetricsRegistry): SweepAle
         ref_id: routeId,
         reason_code: 'sweep_vendor_error',
       });
+    },
+    healthNotWritten({ routeId }) {
+      log.warn('inbound.sweep_health_not_written', { ref_id: routeId, reason_code: 'health_write_failed' });
     },
   };
 }
@@ -137,6 +152,8 @@ export function inboundSweepKind(
   alert?: SweepAlert,
   /** called in the storing transaction of a successful run (M5-05: ask for the Page's form questions to be read) */
   afterSweep?: (tx: TenantTx, routeId: string, correlationId: string) => Promise<void>,
+  /** the Page's read health (M5-04 (v)); absent for a system without one */
+  readHealth?: SweepReadHealth,
 ): WorkKind {
   return {
     name: INBOUND_SWEEP_KIND,
@@ -173,6 +190,18 @@ export function inboundSweepKind(
         return { status: 'dropped', reason: 'route_not_sweepable' };
 
       const now = clock.now();
+      // the Page's read health, in its own short transaction: a write that fails is said, never thrown (M5-04 (v))
+      const noteHealth = async (write: (tx: TenantTx) => Promise<void>): Promise<void> => {
+        try {
+          await ctx.inTenant(async (tx) => {
+            // fenced by attempt: a timed-out attempt that is still running never writes over a newer run (review 2026-11-28)
+            if (!(await ctx.stillClaimedIn(tx))) return;
+            await write(tx);
+          });
+        } catch {
+          alert?.healthNotWritten?.({ routeId });
+        }
+      };
       let leads: VendorLead[];
       try {
         leads = await lister.listLeads({
@@ -186,6 +215,7 @@ export function inboundSweepKind(
           },
         });
       } catch (e) {
+        if (readHealth) await noteHealth((tx) => readHealth.failed(tx, routeId, e));
         // A third failure in a row (attempt counts this chain of tries; a success makes a fresh item) is an alert,
         // then once an hour while it lasts. Nothing from the error is kept.
         if (ctx.item.attempt >= SWEEP_ALERT_AFTER) alert?.failing({ consecutive: ctx.item.attempt, routeId });
@@ -199,6 +229,7 @@ export function inboundSweepKind(
           return { status: 'retry', errorCode: 'sweep_vendor_error' };
         return { status: 'reschedule', notBefore: new Date(now.getTime() + SWEEP_INTERVAL_MS) };
       }
+      if (readHealth) await noteHealth((tx) => readHealth.ok(tx, routeId, now));
       return ctx.inTenant(async (tx) => {
         // The route may have been disconnected (and the Page connected by another tenant) while the vendor was read:
         // read it again in the storing transaction, so no lead is stored for a Page this tenant no longer has

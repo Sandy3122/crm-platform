@@ -8,13 +8,12 @@ import { location, refuse } from './support/synthetic';
 const heading = (page: import('@playwright/test').Page, name: string) => page.getByRole('heading', { name, level: 2 });
 
 test.describe('the page', () => {
-  test('says plainly that Meta Pages are not available yet and offers no button for them', async ({ browser }) => {
+  test('has a Meta Pages section and a website forms section, each with its own list', async ({ browser }) => {
     const page = await visit(browser, world());
-    const meta = page.locator('[data-section="meta"]');
     await expect(heading(page, 'Meta Pages')).toBeVisible();
-    await expect(meta).toContainText('cannot be connected yet');
-    await expect(meta.getByRole('button')).toHaveCount(0);
-    await expect(meta.getByRole('link')).toHaveCount(0);
+    await expect(page.locator('[data-section="meta"] li[data-page-id]')).toHaveCount(1);
+    await expect(page.locator('[data-section="meta"]')).not.toContainText('cannot be connected yet');
+    await expect(heading(page, 'Website forms')).toBeVisible();
   });
 
   test('lists a form with its status, websites and limits', async ({ browser }) => {

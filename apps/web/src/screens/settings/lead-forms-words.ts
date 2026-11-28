@@ -3,7 +3,11 @@
 import { i18n } from '@lingui/core';
 import { entityLabel } from '../../nav/labels';
 import { lower, t } from '../../records/t';
+import { isolate } from './lead-forms-meta-words';
 import type { Channel, ContactField, MapKind, Reason } from './lead-forms-rules';
+
+// the one definition is in lead-forms-meta-words.ts (it loads in plain node; this file cannot)
+export { isolate };
 
 export function reasonWords(reason: Reason): { title: string; help: string } {
   switch (reason) {
@@ -122,9 +126,6 @@ export function channelWords(channel: Channel): string {
       return t('leadForms.channel.email', 'E-mail');
   }
 }
-
-/** Text in the middle of a sentence that must keep its own direction (a key, an address) in a right-to-left page. */
-export const isolate = (text: string): string => `⁨${text}⁩`;
 
 /** What a form is called: its first allowed website, and how many others it has. Never a key. */
 export function formName(origins: readonly string[]): string {

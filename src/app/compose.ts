@@ -72,7 +72,8 @@ import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
-import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
+import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import { notConnectedResolver, pageDefaultLocation, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   assertConnectionRequestKindRegistered,
@@ -245,9 +246,14 @@ export function composeRuntime(
   // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
   // here; composeApi sets the Page resolver (M5-04) and adds the erasure fingerprint keys.
   runtime.inbound.leads = {
+    // the Page's default Location for its leads (M5-04; M5 exit demo D1)
+    defaultLocation: pageDefaultLocation,
     resolve: notConnectedResolver,
     intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
   };
+  // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
+  // stores answers (no alert here), the worker runs it with the real alert
+  registerHostedAnswersPurge(registry, { clock, db });
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
@@ -443,6 +449,8 @@ export function composeApi(deps: {
     : undefined;
   // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
   runtime.inbound.leads = {
+    // the Page's default Location for its leads (M5-04; M5 exit demo D1)
+    defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
     intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
   };

@@ -6,7 +6,8 @@
 //   2 the inbox keeps one entry per form and submission id (`<hosted_form_id>:<submission_id>`, holding the submission
 //     id only); a resubmission or a concurrent double post finds the entry and stores nothing new;
 //   3 a new entry keeps its answers apart (`inbound.hosted_submission`) and queues `inbound.process_inbox` in the same
-//     transaction.
+//     transaction, and arms the tenant's answers purge (hosted-purge.ts: answers that never became a Contact are
+//     deleted 30 days after they were stored).
 // The answers are personal data: nothing here logs.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
@@ -19,6 +20,7 @@ import {
   hostedVendorEventId,
   storeHostedAnswers,
 } from './hosted-processing.ts';
+import { scheduleHostedAnswersPurge } from './hosted-purge.ts';
 import { storeInboxEntry } from './index.ts';
 import { isIdentified, leadIdentity } from './lead-identity.ts';
 import { enqueueInboxProcessing } from './process.ts';
@@ -60,8 +62,10 @@ export async function acceptHostedSubmission(
         answers: s.answers,
         checkboxes: s.checkboxes,
       }),
+      deps.clock.now(),
     );
     await enqueueInboxProcessing(tx, deps.registry, deps.clock, stored.id, deps.correlationId);
+    await scheduleHostedAnswersPurge(tx, deps.registry, deps.clock, deps.correlationId);
   }
   return { kind: 'stored', inboxId: stored.id, duplicate: stored.duplicate };
 }

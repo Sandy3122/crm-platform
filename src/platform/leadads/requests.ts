@@ -240,9 +240,15 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
     timeoutMs: 180_000,
     deadLetterOwner: 'platform_operations',
     // a dead item ends its request at once (failed provider_failed, the token deleted unless a connection holds it):
-    // the screen does not wait for the hourly sweep
+    // the screen does not wait for the hourly sweep. A connect that died after its claim (a timeout on the last
+    // attempt) is undone first, as the last-try path of runConnect does. A hook that cannot do its work says so.
     onDeadLetter: (item) => {
-      void endRequestOfDeadItem(deps, item.tenantId, item.id).catch(() => undefined);
+      void undoAndEndRequestOfDeadItem(deps, item.tenantId, item.id).catch(() =>
+        log(item.tenantId, item.id)?.warn('leadads.page_request_dead_letter_failed', {
+          work_item_id: item.id,
+          error_code: 'dead_letter_hook_failed',
+        }),
+      );
     },
     handler: async (ctx) => {
       const details = await ctx.details();
@@ -477,6 +483,46 @@ export async function endRequestOfDeadItem(
   return true;
 }
 
+/**
+ * The request kind's dead-letter hook (M5-04 low L1). A pending CONNECT whose token a live connection holds got past
+ * its claim and then died (a timeout on the last attempt): the connection is undone as the last-try path of runConnect
+ * does (`removeMetaPage`: unsubscribe tried, route disconnected, token deleted; a dead token ends
+ * `unsubscribe_unconfirmed` with its alert). Only then the request ends failed `provider_failed`. A reconnect never
+ * removes its connection (its new token may already be the connection's). An undo that fails is said (ids and a code
+ * only) and the request is still ended (its token stays with the live connection); any other failure is thrown to the
+ * caller, which says it.
+ */
+async function undoAndEndRequestOfDeadItem(
+  deps: PageRequestDeps,
+  tenantId: string,
+  itemId: string,
+): Promise<boolean> {
+  if (!isUuid(itemId)) return false;
+  const held = await deps.db.withTenant(tenantId, async (tx) => {
+    const r = await tx.db
+      .selectFrom('inbound.meta_page_request')
+      .select(['kind', 'secret_ref'])
+      .where('work_item_id', '=', itemId)
+      .where('status', '=', 'pending')
+      .executeTakeFirst();
+    if (r?.kind !== 'connect' || r.secret_ref === null) return undefined;
+    return heldIn(tx, r.secret_ref);
+  });
+  if (held !== undefined) {
+    try {
+      await removeMetaPage(deps, tenantId, held);
+    } catch {
+      deps.logger?.with({ tenantId, correlationId: itemId }).warn('leadads.page_request_undo_failed', {
+        work_item_id: itemId,
+        ref_type: 'meta_page_connection',
+        ref_id: held,
+        error_code: 'undo_failed',
+      });
+    }
+  }
+  return endRequestOfDeadItem(deps, tenantId, itemId);
+}
+
 const removeSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string) =>
   deps.secrets.remove(ref as Parameters<PageDeps['secrets']['remove']>[0]).catch(() => undefined);
 
@@ -503,6 +549,25 @@ export function pageRequestSweepKind(deps: PageRequestDeps): WorkKind {
     leaseMs: 120_000,
     timeoutMs: 60_000,
     deadLetterOwner: 'platform_operations',
+    // the chain must not end while requests may be pending (M5-04 low L3): say it, and arm a fresh sweep in the same
+    // tenant (an interval from now); a failed re-arm is said too (ids and a code only, never the error text)
+    onDeadLetter: (item, errorCode) => {
+      const say = deps.logger?.with({ tenantId: item.tenantId, correlationId: item.id });
+      void deps.db
+        .withTenant(item.tenantId, (tx) => schedulePageRequestSweep(tx, deps.registry, deps.clock, item.id))
+        .then(
+          () =>
+            say?.warn('leadads.page_request_sweep_rearmed', {
+              work_item_id: item.id,
+              error_code: errorCode,
+            }),
+          () =>
+            say?.warn('leadads.page_request_sweep_rearm_failed', {
+              work_item_id: item.id,
+              error_code: 'rearm_failed',
+            }),
+        );
+    },
     handler: async (ctx) => {
       const d = await ctx.details();
       const refs: string[] = [];

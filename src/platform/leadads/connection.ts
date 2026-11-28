@@ -412,7 +412,8 @@ export async function connectMetaPage(
   } catch {
     if (subscribed) await channel.unsubscribePage(req.pageId).catch(() => undefined);
     await release(deps, tenantId, claim);
-    await dropSecret(deps, secretRef);
+    // a release that could not be written leaves the connection live with this token: it is never deleted then
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw new MetaPageError('provider_failed');
   }
 
@@ -506,7 +507,8 @@ export async function reconnectMetaPage(
       await lockLive(tx, connectionId, stored.routeId);
       await tx.db
         .updateTable('inbound.meta_page_connection')
-        .set({ secret_ref: secretRef })
+        // the new token passed the lead access check above: the Page is healthy again (the sweep stamps the next read)
+        .set({ secret_ref: secretRef, health: 'ok' })
         .where('id', '=', connectionId)
         .execute();
     });
@@ -582,6 +584,63 @@ export async function removeMetaPage(
   await dropSecret(deps, stored.secretRef);
   if (!confirmed) deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
   return viewOrNotFound(deps.db, tenantId, connectionId);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Processing's default Location and the sweep's read health (M5 exit demo D1, D2)
+
+/**
+ * The admin's default Location for the leads of one route: its live connection's (active or paused), never a removed
+ * one's. Read in the caller's tenant transaction, so another tenant's route answers null (RLS). A Location this tenant
+ * no longer has is not a risk here: lead intake checks a mapped Location exists in the tenant and else uses the first.
+ */
+export async function pageDefaultLocation(tx: TenantTx, routeId: string): Promise<string | null> {
+  if (!isUuid(routeId)) return null;
+  const r = await tx.db
+    .selectFrom('inbound.meta_page_connection')
+    .select('default_location_id')
+    .where('route_id', '=', routeId)
+    .where('status', 'in', [...LIVE])
+    .executeTakeFirst();
+  return r?.default_location_id ?? null;
+}
+
+/**
+ * A successful read of the Page's leads: `last_success_at` is the platform clock's time (a parameter, never the
+ * database's now()) and `health` is 'ok'. Only the route's ACTIVE connection is written (a paused one keeps its state).
+ * Two bookkeeping columns crm_app may write, in the work item's tenant transaction.
+ */
+export async function recordPageRead(tx: TenantTx, routeId: string, at: Date): Promise<void> {
+  if (!isUuid(routeId)) return;
+  await tx.db
+    .updateTable('inbound.meta_page_connection')
+    .set({ health: 'ok', last_success_at: at })
+    .where('route_id', '=', routeId)
+    .where('status', '=', 'active')
+    // a late attempt of an older run never moves the stamp backwards (isolation audit 2026-11-28, low 1)
+    .where((eb) => eb.or([eb('last_success_at', 'is', null), eb('last_success_at', '<', at)]))
+    .execute();
+}
+
+/**
+ * A failed read: a refused token is 'token_rejected', a missing lead permission 'no_lead_access'. Any other failure
+ * (rate limit, outage, not found, the run's budget) says nothing about the token and changes nothing.
+ */
+export async function recordPageReadFailure(tx: TenantTx, routeId: string, error: unknown): Promise<void> {
+  if (!isUuid(routeId) || !(error instanceof LeadAdsError)) return;
+  const health: PageView['health'] | undefined =
+    error.code === 'auth_failed'
+      ? 'token_rejected'
+      : error.code === 'permission_missing'
+        ? 'no_lead_access'
+        : undefined;
+  if (!health) return;
+  await tx.db
+    .updateTable('inbound.meta_page_connection')
+    .set({ health })
+    .where('route_id', '=', routeId)
+    .where('status', '=', 'active')
+    .execute();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
