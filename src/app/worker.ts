@@ -89,7 +89,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // M5 gap 6: website answers that never became a Contact are deleted after 30 days, warned from day 23, said out loud
   // (the API registers the same kind to arm it)
-  registerHostedAnswersPurge(runtime.registry, { clock, alert: purgeAlert(log, new MetricsRegistry()) });
+  registerHostedAnswersPurge(runtime.registry, {
+    clock,
+    db,
+    // the root logger: each line is written with the purged tenant's id
+    alert: purgeAlert(rootLogger, new MetricsRegistry()),
+  });
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
