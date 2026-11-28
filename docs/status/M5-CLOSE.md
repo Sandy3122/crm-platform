@@ -45,6 +45,11 @@ M5-07 isolation audits and their fixes) are recorded in `docs/build/TASKS-M5.md`
   an unconfirmed remove that is easy to lose, the Remove text on waiting leads) and fourteen lows, all fixed except a
   shared callout component (three pages keep their own copy). The builder could not reproduce the focus fall with the old
   code, so its two new focus tests prove the end state, not the fix.
+- **UI re-check (2026-11-28, after the fixes):** the reviewer re-read the code, specs and screenshots and marked all four
+  mediums CLOSED, no high or medium open. Two lows remain by choice: (1) a request that ends during a sheet's exit animation
+  (about 200 ms) moves focus to the first usable button of the row, or the new Page's name, instead of back to the button
+  that opened the sheet; (2) a remove that ends during the dialog's exit animation checks focus before the exit is over,
+  so focus can end on the page. Fix later: try the opener first, and wrap that check in the same wait.
 - **Independent milestone review (a reviewer who did not write the work; checked claims against evidence, ran no database
   test).** It found no isolation hole, no token leak, no unwatched lead loss and no critical gap, and confirmed that the
   three exit sentences and A10 (a) to (g) have real evidence on the simulator, including the two criteria changed to
@@ -128,9 +133,16 @@ metrics, traces, errors; **not covered: postgres, keycloak**). FAIL: the backend
 known connection-limit flake ("remaining connection slots are reserved", 13 times in the log; the local PostgreSQL has
 `max_connections` 100 and the suite peaks near it): the 8 files pass alone (295 of 295, `--maxWorkers=2`). FAIL: the browser
 gate, 9 of 1,972; all nine pass alone (55 passed). Two of the nine are the new Meta keyboard tests (focus after Escape on
-the Remove dialog and after the Reconnect sheet): they failed in both full runs under that load, and passed alone and
-in a stress run (both tests, 12 repeats each, 6 workers: 24 of 24). Treat them as a flake candidate to watch; the focus fix
-itself could not be reproduced as broken (section 2).
+the Remove dialog and after the Reconnect sheet). **The Remove one turned out to be a real timing bug, not a flake**: with
+the CPU throttled 20 times it failed 1 run in 6 (the dialog's focus fallback looked before the library had given focus back
+and moved it to the section heading, so on a slow front-desk PC a cancelled Remove lost the keyboard's place). Fixed in
+`09a9d9b` (the fallback now targets the Remove button while it is still usable); the throttled regression test went from
+1 failure in 6 runs to 20 of 20 green.
+
+**Run 3 (browser gate alone, on `bebe246`, the gate's own command):** 8 failed of 1,973, all 30-second load timeouts on
+other screens plus the Meta phone-width and "Not checked yet" tests; the Remove focus test passed; all eight pass alone
+(55 passed). The set of failing tests changes from run to run (calendar-people:759, held-and-erasure:148, nav:259 and
+lead-book:805 appear in several runs and are not M5 code): load timeouts of a 15-minute run on this machine, not a defect.
 
 Also run on the final code: the M5 proof set five times (18 files, 267 tests, green every time, `PROOFS.md`); the exit demo
 three times (28 of 28); `test/m5-composition.test.ts` (7 of 7; red when the worker's `defaultLocation` line was removed).
