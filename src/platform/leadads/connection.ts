@@ -617,6 +617,8 @@ export async function recordPageRead(tx: TenantTx, routeId: string, at: Date): P
     .set({ health: 'ok', last_success_at: at })
     .where('route_id', '=', routeId)
     .where('status', '=', 'active')
+    // a late attempt of an older run never moves the stamp backwards (isolation audit 2026-11-28, low 1)
+    .where((eb) => eb.or([eb('last_success_at', 'is', null), eb('last_success_at', '<', at)]))
     .execute();
 }
 

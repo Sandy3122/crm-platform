@@ -153,6 +153,19 @@ describe('D2: the sweep writes the Page health and last success', () => {
     });
   });
 
+  it('a late attempt of an older run never moves the last-success stamp backwards', async () => {
+    const { view } = await connected(A);
+    const newer = (await pageOf(A, view.id)).lastSuccessAt;
+    expect(newer).not.toBeNull();
+    const older = new Date((newer as Date).getTime() - HOUR);
+    await t.db.withTenant(A.tenantId, (tx) => recordPageRead(tx, view.routeId, older));
+    expect((await pageOf(A, view.id)).lastSuccessAt?.toISOString()).toBe((newer as Date).toISOString());
+    // a later time still moves it forward
+    const later = new Date((newer as Date).getTime() + HOUR);
+    await t.db.withTenant(A.tenantId, (tx) => recordPageRead(tx, view.routeId, later));
+    expect((await pageOf(A, view.id)).lastSuccessAt?.toISOString()).toBe(later.toISOString());
+  });
+
   it("another tenant's sweep never writes this tenant's Page", async () => {
     const a = await connected(A);
     await setHealth(A, a.view.id, 'no_lead_access');
