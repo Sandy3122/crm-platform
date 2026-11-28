@@ -36,6 +36,8 @@ const registry = new WorkRegistry();
 const delivered: string[] = [];
 let slowStarted: (() => void) | undefined;
 let slowProceed: (() => void) | undefined;
+let lockGateStarted: (() => void) | undefined;
+let lockGateProceed: (() => void) | undefined;
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -53,12 +55,14 @@ beforeAll(async () => {
     leaseMs: 30_000,
     timeoutMs: 10_000,
     deadLetterOwner: 'tenant_admin',
-    // No Membership check here on purpose: the platform worker re-checks before any handler runs.
+    // No Membership check here on purpose: the platform worker re-checks before any handler runs, and
+    // deliverIn re-checks again at the completion and delivery fence (PADR-074) before the handoff.
     handler: async (ctx) => {
       const { refId } = await ctx.details();
       return ctx.inTenant(async (tx) => {
-        delivered.push(String(refId));
-        await ctx.completeIn(tx);
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
         return { status: 'done' } as const;
       });
     },
@@ -81,10 +85,39 @@ beforeAll(async () => {
         slowProceed = resolve;
       });
       return ctx.inTenant(async (tx) => {
-        delivered.push(String(refId));
-        await ctx.completeIn(tx);
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
         return { status: 'done' } as const;
       });
+    },
+  });
+  registry.register({
+    name: 'test.locking_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 60_000,
+    timeoutMs: 30_000,
+    deadLetterOwner: 'tenant_admin',
+    // deliverIn has already taken the fence lock and the Membership FOR SHARE lock by the time
+    // deliver() runs: this kind holds deliver() open on a gate so a test can race a removal against it.
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx
+        .inTenant(async (tx) =>
+          ctx.deliverIn(tx, async () => {
+            lockGateStarted?.();
+            await new Promise<void>((resolve) => {
+              lockGateProceed = resolve;
+            });
+            delivered.push(String(refId));
+          }),
+        )
+        .then(() => ({ status: 'done' }) as const);
     },
   });
   const identity = createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys });
@@ -239,7 +272,9 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
     slowProceed?.();
     await pool.stop();
 
-    expect(delivered).toContain(mid);
+    // The handler finished (PADR-074), but its result is held back at the completion and delivery
+    // fence: nothing is handed to the removed person.
+    expect(delivered).not.toContain(mid);
     const midRow = await t.db.withTenant(A.tenantId, ({ db }) =>
       db
         .selectFrom('platform.work_item')
@@ -247,7 +282,7 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
         .where('ref_id', '=', mid)
         .executeTakeFirstOrThrow(),
     );
-    expect(midRow).toEqual({ state: 'done', last_error_code: null });
+    expect(midRow).toEqual({ state: 'withheld', last_error_code: 'membership_removed' });
 
     const after = '01939c5e-0000-7000-8000-000000000004';
     await t.db.withTenant(A.tenantId, (tx) =>
@@ -272,6 +307,197 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
         .executeTakeFirstOrThrow(),
     );
     expect(afterRow).toEqual({ state: 'dropped', last_error_code: 'membership_removed' });
+  });
+
+  it('system work (no Membership id) is never withheld, even with a removed Membership in the same tenant', async () => {
+    const m = await newMember(A.tenantId);
+    await remove(A.tenantId, m.membershipId);
+    const sys = '01939c5e-0000-7000-8000-000000000005';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.user_export',
+        correlationId: sys,
+        refId: sys,
+        // no membershipId: this item carries no Membership, as a workflow run does (PADR-074 scope).
+      }),
+    );
+    await new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-sys',
+      concurrency: 2,
+    }).runOnce();
+    expect(delivered).toContain(sys);
+    const sysRow = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', sys)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(sysRow).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('a claim lost to another worker mid-handler never delivers through deliverIn (fenced by attempt, not Membership)', async () => {
+    const m = await newMember(A.tenantId);
+    const lost = '01939c5e-0000-7000-8000-000000000006';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.slow_export',
+        correlationId: lost,
+        refId: lost,
+        membershipId: m.membershipId,
+      }),
+    );
+    const handlerStarted = new Promise<void>((resolve) => {
+      slowStarted = resolve;
+    });
+    const fenced: string[] = [];
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-lost',
+      concurrency: 2,
+      onOutcome: (_i, o) => fenced.push(o.status),
+    });
+    const claimed = await pool.dispatchOnce();
+    expect(claimed.map((c) => c.kind)).toContain('test.slow_export');
+    await handlerStarted;
+
+    // Simulate another worker reclaiming the lease (a lost heartbeat) while this handler still runs:
+    // bump the stored attempt directly, so this handler's attempt no longer matches when it finishes.
+    await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.updateTable('platform.work_item').set({ attempt: 2 }).where('ref_id', '=', lost).execute(),
+    );
+
+    slowProceed?.();
+    await pool.stop();
+
+    // The fence is checked BEFORE deliver(): a lost claim never hands anything over.
+    expect(delivered).not.toContain(lost);
+    expect(fenced).toEqual(['fenced']);
+
+    // Clean up directly (not through the real pool: test.slow_export's handler would block again on
+    // the shared slowProceed gate): mark the simulated "other worker"'s attempt 2 done, so this item
+    // does not sit claimed forever and starve later tests sharing this registry and pool.
+    await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .updateTable('platform.work_item')
+        .set({ state: 'done', finished_at: clock.now(), lease_until: null, last_error_code: null })
+        .where('ref_id', '=', lost)
+        .execute(),
+    );
+  });
+
+  it("another tenant's Membership id on a work item is never active: nothing in A's session can see it, so it never delivers", async () => {
+    const other = await newMember(B.tenantId);
+    const crossTenant = '01939c5e-0000-7000-8000-000000000007';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.user_export',
+        correlationId: crossTenant,
+        refId: crossTenant,
+        // Tenant B's membership id placed on a tenant-A item (no FK enforces this at the database
+        // level today — see PADR-003 RLS as the actual boundary): under A's RLS session this id
+        // resolves to no row, so it must never be treated as active, at the pre-run check and
+        // (were it ever to reach it) at the deliverIn fence, which reads the same table the same way.
+        membershipId: other.membershipId,
+      }),
+    );
+    await new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-cross',
+      concurrency: 2,
+    }).runOnce();
+    expect(delivered).not.toContain(crossTenant);
+    const crossRow = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', crossTenant)
+        .executeTakeFirstOrThrow(),
+    );
+    // Caught by the pre-run check (same RLS-scoped lookup the deliverIn fence uses) before the
+    // handler ever starts, so the item is dropped, never withheld.
+    expect(crossRow).toEqual({ state: 'dropped', last_error_code: 'membership_removed' });
+  });
+
+  it('deliverIn holds a lock on the Membership row: a removal racing the delivery blocks until it commits, and the already-checked item still delivers', async () => {
+    const m = await newMember(A.tenantId);
+    const raced = '01939c5e-0000-7000-8000-000000000008';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.locking_export',
+        correlationId: raced,
+        refId: raced,
+        membershipId: m.membershipId,
+      }),
+    );
+    const gateReached = new Promise<void>((resolve) => {
+      lockGateStarted = resolve;
+    });
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-race',
+      concurrency: 2,
+    });
+    const claimed = await pool.dispatchOnce();
+    expect(claimed.map((c) => c.kind)).toContain('test.locking_export');
+    await gateReached; // deliverIn has already taken its FOR UPDATE and FOR SHARE locks by now
+
+    // Fire the removal while deliver() is still gated open: without the FOR SHARE lock this would
+    // complete immediately (a plain SELECT-then-UPDATE with nothing to wait for).
+    let removed = false;
+    const removal = remove(A.tenantId, m.membershipId).then(() => {
+      removed = true;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(removed).toBe(false); // still blocked: the lock from deliverIn's check is held
+
+    lockGateProceed?.();
+    await pool.stop();
+    await removal;
+    expect(removed).toBe(true);
+
+    // The check ran, and committed its decision, before the removal could proceed: so the item
+    // that was already mid-delivery still delivers, and the removal only takes effect afterwards.
+    expect(delivered).toContain(raced);
+    const racedRow = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', raced)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(racedRow).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('a withheld result is reported to onOutcome as withheld, not as done', async () => {
+    const m = await newMember(A.tenantId);
+    const mid2 = '01939c5e-0000-7000-8000-000000000009';
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.slow_export',
+        correlationId: mid2,
+        refId: mid2,
+        membershipId: m.membershipId,
+      }),
+    );
+    const handlerStarted = new Promise<void>((resolve) => {
+      slowStarted = resolve;
+    });
+    const outcomes: string[] = [];
+    const pool = new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: 'w-mid2',
+      concurrency: 2,
+      onOutcome: (_i, o) => outcomes.push(o.status),
+    });
+    const claimed = await pool.dispatchOnce();
+    expect(claimed.map((c) => c.kind)).toContain('test.slow_export');
+    await handlerStarted;
+    await remove(A.tenantId, m.membershipId);
+    slowProceed?.();
+    await pool.stop();
+    expect(outcomes).toEqual(['withheld']); // not 'done': the metrics must match the database state
   });
 });
 
