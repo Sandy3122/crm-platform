@@ -13,6 +13,7 @@ import {
   type VendorLeadLister,
 } from '../inbound/sweep.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { recordPageRead, recordPageReadFailure } from './connection.ts';
 import { LeadAdsError } from './errors.ts';
 import { enqueueQuestionRead, type QuestionAlert, readFormQuestionsKind } from './questions.ts';
 import type { LeadAdsResolver } from './types.ts';
@@ -76,6 +77,8 @@ export function registerLeadSweep(
       deps.alert,
       // after each successful sweep, the Page's form questions are read again (M5-05): new ones are listed for mapping
       (tx, routeId, correlationId) => enqueueQuestionRead(tx, registry, deps.clock, routeId, correlationId),
+      // each read writes the Page's health and last success (M5-04 condition (v); M5 exit demo D2)
+      { ok: recordPageRead, failed: recordPageReadFailure },
     ),
   );
   registry.register(readFormQuestionsKind(deps.clock, deps.resolve, deps.questionAlert));
