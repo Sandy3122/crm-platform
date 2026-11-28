@@ -412,7 +412,8 @@ export async function connectMetaPage(
   } catch {
     if (subscribed) await channel.unsubscribePage(req.pageId).catch(() => undefined);
     await release(deps, tenantId, claim);
-    await dropSecret(deps, secretRef);
+    // a release that could not be written leaves the connection live with this token: it is never deleted then
+    await dropUnlessHeld(deps, tenantId, secretRef);
     throw new MetaPageError('provider_failed');
   }
 
