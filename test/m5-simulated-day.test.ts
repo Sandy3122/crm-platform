@@ -29,7 +29,7 @@
 // entries older than 15 minutes of platform time).
 //
 // Not covered (honest list):
-//   * the real Meta wire and live Meta (only the local fake: the owner's live demo on a Meta test Page is M5-12);
+//   * the real Meta wire and live Meta (only the local fake: the owner's live demo on a Meta test Page is owner item 3 in docs/status/M5-CLOSE.md);
 //   * the composition roots. `composeApi` and `composeWorkerRuntime` are NOT booted: `registerLeadAdsPagePorts` builds the
 //     Graph client from the Meta app's config without passing the client's `baseUrl` through, so it can only talk to
 //     graph.facebook.com and the fetch guard would (rightly) refuse it. This file wires the same kinds, alerts and ports by
