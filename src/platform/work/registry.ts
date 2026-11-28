@@ -39,8 +39,30 @@ export interface WorkContext {
    * Record success inside the caller's transaction, fenced by attempt: if this worker's claim was
    * lost (lease expired and another worker took the item) it throws FencedOut and the effects of
    * the same transaction roll back.
+   *
+   * A kind whose work hands a result to the person who started it (a file, a download link, a
+   * notification, an in-app message) must not call this directly for that step: call `deliverIn`
+   * instead, which re-checks the Membership (and so stays correct even for a handler that was
+   * already running when the Membership was removed — PADR-074). Plain `completeIn` is for internal
+   * effects nobody is handed (Tasks, field changes, platform housekeeping) and for system work.
    */
   completeIn(tx: TenantTx): Promise<void>;
+  /**
+   * The completion and delivery fence (PADR-074, PADR-082 point 5; the Membership half only — it
+   * does not yet re-check the kind's permission, see TASKS-M6.md M6-02). Call this, inside the
+   * item's tenant transaction, immediately before the side effect that hands a result to the person
+   * who started the item — never after. The fence (a row lock on this attempt, then the Membership
+   * check) is taken BEFORE `deliver()` runs, so a claim already lost never calls it:
+   *   - the claim is lost: throws `FencedOut` before `deliver()` ever runs, same as `completeIn`;
+   *   - claim held, Membership still active: runs `deliver()`, then completes the item as `done`;
+   *   - claim held, Membership gone: skips `deliver()` entirely (nothing is handed over) and
+   *     completes the item as `withheld`, audited with `last_error_code: 'membership_removed'`.
+   * `deliver()` runs inside this database transaction, so only its database effects roll back with
+   * a lost claim. `deliver()` must therefore write to the database or enqueue further work — never
+   * call an outside provider (e-mail, push, a vendor API) inline, since that call cannot be undone
+   * if the surrounding transaction later fails to commit.
+   */
+  deliverIn(tx: TenantTx, deliver: () => Promise<void> | void): Promise<void>;
   /**
    * Inside the caller's transaction, lock this worker's claim (same attempt, still claimed) until it commits, so a
    * last-attempt effect cannot race the pool recording another outcome; false if the claim was lost.
@@ -56,7 +78,8 @@ export type Outcome =
   | { status: 'dead'; errorCode: string } // non-retryable: straight to its owner
   | { status: 'dropped'; reason: string }
   | { status: 'reschedule'; notBefore: Date }
-  | { status: 'outcome_unknown'; errorCode: string }; // external effect may have happened; needs investigation
+  | { status: 'outcome_unknown'; errorCode: string } // external effect may have happened; needs investigation
+  | { status: 'withheld' }; // deliverIn() already ran and held the result back (PADR-074)
 
 export interface WorkKind {
   name: string;
