@@ -523,7 +523,13 @@ function PageRow({
         open={removing}
         onClose={() => setRemoving(false)}
         onQueued={queued}
-        fallbackFocus={() => lineRef.current ?? fallbackFocus()}
+        // Where focus goes when it fell to the page: back on Remove while that button is still usable (a cancelled dialog
+        // on a slow machine, before the library has given focus back), else the waiting line, else the section heading.
+        fallbackFocus={() =>
+          rowRef.current?.querySelector<HTMLElement>('[data-action="remove"]:not([disabled])') ??
+          lineRef.current ??
+          fallbackFocus()
+        }
       />
       <FormSheet
         open={reconnecting}

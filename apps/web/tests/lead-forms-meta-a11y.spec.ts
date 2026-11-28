@@ -157,6 +157,27 @@ test.describe('keyboard', () => {
     expect(w.sent).toHaveLength(0);
   });
 
+  // The focus fallback of the dialog looks once, a moment after it closes. On a slow machine the library has not yet
+  // given focus back to Remove at that moment: the fallback must then put it on Remove (still there), never on the heading.
+  test('cancelling Remove returns focus to Remove on a slow machine too (CPU throttled)', async ({ browser }) => {
+    const w = world();
+    const page = await visit(browser, w);
+    const remove = rowOf(page, 1).locator('[data-action="remove"]');
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 20 });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+    // give the fallback its look, then ask where focus is: it must still be on Remove
+    await page.waitForTimeout(600);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await expect(remove).toBeFocused();
+    expect(w.sent).toHaveLength(0);
+  });
+
   test('the sheet of a Page is reached and left by keyboard: Reconnect, token, Escape, focus back', async ({ browser }) => {
     const page = await visit(browser, world());
     const button = rowOf(page, 1).locator('[data-action="reconnect"]');
