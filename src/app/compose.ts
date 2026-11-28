@@ -73,7 +73,7 @@ import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
-import { notConnectedResolver, registerLeadSweep } from '../platform/leadads/index.ts';
+import { notConnectedResolver, pageDefaultLocation, registerLeadSweep } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   assertConnectionRequestKindRegistered,
@@ -246,6 +246,8 @@ export function composeRuntime(
   // M5-06: a Meta lead becomes a Contact and an Inquiry; every Page answers "not connected" (the lead waits, hourly)
   // here; composeApi sets the Page resolver (M5-04) and adds the erasure fingerprint keys.
   runtime.inbound.leads = {
+    // the Page's default Location for its leads (M5-04; M5 exit demo D1)
+    defaultLocation: pageDefaultLocation,
     resolve: notConnectedResolver,
     intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
   };
@@ -447,6 +449,8 @@ export function composeApi(deps: {
     : undefined;
   // a lead of an erased person creates nothing (PADR-042): the intake compares with the erasure fingerprints
   runtime.inbound.leads = {
+    // the Page's default Location for its leads (M5-04; M5 exit demo D1)
+    defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
     intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
   };
