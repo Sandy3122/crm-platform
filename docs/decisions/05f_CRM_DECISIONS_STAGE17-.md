@@ -1381,3 +1381,231 @@ Add the `meta_cloud` adapter behind the same interface; move a tenant by creatin
 ### Sources
 
 `docs/status/GALLABOX-CONTRACT-FACTS.md`; Gallabox API documentation https://api-docs.gallabox.com/ (read 2026-11-19); PADR-048 (05c 374-399), 045 (05c 285-312), 035 (05c 5-30; 05e 114), 031 (05b 364-390), 052 (05d 178-269), 024 and 060; the independent review of 2026-11-16 (option c).
+
+## 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld` state, the 14-day duplicate watch (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-28 for M6-01). Source: `docs/build/TASKS-M6.md`, "Owner decisions and facts", items 3, 4, 5, 6, 7 and 10. The owner took the table's recommendation in each row during `/next-task` on 2026-11-28; the decision record itself still needs the owner's acceptance. Amends PADR-062 (05e 280-285), PADR-022 (05b 101-127; Stage 13 note Part 2 459-463; Q-022 decision 4, 08 241-248), PADR-065 (05e 295-297) and PADR-051 (05d 102-105; 05f §7.1 row 21, line 520). Refines PADR-074 (05f 613-614, 579-581). Confirms PADR-062 (05e 284) against claude/14 223. PADR-047 (05c 346-373) and PADR-061 (05e 182) are not changed. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted. Snapshot lines in `docs/knowledge/` change only at the next `/sync-knowledge`.
+
+### Decision
+
+**Point 1 (owner item 3): which starter messages are notification types.** Amends PADR-062.
+1. The platform notification types are exactly the five booking messages of claude/14 §5.1 rows 1-5: booking confirmation, 24 h reminder, same-day reminder, reschedule notice, cancellation notice. Of the starter set, T3 (confirmation) and T4 (24 h and same-day reminders) are their template forms. Rows 4 and 5 have no T-number; T6 is a separate internal Task, not the row 5 notice.
+2. Each notification type is a protected system workflow (PADR-062). The tenant edits the wording (an approved utility template), the timing within platform bounds and the Locations. The tenant never edits the trigger. Each type is off by default and has a per-type switch with a start time (claude/14 219, 231; M6-12).
+3. T1, T2 and T5 to T10 are ordinary tenant workflows, seeded as drafts in dental tenants and published one by one (PADR-051). §5.1 rows 6-9 are T5, T7, T8 and T9.
+4. Layers:
+   - Core platform capability: the notification-type mechanism (switch, start time, backfill, cutover screen).
+   - Domain logic (Booking and Messaging, in code): the five types and their triggers.
+   - Tenant configuration: wording, timing within bounds, Locations, switch and start time.
+   - Reusable platform capability: the workflow engine they run on.
+   - Vertical module (dental): the default wording and the drafts T1, T2, T5-T10.
+   - No tenant can add a notification type.
+Text that changes:
+- 05e 281: add "The notification types are exactly claude/14 §5.1 rows 1-5 (T3 and T4 are their template forms); every other starter template is an ordinary tenant workflow seeded as a draft."
+- claude/14 219 (§5.2 step 2): "built-in notifications, if any (gap 3), are off too" becomes "the five notification types (PADR-082 point 1) are off too".
+- claude/14 231: "Dental workflow templates, seeded as drafts" becomes "... seeded as drafts, except T3 and T4, which are notification types".
+- claude/14 241 (T3, last column): "workflow vs built-in (gap 3)" becomes "notification type (PADR-082)".
+- claude/14 253: "T3 (if it is a workflow)" becomes "T3 and T4 as notification types".
+- This point refines PADR-062 and updates the stale "(gap 3)" / "if it is a workflow" mentions at claude/14 219,
+  241 and 253. claude/14 §10 (lines 396-397) already routed gaps 3 and 7 to PADR-062 and PADR-065 on 2026-10-15,
+  and PADR-062 (05e 281) already names the five types; what was actually open was the sorting of T1-T10 and the
+  stale text this point corrects, not an unclosed gap. (Independent review, 2026-11-28: the line range 370-388 is
+  all of claude/14 §9.2, not gap 3 alone — gap 3 is line 376, gap 7 is line 380.)
+
+**Point 2 (owner item 4): what counts against the automation allowance.** Amends PADR-022 (refines Q-022 decision 4).
+1. One unit is counted per executed action step: a message actually accepted for sending, a Task created, a field or stage changed, an assignment, a staff notification, a tag or list change.
+2. Waits, conditions, guards and exits count nothing. A run counts nothing by itself. A delivery attempt or retry counts nothing extra.
+3. A unit is recorded once per PADR-051 execution key, in the same transaction that records the effect. So these count zero: a deduplicated retry; a step blocked by consent, category or template health; a step dropped by the per-conversation cap (05e 323) or the first-7-days cap; a step that expired under `drop_after`.
+4. A step held under `drop_after` while the allowance is exhausted counts nothing until it actually runs.
+5. A send of one of the five notification types never counts, and neither does the PADR-048 staff Task that replaces a blocked notification send. Continuation on exhaustion stays exactly as Q-022 decision 4 already states it, unchanged by this point: any action whose **effective message category is transactional** (platform-defined, never set by the tenant) keeps sending. What this point adds, on top of that unchanged continuation rule, is narrower: the counting *exemption* (never counted at all, not merely continued) applies only to the five platform-defined notification types, not to every transactional-category send. A tenant's own workflow that sends a transactional-category utility template still continues sending under Q-022, but it is still counted. (Independent review, 2026-11-28: the original wording presented the counting exemption as if Q-022 already said it; Q-022's own rule is about who sets the category, not about counting.)
+6. Campaigns (PADR-064): each recipient message counts one unit.
+7. The allowance is separate from the automation fairness rate (100 actions per minute per tenant, Part 2 462), the circuit breaker and the safety caps, and it does not replace them.
+8. Layers: core platform capability (the one plan-limit check and the usage counter). The values are plan data (PADR-022). Domain modules report the effect through their own commands. No tenant setting changes what counts.
+Text that changes:
+- Part 2 461 and 08 243: after "automation actions per month", add "counted as in PADR-082 point 2".
+- claude/14 213 "(Q-022 decision 4)" becomes "(Q-022 decision 4; counting per PADR-082 point 2)".
+
+**Point 3 (owner item 5): confirm-by-reply.** Amends PADR-065. Notes the scope of PADR-047 and PADR-061.
+1. Reminder templates carry quick-reply buttons "Confirm" and "Need to change" (PADR-065, unchanged).
+2. A reply is matched to the reminder through the replied-to message id and the platform's own send attempt. The button payload is a fixed value ("confirm" or "change") and never names a booking, a Contact or a tenant. The tenant and booking come from our own send record, as in PADR-081 item 5.
+3. A reply that cannot be matched becomes an inbox message for staff. So does a reply to a reminder for a slot that has since moved, and a reply after the booking's start.
+4. Scheduling Locations: "Confirm" sets the attendee to confirmed through Scheduling's own confirm command (the PADR-061 action), with origin `automation` and an idempotency key derived from the replied-to send. It applies only while the attendee is still pending and the booking still upcoming.
+5. Unite Locations: "Confirm" is recorded as an activity on the booking and creates a staff Task. Nothing is written to Unite. On Unite Locations the confirm action keeps returning 422 `field_owned_by_external_system` (PADR-061).
+6. Writing "confirmed" to Unite needs the live proof Q-046 B (the owner's) to show the status code. It then needs its own amendment adding a `confirm` kind to PADR-047, which today covers create, cancel and reschedule only.
+7. "Need to change" opens a staff Task on both kinds of Location and writes nothing automatically. The PADR-065 branch "or the assistant (if on)" is not built in M6. When the assistant milestone adds it, the staff Task is still created.
+8. Layers: core (Scheduling's confirm command, Messaging's reply matching). Vertical or integration adapter boundary (the Unite adapter writes nothing). Tenant configuration (the template wording and the buttons' labels). No tenant switch turns on writing to Unite.
+Text that changes:
+- 05e 297: "or writes the confirmation to the external system through PADR-047 (Unite status endpoint; verify the confirmed code in the Unite proof)" becomes "on Locations with an external system, records the reply as an activity on the booking and creates a staff Task; writing it to the external system waits for the Unite live proof (Q-046 B) and a PADR-047 amendment".
+- Same line: "'Need to change' opens a staff task or the assistant (if on)" becomes "'Need to change' always opens a staff Task and writes nothing automatically; an assistant hand-off may be added later on top of the Task".
+- claude/14 242 (T4, last column): "confirm-by-reply and writing it to Unite (7) → 'reply to confirm or change', staff act" becomes "confirm-by-reply built on Scheduling Locations; on Unite Locations activity plus staff Task (PADR-082 point 3)".
+- This point narrows PADR-065's Unite branch; it does not close claude/14 gap 7 by itself — claude/14 §10 (line
+  397) already routed gap 7 to PADR-065 on 2026-10-15.
+
+**Point 4 (owner item 6): the attempt is recorded before the provider call.** Amends PADR-051 (refines 05d 105 and the PADR-005 Stage 08 note, 05a 206); also refines the accepted PADR-081 item 6, which this point's wording differs from without having said so until this correction — see the note below. Closes 05f §7.1 row 21.
+1. The action step writes its action-attempt record and commits it in the step's own database transaction before calling the provider. The record holds:
+   - the PADR-051 execution key (the platform's own key, unique per tenant);
+   - the attempt number;
+   - the state `pending`, moving to `submitting` once the provider call is actually in flight — the same two-step
+     naming the Unite operation code already uses (`src/platform/unite/write.ts`), not a single `submitting` state
+     as an earlier draft of this point said. (Independent review, 2026-11-28: PADR-081 item 6, accepted
+     2026-11-21, already says "state `pending`, its own id, before the call"; this point must read the same way,
+     not introduce a second name for the same pre-call record.)
+   - the vendor's idempotency key or client reference, only where the adapter supports one.
+2. The provider call runs outside any database transaction. A second transaction then records the outcome, fenced by attempt (PADR-049). For Gallabox, the outcome is the provider's `202` id, plus `localMessageId` when present.
+3. A crash or timeout after the call: the reclaiming worker finds the stored attempt still `submitting` and treats it as `outcome_unknown`, never as "not sent" (05a 206 rule 2). It reconciles before anything else:
+   - An adapter with an idempotency key resends with the same key.
+   - An adapter with a stored provider id reads the status.
+   - With Gallabox and no stored id (no idempotency key, PADR-081 item 6): no automatic resend, an alert, and for a notification type a staff Task with the booking's deadline, as for a blocked transactional send (PADR-048).
+4. A step therefore never sends twice automatically. The price is that an unknown outcome may end as "not sent" plus an alert and a Task.
+5. Tasks, field changes and other internal effects stay idempotent on the execution key, in the owning module's transaction (05d 104, unchanged).
+6. Where the work runs: the due timer still enqueues the send in pool (a) (05d 96, unchanged). A4 gap (g) closes when M6-06's crash test passes.
+7. Layers: core platform capability (the attempt record, the work queue and the reconciliation). Each adapter declares whether it has a vendor key or a status read. No tenant configuration.
+Text that changes:
+- 05f 520 (row 21): "Decided with M6, when the first real messaging action exists; until then at-least-once with the vendor key stays. A4 keeps this gap bound to M6." becomes "Decided: PADR-082 point 4."
+- 05d 105: "attempt recorded before the provider call, provider message ID as proof" becomes "attempt recorded and committed in the step's own transaction before the provider call, carrying the execution key and any vendor key; the provider's message ID as proof; after a crash, an unknown outcome is reconciled, never blindly resent (PADR-082 point 4, PADR-081 item 6)".
+
+**Point 5 (owner item 7): the `withheld` state.** Refines PADR-074 Decision 3 and confirms Decision 5.
+1. A user-started work item whose handler finished, but whose result is held back at the completion and delivery fence because the Membership or the kind's permission is gone, ends in a new terminal state `withheld`, recorded with `last_error_code: 'membership_removed'`. (Independent review, 2026-11-28: "audited" overstates this — no `src/platform/audit` entry is written today, only the work item's own `last_error_code` column. Say "recorded with the reason code", not "audited", until an audit entry is added.)
+2. Work that never started keeps `dropped` with `membership_removed` (S17-09, unchanged).
+3. External effects already made stay recorded through their PADR-005 states.
+4. The build task name A2-F ("delivery fence", an M6 exit item) is confirmed.
+5. Build notes for M6-02:
+   - An expand migration widens the `platform.work_item` state CHECK (as 000011 did for `outcome_unknown`).
+   - The `work_item_finished` partial index is left unchanged (`where state in ('done', 'dropped')`, 000001):
+     nothing reads it yet (no pruner exists), and rebuilding it non-concurrently would lock the live work
+     queue for the whole build (migration-reviewer, 2026-11-28). When a pruner needs `withheld` in it, add a
+     second, wider index with `create index concurrently` in its own `--! no-transaction` migration instead.
+   - The registry outcome type gains `withheld`.
+   - The comment at `src/platform/work/index.ts` 316-317 is corrected (PADR-074).
+   - Built M6-02 (2026-11-28): the Membership half only, as a primitive (`ctx.deliverIn`), proven by test kinds.
+     "The kind's permission again" is not built — no `WorkKind` field today declares a permission to re-check
+     at delivery. No real product kind uses `deliverIn` yet (user-started kinds that hand over a result still
+     use plain `completeIn`, through a docstring convention, not an enforced check). **Per PADR-074 Decision 5,
+     this means A2-F, and so A2, stay PARTIAL, and no user-started kind that hands a result to a person may
+     ship before the permission half exists and a real kind is proven on `deliverIn`.** (Independent review,
+     2026-11-28: the original draft disclosed the missing permission half but not that Decision 5's condition
+     is therefore still unmet.)
+   - "A result that holds patient data is deleted" (PADR-074 Decision 3) is also not built; it is a further
+     open gap next to the permission half.
+   - Not proven by a test that actually mutates production code path: the Membership check inside `deliverIn`
+     (verified by reading and by a hang when `{lock:true}` is manually removed, 2026-11-28) and the
+     `completedAs` metrics fix now have tests (`a2-identity.test.ts`: "deliverIn holds a lock on the Membership
+     row..." and "a withheld result is reported to onOutcome as withheld...").
+6. Layers: core platform capability only, in `src/platform/work`. No tenant setting.
+Text that changes:
+- 05f 613-614: "the exact state name is chosen in the M6 task (no new state is decided here)" becomes "the item ends in the terminal state `withheld`, recorded with the reason code `membership_removed` (PADR-082 point 5)".
+- 05f 579-581: "One point waits for the owner's confirmation: naming the build task now as M6 exit item A2-F" becomes "The name A2-F is confirmed (PADR-082 point 5)".
+
+**Point 6 (owner item 10): the duplicate watch runs 14 days.** Confirms PADR-062 (05e 284). Corrects claude/14.
+1. For each notification type, the duplicate watch after its cutover runs 14 days, as 05e 284 already says. It covers the daily per-type send report and the staff "patient got this twice" flag counted per type. The 7 days in claude/14 223 is an older mentor default and is overridden (precedence 05f > 05e > Part 2 > 05a-05d).
+2. The separate "next 7 days" of the cutover impact screen (05e 282) is a different number and is unchanged.
+3. Layers: core platform capability (the cutover screen). The length is a platform constant, not tenant configuration.
+Text that changes:
+- claude/14 223: "Duplicate watch, first 7 days (MENTOR DEFAULT)" becomes "Duplicate watch, first 14 days (PADR-062)".
+
+### Problem/Context
+
+M6 builds the workflow engine's real actions, the notification types and the automation allowance. Six questions had no accepted answer, or two documents disagreed:
+- No text sorts T1-T10 into notification types and drafts (claude/14 241, 253; gap 3).
+- "Automation action" has no counting definition; claude/14 213 cites Q-022 decision 4, which defines what continues, not what counts.
+- PADR-065 writes the confirmation to Unite, but PADR-047 covers only create, cancel and reschedule, and the Unite status code is unproven (Q-046 B).
+- 05f §7.1 row 21 deferred the attempt-before-call rule to M6, and PADR-081 later found that Gallabox has no idempotency key.
+- PADR-074 left the state name for a withheld result to M6.
+- claude/14 says a 7-day duplicate watch where PADR-062 says 14 days.
+
+### Alternatives
+
+- **Point 1.** (a) All ten as free tenant workflows. Strongest case: one mechanism and full flexibility. Rejected: PADR-062 makes booking notifications protected, and a tenant could break the trigger of a patient-safety message. (b) Also make T6 and the no-show follow-up (row 6) notification types. Strongest case: they follow bookings too. Rejected: they are follow-ups (deferrable) or internal Tasks, not the one-sender booking messages of Q-016.
+- **Point 2.**
+  - (a) Count per run. Strongest case: simple, and predictable for the admin. Rejected: a 20-step run costs the same as a 1-step run, so the unit no longer tracks cost or load.
+  - (b) Count per delivery attempt. Strongest case: closest to the provider's bill. Rejected: retries are our fault, not the tenant's, and the tenant pays Meta directly (Q-022 decision 1).
+  - (c) Count notification types too, but never stop them. Strongest case: a truer usage figure. Rejected: clinics would see the allowance eaten by reminders they cannot turn down, and the "never stopped" rule would make the number meaningless for them.
+  - (d) Exempt every transactional-category send from counting, not only the five notification types. Rejected: since M4-10, `crm_app` can set a template's `platform_category` while it awaits Meta's classification (PROOFS.md A10), so a wider exemption by category alone would be easier to reach for than intended. This concern rests on that build behaviour, not on Q-022's own text.
+- **Point 3.** (a) Write "confirmed" to Unite now through the status endpoint, as PADR-065 says. Strongest case: the clinic sees it in Unite without staff work. Rejected for now: the confirmed code is unproven, and a wrong status written to the system of record is worse than a Task. (b) Do nothing on Unite Locations. Rejected: the patient's answer would be lost.
+- **Point 4.** (a) At-least-once with the vendor key, the interim rule. Strongest case: no extra write. Rejected: Gallabox has no key, so at-least-once means a possible double reminder. (b) Hold the database transaction open across the provider call. Rejected: a crash loses the record, and it ties up connections during network waits. (c) Automatic resend after an unknown outcome. Rejected: it can double-send to a patient.
+- **Point 5.** (a) Reuse `dropped` with a new reason. Strongest case: no migration. Rejected: support and metrics could no longer tell work that never ran from work that ran and was withheld. (b) `done` with a flag. Rejected: "done" would then mean two things (PADR-002 naming rule).
+- **Point 6.** (a) 7 days. Strongest case: shorter for the clinic. Rejected: the accepted, later text says 14, and a weekly booking pattern needs two cycles to show a duplicate.
+
+### Reason
+
+Each point follows an accepted rule and closes the gap the narrowest way:
+- PADR-062's protection belongs only to the one-sender booking messages.
+- The allowance unit follows the work the tenant chose and caused.
+- Nothing is written to the system of record before it is proven.
+- PADR-081's "duplicate sends are prevented by us" gets the same mechanism PADR-005 already uses for Unite.
+- A withheld result is a state of its own.
+- The later accepted text wins over the older plan text.
+
+### Trade-offs
+
+- Point 1: tenants cannot build their own variant of a reminder trigger.
+- Point 2: usage is harder to predict per run. The counter adds one write per executed step.
+- Point 3: on Unite Locations, staff do the confirmation by hand until Q-046 B.
+- Point 4: one extra committed write before every send. An unknown outcome with Gallabox ends as "not sent" plus a Task, rather than a possible duplicate.
+- Point 5: a migration and one more state to handle in reports and retention.
+- Point 6: a longer watch for the admin.
+
+### Risks
+
+- A new action kind added without reporting its unit, so usage is under-counted. Mitigation: the CI check on the action registry (PADR-051 risks) also checks that each kind declares how it counts.
+- A missed reminder after a crash with Gallabox and no stored id. Mitigation: an alert and a staff Task with the booking's deadline.
+- A forged or replayed button reply confirming someone else's booking. Mitigation: the match is through our own send record, never through the payload.
+- Unverified: how Gallabox delivers a template quick-reply tap. Its documentation shows only an `nfm_reply` interactive example. Until a live call shows it, an unrecognised shape is parked (PADR-081 item 5), and confirm-by-reply falls back to an inbox message for staff.
+- The usage counter as a hot row per tenant and month. At the fairness rate of 100 per minute this is small. It is measured in the load test.
+
+### Operational Impact
+
+- Usage per tenant on the quota dashboard, with the 80%, 95% and 100% notices (PADR-022).
+- An alert and a staff Task on every `outcome_unknown` send.
+- Activity and Task volume for Unite confirmations (watch it to size the case for Q-046 B).
+- The `withheld` count per kind on the work dashboard.
+- The 14-day cutover report.
+
+### Security/Scalability Impact
+
+- Security:
+  - The tenant, booking and attendee for a reply come only from our own send record; the payload carries no personal data.
+  - The attempt record holds ids and keys only, no message text or phone numbers (A11 scan).
+  - `withheld` results that hold patient data are deleted (PADR-039, unchanged).
+  - No tenant isolation change: every new row follows the standard RLS (PADR-003).
+- Scalability:
+  - One extra small write per send and per counted step.
+  - The provider call stays outside transactions, so connections are not held during network waits.
+
+### Future Migration Path
+
+- Writing the Unite confirmation: after Q-046 B, a PADR-047 amendment adds a `confirm` operation kind behind the same Unite adapter. The Unite activity-plus-Task path then becomes its fallback.
+- A second messaging adapter with an idempotency key (for example `meta_cloud`): point 4 then resends safely with the same key, with no change to the attempt record.
+- The usage counter can be sharded or turned into a ledger if measurements show contention.
+- New notification types are added only in code, by a platform release.
+
+### Sources
+
+Read 2026-11-28:
+- `docs/build/TASKS-M6.md` 27-45 (owner items) and 3-25.
+- 05e 182 and 280-297 (PADR-061, 062, 065) and 320-325 (PADR-051 safety additions).
+- 05d 75-170 (PADR-051).
+- 05b 101-127 (PADR-022); Part 2 459-463 (PADR-022 Stage 13 note); `docs/knowledge/08_CRM_OPEN_QUESTIONS.md` 232-251 (Q-022 decisions 1-4).
+- 05c 346-373 (PADR-047); 05a 205 (PADR-005 Stage 07 change) and 206 (the Stage 08 note).
+- 05f 520 (§7.1 row 21), 577-625 (PADR-074), 1312-1384 (PADR-081).
+- claude/14 191-254 (§5, §6).
+- `docs/status/GALLABOX-CONTRACT-FACTS.md` lines 22, 26-38, 63, 83, 104-116 (Gallabox documentation read 2026-11-19, Gallabox reply 2026-11-20; not re-read live today).
+- `src/platform/work/index.ts` 78, 314, 326; `migrations/committed/000001` 152, 175 and `000011` 15.
+
+Meta for Developers, read 2026-11-28 (vendor facts, re-check before templates are submitted):
+- Interactive Message Templates: a quick-reply button component with a developer `payload`, returned on tap. https://developers.facebook.com/docs/whatsapp/api/messages/message-templates/interactive-message-templates/
+- Button messages webhook reference: a tap arrives as type `button` with `button.payload`, and `context.id` points to the original message. https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/button/
+- Unverified: whether utility-category templates have any limit on quick-reply buttons.
+
+### Classification
+
+Build for launch:
+- point 1 (the five notification types and the drafts);
+- point 2 (counting through the one plan-limit check);
+- point 3 on Scheduling Locations, and the activity-plus-Task path on Unite Locations;
+- point 4;
+- point 5;
+- point 6.
+
+Design the seam now: the Unite `confirm` write behind the Unite adapter (waits for Q-046 B); the assistant hand-off for "Need to change".
+
+Not needed until measurements justify: sharding the usage counter.
