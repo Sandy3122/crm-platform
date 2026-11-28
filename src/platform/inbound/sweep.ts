@@ -193,7 +193,11 @@ export function inboundSweepKind(
       // the Page's read health, in its own short transaction: a write that fails is said, never thrown (M5-04 (v))
       const noteHealth = async (write: (tx: TenantTx) => Promise<void>): Promise<void> => {
         try {
-          await ctx.inTenant(write);
+          await ctx.inTenant(async (tx) => {
+            // fenced by attempt: a timed-out attempt that is still running never writes over a newer run (review 2026-11-28)
+            if (!(await ctx.stillClaimedIn(tx))) return;
+            await write(tx);
+          });
         } catch {
           alert?.healthNotWritten?.({ routeId });
         }
