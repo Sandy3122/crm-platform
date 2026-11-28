@@ -449,10 +449,14 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
     const removal = remove(A.tenantId, m.membershipId).then(() => {
       removed = true;
     });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(removed).toBe(false); // still blocked: the lock from deliverIn's check is held
-
-    lockGateProceed?.();
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      expect(removed).toBe(false); // still blocked: the lock from deliverIn's check is held
+    } finally {
+      // Always release the gate, even if the assertion above throws (a regression here must fail
+      // this test red, not hang the suite forever on an open transaction).
+      lockGateProceed?.();
+    }
     await pool.stop();
     await removal;
     expect(removed).toBe(true);
