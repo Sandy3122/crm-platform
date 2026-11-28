@@ -89,6 +89,9 @@ function ctx(tenant: Tenant, requestId: string, attempt: number, itemId: string 
     }),
     inTenant: (fn) => t.db.withTenant(tenant.tenantId, fn),
     completeIn: async () => undefined,
+    deliverIn: async (_tx, deliver) => {
+      await deliver();
+    },
     stillClaimedIn: async () => true,
     heartbeat: async () => true,
   };
