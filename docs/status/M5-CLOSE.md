@@ -115,4 +115,27 @@ M5-07 isolation audits and their fixes) are recorded in `docs/build/TASKS-M5.md`
 
 ## 5. Final run
 
-(filled in below after the full run)
+Two full `npm run ci` runs on this branch, both on the machine alone; no gate fails for a reason the work caused.
+
+**Run 1 (on `428ba90`, before the review fixes):** PASS lint, types, boundaries, repo rules, knowledge index, dependency
+audit, migrations + catalog, **isolation suite, proofs and tests (229 files, 3,828 tests, all passed: the three coverage
+proofs that were red since M3 are green)**, web build, web bundle budget (all JavaScript 484.09 kB against 550; entry
+chunk 138.37 kB against 170), telemetry privacy test, OpenAPI lint. FAIL: the browser gate, 6 of 1,972 tests; all six pass
+alone (37 passed).
+
+**Run 2 (on `2ec9cfb`, the final code and docs):** PASS the same eleven gates, plus the privacy scan (covered: app log,
+metrics, traces, errors; **not covered: postgres, keycloak**). FAIL: the backend stage, 30 of 3,835 tests in 8 files, all the
+known connection-limit flake ("remaining connection slots are reserved", 13 times in the log; the local PostgreSQL has
+`max_connections` 100 and the suite peaks near it): the 8 files pass alone (295 of 295, `--maxWorkers=2`). FAIL: the browser
+gate, 9 of 1,972; all nine pass alone (55 passed). Two of the nine are the new Meta keyboard tests (focus after Escape on
+the Remove dialog and after the Reconnect sheet): they failed in both full runs under that load, and passed alone and
+in a stress run (both tests, 12 repeats each, 6 workers: 24 of 24). Treat them as a flake candidate to watch; the focus fix
+itself could not be reproduced as broken (section 2).
+
+Also run on the final code: the M5 proof set five times (18 files, 267 tests, green every time, `PROOFS.md`); the exit demo
+three times (28 of 28); `test/m5-composition.test.ts` (7 of 7; red when the worker's `defaultLocation` line was removed).
+oasdiff was not run locally (no API contract change in this branch: the Meta Pages paths were added by PR #97 and the
+public form paths by PR #98).
+
+**What this does not prove:** live Meta (owner items 2 and 3); migration 000040 applied on a real deployment (item 1);
+the GitHub checks of the pull request.
