@@ -738,10 +738,51 @@ export interface WorkflowTable {
   trigger_event: string;
   definition: unknown;
   allow_chained: Generated<boolean>;
-  status: Generated<'active' | 'paused'>;
+  status: Generated<'draft' | 'active' | 'paused' | 'archived'>;
   pause_reason: string | null;
   version: Generated<number>;
   created_at: Timestamp;
+  draft_definition: unknown | null;
+  draft_trigger_event: string | null;
+  draft_allow_chained: boolean | null;
+  draft_updated_at: Timestamp | null;
+}
+
+export interface WorkflowVersionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  workflow_id: string;
+  version: number;
+  definition: unknown;
+  trigger_event: string;
+  allow_chained: boolean;
+  content_hash: string;
+  published_by: string | null;
+  published_at: Timestamp;
+}
+
+export interface WorkflowRunStepTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  run_id: string;
+  step_id: string;
+  outcome_code: string;
+  created_at: Timestamp;
+}
+
+export interface WorkflowRunFactView {
+  tenant_id: TenantId;
+  id: string;
+  workflow_id: string;
+  workflow_version: number;
+  entity_type: string;
+  entity_id: string;
+  origin: string;
+  chain_depth: number;
+  state: string;
+  reason: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 export interface WorkflowRunTable {
@@ -1714,8 +1755,11 @@ export interface DB {
   'platform.booking_resource': BookingResourceTable;
   'platform.booking_attendee': BookingAttendeeTable;
   'platform.workflow': WorkflowTable;
+  'platform.workflow_version': WorkflowVersionTable;
   'platform.workflow_run': WorkflowRunTable;
+  'platform.workflow_run_step': WorkflowRunStepTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
+  'platform.rv_workflow_run_fact': WorkflowRunFactView;
   'platform.referrer': ReferrerTable;
   'platform.inquiry': InquiryTable;
   'platform.inquiry_link': InquiryLinkTable;
