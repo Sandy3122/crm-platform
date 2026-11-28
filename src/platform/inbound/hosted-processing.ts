@@ -45,10 +45,16 @@ export async function storeHostedAnswers(
   tx: TenantTx,
   inboxId: string,
   answers: Record<string, unknown>,
+  /** the platform clock's time: the 30-day purge counts from it, so storage and retention use one clock */
+  storedAt?: Date,
 ): Promise<void> {
   await tx.db
     .insertInto('inbound.hosted_submission')
-    .values({ inbox_id: inboxId, answers: JSON.stringify(answers) })
+    .values({
+      inbox_id: inboxId,
+      answers: JSON.stringify(answers),
+      ...(storedAt ? { created_at: storedAt } : {}),
+    })
     .execute();
 }
 

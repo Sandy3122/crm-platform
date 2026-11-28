@@ -62,6 +62,7 @@ export async function acceptHostedSubmission(
         answers: s.answers,
         checkboxes: s.checkboxes,
       }),
+      deps.clock.now(),
     );
     await enqueueInboxProcessing(tx, deps.registry, deps.clock, stored.id, deps.correlationId);
     await scheduleHostedAnswersPurge(tx, deps.registry, deps.clock, deps.correlationId);
