@@ -252,6 +252,15 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     the drafter raised: Gallabox has no idempotency key, so a crash after a send with no stored id ends as "not
     sent" plus an alert and a staff Task, never an automatic resend.
 
+18. M6-03 (built 2026-11-28): two small items for the owner. (a) Add `platform.workflow_version` and
+    `platform.workflow_run_step` to the `APPEND_ONLY` list in `tools/checks/db-catalog.ts` (today their
+    immutability is proven by the grant and a test, not by the catalog gate — changes to `tools/checks/` need
+    your approval). Recommendation: yes, both tables are append-only by design. (b) PADR-051 (`05d` 170) says run
+    facts are "kept 13 months", but that cannot be read as the per-step history table, which the same decision
+    (`05d` 113-118) prunes at 90 days. Recommendation: `platform.workflow_run` (and so the `rv_workflow_run_fact`
+    view over it) is pruned at 13 months; `platform.workflow_run_step` (the per-step detail) at 90 days. M6-11
+    builds both pruners and needs this settled first.
+
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
 12. Ledsak comparison gaps (2026-10-25): scope IP Restrictions and Product Catalogue into M9 (both are tenant settings
