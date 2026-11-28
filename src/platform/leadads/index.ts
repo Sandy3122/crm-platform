@@ -18,6 +18,7 @@ export {
   type PageStatus,
   type PageView,
   pageAlert,
+  pageDefaultLocation,
   reconnectMetaPage,
   removeMetaPage,
   setMetaPageDefaultLocation,
