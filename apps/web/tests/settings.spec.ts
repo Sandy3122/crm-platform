@@ -277,6 +277,9 @@ test.describe('locations and integrations', () => {
     await expect(page.getByText('Planned: milestone M3')).toHaveCount(0);
     await expect(page.getByText('Planned: milestone M4').first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Open Unite EMR settings' })).toHaveAttribute('href', '/settings/integrations/unite');
+    // Meta Lead Ads and Website forms are set up on the Lead forms page (M5-09)
+    await expect(page.getByRole('link', { name: 'Open Meta Lead Ads settings' })).toHaveAttribute('href', '/settings/integrations/lead-forms');
+    await expect(page.getByRole('link', { name: 'Open Website forms settings' })).toHaveAttribute('href', '/settings/integrations/lead-forms');
     await expect(page.getByText(/connected/i)).toHaveCount(0);
     await expect(page.getByRole('button')).toHaveCount(await page.getByRole('button').count());
     await shot(page, 'settings-integrations');
