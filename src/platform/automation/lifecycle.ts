@@ -1,0 +1,282 @@
+// Workflow draft and publish lifecycle (PADR-051 `05d` 81-83, 89, 134-138; M6-03). A workflow row is the live,
+// currently-running copy; the `draft_*` columns hold an edit in progress that no run ever reads. Publishing snapshots
+// the draft into an immutable `platform.workflow_version` row (select+insert grant only — no update, no delete) and
+// copies it onto the live columns, so every in-flight run keeps reading the version it was pinned to at run creation
+// (see the single read site in `engine.ts`'s workflow-timer handler) even after a later publish changes the live copy.
+// Pause, resume and archive here are plain state changes only: what pause does to already-waiting runs, re-publish's
+// "cancel in-flight" option, and the version-compare on a late event are M6-05, not this file.
+import { createHash } from 'node:crypto';
+import { type AuditValue, audit } from '../audit/index.ts';
+import type { Clock } from '../clock/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
+import { ProblemError } from '../http/problems.ts';
+import type { Access, Actor } from '../policy/index.ts';
+import { hasChainCycle, validateDefinition, type WorkflowDefinition } from './engine.ts';
+import type { AutomationRegistry } from './registry.ts';
+
+export interface LifecycleDeps {
+  clock: Clock;
+  access: Access;
+  automation: AutomationRegistry;
+  actor: Actor;
+  correlationId: string;
+}
+
+async function auditWorkflow(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'actor' | 'correlationId'>,
+  action: string,
+  workflowId: string,
+  data: Record<string, AuditValue | AuditValue[]>,
+): Promise<void> {
+  // Every publish, pause and archive is audited (PADR-051 `05d` 138): IDs and codes only.
+  await audit(tx, {
+    actorType: deps.actor.kind,
+    actorId: deps.actor.id,
+    action,
+    entityType: 'workflow',
+    entityId: workflowId,
+    correlationId: deps.correlationId,
+    data,
+  });
+}
+
+/** A brand-new workflow, in `draft`, with no live definition and no pinned version yet: it can never run until
+ *  `publishDraft` is called. `version` starts at 0 (not the column default 1) so the first publish becomes
+ *  version 1, the same numbering a republish produces for version 2 and onward. */
+export async function createDraft(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'access' | 'automation'>,
+  clock: Clock,
+  input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
+): Promise<{ id: string }> {
+  await deps.access.require('workflows.manage');
+  // Validated at draft time too, not only at publish (isolation-auditor, 2026-11-28): a draft is still
+  // tenant data under RLS, but 000008's rule — step parameters are catalogue codes, never free text or
+  // personal data — must hold for every definition this table stores, draft or published.
+  validateDefinition(input.definition, input.triggerEvent, deps.automation);
+  try {
+    const now = clock.now();
+    const r = await tx.db
+      .insertInto('platform.workflow')
+      .values({
+        name: input.name,
+        // placeholder live columns: a draft never matches startRuns' `status = 'active'` filter, so these
+        // values are never read by a run; they exist only because the columns are not null.
+        trigger_event: input.triggerEvent,
+        definition: JSON.stringify({ steps: [] }),
+        allow_chained: false,
+        status: 'draft',
+        version: 0,
+        draft_definition: JSON.stringify(input.definition),
+        draft_trigger_event: input.triggerEvent,
+        draft_allow_chained: input.allowChained === true,
+        draft_updated_at: now,
+        created_at: now,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { id: r.id };
+  } catch (e) {
+    if ((e as { code?: string })?.code === '23505')
+      throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'duplicate' }] });
+    throw e;
+  }
+}
+
+/** Updates the draft columns only; never touches what a run reads. Any status (even `archived`? no — archived
+ *  is terminal and refuses an edit, since there is no path back to draft for an archived workflow in M6-03). */
+export async function editDraft(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'access' | 'automation'>,
+  clock: Clock,
+  workflowId: string,
+  input: { triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
+): Promise<void> {
+  await deps.access.require('workflows.manage');
+  validateDefinition(input.definition, input.triggerEvent, deps.automation);
+  const row = await tx.db
+    .selectFrom('platform.workflow')
+    .select('status')
+    .where('id', '=', workflowId)
+    .executeTakeFirst();
+  if (!row) throw new ProblemError('not_found');
+  if (row.status === 'archived')
+    throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'archived' }] });
+  await tx.db
+    .updateTable('platform.workflow')
+    .set({
+      draft_definition: JSON.stringify(input.definition),
+      draft_trigger_event: input.triggerEvent,
+      draft_allow_chained: input.allowChained === true,
+      draft_updated_at: clock.now(),
+    })
+    .where('id', '=', workflowId)
+    .execute();
+}
+
+/** Publishes the current draft: validates it, requires the publish permission(s), runs the cycle check against
+ *  every other live `active` workflow, writes one immutable `workflow_version` row, then copies that version onto
+ *  the live columns and bumps `workflow.version`. A `draft` workflow becomes `active`; `active` or `paused` stay
+ *  as they are (pause/resume are independent of publish, M6-03 design note). Refuses an empty or archived draft. */
+export async function publishDraft(
+  tx: TenantTx,
+  deps: LifecycleDeps,
+  workflowId: string,
+): Promise<{ id: string; version: number }> {
+  const row = await tx.db
+    .selectFrom('platform.workflow')
+    .select([
+      'id',
+      'name',
+      'status',
+      'version',
+      'draft_definition',
+      'draft_trigger_event',
+      'draft_allow_chained',
+    ])
+    .where('id', '=', workflowId)
+    .executeTakeFirst();
+  if (!row) throw new ProblemError('not_found');
+  if (row.status === 'archived')
+    throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'archived' }] });
+  if (row.draft_definition === null || row.draft_trigger_event === null)
+    throw new ProblemError('bad_request', { errors: [{ field: 'draft', code: 'empty' }] });
+
+  const definition = row.draft_definition as WorkflowDefinition;
+  const triggerEvent = row.draft_trigger_event;
+  const chained = row.draft_allow_chained === true;
+
+  // Permission before validation (isolation-auditor, 2026-11-28): a member without workflows.publish must
+  // get a plain 403, not 400 validation detail about a draft they are not allowed to publish anyway.
+  await deps.access.require('workflows.publish');
+  if (chained) await deps.access.require('workflows.publish_chained');
+  validateDefinition(definition, triggerEvent, deps.automation);
+  if (chained) {
+    const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
+      select name, trigger_event, definition from platform.workflow
+      where allow_chained and status = 'active' and id <> ${workflowId}`.execute(tx.db);
+    const all = [
+      ...others.rows.map((w) => ({
+        name: w.name,
+        triggerEvent: w.trigger_event,
+        emits: w.definition.emits ?? [],
+      })),
+      { name: row.name, triggerEvent, emits: definition.emits ?? [] },
+    ];
+    if (hasChainCycle(all))
+      throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
+  }
+
+  const now = deps.clock.now();
+  const serialized = JSON.stringify(definition);
+  const nextVersion = row.version + 1;
+  try {
+    await tx.db
+      .insertInto('platform.workflow_version')
+      .values({
+        workflow_id: workflowId,
+        version: nextVersion,
+        definition: serialized,
+        trigger_event: triggerEvent,
+        allow_chained: chained,
+        content_hash: createHash('sha256').update(serialized).digest('hex'),
+        published_by: deps.actor.kind === 'membership' ? deps.actor.id : null,
+        published_at: now,
+      })
+      .execute();
+  } catch (e) {
+    // Two publishes of the same draft racing: the loser's unique(workflow_id, version) insert fails. The
+    // version number was read from a stale row; the caller should retry (optimistic concurrency, no lock
+    // held across the whole publish — matches how `publishWorkflow`'s duplicate-name race is handled).
+    if ((e as { code?: string })?.code === '23505')
+      throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+    throw e;
+  }
+
+  const updated = await tx.db
+    .updateTable('platform.workflow')
+    .set({
+      definition: serialized,
+      trigger_event: triggerEvent,
+      allow_chained: chained,
+      version: nextVersion,
+      status: row.status === 'draft' ? 'active' : row.status,
+      draft_definition: null,
+      draft_trigger_event: null,
+      draft_allow_chained: null,
+      draft_updated_at: null,
+    })
+    .where('id', '=', workflowId)
+    .where('version', '=', row.version) // fenced: refuses if another publish already moved the version on
+    .executeTakeFirst();
+  if (updated.numUpdatedRows !== 1n)
+    throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+
+  await auditWorkflow(tx, deps, 'workflow.published', workflowId, {
+    trigger_event: triggerEvent,
+    chained,
+    version: nextVersion,
+    steps: definition.steps.length,
+  });
+  return { id: workflowId, version: nextVersion };
+}
+
+/** A fixed, auditable set of pause reasons — never free text (isolation-auditor, 2026-11-28): a route that let
+ *  staff type a reason could put a name or a phone number straight into `pause_reason` and the audit log. */
+export type PauseReason = 'manual' | 'circuit_breaker';
+
+/** Stops new runs starting and holds future ticks of waiting runs at the status check in the step executor
+ *  (unchanged logic, `engine.ts`); M6-05 covers re-evaluating held waits on resume. Publish permission covers
+ *  pause (PADR-051 `05d` 134). */
+export async function pauseWorkflow(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
+  workflowId: string,
+  reason: PauseReason = 'manual',
+): Promise<void> {
+  await deps.access.require('workflows.publish');
+  const r = await tx.db
+    .updateTable('platform.workflow')
+    .set({ status: 'paused', pause_reason: reason })
+    .where('id', '=', workflowId)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
+  await auditWorkflow(tx, deps, 'workflow.paused', workflowId, { reason: reason ?? null });
+}
+
+/** Resumes a paused workflow back to active. Re-evaluating held waits is M6-05. */
+export async function resumeWorkflow(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
+  workflowId: string,
+): Promise<void> {
+  await deps.access.require('workflows.publish');
+  const r = await tx.db
+    .updateTable('platform.workflow')
+    .set({ status: 'active', pause_reason: null })
+    .where('id', '=', workflowId)
+    .where('status', '=', 'paused')
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
+  await auditWorkflow(tx, deps, 'workflow.resumed', workflowId, {});
+}
+
+/** Archives a workflow: terminal in M6-03 (no un-archive). Stops new runs via the existing `status = 'active'`
+ *  filter in `startRuns`; "cancel in-flight" is M6-05. */
+export async function archiveWorkflow(
+  tx: TenantTx,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
+  workflowId: string,
+): Promise<void> {
+  await deps.access.require('workflows.publish');
+  const r = await tx.db
+    .updateTable('platform.workflow')
+    .set({ status: 'archived' })
+    .where('id', '=', workflowId)
+    .where('status', 'in', ['active', 'paused'])
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
+  await auditWorkflow(tx, deps, 'workflow.archived', workflowId, {});
+}
