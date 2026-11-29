@@ -5780,6 +5780,39 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/workflows:
+    get:
+      operationId: getWorkflowRunReport
+      tags: [Reports]
+      summary: Workflow runs by workflow, version, state and origin
+      description: >
+        Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and
+        `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by
+        workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and
+        chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published
+        run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says
+        when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first
+        month kept, and earlier months are pruned.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The run groups.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9628,6 +9661,31 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/FunnelBySourceRow' }
+    WorkflowRunRow:
+      type: object
+      required: [period, workflow_id, workflow_name, workflow_version, state, reason, origin, chain_depth, runs]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        workflow_id: { type: string }
+        workflow_name: { type: [string, 'null'] }
+        workflow_version: { type: integer }
+        state: { type: string }
+        reason: { type: [string, 'null'] }
+        origin: { type: string }
+        chain_depth: { type: integer }
+        runs: { type: integer }
+    WorkflowRunReport:
+      type: object
+      required: [data_as_of, truncated, retained_from, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: string }
+        truncated: { type: boolean }
+        retained_from: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowRunRow' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]
