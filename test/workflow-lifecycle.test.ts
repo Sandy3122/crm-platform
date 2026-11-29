@@ -25,7 +25,7 @@ import { ProblemError } from '../src/platform/http/problems.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createAccess, platformPermissions } from '../src/platform/policy/index.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
@@ -262,7 +262,7 @@ describe('M6-03 criterion 3: draft, publish, pause, resume, archive as plain sta
     ).toBe('active');
 
     await inTenant(A, adminA, (tx, access) =>
-      archiveWorkflow(tx, { access, actor: adminA, correlationId: uuidv7() }, id),
+      archiveWorkflow(tx, { access, actor: adminA, correlationId: uuidv7(), clock }, id),
     );
     expect(
       (
@@ -326,5 +326,110 @@ describe('M6-03 isolation', () => {
       sql<{ n: string }>`select count(*) as n from platform.workflow_version`.execute(tx.db),
     );
     expect(Number(noContext.rows[0]?.n)).toBe(0);
+  });
+});
+
+describe('M6-03 running without a workflow_version row (pre-M6-03 data, or a rolling deploy)', () => {
+  // Migrations run as crm_owner under FORCE RLS with no tenant context, so a migration-time backfill cannot
+  // see tenant data to backfill (migration-reviewer, 2026-11-28) — fixed in the engine instead: it falls back
+  // to the live platform.workflow row when a run's pinned version has no workflow_version row AND that
+  // pinned version still equals the workflow's current live version.
+
+  it('a workflow with no workflow_version row (as if published before M6-03) still runs its step from the live row', async () => {
+    const { id } = await inTenant(A, adminA, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: `legacy-${uuidv7()}`,
+        triggerEvent: 'm6.test_event',
+        definition: DEF('m6_act_v1'),
+      }),
+    );
+    await inTenant(A, adminA, (tx, access) =>
+      publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, id),
+    );
+
+    // Simulate pre-M6-03 data: delete the version row (crm_app has no delete grant on it by design, so
+    // this step runs as the owner role, exactly as a migration would) before any run is even created.
+    const owner = await t.raw('postgres');
+    await owner.query('delete from platform.workflow_version where workflow_id = $1', [id]);
+    const before = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.selectFrom('platform.workflow_version').select('id').where('workflow_id', '=', id).execute(),
+    );
+    expect(before).toHaveLength(0);
+
+    // A run created now still pins to the live version number (1), which has no row — exactly the
+    // fallback's trigger condition.
+    const entityId = uuidv7();
+    await t.db.withTenant(A.tenantId, (tx) =>
+      bus.emit(tx, {
+        type: 'm6.test_event',
+        origin: 'user',
+        entityType: 'm6_entity',
+        entityId,
+        entityVersion: 1,
+        correlationId: uuidv7(),
+      }),
+    );
+    await drain();
+    const run = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select(['state', 'workflow_version'])
+        .where('entity_id', '=', entityId)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(run).toEqual({ state: 'completed', workflow_version: 1 });
+  });
+
+  it('a run pinned to an OLDER version than the live one, with no row to prove what that version was, still dead-letters', async () => {
+    const { id } = await inTenant(A, adminA, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: `stale-pin-${uuidv7()}`,
+        triggerEvent: 'm6.test_event',
+        definition: DEF('m6_act_v1'),
+      }),
+    );
+    await inTenant(A, adminA, (tx, access) =>
+      publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, id),
+    );
+    await inTenant(A, adminA, (tx, access) =>
+      editDraft(tx, { access, automation }, clock, id, {
+        triggerEvent: 'm6.test_event',
+        definition: DEF('m6_act_v2'),
+      }),
+    );
+    await inTenant(A, adminA, (tx, access) =>
+      publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, id),
+    );
+    // Live workflow is now on version 2. Delete version 1's row, leaving no record of it.
+    const owner = await t.raw('postgres');
+    await owner.query('delete from platform.workflow_version where workflow_id = $1 and version = 1', [id]);
+
+    const runId = uuidv7();
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`insert into platform.workflow_run
+            (id, workflow_id, workflow_version, entity_type, entity_id, trigger_event_id,
+             trigger_entity_version, origin, chain_depth, state, correlation_id, created_at, updated_at)
+          values (${runId}, ${id}, 1, 'm6_entity', ${uuidv7()}, ${uuidv7()}, 1, 'user', 0, 'waiting',
+                  ${uuidv7()}, ${clock.now()}, ${clock.now()})`.execute(tx.db),
+    );
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'workflow.timer',
+        correlationId: uuidv7(),
+        refType: 'workflow_run',
+        refId: runId,
+      }),
+    );
+    await drain();
+    const run = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select('state')
+        .where('id', '=', runId)
+        .executeTakeFirstOrThrow(),
+    );
+    // Still 'waiting': the item dead-lettered (errorCode workflow_version_not_found) rather than silently
+    // running the wrong (live, version-2) definition for a run genuinely pinned to version 1.
+    expect(run.state).toBe('waiting');
   });
 });

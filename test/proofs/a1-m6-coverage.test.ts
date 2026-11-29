@@ -186,9 +186,8 @@ describe('A1 M6 tables (M6-03)', () => {
       t.db.withTenant(B.tenantId, (tx) =>
         sql`insert into platform.workflow_version
               (workflow_id, version, definition, trigger_event, allow_chained, content_hash, published_at)
-            values (${A.workflowId}, 99, '{"steps":[]}', 'a1m6.other_event', false, 'h', ${clock.now()})`.execute(
-          tx.db,
-        ),
+            values (${A.workflowId}, 99, '{"steps":[]}', 'a1m6.other_event', false,
+                    ${'0'.repeat(64)}, ${clock.now()})`.execute(tx.db),
       ),
     ).rejects.toThrow(/foreign key/);
     await expect(
