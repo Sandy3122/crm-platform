@@ -5596,6 +5596,65 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/referrals:
+    get:
+      operationId: getReferralReport
+      tags: [Reports]
+      summary: The referral report for one month
+      description: >
+        Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a
+        first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and
+        existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open
+        month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a
+        closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the
+        +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through
+        the normal Inquiry list.
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The referral report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReferralReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/referrals/{month}/close:
+    post:
+      operationId: closeReferralMonth
+      tags: [Reports]
+      summary: Close a month of the referral report
+      description: >
+        Needs `referral_report.close`. Freezes the month with the IDs behind each count; it is never rewritten, and later
+        changes appear as +1 / -1 lines in the next open month. Only a finished month can be closed (the current or a
+        future month is a 400). Closing a closed month changes nothing and answers `closed: false`. A repeat with the same
+        `Idempotency-Key` returns the first answer.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: month
+          in: path
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: Whether this call closed the month.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReferralMonthClosed' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9296,6 +9355,56 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/FunnelRow' }
+    ReferralCounts:
+      type: object
+      required: [new, existing]
+      additionalProperties: false
+      properties:
+        new: { type: integer }
+        existing: { type: integer }
+    ReferralRow:
+      type: object
+      required: [referrer_id, enquiries, booked, attended]
+      additionalProperties: false
+      properties:
+        referrer_id: { type: [string, 'null'] }
+        enquiries: { $ref: '#/components/schemas/ReferralCounts' }
+        booked: { $ref: '#/components/schemas/ReferralCounts' }
+        attended: { $ref: '#/components/schemas/ReferralCounts' }
+    ReferralAdjustment:
+      type: object
+      required: [source_month, referrer_id, step, patient_kind, delta]
+      additionalProperties: false
+      description: >
+        Earlier closed months' late changes, summed per source month, referrer, step and patient kind (a group that nets
+        to zero is left out). Counts only: the patients behind a line are not named here.
+      properties:
+        source_month: { type: string }
+        referrer_id: { type: [string, 'null'] }
+        step: { type: string, enum: [enquiries, booked, attended] }
+        patient_kind: { type: string, enum: [new, existing] }
+        delta: { type: integer }
+    ReferralReport:
+      type: object
+      required: [month, closed, data_as_of, data, adjustments]
+      additionalProperties: false
+      properties:
+        month: { type: string }
+        closed: { type: boolean }
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ReferralRow' }
+        adjustments:
+          type: array
+          items: { $ref: '#/components/schemas/ReferralAdjustment' }
+    ReferralMonthClosed:
+      type: object
+      required: [month, closed]
+      additionalProperties: false
+      properties:
+        month: { type: string }
+        closed: { type: boolean }
     UniteCredentials:
       type: object
       required: [app_id, app_key]
