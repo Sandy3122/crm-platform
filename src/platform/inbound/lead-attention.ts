@@ -83,6 +83,27 @@ type Row = {
  * The tenant's stuck leads, the dead ones first, then the oldest first (they waited longest). `now` comes from the
  * platform clock; an entry received after `now - ATTENTION_GRACE_MS` is not listed.
  */
+/**
+ * How many leads are stuck and when the oldest arrived: the same definition as the list (unprocessed, older than the grace
+ * period), read from the partial index of unprocessed entries, with no work-item join. The list's `total` is this count.
+ */
+export async function countLeadsNeedingAttention(
+  tx: TenantTx,
+  now: Date,
+): Promise<{ total: number; oldestReceivedAt: Date | null }> {
+  const cutoff = new Date(now.getTime() - ATTENTION_GRACE_MS);
+  const r = await sql<{ n: string; oldest: Date | null }>`
+    select count(*)::text as n, min(received_at) as oldest
+      from inbound.inbox
+     where not processed
+       and system in ('meta_leadgen', 'hosted_form')
+       and received_at < ${cutoff}`.execute(tx.db);
+  return {
+    total: Number(r.rows[0]?.n ?? 0),
+    oldestReceivedAt: r.rows[0]?.oldest ? new Date(r.rows[0].oldest) : null,
+  };
+}
+
 export async function listLeadsNeedingAttention(
   tx: TenantTx,
   now: Date,
@@ -115,12 +136,7 @@ export async function listLeadsNeedingAttention(
       left join latest w on w.ref_id = s.id
      order by (w.state in ('dead', 'outcome_unknown')) desc nulls last, s.received_at asc, s.id asc
      limit ${limit}`.execute(tx.db);
-  const total = await sql<{ n: string }>`
-    select count(*)::text as n
-      from inbound.inbox
-     where not processed
-       and system in ('meta_leadgen', 'hosted_form')
-       and received_at < ${cutoff}`.execute(tx.db);
+  const { total } = await countLeadsNeedingAttention(tx, now);
   return {
     items: r.rows.map((x) => {
       const status = statusOf(x.state);
@@ -137,7 +153,7 @@ export async function listLeadsNeedingAttention(
         nextTryAt: status === 'waiting' ? x.not_before : null,
       };
     }),
-    total: Number(total.rows[0]?.n ?? 0),
+    total,
   };
 }
 

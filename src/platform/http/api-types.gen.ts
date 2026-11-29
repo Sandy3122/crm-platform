@@ -2619,6 +2619,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/queues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What waits for a person, in every queue the caller may open
+         * @description Needs `reports.view`. One answer for the day-one queues: the Unite sync's `needs_attention`, `missing` and `possible_rebooking` (and `sync_other` for every other open kind), leads that need attention (`lead_attention`), form answers no mapping takes (`unmapped_answers`), threads held because the sender could not be identified (`unresolved_identity`, by the caller's Locations), dead work items by who owns the dead letter (`dead_clinic_needs_attention` with `integrations.view`, `dead_tenant_admin` with `integrations.manage`; the platform's own dead letters are never in a tenant's answer) and `import_review`, which says `not_available` until import tooling exists. The sync, lead, unmapped and dead-item queues need `integrations.view` for the whole tenant, as the lists they point to do. A queue the caller may not open is absent, never a zero. `count` is the number of items the caller may open (a held record is never counted for someone who may not see it), `capped` means at least that many, `oldest_at` is when the oldest arrived, and `path` is the API path of the list (null where no cross-list exists). Ids, counts and times only. Read live: `data_as_of` is the moment of the read.
+         */
+        get: operations["getQueuesReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5126,6 +5146,19 @@ export interface components {
             truncated: boolean;
             retained_from: string;
             data: components["schemas"]["WorkflowRunRow"][];
+        };
+        QueueEntry: {
+            key: string;
+            /** @enum {string} */
+            status: "ok" | "not_available";
+            count: number | null;
+            capped: boolean;
+            oldest_at: string | null;
+            path: string | null;
+        };
+        QueuesReport: {
+            data_as_of: string;
+            data: components["schemas"]["QueueEntry"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11777,6 +11810,30 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getQueuesReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queues. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuesReport"];
+                };
+            };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
