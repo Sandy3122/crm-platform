@@ -3,7 +3,7 @@
 //      after the right is granted is accepted (both for publish and for resume)
 //   2. a run whose condition cannot be evaluated is stopped, fail closed, audited and logged, and sends nothing
 //   3. business hours use the Location's time zone and holidays on a controllable clock across a daylight-saving change
-// A real `blocked` run STATE needs a migration (M6-04b); until then the run is `exited` with a `blocked_*` reason. The
+// A run that cannot be judged is in the state `blocked` with a `blocked_*` reason (migration 000042). The
 // "notify the workflow owner" half waits for M6-10 (`notify_staff`); the audit row and the log line are what exist.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -665,7 +665,7 @@ describe('M6-04 criterion 2: a condition that is true lets the run act, false en
     );
     await startRun(T, rec);
     expect(acted).not.toContain(rec);
-    expect(await runOf(T, rec)).toEqual({ state: 'exited', reason: 'blocked_unknown_field' });
+    expect(await runOf(T, rec)).toEqual({ state: 'blocked', reason: 'blocked_unknown_field' });
     const audits = await t.db.withTenant(
       T.tenantId,
       async (tx) =>
