@@ -1527,3 +1527,150 @@ describe('A6.9 — the funnel by first-touch source adds up to the funnel, cohor
     expect((await sourceRows(b)).map((r) => r.dimension)).toEqual(['google_ads']);
   });
 });
+
+// ---- 10. one hand-counted world on the real commands (M7-09; A6 gaps e and h) ----------------------------------------------
+
+describe('A6.10 — the funnel, source, referral and outcome numbers equal a hand count on the real commands', () => {
+  type Row = {
+    kind: string;
+    period: string;
+    location_id: string;
+    dimension: string;
+    values: Record<string, unknown>;
+  };
+  const one = async (w: World, kind: string, period: string, dimension = '') =>
+    ((await snapshot(w)) as Row[]).find(
+      (r) =>
+        r.kind === kind && r.period === period && r.location_id === w.location && r.dimension === dimension,
+    )?.values as Record<string, any> | undefined; // biome-ignore lint/suspicious/noExplicitAny: loose rollup values
+
+  /**
+   * Four leads, counted by hand (the first-booked month is the month of the visit):
+   *   L1 created May 4, meta_ads, referrer, visit May 6, attended      L2 created May 20, meta_ads, referrer, visit Jun 2
+   *   L3 created Jun 3, website, no referrer, no visit                 L4 created Jun 4, walk_in, referrer, existing, visit Jun 9, attended
+   */
+  async function handWorld(name: string) {
+    const w = await world(name);
+    const ref = await referrer(w, 'Dr Hand Count');
+    const l1 = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-05-06',
+      attend: true,
+      source: 'meta_ads',
+      referrerId: ref,
+    });
+    const l2 = await journey(w, {
+      createdIso: '2026-05-20',
+      visitIso: '2026-06-02',
+      source: 'meta_ads',
+      referrerId: ref,
+    });
+    const l3 = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const l4 = await journey(w, {
+      createdIso: '2026-06-04',
+      visitIso: '2026-06-09',
+      attend: true,
+      source: 'walk_in',
+      referrerId: ref,
+      kind: 'existing',
+    });
+    await drain();
+    return { w, ref, l1, l2, l3, l4 };
+  }
+
+  it('matches the hand count on every kind, then moves by exactly one step when a visit is attended', async () => {
+    const { w, ref, l2 } = await handWorld('hand');
+    const f = (await funnel(w, w.admin)).rows;
+    const fr = (period: string) => f.find((r) => r.period === period && r.locationId === w.location);
+    expect([fr('2026-05-01')?.inquiries, fr('2026-05-01')?.booked, fr('2026-05-01')?.attended]).toEqual([
+      2, 1, 1,
+    ]);
+    expect([fr('2026-06-01')?.inquiries, fr('2026-06-01')?.booked, fr('2026-06-01')?.attended]).toEqual([
+      2, 2, 1,
+    ]);
+    // by source: activity and cohort
+    expect((await one(w, 'funnel_source', '2026-05-01', 'meta_ads'))?.activity).toEqual({
+      inquiries: 2,
+      booked: 1,
+      attended: 1,
+    });
+    expect((await one(w, 'funnel_source', '2026-05-01', 'meta_ads'))?.cohort).toEqual({
+      inquiries: 2,
+      booked: 2,
+      attended: 1,
+    });
+    expect((await one(w, 'funnel_source', '2026-06-01', 'walk_in'))?.activity).toEqual({
+      inquiries: 1,
+      booked: 1,
+      attended: 1,
+    });
+    expect((await one(w, 'funnel_source', '2026-06-01', 'website'))?.activity).toEqual({
+      inquiries: 1,
+      booked: 0,
+      attended: 0,
+    });
+    // referral credit, new and existing
+    const may = await one(w, 'referral_counts', '2026-05-01', ref);
+    expect([may?.enquiries, may?.booked, may?.attended]).toEqual([
+      { new: 2, existing: 0 },
+      { new: 1, existing: 0 },
+      { new: 1, existing: 0 },
+    ]);
+    const june = await one(w, 'referral_counts', '2026-06-01', ref);
+    expect([june?.enquiries, june?.booked, june?.attended]).toEqual([
+      { new: 0, existing: 1 },
+      { new: 1, existing: 1 },
+      { new: 0, existing: 1 },
+    ]);
+    expect((await one(w, 'referral_counts', '2026-06-01', ''))?.enquiries).toEqual({ new: 1, existing: 0 });
+    // outcomes: all four are open
+    expect(await one(w, 'inquiry_outcome', '2026-05-01')).toMatchObject({
+      total: 2,
+      open: 2,
+      won: 0,
+      lost: 0,
+    });
+    expect(await one(w, 'inquiry_outcome', '2026-06-01')).toMatchObject({ total: 2, open: 2 });
+
+    // L2's visit is attended (in June): attended moves by exactly one in each kind that counts it
+    await inTenant(w, (tx) =>
+      recordAttendance(
+        tx,
+        { clock, sourceOf: () => source, events: ev() },
+        { bookingId: l2.bookingId as string, attendeeId: l2.attendeeId as string, action: 'attended' },
+      ),
+    );
+    await drain();
+    const after = (await funnel(w, w.admin)).rows.find(
+      (r) => r.period === '2026-06-01' && r.locationId === w.location,
+    );
+    expect([after?.inquiries, after?.booked, after?.attended]).toEqual([2, 2, 2]);
+    expect((await one(w, 'funnel_source', '2026-06-01', 'meta_ads'))?.activity).toEqual({
+      inquiries: 0,
+      booked: 1,
+      attended: 1,
+    });
+    expect((await one(w, 'funnel_source', '2026-05-01', 'meta_ads'))?.cohort).toEqual({
+      inquiries: 2,
+      booked: 2,
+      attended: 2,
+    });
+    expect((await one(w, 'referral_counts', '2026-06-01', ref))?.attended).toEqual({ new: 1, existing: 1 });
+  });
+
+  it('a full rebuild from the views reproduces every kind, with no event and no dirty row', async () => {
+    const { w } = await handWorld('hand-rebuild');
+    const built = await snapshot(w);
+    expect(built.length).toBeGreaterThan(8);
+    const eventsBefore = await count(w, 'platform.business_event');
+    await inTenant(w, async ({ db }) => {
+      await sql`delete from platform.rollup`.execute(db);
+      await sql`delete from platform.rollup_dirty`.execute(db);
+    });
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect(await snapshot(w)).toEqual(built);
+    expect(await count(w, 'platform.business_event')).toBe(eventsBefore);
+    expect(await count(w, 'platform.rollup_dirty')).toBe(0);
+  });
+});
