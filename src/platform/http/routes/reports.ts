@@ -13,17 +13,21 @@ import {
   FUNNEL_ACTIVITY,
   FUNNEL_SOURCE,
   INQUIRY_OUTCOME,
+  PLATFORM_QUEUE_SOURCES,
+  type QueueSource,
   REFERRAL_COUNTS,
   readFunnel,
   readFunnelBySource,
   readInquiryOutcomeRange,
   readPortfolio,
+  readQueues,
   readReferralReport,
   readWorkflowRuns,
   referralWatermark,
   reportCacheKey,
   reportEtag,
 } from '../../reporting/index.ts';
+import type { WorkRegistry } from '../../work/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { tenantsToTry, usableMembership } from '../session.ts';
@@ -37,6 +41,10 @@ export interface ReportRouteDeps {
   /** the portfolio view reads one tenant at a time, outside the request's own transaction */
   db: Database;
   catalogue: PermissionCatalogue;
+  /** the work kinds, to say who owns a dead item */
+  registry?: WorkRegistry;
+  /** queues modules own (the platform's own are always there) */
+  queueSources?: QueueSource[];
   /** the platform switch; false (the default) hides revenue in every report, whatever the viewer may see */
   revenueVisible?: boolean;
 }
@@ -678,6 +686,60 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
             origin: r.origin,
             chain_depth: r.chainDepth,
             runs: r.runs,
+          })),
+        };
+      });
+    },
+  );
+
+  // ---- operational queues (PADR-052 dashboard 1): what waits for a person, how long, and where the list opens -----------
+
+  const queueSources = [...PLATFORM_QUEUE_SOURCES, ...(deps.queueSources ?? [])];
+  app.get(
+    '/v1/reports/queues',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: 'string' },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['key', 'status', 'count', 'capped', 'oldest_at', 'path'],
+                  properties: {
+                    key: { type: 'string' },
+                    status: { type: 'string' },
+                    count: { type: ['integer', 'null'] },
+                    capped: { type: 'boolean' },
+                    oldest_at: { type: ['string', 'null'] },
+                    path: { type: ['string', 'null'] },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const now = deps.clock.now();
+        const queues = await readQueues(tx, access, queueSources, { now, registry: deps.registry });
+        return {
+          data_as_of: now.toISOString(),
+          data: queues.map((q) => ({
+            key: q.key,
+            status: q.status,
+            count: q.count,
+            capped: q.capped,
+            oldest_at: q.oldestAt ? q.oldestAt.toISOString() : null,
+            path: q.path,
           })),
         };
       });
