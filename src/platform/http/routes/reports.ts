@@ -19,6 +19,7 @@ import {
   readInquiryOutcomeRange,
   readPortfolio,
   readReferralReport,
+  readWorkflowRuns,
   referralWatermark,
   reportCacheKey,
   reportEtag,
@@ -606,6 +607,80 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
         };
       });
       return out === NOT_MODIFIED ? reply.code(304).send() : out;
+    },
+  );
+
+  // ---- workflow run analytics (PADR-052, 051): from the published run-fact view, per month, ids and codes only ----------
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/workflows',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'truncated', 'retained_from', 'data'],
+            properties: {
+              data_as_of: { type: 'string' },
+              truncated: { type: 'boolean' },
+              retained_from: { type: 'string' },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'workflow_id',
+                    'workflow_name',
+                    'workflow_version',
+                    'state',
+                    'reason',
+                    'origin',
+                    'chain_depth',
+                    'runs',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    workflow_id: { type: 'string' },
+                    workflow_name: { type: ['string', 'null'] },
+                    workflow_version: { type: 'integer' },
+                    state: { type: 'string' },
+                    reason: { type: ['string', 'null'] },
+                    origin: { type: 'string' },
+                    chain_depth: { type: 'integer' },
+                    runs: { type: 'integer' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const report = await readWorkflowRuns(tx, access, { clock: deps.clock }, range);
+        return {
+          data_as_of: report.dataAsOf.toISOString(),
+          truncated: report.truncated,
+          retained_from: report.retainedFrom,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            workflow_id: r.workflowId,
+            workflow_name: r.workflowName,
+            workflow_version: r.workflowVersion,
+            state: r.state,
+            reason: r.reason,
+            origin: r.origin,
+            chain_depth: r.chainDepth,
+            runs: r.runs,
+          })),
+        };
+      });
     },
   );
 }
