@@ -2,6 +2,7 @@ export * from './engine.ts';
 export * from './etag.ts';
 export * from './funnel.ts';
 export * from './outcome.ts';
+export * from './queues.ts';
 export * from './read.ts';
 export * from './rollups.ts';
 export * from './source.ts';
