@@ -27,6 +27,7 @@ const action: ActionDef = {
   expiry: { dropAfterMs: 3_600_000 },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'messaging',
+  permissions: ['tasks.manage'],
 };
 
 describe('trigger and action registry', () => {
@@ -51,8 +52,20 @@ describe('trigger and action registry', () => {
     ['an export action', { ...action, kind: 'export' as never }],
     ['an HTTP action', { ...action, kind: 'http_request' as never }],
     ['no owning module to write through', { ...action, writesVia: '' }],
+    ['no permissions field', { ...action, permissions: undefined as never }],
+    ['no permission and no reason', { ...action, permissions: [] }],
+    ['no permission and a too-short reason', { ...action, permissions: [], noPermissionReason: 'none' }],
+    ['a malformed permission name', { ...action, permissions: ['Tasks Manage'] }],
   ])('refuses an action with %s', (_n, bad) => {
     expect(() => new AutomationRegistry().registerAction(bad)).toThrow();
+  });
+  it('accepts an action with no permission when it says why', () => {
+    const r = new AutomationRegistry().registerAction({
+      ...action,
+      permissions: [],
+      noPermissionReason: 'only reads a record the run already holds',
+    });
+    expect(r.actions()).toHaveLength(1);
   });
   it('refuses the same name twice', () => {
     expect(() => new AutomationRegistry().registerTrigger(trigger).registerTrigger(trigger)).toThrow(
