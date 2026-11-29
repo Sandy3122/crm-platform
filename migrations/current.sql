@@ -10,12 +10,6 @@
 
 set local lock_timeout = '5s';
 
-alter table platform.work_item
-  drop constraint if exists work_item_state_check,
-  add constraint work_item_state_check
-    check (state in ('ready', 'claimed', 'done', 'failed', 'dead', 'dropped', 'outcome_unknown', 'withheld'))
-    not valid;
-
 -- M6-03 (PADR-051 `05d` 81-83, 89, 113-118, 134-138, 170): workflow versions and lifecycle. Expand only.
 -- `platform.workflow` stays the live copy (its definition/trigger_event/allow_chained/version columns are what a
 -- run pins to and the event consumer reads); new draft_* columns hold an edit in progress, never touched by a run.
@@ -55,8 +49,11 @@ begin
     definition     jsonb not null check (jsonb_typeof(definition) = 'object'),
     trigger_event  text not null check (trigger_event ~ '^[a-z][a-z0-9_.]{2,63}$'),
     allow_chained  boolean not null,
-    content_hash   text not null check (length(content_hash) between 1 and 128),
-    published_by   uuid, -- a membership id; null for system/seeded publishes (no foreign key: see PADR-003 note)
+    content_hash   text not null check (content_hash ~ '^[0-9a-f]{64}$'), -- sha256 hex, as every writer uses
+    -- a membership id; null for system/seeded publishes. No foreign key, matching this codebase's other
+    -- "*_by" actor columns (e.g. none of them reference iam.membership either): row-level security on
+    -- iam.membership, not a foreign key, is what stops a cross-tenant id from being read back as real.
+    published_by   uuid,
     published_at   timestamptz not null,
     primary key (tenant_id, id),
     unique (tenant_id, workflow_id, version),
@@ -64,20 +61,6 @@ begin
   );
   call platform.protect_tenant_table('platform.workflow_version');
   grant select, insert on platform.workflow_version to crm_app;
-
-  -- Backfill (isolation-auditor, 2026-11-28): any workflow already published before this migration has no
-  -- workflow_version row yet, and the step executor now refuses to run a step with none (dead,
-  -- workflow_version_not_found) — a silent stop for every in-flight run on a database that is not empty.
-  -- published_by is left null for this backfill (no actor to attribute it to); published_at reuses the
-  -- workflow's own created_at, since that is the only time this build knows for a pre-existing publish.
-  insert into platform.workflow_version
-    (tenant_id, workflow_id, version, definition, trigger_event, allow_chained, content_hash, published_by,
-     published_at)
-  select tenant_id, id, version, definition, trigger_event, allow_chained,
-         encode(sha256(definition::text::bytea), 'hex'), null, created_at
-    from platform.workflow
-    where status <> 'draft'
-  on conflict do nothing;
 
   -- per-step run history (PADR-051 05d 113-118): ids, codes and times only, pruned at 90 days by M6-11.
   create table platform.workflow_run_step (
@@ -103,6 +86,34 @@ begin
   grant select on platform.rv_workflow_run_fact to crm_app;
 end
 $m603$ language plpgsql;
+
+-- No migration-time backfill for workflows published before this migration (migration-reviewer, 2026-11-28):
+-- migrations run as crm_owner under FORCE RLS with no app.tenant_id set, so any SELECT against
+-- platform.workflow (or even platform.tenant, to loop per tenant) sees zero rows — a migration genuinely
+-- cannot see tenant data to backfill, by the same isolation rule that keeps crm_owner from reading it live.
+-- Fixed in code instead (src/platform/automation/engine.ts): the step executor falls back to the live
+-- platform.workflow row when a run's pinned version has no workflow_version row AND the run's pinned version
+-- still equals the workflow's current live version (true for every such pre-existing workflow, since nothing
+-- has republished it since) — correct, not a pinning violation, because the live row IS that version's
+-- content in that case. Only a run pinned to an OLDER version than the live one, with no row to prove what
+-- that version was, is a genuine inconsistency, and that alone still dead-letters.
+
+-- M6-02 (PADR-074, PADR-082 point 5): a new terminal work-item state `withheld`. Moved here, right before
+-- schema_version(), deliberately last (migration-reviewer, 2026-11-28): this ALTER takes an ACCESS EXCLUSIVE
+-- lock on platform.work_item, the busiest table in the schema, held until commit; running it last keeps that
+-- lock's wall-clock duration to the time this one statement takes, not the whole of M6-03's DDL as well.
+-- (PADR-074's "the kind's permission again" is not built here: no WorkKind field declares a permission to
+-- re-check today; the fence re-checks Membership only. Open for a later task if a kind needs it.) Expand
+-- only: existing states unchanged; the new state is added to the check constraint only. The
+-- `work_item_finished` partial index is left as `where state in ('done', 'dropped')` (000001): nothing reads it
+-- today (no pruner exists yet, migration-reviewer 2026-11-28), and rebuilding it non-concurrently would take an
+-- ACCESS EXCLUSIVE lock on the live work queue for the whole build. When a pruner needs `withheld` in it, add a
+-- second, wider index with `create index concurrently` in its own `--! no-transaction` migration instead.
+alter table platform.work_item
+  drop constraint if exists work_item_state_check,
+  add constraint work_item_state_check
+    check (state in ('ready', 'claimed', 'done', 'failed', 'dead', 'dropped', 'outcome_unknown', 'withheld'))
+    not valid;
 
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 41';
