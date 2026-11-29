@@ -25,7 +25,9 @@ import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
 
 type Side = { tenantId: string; workflowId: string; runId: string };
-const EXPECTED = ['platform.workflow_version', 'platform.workflow_run_step'];
+const EXPECTED = ['platform.workflow_version', 'platform.workflow_run_step', 'platform.usage_counter'];
+// the retention pruner deletes these (PADR-084), so crm_app holds DELETE: isolation is row security alone
+const DELETABLE = ['platform.workflow_run_step'];
 const clock = new TestClock('2026-11-28T08:00:00Z');
 const catalogue = platformPermissions();
 const keys = testKeys();
@@ -174,13 +176,17 @@ describe('A1 M6 tables (M6-03)', () => {
       expect(b.length, `${table}: tenant B has rows`).toBeGreaterThan(0);
       expect(new Set(a.map((r) => r.tenant_id))).toEqual(new Set([A.tenantId]));
       expect(new Set(b.map((r) => r.tenant_id))).toEqual(new Set([B.tenantId]));
-      // Both tables are append-only by grant (immutable once published / never rewritten): crm_app has no
-      // DELETE privilege at all, which is a stronger isolation proof than "deleted zero rows of A's".
-      await expect(
-        t.db.withTenant(B.tenantId, ({ db }) =>
-          sql`delete from ${tbl} where tenant_id = ${A.tenantId}`.execute(db),
-        ),
-      ).rejects.toThrow(/permission denied/);
+      const attempt = t.db.withTenant(B.tenantId, ({ db }) =>
+        sql`delete from ${tbl} where tenant_id = ${A.tenantId}`.execute(db),
+      );
+      if (DELETABLE.includes(table)) {
+        // the pruner deletes this table: tenant B's attempt reaches none of A's rows (row security)
+        expect(Number((await attempt).numAffectedRows ?? 0)).toBe(0);
+      } else {
+        // never deleted by the application: crm_app has no DELETE privilege at all, a stronger proof than
+        // "deleted zero rows of A's"
+        await expect(attempt).rejects.toThrow(/permission denied/);
+      }
       expect((await rowsOf(A)).length).toBe(a.length);
     },
   );
@@ -205,7 +211,8 @@ describe('A1 M6 tables (M6-03)', () => {
   it('without a tenant context neither table is visible', async () => {
     const n = await t.db.withPlatform((tx) =>
       sql<{ n: string }>`select (select count(*) from platform.workflow_version)
-                            + (select count(*) from platform.workflow_run_step) as n`.execute(tx.db),
+                            + (select count(*) from platform.workflow_run_step)
+                            + (select count(*) from platform.usage_counter) as n`.execute(tx.db),
     );
     expect(Number(n.rows[0]?.n)).toBe(0);
   });
