@@ -20,16 +20,21 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { consumeOnce, type EventBus } from '../events/index.ts';
 import { ProblemError } from '../http/problems.ts';
+import { PLANS, type PlanLimits } from '../limits/index.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
+import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
+import { checkAutomationAllowance, recordAutomationAction } from './usage.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
 /** How soon a message step held by an open attention item looks again. */
 const HELD_RECHECK_MS = 5 * 60_000;
+/** How soon a step held by an exhausted plan allowance looks again (a new month, or a bigger plan, frees it). */
+const ALLOWANCE_RECHECK_MS = 60 * 60_000;
 /** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
 export const ATTENTION_HOLD_KINDS = ['missing', 'needs_attention', 'operation_unknown'] as const;
 
@@ -94,6 +99,11 @@ export interface EngineDeps {
   /** runs an action kind no module has registered an implementation for (`registerActionImpl`) */
   executor: ActionExecutor;
   breaker?: Breaker;
+  /**
+   * The tenant's plan limits (PADR-022). The plan table arrives with billing; until then every tenant is on plan 1,
+   * which is what this default does. Read inside the run's own tenant transaction.
+   */
+  planFor?: (tx: TenantTx) => Promise<PlanLimits>;
   /** receives `automation.run_blocked` and `automation.breaker_tripped`; the audit entries are written either way */
   log?: BoundLogger;
 }
@@ -321,6 +331,25 @@ export interface Engine {
 export function createWorkflowEngine(deps: EngineDeps): Engine {
   const { clock, registry, bus, automation } = deps;
   const breaker = deps.breaker ?? DEFAULT_BREAKER;
+  const planFor = deps.planFor ?? (async () => PLANS.plan1);
+  registry.register(historyPruneKind(clock, () => registry, deps.log));
+
+  /**
+   * One line of the run's per-step history (ids and codes only, `05d` 113-118). A step can be looked at again (a held
+   * step, a resumed run), so a line is written once per (run, step, code); the pruner removes them at 90 days.
+   */
+  const recordStep = async (tx: TenantTx, runId: string, stepId: string, code: string): Promise<boolean> => {
+    const r = await sql`insert into platform.workflow_run_step (run_id, step_id, outcome_code, created_at)
+              select ${runId}, ${stepId}, ${code}, ${clock.now()}
+              where not exists (select 1 from platform.workflow_run_step
+                                where run_id = ${runId} and step_id = ${stepId} and outcome_code = ${code})`.execute(
+      tx.db,
+    );
+    return Number(r.numAffectedRows ?? 0) > 0; // false: this line was written before
+  };
+  /** the pruner looks at a tenant 90 days after something happened in it, then re-arms itself from the data */
+  const armPrune = (tx: TenantTx, correlationId: string, now: Date) =>
+    armHistoryPrune(tx, registry, clock, correlationId, new Date(now.getTime() + STEP_RETENTION_DAYS * DAY));
 
   const bookingOf = async (tx: TenantTx, id: string) => {
     const r = await sql<{
@@ -344,11 +373,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   const finish = async (
     tx: TenantTx,
     runId: string,
-    state: 'completed' | 'exited' | 'dropped',
+    state: 'completed' | 'exited' | 'dropped' | 'blocked',
     reason: string | null,
   ) => {
-    await sql`update platform.workflow_run set state = ${state}, reason = ${reason}, updated_at = ${clock.now()}
-              where id = ${runId}`.execute(tx.db);
+    const now = clock.now();
+    const r = await sql<{ correlation_id: string }>`
+      update platform.workflow_run set state = ${state}, reason = ${reason}, updated_at = ${now}
+      where id = ${runId} returning correlation_id`.execute(tx.db);
+    if (r.rows[0]) await armPrune(tx, r.rows[0].correlation_id, now);
   };
 
   const limitFor = async (tx: TenantTx, wf: WorkflowRow, now: Date): Promise<number> => {
@@ -445,15 +477,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
              chain_depth, state, reason, correlation_id, created_at, updated_at)
           values (${wf.id}, ${wf.version}, ${ev.entity_type}, ${ev.entity_id}, ${ev.id}, ${ev.entity_version}, ${ev.origin},
-                  ${ev.chain_depth}, 'exited', 'chain_depth_exceeded', ${ev.correlation_id}, ${now}, ${now})
+                  ${ev.chain_depth}, 'blocked', 'chain_depth_exceeded', ${ev.correlation_id}, ${now}, ${now})
           on conflict do nothing
           returning id`.execute(tx.db);
-        if (blocked.rows[0])
+        if (blocked.rows[0]) {
+          await armPrune(tx, ev.correlation_id, now);
           deps.log?.warn('automation.run_blocked', {
             reason_code: 'chain_depth_exceeded',
             ref_id: wf.id,
             count: ev.chain_depth,
           });
+        }
         continue;
       }
       // PADR-046 (Stage 09 note): EVERY trigger of a sync-origin CANCELLATION waits out the grace hold, whatever the
@@ -476,6 +510,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         on conflict do nothing
         returning id`.execute(tx.db);
       const runId = ins.rows[0]?.id;
+      if (runId) await armPrune(tx, ev.correlation_id, now);
       if (!runId) continue; // same event twice, or this record already has a waiting run of this workflow
       await enqueue(tx, registry, clock, {
         kind: WORKFLOW_TIMER_KIND,
@@ -625,13 +660,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                       deadline = ${deadlineFor(anchor, step.offsetMs, wf.trigger_event)}, updated_at = ${now}
                       where id = ${run.id}`.execute(tx.db);
             if (now < due) return { status: 'reschedule' as const, notBefore: due };
+            await recordStep(tx, run.id, step.id, 'wait_over');
             continue;
           }
           if (step.type === 'condition') {
             // A condition lets the run go on only while it is true. It never sends: a false one ends the run
-            // (`condition_false`), and one that cannot be evaluated BLOCKS it (`blocked_*`): fail closed, audited,
-            // logged, never read as empty (`05d` 90). A real `blocked` run state needs a migration (M6-04b); until
-            // then the run is `exited` with the reason code, the same as a chain stopped at its depth.
+            // (`condition_false`), and one that cannot be evaluated BLOCKS it: state `blocked` with the reason code
+            // (`blocked_*`), the same as a chain stopped at its depth. Fail closed, audited, logged, never read as
+            // empty (`05d` 90).
             const verdict = await evaluateCondition(
               tx,
               step,
@@ -642,12 +678,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                   run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
               },
             );
-            if (verdict === 'true') continue;
+            if (verdict === 'true') {
+              await recordStep(tx, run.id, step.id, 'condition_true');
+              continue;
+            }
             if (verdict === 'false') {
+              await recordStep(tx, run.id, step.id, 'condition_false');
               await finish(tx, run.id, 'exited', 'condition_false');
               return done();
             }
-            await finish(tx, run.id, 'exited', verdict.blocked);
+            await recordStep(tx, run.id, step.id, verdict.blocked);
+            await finish(tx, run.id, 'blocked', verdict.blocked);
             await audit(tx, {
               actorType: 'automation',
               actorId: wf.id,
@@ -669,6 +710,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
           ).rows[0]?.deadline;
           if (deadline && now >= new Date(deadline)) {
+            await recordStep(tx, run.id, step.id, 'expired');
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
           }
@@ -692,6 +734,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                     ? await mod.check(tx, { type: run.entity_type, id: run.entity_id })
                     : false;
             if (!ok) {
+              await recordStep(tx, run.id, step.id, g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
               await finish(tx, run.id, 'exited', g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
               return done();
             }
@@ -704,8 +747,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               select 1 from platform.sync_attention_item
                where booking_id = ${run.entity_id} and state = 'open' and kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])
                limit 1`.execute(tx.db);
-            if (held.rows.length > 0)
+            if (held.rows.length > 0) {
+              await recordStep(tx, run.id, step.id, 'held_attention');
               return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
+            }
           }
           const key = `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`;
           const seen =
@@ -738,7 +783,32 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               }
               // HOLD this run too (M6-05): it stays `waiting`, exactly like the runs the pause finds. Exiting it here
               // lost its reminder for good; resume wakes it, it re-reads its record and goes if still valid in time.
+              await recordStep(tx, run.id, step.id, 'held_breaker');
               return done();
+            }
+            // The plan allowance (PADR-022, M6-09). A transactional action (a reminder or a confirmation) is never
+            // refused. Any other waits once the month's budget is used up AND its 7-day grace is over: the run keeps
+            // its deadline, so it goes when the allowance returns (a new month, a bigger plan) before it expires, and
+            // is dropped as `expired` when it does not. Held, never failed and never lost.
+            const kindDefs = automation.actions().filter((a) => a.kind === step.action);
+            // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
+            // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
+            // decides per template category; until then the budget still counts these, it just never stops them.
+            const transactional = kindDefs.some((a) => a.transactional === true);
+            const plan = await planFor(tx);
+            const allowance = await checkAutomationAllowance(tx, plan, now, transactional);
+            if (!allowance.ok) {
+              // logged once per held step (the history line is written once), not at every hourly look
+              if (await recordStep(tx, run.id, step.id, 'held_allowance'))
+                deps.log?.warn('automation.allowance_held', {
+                  reason_code: 'allowance_exhausted',
+                  ref_id: wf.id,
+                  count: allowance.used,
+                });
+              return {
+                status: 'reschedule' as const,
+                notBefore: new Date(now.getTime() + ALLOWANCE_RECHECK_MS),
+              };
             }
             // the owning module's implementation of the kind, else the engine's executor (B2)
             const act = automation.actionImpl(step.action) ?? deps.executor;
@@ -771,6 +841,27 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                       values (${wf.id}, ${run.id}, ${step.id}, ${step.action}, ${key}, ${now})`.execute(
               tx.db,
             );
+            await recordStep(tx, run.id, step.id, 'done');
+            // counted in the action's own transaction; each warning level is raised once a month, by the action
+            // that crosses it (an audit row now; the notice to the tenant's admin arrives with `notify_staff`, M6-10)
+            const crossed = await recordAutomationAction(tx, plan, now);
+            if (crossed !== null) {
+              await audit(tx, {
+                actorType: 'automation',
+                actorId: wf.id,
+                action: 'usage.allowance_warning',
+                entityType: 'workflow',
+                entityId: wf.id,
+                correlationId: run.correlation_id,
+                data: { limit: 'automation_actions_month', level: crossed },
+              });
+              deps.log?.warn('automation.allowance_warning', {
+                reason_code: `level_${crossed}`,
+                ref_id: wf.id,
+              });
+            }
+          } else {
+            await recordStep(tx, run.id, step.id, 'already_done');
           }
         }
         await finish(tx, run.id, 'completed', null);
