@@ -36,6 +36,7 @@ import { fingerprintKeys, isErasedValue } from '../src/platform/retention/index.
 import { findCandidates, viewerFor, writeSearchRow } from '../src/platform/search/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { runState, seedWaitingRun } from './support/workflow-runs.ts';
 
 let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
@@ -238,6 +239,20 @@ describe('erasure clears the person everywhere', () => {
         .execute(),
     );
     expect(feed.map((f) => f.op)).toContain('erased');
+  });
+
+  it("erasing a Contact ends its waiting workflow runs, and only that Contact's (05d 117)", async () => {
+    const owner = await t.raw('postgres');
+    const gone = await person(A, 'Waiting Run Leaver');
+    const stays = await person(A, 'Waiting Run Stayer');
+    const mine = await seedWaitingRun(owner, A.tenantId, 'contact', gone.id);
+    const theirs = await seedWaitingRun(owner, A.tenantId, 'contact', stays.id);
+    const otherTenant = await seedWaitingRun(owner, B.tenantId, 'contact', gone.id); // the same id, another tenant
+    await erase(A, gone.id);
+    await drain();
+    expect(await runState(owner, mine.runId)).toBe('exited/record_erased');
+    expect(await runState(owner, theirs.runId)).toBe('waiting/null');
+    expect(await runState(owner, otherTenant.runId)).toBe('waiting/null');
   });
 
   it('a family phone keeps the erased person’s opt-out; the other user of the phone keeps it', async () => {

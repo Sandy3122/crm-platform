@@ -32,6 +32,7 @@ import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
 import { writeSearchRow } from '../src/platform/search/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { runState, seedWaitingRun } from './support/workflow-runs.ts';
 
 let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
@@ -75,6 +76,17 @@ afterAll(async () => {
 });
 
 describe('propose and confirm', () => {
+  it("merging a Contact away ends the loser's waiting workflow runs; the survivor's runs go on", async () => {
+    const owner = await t.raw('postgres');
+    const loser = await person(A, 'Run Loser');
+    const survivor = await person(A, 'Run Survivor');
+    const loserRun = await seedWaitingRun(owner, A.tenantId, 'contact', loser.id);
+    const survivorRun = await seedWaitingRun(owner, A.tenantId, 'contact', survivor.id);
+    await merge(A, loser.id, survivor.id);
+    expect(await runState(owner, loserRun.runId)).toBe('exited/record_merged');
+    expect(await runState(owner, survivorRun.runId)).toBe('waiting/null');
+  });
+
   it('a proposal moves nothing; only the confirmation merges, and it leaves a merge record', async () => {
     const dup = await person(A, 'Dup One');
     const keep = await person(A, 'Keep One', { withLocation: false });
@@ -700,6 +712,7 @@ describe('automation guard: no merge in progress', () => {
       guards: ['record_state'],
       expiry: { dropAfterMs: 86_400_000 },
       idempotencyKey: 'run_step_anchor',
+      entityType: 'booking',
       onLateEvent: 'start',
     });
     automation.registerAction({
