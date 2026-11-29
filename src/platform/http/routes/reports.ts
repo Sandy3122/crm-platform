@@ -10,15 +10,25 @@ import type { Database, TenantTx } from '../../db/index.ts';
 import type { PermissionCatalogue } from '../../policy/index.ts';
 import {
   closeReferralMonth,
+  FUNNEL_ACTIVITY,
+  FUNNEL_SOURCE,
+  INQUIRY_OUTCOME,
+  REFERRAL_COUNTS,
   readFunnel,
   readFunnelBySource,
   readInquiryOutcomeRange,
   readPortfolio,
   readReferralReport,
+  referralWatermark,
+  reportCacheKey,
+  reportEtag,
 } from '../../reporting/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { tenantsToTry, usableMembership } from '../session.ts';
+
+/** What a report handler returns instead of a body when the caller's validator still matches. */
+const NOT_MODIFIED = Symbol('not-modified');
 
 export interface ReportRouteDeps {
   pipeline: Pipeline;
@@ -129,9 +139,20 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
     },
     async (req, reply) => {
       reply.header('cache-control', 'private, no-store');
-      return pipeline.run(req, async ({ tx, access }) => {
+      const out = await pipeline.run(req, async ({ tx, access }) => {
         if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
         const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.funnel',
+            permission: 'reports.view',
+            kinds: [{ name: FUNNEL_ACTIVITY.name, definitionVersion: FUNNEL_ACTIVITY.definitionVersion }],
+            range: range,
+            extra: { revenueVisible },
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
         const report = await readFunnel(tx, access, range, { revenueVisible });
         return {
           data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
@@ -146,6 +167,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
           })),
         };
       });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
 
@@ -209,9 +231,21 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
     },
     async (req, reply) => {
       reply.header('cache-control', 'private, no-store');
-      return pipeline.run(req, async ({ tx, access }) => {
+      const out = await pipeline.run(req, async ({ tx, access }) => {
         if (!(await access.grants()).hasAny('referral_report.view')) throw new ProblemError('forbidden');
         const month = parseMonth('month', req.query.month);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.referrals',
+            permission: 'referral_report.view',
+            kinds: [{ name: REFERRAL_COUNTS.name, definitionVersion: REFERRAL_COUNTS.definitionVersion }],
+            range: { from: month, to: month },
+            extra: { month },
+            watermark: await referralWatermark(tx, access, month),
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
         const r = await readReferralReport(tx, access, { month });
         return {
           month: r.month,
@@ -230,6 +264,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
           adjustments: groupAdjustments(r.adjustments),
         };
       });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
 
@@ -442,9 +477,19 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
     },
     async (req, reply) => {
       reply.header('cache-control', 'private, no-store');
-      return pipeline.run(req, async ({ tx, access }) => {
+      const out = await pipeline.run(req, async ({ tx, access }) => {
         if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
         const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.outcomes',
+            permission: 'reports.view',
+            kinds: [{ name: INQUIRY_OUTCOME.name, definitionVersion: INQUIRY_OUTCOME.definitionVersion }],
+            range: range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
         const report = await readInquiryOutcomeRange(tx, access, range);
         return {
           data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
@@ -461,6 +506,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
           })),
         };
       });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
 
@@ -524,9 +570,20 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
     },
     async (req, reply) => {
       reply.header('cache-control', 'private, no-store');
-      return pipeline.run(req, async ({ tx, access }) => {
+      const out = await pipeline.run(req, async ({ tx, access }) => {
         if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
         const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.funnel_source',
+            permission: 'reports.view',
+            extra: { thisMonth: deps.clock.now().toISOString().slice(0, 7) },
+            kinds: [{ name: FUNNEL_SOURCE.name, definitionVersion: FUNNEL_SOURCE.definitionVersion }],
+            range: range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
         const report = await readFunnelBySource(tx, access, range);
         const now = deps.clock.now();
         const monthIndex = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
@@ -548,6 +605,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
           })),
         };
       });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
 }

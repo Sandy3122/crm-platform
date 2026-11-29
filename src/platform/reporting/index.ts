@@ -1,4 +1,5 @@
 export * from './engine.ts';
+export * from './etag.ts';
 export * from './funnel.ts';
 export * from './outcome.ts';
 export * from './read.ts';
