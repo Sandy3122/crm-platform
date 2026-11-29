@@ -1610,9 +1610,9 @@ Design the seam now: the Unite `confirm` write behind the Unite adapter (waits f
 
 Not needed until measurements justify: sharding the usage counter.
 
-## 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them (AMENDMENT, PROPOSED, awaiting the owner)
+## 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them (AMENDMENT, ACCEPTED by the owner 2026-11-29)
 
-Status: PROPOSED, awaiting the owner (drafted 2026-11-29 for M6-05). Amends PADR-051 (`05d` 83 and 88). Built in `src/platform/automation` (registry, engine, lifecycle), tested in `test/proofs/a4-workflow.test.ts` (A4.9). Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
+Status: ACCEPTED by the owner on 2026-11-29, as drafted (drafted 2026-11-29 for M6-05). Amends PADR-051 (`05d` 83 and 88). Built in `src/platform/automation` (registry, engine, lifecycle), tested in `test/proofs/a4-workflow.test.ts` (A4.9). Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
 
 ### Decision
 
