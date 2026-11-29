@@ -223,6 +223,8 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
   app.post<{ Params: { month: string } }>(
     '/v1/reports/referrals/:month/close',
     {
+      // the path is checked inside the pipeline, after the session and its CSRF token (a forged request is refused first)
+      attachValidation: true,
       schema: {
         params: {
           type: 'object',
@@ -241,6 +243,8 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await p.access.require('referral_report.close');
+        if (req.validationError)
+          throw new ProblemError('bad_request', { errors: [{ field: 'month', code: 'invalid' }] });
         const month = parseMonth('month', req.params.month);
         const { closed } = await closeReferralMonth(p.tx, { clock: deps.clock }, p.access, { month });
         // only the call that actually closed the month leaves a trace; a repeat changes and records nothing
