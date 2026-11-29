@@ -389,6 +389,11 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /workflow_version: crm_app has UPDATE on an append-only table/,
     ],
     [
+      'app rewrites the workflow action log',
+      `grant update on platform.workflow_action_log to crm_app`,
+      /workflow_action_log: crm_app has UPDATE on a never-rewritten table/,
+    ],
+    [
       'dispatcher table-level grant',
       `grant select on platform.business_event to crm_dispatcher`,
       /crm_dispatcher has table-level SELECT/,

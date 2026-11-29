@@ -227,11 +227,17 @@ const APPEND_ONLY = [
   'platform.erasure_fingerprint', // M1-08: blocks re-import of an erased person's phones and e-mails
   'platform.audit_log',
   'platform.business_event',
-  'platform.workflow_action_log', // S17-13: what a workflow did, never rewritten
+  // 'platform.workflow_action_log' is NOT here: never rewritten (no UPDATE) but the retention pruner deletes it
+  // with its run at 13 months; see UPDATE_ONLY_FORBIDDEN below (PADR-084, owner approval 2026-11-29)
   'platform.workflow_version', // M6-03: a published workflow version is immutable (owner approval 2026-11-29)
   'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
+];
+
+// Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
+const NO_UPDATE = [
+  'platform.workflow_action_log', // S17-13: what a workflow did; goes with its run at 13 months (M6-11)
 ];
 
 // Unique indexes that are intentionally global (no tenant_id) on tenant tables (PADR-045: global uniqueness).
@@ -427,6 +433,12 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
           ).rows[0].h;
           if (has) fail(`${tableId}: crm_app has ${priv} on an append-only table`);
         }
+      }
+      if (NO_UPDATE.includes(tableId)) {
+        const has = (
+          await db.query(`select has_table_privilege('crm_app', $1::regclass, 'UPDATE') as h`, [tableId])
+        ).rows[0].h;
+        if (has) fail(`${tableId}: crm_app has UPDATE on a never-rewritten table`);
       }
       // routing table writes (PADR-081, 05f 514, owner-approved 2026-11-21): only crm_connector may insert or update a
       // route; crm_app and every other role may not. crm_connector may touch only the listed tables.
