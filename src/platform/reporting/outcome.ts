@@ -92,6 +92,8 @@ export const inquiryOutcomeImpl: RollupImpl = {
 export interface InquiryOutcomeRow extends InquiryOutcomeValues {
   period: string;
   locationId: string;
+  /** true while a recompute for this cell is waiting: the numbers may be about to change */
+  pending: boolean;
 }
 
 export interface InquiryOutcomeReport {
@@ -99,11 +101,14 @@ export interface InquiryOutcomeReport {
   rows: InquiryOutcomeRow[];
 }
 
-/** The stored outcome numbers of one month (`YYYY-MM-01`), cut down to the Locations where the viewer has reports.view. */
-export async function readInquiryOutcomes(
+/**
+ * The stored outcome numbers of the months `from` to `to` (`YYYY-MM-01`), cut down to the Locations where the viewer
+ * has reports.view. Never recomputed on read (PADR-038): a retired stage or a new rule version changes no past number.
+ */
+export async function readInquiryOutcomeRange(
   tx: TenantTx,
   access: Access,
-  q: { month: string },
+  q: { from: string; to: string },
 ): Promise<InquiryOutcomeReport> {
   const r = await sql<{
     period: string;
@@ -113,15 +118,34 @@ export async function readInquiryOutcomes(
   }>`
     select period::text as period, location_id, "values", data_as_of from platform.rollup
     where kind = ${INQUIRY_OUTCOME.name} and definition_version = ${INQUIRY_OUTCOME.definitionVersion}
-      and period = ${q.month}::date
-    order by location_id`.execute(tx.db);
+      and period between ${q.from}::date and ${q.to}::date
+    order by period, location_id`.execute(tx.db);
+  const waiting = await sql<{ period: string; location_id: string }>`
+    select period::text as period, location_id from platform.rollup_dirty
+    where kind = ${INQUIRY_OUTCOME.name} and definition_version = ${INQUIRY_OUTCOME.definitionVersion}
+      and period between ${q.from}::date and ${q.to}::date`.execute(tx.db);
+  const pendingCells = new Set(waiting.rows.map((w) => `${w.period}|${w.location_id}`));
   const rows: InquiryOutcomeRow[] = [];
   let oldest: Date | null = null;
   for (const x of r.rows) {
     if (!(await access.can('reports.view', x.location_id))) continue; // the viewer's scope, applied on read
-    rows.push({ period: x.period, locationId: x.location_id, ...x.values });
+    rows.push({
+      period: x.period,
+      locationId: x.location_id,
+      pending: pendingCells.has(`${x.period}|${x.location_id}`),
+      ...x.values,
+    });
     const at = new Date(x.data_as_of);
     if (!oldest || at < oldest) oldest = at;
   }
   return { dataAsOf: oldest, rows };
+}
+
+/** The stored outcome numbers of one month (`YYYY-MM-01`). */
+export async function readInquiryOutcomes(
+  tx: TenantTx,
+  access: Access,
+  q: { month: string },
+): Promise<InquiryOutcomeReport> {
+  return readInquiryOutcomeRange(tx, access, { from: q.month, to: q.month });
 }
