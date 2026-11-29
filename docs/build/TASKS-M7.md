@@ -1,0 +1,142 @@
+# Tasks — M7 Reporting and dashboards (primary reads, "data as of")
+
+Status: BUILD AUTHORISED 2026-11-29 by the owner's session instruction (`/next-task`: "complete 10+ tasks without asking approvals; merge and push allowed"). `plan-approver` returned CHANGES (13 items); all applied below (see "Plan review"). The owner has not signed off the decisions in the owner list below: they stay open and no task answers them. Parallel track: the M6 session owns `migrations/current.sql` (migration 000042 slice), so **every M7 task in the first two slices needs no migration**; migration-bound tasks are listed last and wait. Source: claude/14 §4 M7 (146-155), MASTER_PROMPTS 263-276, PADR-052 (`05d` 178-266, amended by `05e` 85, 277), 034 (`05b` 441-452), 018 (`05a` 555-568), 038 (`05c` 86-110), 036, 040; proof A6 (`docs/status/PROOFS.md` 16, 45-46, 70). Brief from `context-scout`, 2026-11-29. Next decision number: PADR-084 (M6 may take it first; take the next free one).
+
+## Readiness (PADR-073)
+
+A6 is "PARTIAL". Its open gaps and where they close:
+
+| A6 gap | Closes in |
+|---|---|
+| (a) drill-down through the list API (no live route) | M7-03 |
+| (j) portfolio viewer list built by the route | M7-05 |
+| (c) cohort and maturity, split by source / provenance | M7-07; link method, unattributed revenue row and lifetime value are migration-bound (M7-16) |
+| (d) definition versions: old-version rows keep being served until the new version is complete | M7-15 (needs a "version complete" marker, so a migration) |
+| (e)(h) real sources instead of proof stubs | M7-09 (Inquiry, referral and attendance on real commands; invoice stays a stub until Q-018) |
+| (b) cached reads with a data watermark | M7-10 proves the key only; a server cache store does not exist and is a named gap |
+| (f) separate workers, real restore | list (b), not M7 |
+
+Verdict: M7 can start now on the no-migration slice. Nothing is "closed" until its A6 point has a passing test.
+
+## Owner decisions (taken as recommended under the session authorisation)
+
+| # | Decision | Recommendation taken |
+|---|---|---|
+| 1 | Own-words check "Analytics" (MASTER_PROMPTS 266-267) | **Open.** Not asked: the owner asked for no questions this session. Recorded as not counted; ask when the owner is back |
+| 2 | **Q-018: revenue before the Unite finance link is verified** — hidden, shown as "estimated", or the tenant's choice (PADR-018 item 7) | **Open, owner's.** No task answers it. Until decided, revenue is hidden everywhere: the reports routes take a composition-root dependency `revenueVisible` that is `false` and never read from a tenant setting; a test proves a `revenue.view` holder still gets no revenue key. Turning it on needs a decision record (PADR-084 or next free) |
+| 3 | Custom-field breakdowns, definition-version switch and lost-reason categories need published views / a marker | Migration-bound (M7-15); wait for a free migration slot after M6's 000042 |
+| 4 | Server-side report cache store (does not exist; `src/platform/cache` only builds keys) | M7-10 proves key composition only. A store waits for a measured trigger (AGENTS.md) — owner may overrule |
+| 5 | Import review queue (M12) | The queue shows `not_available`, no fake list |
+| 6 | Revenue per referrer in the referral report (PADR-052 shows it to `revenue.view` holders and freezes it with the month) | Deferred behind Q-018 and M7-16, not dropped |
+| 7 | Hot-record alert, replica | Not M7 |
+| 8 | Branching | One branch per task, merged to `main` by pull request after green checks (AGENTS.md) |
+
+## What already exists (do not rebuild)
+
+- `src/platform/reporting/`: engine (dirty keys, recompute, rebuild, nightly), `FUNNEL_ACTIVITY`, `REFERRAL_COUNTS`, `INQUIRY_OUTCOME` kinds, published views `rv_funnel_inquiry`, `rv_invoice_visit`, `rv_inquiry_attendee`, `rv_workflow_run_fact` (000041), read functions `readFunnel`, `drillDownFunnel`, `readPortfolio`, `closeReferralMonth`, `readReferralReport`, `readInquiryOutcomes`, staleness alerts. **No HTTP route** for any of them; no `/reports` screen (nav item exists, shows ComingSoon).
+- Permissions: `reports.view`, `reports.portfolio`, `revenue.view`, `referral_report.view`, `referral_report.close`.
+- Queues: `GET /v1/integrations/unite/attention`, held conversations list, per-form unmapped answers, work items with `deadLetterOwner` per kind.
+- Web: `DashboardSection`, `StatCard`, `DashboardGrid`, `data-table`, `states` patterns; nav item `reports`.
+
+## Rules for every M7 task
+
+- Every read applies the viewer's own permissions and Location scope on read; revenue is OMITTED (never 0) without `revenue.view` for that Location, and entirely while the platform's `revenueVisible` switch is false (owner item 2). Every response carries `data_as_of` (the oldest transaction time shown).
+- Counts and ids only; no personal data, names, phone numbers, free text or `ctwa_clid` in rollups, logs, metrics, audit or responses beyond what the normal list API shows the same viewer.
+- Time through the platform clock. SQL only through `src/platform/db`. Another tenant's data answers 404 like an unknown one.
+- Additive API only (oasdiff); new Problem codes are avoided (reuse `forbidden`, `bad_request`, `not_found`).
+- UI tasks: `modern-web-guidance` first, `ui-reviewer` with screenshots (light, dark, right-to-left), tokens, logical properties, i18n for every string, unslop copy, all states (loading, empty, error, partial), lazy-loaded; the entry chunk does not grow; bundle budget 550 kB all JavaScript.
+- `npm run ci` before done (known load flakes: rerun alone with `--maxWorkers=2`). Test database for this track: `CRM_TEMPLATE_DB=crm_test_template_m7`. `isolation-auditor` after every route task. Commits of 2 to 3 files, author Seeram Sandeep, no attribution lines.
+
+---
+
+## M7-01 Plan and own-words record
+Status: done 2026-11-29 (this file; plan-approver recommendation below).
+
+## M7-02 Reports foundation and the funnel route
+Status: todo · Depends on: none · Migration: no · Decisions: PADR-052, 040
+Steps: `src/platform/http/routes/reports.ts`, registered with the others; `GET /v1/reports/funnel?from&to` (months `YYYY-MM-01`, max 36) over `readFunnel`; response `{ data_as_of, rows[] }`, each row marked `pending: true` when a `rollup_dirty` key for its cell is waiting (PADR-052: dashboards mark cells with a pending recompute); one revenue gate helper (`revenueVisible` dependency, default false, plus `revenue.view` per Location) used by every later route; OpenAPI and generated types.
+Acceptance: no `reports.view` → 403; Location scope applied; revenue absent for a `revenue.view` holder while `revenueVisible` is false, present only when it is true AND the viewer holds `revenue.view` for that Location; `data_as_of` null when empty; a dirty key marks its cell pending and a recompute clears it; another tenant's rows never shown; bad range → 400.
+Isolation cases: two tenants, two Locations. Reviewers: `isolation-auditor`.
+
+## M7-03 Drill-down route (A6 gap a)
+Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 036, 040
+Steps: `GET /v1/reports/funnel/cells?location_id&period&step` returning the Inquiry list the cell counts, through `listInquiriesByIds` + `seeable()` + the shared field projection (expose it from the inquiry module instead of the route closure); revenue invoices only under the M7-02 gate.
+Acceptance: count of the composed list equals the cell's rollup count for an unrestricted viewer; a held Contact is left out for a non-holder, in for a holder; a viewer with `reports.view` but no `inquiries.view` gets an empty list (not an error that reveals records); hidden fields are not in the response; closes A6 gap (a).
+Reviewers: `isolation-auditor`.
+
+## M7-04 Referral report routes
+Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052 (`05d` 190-197)
+Steps: `GET /v1/reports/referrals?month`; `POST /v1/reports/referrals/{month}/close` with `Idempotency-Key`; patient list opens through the normal list API (no ids beyond what `referral_report.view` allows).
+Acceptance: needs `referral_report.view` / `referral_report.close`; current or future month → 400; closing twice → 200 and `closed:false` the second time, and a replay with the same Idempotency-Key returns the first response; a concurrent double close has one winner; a closed month stays as frozen, later changes show as adjustment lines in the next open month; no money fields (revenue per referrer is deferred, owner item 6); two-tenant isolation case.
+Reviewers: `isolation-auditor`.
+
+## M7-05 Portfolio route (A6 gap j)
+Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052 (`05d` 218-221)
+Steps: `GET /v1/reports/portfolio?from&to`: viewer list built from the principal's own memberships through the existing membership lookup used to switch tenants (no second cross-tenant path), never from the request; `readPortfolio`; revenue never shown while `revenueVisible` is false, and in totals only if visible in every tenant shown.
+Acceptance: a principal with memberships in two tenants sees only tenants where they hold `reports.portfolio`; a tenant where they lack it is absent (not "0"); revenue totals absent when any shown tenant hides revenue; currencies never summed; nothing stored or cached; a revoked membership drops its tenant on the next request.
+Reviewers: `isolation-auditor` (high attention: cross-tenant read).
+
+## M7-06 Operational queues hub
+Status: todo · Depends on: M7-02 · Migration: no (reads existing tables and routes) · Decisions: PADR-052, 046, 005
+Steps: `GET /v1/reports/queues`: counts and the oldest age per queue — needs_attention, missing, possible_rebooking (attention rows), unresolved identity (conversations held for staff, counted AFTER `seeable()` so a count never reveals a held record), unmapped answers (all forms), dead items by owner (through the public functions of `src/platform/work`, kind to `deadLetterOwner`; ids and codes only, no payloads), import review (always `not_available`); each count scoped to what the viewer may open; a link target per queue.
+Acceptance: counts equal the numbers of the existing lists for the same viewer; a viewer without access to a queue sees it absent; a held Contact's conversation is not counted for a non-holder; dead items carry only kind, state, error code, age and owner; two-tenant isolation case; works with every queue empty.
+Reviewers: `isolation-auditor`.
+
+## M7-07 Funnel by source, cohort view and maturity
+Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052 (`05d` 183-189), 038, 018
+Steps: new rollup kind `funnel_source` (definition version 1), dimension `source_category` (a null source is its own bucket), split by `attribution_provenance` (captured vs imported), read from existing `rv_funnel_inquiry` columns; cohort view (Inquiries by creation month, how many booked and attended since, with maturity in months) beside the activity view; `GET /v1/reports/funnel-by-source` with `?view=cohort`; the inactivity-rule version shown per period. Every Inquiry has a Location, so there is no "unassigned" bucket (`inquiry.location_id` is not null, 000023:103). First touch is write-once, so a source never changes after capture.
+Acceptance: the sum over sources (including the null bucket) equals `funnel_activity` inquiries for every month; the kind declares its dirtying events (A6 criterion 8 check passes); a rebuild equals the event-built rows; captured and imported rows are split and add to the total; no revenue; referrer credit never added to source; two-tenant isolation case.
+Reviewers: `isolation-auditor`; A6 proof file extended.
+
+## M7-08 Inquiry outcome report
+Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 038 (`05c` 86-110)
+Steps: `GET /v1/reports/outcomes?from&to` over `readInquiryOutcomes`: open, won, lost; lost split by explicit, inactivity (with rule version) and automation, as the existing view holds them. Lost-reason categories and the automation workflow id and version are not in `rv_funnel_inquiry`; they move to M7-15 (reading the table directly would break PADR-034).
+Acceptance: counts equal the Inquiry list for the same filters; rule version shown; `data_as_of`; no personal data; two-tenant isolation case; Location scope.
+Reviewers: `isolation-auditor`.
+
+## M7-09 Real sources and A6 on product code (A6 gaps e, h)
+Status: todo · Depends on: M7-07, M7-08 · Migration: no
+Steps: tests that create Inquiries, referrers and attendance through the real commands (not stubs) and check funnel, source, referral and outcome numbers; invoice stays a stub (Q-018) and is named as such; record in PROOFS.md only what passes.
+Acceptance: end-to-end numbers equal hand-counted values; marking attended and un-marking moves `attended`; an invoice moving between months moves `visit_month` revenue (hidden by the gate, checked at rollup level); a rebuild reproduces the same numbers. (`booked_month` is the link time and the view does not filter by booking state: "reschedule moves the month" and "cancel removes it" are NOT claimed here.)
+
+## M7-10 Cache key with data watermark (key only)
+Status: todo · Depends on: M7-08 · Migration: no · Decisions: PADR-052 (`05d` 217)
+Steps: one helper builds the report cache key through `src/platform/cache` (tenant + effective scope hash + filters + definition version + data watermark); used by every report route as the ETag / `Cache-Control: private` validator input. No cache store is built (owner item 4); the gap is named in PROOFS.md.
+Acceptance: the key changes after a recompute, a permission change or a scope change; two viewers with different scopes never get the same key; no personal data in keys; a repeated unchanged read gives the same key and a conditional request answers 304.
+
+## M7-11 Workflow run analytics read
+Status: todo · Depends on: M7-02 and the M6 run-fact view (000041 is in `main`) · Migration: no · Decisions: PADR-052 (`05d` 227-230)
+Steps: `GET /v1/reports/workflows?from&to`: runs by workflow and version, state, reason, origin, chain depth, from `rv_workflow_run_fact`. Staff-activity counts by origin (messages, stage changes, tasks) are not in this view: they belong to M7-15. Finding to record: `workflow_run` is kept 90 days against the 13-month rule for run facts (`05d` 228); steps dropped and actions by type are not in the view either.
+Acceptance: counts equal the run table for the same filter; needs `reports.view` and `workflows.view`; ids and codes only; two-tenant isolation case.
+Reviewers: `isolation-auditor`.
+
+## M7-12 (moved) Custom-field breakdowns
+Status: blocked, moved into M7-15: PADR-034's Stage 04 note needs a published custom-field read view (raw JSONB is never exposed; only the derived `field_value_index` exists). When built: one breakdown per user at a time, 10 s limit, filterable fields only, retired options under their own labels, archived fields still reportable, cached under the PADR-052 key.
+
+## M7-13 Reports screens 1: shell, funnel, "data as of", drill-down
+Status: todo · Depends on: M7-02, M7-03, M7-07 · Migration: no · UI
+Steps: `/reports` screen (lazy), funnel by month and Location with the source view, cohort toggle, `data as of` line, drill-down side sheet using the normal list; revenue never rendered without the field; states and i18n; screenshots in three modes.
+Acceptance: Playwright tests with mocked API for loading, empty, error, partial (some Locations hidden); no revenue column when absent; keyboard path; `ui-reviewer` has no open high or medium.
+
+## M7-14 Reports screens 2: referral report, queues, outcomes, workflows
+Status: todo · Depends on: M7-04, M7-06, M7-08, M7-11, M7-13 · Migration: no · UI
+Acceptance: same standards as M7-13; closing a month asks for confirmation and shows the adjustment lines; queues link to their lists.
+
+## M7-15 (migration-bound) Published views for origin, attribution, lost reasons, custom fields and the version switch
+Status: blocked on a free migration slot (after M6's 000042 is committed; the M6 session owns `current.sql`) · Migration: yes
+Scope: `rv_activity_origin` (user / integration / automation counts of messages, stage changes, tasks); `rv_inquiry_attribution` (ad, ad set, campaign, form ids; never `ctwa_clid` or `meta_lead_id`); lost-reason category and automation workflow id/version columns appended to `rv_funnel_inquiry`; a published custom-field read view for breakdowns (M7-12 rules); a "version complete" marker so old-version rows are served until the new version is complete (PADR-052; A6 gap d); run-fact retention of 13 months. Each keeps the contract of existing views (CI check). Names for ads come from Meta at read time (simulator), none stored.
+
+## M7-16 (migration-bound) Link-method split, unattributed row and lifetime value, hidden
+Status: blocked on a migration slot and Q-018 · Migration: yes — link method on `rv_inquiry_attendee` / `rv_invoice_visit`, a Contact-level invoice view · Decisions: PADR-018, 052 (`05d` 187-198)
+Acceptance: unattributed revenue is its own row; LTV by first-touch source and acquisition month with age in months, never mixed with funnel; all of it behind the M7-02 gate.
+
+## M7-17 A6 re-run and exit verification
+Status: todo · Depends on: M7-02 to M7-14 (M7-15, M7-16 named open if still blocked) · Migration: no
+Steps: re-run A6 five times; `independent-reviewer`; update PROOFS.md A6 row with what changed; `docs/status/M7-CLOSE.md` (readiness, gaps, owner list); `/stage-close M7`.
+Acceptance: every dashboard shows "data as of"; revenue omitted without `revenue.view` on every path (test per route); A6 criteria listed pass or open by name. A6 is not called PASS while M7-15/16 or the live finance proofs are open.
+
+---
+
+## Plan review (2026-11-29)
+
+`plan-approver`: CHANGES, 13 items, all applied: header no longer claims owner sign-off (1); version switch rewritten to the PADR-052 rule and moved to M7-15 (2); the revenue flag removed, Q-018 is an open owner item and revenue stays hidden behind a platform switch (3); custom-field breakdowns, lost-reason categories and run-fact retention moved to M7-15 (4, 5, 9); M7-07 criteria that could not happen dropped (6); M7-09 reworded to what the data has (7); M7-10 limited to the key (8); pending-recompute marking added to M7-02 (10); revenue per referrer recorded as deferred and Idempotency-Key replay added (11); dependencies fixed (12); isolation cases and reviewers added, membership lookup reuse and the held-count rule written (13). Open for the owner: Q-018, the Analytics own-words check, the cache store question.
