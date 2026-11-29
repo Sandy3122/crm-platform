@@ -32,4 +32,5 @@ export {
   updateConversation,
 } from './commands.ts';
 export { registerConversationPermissions } from './permissions.ts';
+export { unresolvedIdentityQueue } from './queues.ts';
 export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';

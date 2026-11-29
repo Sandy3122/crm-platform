@@ -30,6 +30,7 @@ import {
   conversationMergeMover,
   registerConversationPermissions,
   registerConversationRoutes,
+  unresolvedIdentityQueue,
 } from '../modules/conversation/index.ts';
 import {
   dealErasureHook,
@@ -316,6 +317,8 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    // the queues the modules own (the platform's own are built in)
+    reports: { queueSources: [unresolvedIdentityQueue] },
     ...(deps.identity ? { identity: deps.identity } : {}),
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
     ...(config.meta
