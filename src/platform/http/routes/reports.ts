@@ -6,13 +6,19 @@
 import type { FastifyInstance } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
-import { closeReferralMonth, readFunnel, readReferralReport } from '../../reporting/index.ts';
+import type { Database, TenantTx } from '../../db/index.ts';
+import type { PermissionCatalogue } from '../../policy/index.ts';
+import { closeReferralMonth, readFunnel, readPortfolio, readReferralReport } from '../../reporting/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
+import { tenantsToTry, usableMembership } from '../session.ts';
 
 export interface ReportRouteDeps {
   pipeline: Pipeline;
   clock: Clock;
+  /** the portfolio view reads one tenant at a time, outside the request's own transaction */
+  db: Database;
+  catalogue: PermissionCatalogue;
   /** the platform switch; false (the default) hides revenue in every report, whatever the viewer may see */
   revenueVisible?: boolean;
 }
@@ -261,6 +267,115 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.code(200).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  // ---- the portfolio view (PADR-052): one tenant transaction per tenant, combined in memory, nothing stored ------------
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/portfolio',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'tenants', 'totals'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              tenants: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['tenant_id', 'tenant_name', 'data_as_of', 'data'],
+                  properties: {
+                    tenant_id: { type: 'string' },
+                    tenant_name: { type: 'string' },
+                    data_as_of: { type: ['string', 'null'] },
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['period', 'location_id', 'inquiries', 'booked', 'attended', 'pending'],
+                        properties: {
+                          period: { type: 'string' },
+                          location_id: { type: 'string' },
+                          inquiries: { type: 'integer' },
+                          booked: { type: 'integer' },
+                          attended: { type: 'integer' },
+                          pending: { type: 'boolean' },
+                          revenue: revenueSchema,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              totals: {
+                type: 'object',
+                required: ['inquiries', 'booked', 'attended'],
+                properties: {
+                  inquiries: { type: 'integer' },
+                  booked: { type: 'integer' },
+                  attended: { type: 'integer' },
+                  revenue: revenueSchema,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      // who is asking, from the session; the tenants to read are found from this person's own Memberships, never from
+      // the request (a tenant named by the caller would be a selector, and API paths and headers carry none)
+      const who = await pipeline.run(req, async ({ tx, principal }) => {
+        if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+        const m = await tx.db
+          .selectFrom('iam.membership')
+          .select('identity_id')
+          .where('id', '=', principal.id)
+          .executeTakeFirstOrThrow();
+        return { identityId: m.identity_id };
+      });
+      const range = parseMonthRange(req.query);
+      const now = deps.clock.now();
+      const viewer = (await tenantsToTry(deps.db, who.identityId)).map((tenantId) => ({
+        tenantId,
+        // checked in the tenant's own transaction, in the same snapshot as the read
+        resolve: async (tx: TenantTx) => {
+          const m = await usableMembership(tx, who.identityId, now);
+          return m ? { kind: 'membership' as const, id: m.id } : null;
+        },
+      }));
+      const report = await readPortfolio(
+        deps.db,
+        { clock: deps.clock, catalogue: deps.catalogue, revenueVisible },
+        viewer,
+        range,
+      );
+      let oldest: Date | null = null;
+      for (const t of report.tenants)
+        if (t.report.dataAsOf && (!oldest || t.report.dataAsOf < oldest)) oldest = t.report.dataAsOf;
+      return {
+        data_as_of: oldest ? oldest.toISOString() : null,
+        tenants: report.tenants.map((t) => ({
+          tenant_id: t.tenantId,
+          tenant_name: t.tenantName,
+          data_as_of: t.report.dataAsOf ? t.report.dataAsOf.toISOString() : null,
+          data: t.report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            inquiries: r.inquiries,
+            booked: r.booked,
+            attended: r.attended,
+            pending: r.pending,
+            ...(r.revenue ? { revenue: r.revenue } : {}),
+          })),
+        })),
+        totals: report.totals,
+      };
     },
   );
 }

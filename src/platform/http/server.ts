@@ -9,7 +9,7 @@ import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
-import type { PermissionCatalogue } from '../policy/index.ts';
+import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
@@ -158,7 +158,13 @@ export function buildServer(deps: {
   });
   registerLocationRoutes(app, pipeline);
   registerChangeFeedRoutes(app, pipeline);
-  registerReportRoutes(app, { pipeline, clock, revenueVisible: deps.reports?.revenueVisible === true });
+  registerReportRoutes(app, {
+    pipeline,
+    clock,
+    db,
+    catalogue: deps.permissions ?? platformPermissions(),
+    revenueVisible: deps.reports?.revenueVisible === true,
+  });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   // Team and roles; the sign-in e-mail of a member is read through the invite service's keys (null without it)
