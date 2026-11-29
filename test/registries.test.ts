@@ -18,6 +18,7 @@ const trigger: TriggerDef = {
   guards: ['consent_valid'],
   expiry: { dropAfterMs: 86_400_000 },
   idempotencyKey: 'run_step_anchor',
+  entityType: 'booking',
   onLateEvent: 'start',
 };
 const action: ActionDef = {
@@ -46,6 +47,8 @@ describe('trigger and action registry', () => {
     ['parameter_change event', { ...trigger, eventType: 'parameter_change.applied' }],
     ['no late-event policy', { ...trigger, onLateEvent: undefined as never }],
     ['an unknown late-event policy', { ...trigger, onLateEvent: 'maybe' as never }],
+    ['no entity type', { ...trigger, entityType: undefined as never }],
+    ['a malformed entity type', { ...trigger, entityType: 'Booking!' }],
   ])('refuses a trigger with %s', (_n, bad) => {
     expect(() => new AutomationRegistry().registerTrigger(bad)).toThrow();
   });

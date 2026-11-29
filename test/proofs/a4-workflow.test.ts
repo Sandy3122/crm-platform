@@ -83,6 +83,7 @@ for (const eventType of TRIGGER_EVENTS)
     idempotencyKey: 'run_step_anchor',
     // `booking.rescheduled` is a transition ("time changed"): a late one starts nothing. Every other trigger here
     // creates or reports something to look after, so a late one still starts (M6-05).
+    entityType: 'booking',
     onLateEvent: eventType === 'booking.rescheduled' ? 'skip' : 'start',
   });
 
@@ -363,9 +364,11 @@ describe('A4.8 — registry declarations are checked', () => {
       guards: ['g'],
       expiry: { dropAfterMs: 1 },
       idempotencyKey: 'run_step_anchor' as const,
+      entityType: 'booking',
       onLateEvent: 'start' as const,
     };
     for (const bad of [
+      { ...base, entityType: undefined as never },
       { ...base, onLateEvent: undefined as never },
       { ...base, guards: [] },
       { ...base, expiry: { dropAfterMs: 0 } },
@@ -1689,5 +1692,62 @@ describe('A4.9 — a late event, pause and resume, archive, re-publish (M6-05)',
     });
     expect(after.find((r) => r.workflow === 'second')).toMatchObject({ state: 'waiting' });
     expect(b).toBeDefined();
+  });
+});
+
+// ---- 10. a business-hours condition in a booking run (M6-04) ---------------------------------------------------------
+
+describe("A4.10 — a business-hours condition reads the booking's own Location (M6-04)", () => {
+  const gate = (when: 'open' | 'closed'): WorkflowDefinition => ({
+    steps: [
+      { id: 'hours', type: 'condition', kind: 'business_hours', when },
+      { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'] },
+    ],
+  });
+  /** hours that are open every day from 00:00 to 23:59 in UTC: "open" at any minute but the last of the day */
+  async function alwaysOpen(fx: Fx) {
+    const owner = await t.raw('postgres');
+    await owner.query(`update platform.location set time_zone = 'UTC' where id = $1`, [fx.location]);
+    const week = [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, open: '00:00', close: '23:59' }));
+    await owner.query(
+      `update platform.location_locale
+          set settings = jsonb_set(jsonb_set(settings, '{businessHours}', $2::jsonb), '{holidays}', '[]'::jsonb)
+        where location_id = $1`,
+      [fx.location, JSON.stringify(week)],
+    );
+  }
+
+  it('inside the Location\'s hours the run goes on and sends; "closed" ends it without sending', async () => {
+    const open = await fixture('hours-open');
+    await alwaysOpen(open);
+    await publish(open, 'only-open', 'booking.created', gate('open'));
+    const b1 = await book(open, new Date(clock.now().getTime() + 5 * DAY));
+    await drain();
+    expect(deliveredFor(b1)).toHaveLength(1);
+    expect((await runsOf(open))[0]).toMatchObject({ state: 'completed' });
+
+    const closed = await fixture('hours-closed');
+    await alwaysOpen(closed);
+    await publish(closed, 'only-closed', 'booking.created', gate('closed'));
+    const b2 = await book(closed, new Date(clock.now().getTime() + 5 * DAY));
+    await drain();
+    expect(deliveredFor(b2)).toHaveLength(0);
+    expect((await runsOf(closed))[0]).toMatchObject({ state: 'exited', reason: 'condition_false' });
+  });
+
+  it('a Location with no locale cannot be judged: the run is stopped `blocked_no_location`, audited, and sends nothing', async () => {
+    const fx = await fixture('hours-no-locale');
+    const owner = await t.raw('postgres');
+    await owner.query(`delete from platform.location_locale where location_id = $1`, [fx.location]);
+    await publish(fx, 'needs-hours', 'booking.created', gate('open'));
+    const b = await book(fx, new Date(clock.now().getTime() + 5 * DAY));
+    await drain();
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect((await runsOf(fx))[0]).toMatchObject({ state: 'exited', reason: 'blocked_no_location' });
+    const blocked = (await auditsOf(fx, 'workflow.run_blocked')).filter(
+      (r) => r.data.reason === 'blocked_no_location',
+    );
+    expect(blocked).toHaveLength(1);
+    expect(Object.keys(blocked[0]?.data ?? {}).sort()).toEqual(['reason', 'step']);
   });
 });
