@@ -168,7 +168,7 @@ file as M6-02, appended; stays one 000041, `latest` stays 41) · Decisions: PADR
     days, if that reading of `05d` 113-118 includes run rows, not just the per-step history). Recommendation:
     `workflow_run` itself is pruned at 13 months (facts live as long as the runs do, since the view is just a
     projection), and `workflow_run_step` (the per-step detail) is pruned at 90 days. M6-11 builds both pruners;
-    this is noted on the owner-decision list so M6-11 doesn't have to guess.
+    **Decided by the owner 2026-11-29 (STAGE17 item 18b): 13 months for runs and run facts, 90 days for per-step history.**
 Status: done (built on `m6-slice-a-foundation`, migration 000041 appended to the M6-02 block; committing is
 unblocked). PADR-051's run-pinning criterion is proven end to end on the real engine, not just at the SQL level.
 - [x] Publishing makes an immutable version; a published version cannot be updated (a mutation check: the grant or a trigger refuses it). Evidence: `grant select, insert` only on `platform.workflow_version` (no update/delete); `test/workflow-lifecycle.test.ts` "publishing a draft makes a workflow_version row that crm_app cannot update or delete" asserts the raw UPDATE/DELETE both fail with permission denied. The `tools/checks/db-catalog.ts` `APPEND_ONLY` list entry (the other half of "catalog check") is the owner's to add (changes to `tools/checks/` need approval) — noted on the owner list below.
@@ -246,7 +246,7 @@ Isolation cases: assignment and queues read the run's tenant only. Reviewers: is
 
 ## M6-11 Run history, run facts and retention
 Status: todo · Depends on: M6-03, M6-06 · Migration: no (uses M6-03 tables) · Decisions: PADR-051 (`05d` 113-118, 170), 058
-Steps: write one history line per run state change and per step (ids, step id, outcome code, time); the run-facts read view for reporting (13 months); retention work kinds purge history at 90 days and the action log at its stated age (A4 (k)); counts only in logs.
+Steps: write one history line per run state change and per step (ids, step id, outcome code, time); the run-facts read view for reporting (13 months); retention work kinds purge history at 90 days and the action log at its stated age (A4 (k)); counts only in logs. **Retention decided by the owner 2026-11-29:** prune `platform.workflow_run` (and so `rv_workflow_run_fact`) at 13 months; prune `platform.workflow_run_step` at 90 days.
 - [ ] A run's whole path (started, waited, sent, exited, dropped, blocked) can be read from history without any message text or personal data. Evidence: test plus the A11 scan with the new channel.
 - [ ] Rows older than 90 days are purged, newer kept, per tenant, on the clock. Evidence: test (A4 (k)).
 Isolation cases: run facts of B invisible to A. Reviewers: isolation-auditor.

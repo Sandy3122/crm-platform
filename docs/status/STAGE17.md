@@ -259,7 +259,7 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     facts are "kept 13 months", but that cannot be read as the per-step history table, which the same decision
     (`05d` 113-118) prunes at 90 days. Recommendation: `platform.workflow_run` (and so the `rv_workflow_run_fact`
     view over it) is pruned at 13 months; `platform.workflow_run_step` (the per-step detail) at 90 days. M6-11
-    builds both pruners and needs this settled first. **(b) still open.**
+    builds both pruners and needs this settled first. **(b) DECIDED 2026-11-29: as recommended — `platform.workflow_run` and the `rv_workflow_run_fact` view kept 13 months, `platform.workflow_run_step` 90 days. M6-11 builds both pruners to these numbers.**
 
 19. **DECIDED 2026-11-29: accepted.** During a rolling deploy, older app copies run workflow steps from the live definition, so a republish in that window can change in-flight runs on those copies (M6-03 migration review, medium). The owner accepts the risk: the window is minutes and republishing during a deploy is rare.
 
