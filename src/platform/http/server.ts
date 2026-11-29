@@ -24,6 +24,7 @@ import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
+import { registerReportRoutes } from './routes/reports.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -61,6 +62,8 @@ export function buildServer(deps: {
    * Meta secret. `parkKey` keys the hashes of parked events.
    */
   gallabox?: { parkKey: string; delivery?: DeliveryStatusPort };
+  /** reports: `revenueVisible` is the platform switch for revenue in every report (default false, owner item Q-018) */
+  reports?: { revenueVisible?: boolean };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -155,6 +158,7 @@ export function buildServer(deps: {
   });
   registerLocationRoutes(app, pipeline);
   registerChangeFeedRoutes(app, pipeline);
+  registerReportRoutes(app, { pipeline, revenueVisible: deps.reports?.revenueVisible === true });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   // Team and roles; the sign-in e-mail of a member is read through the invite service's keys (null without it)
