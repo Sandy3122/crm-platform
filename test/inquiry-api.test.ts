@@ -59,6 +59,7 @@ import {
   withSession,
 } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { runState, seedWaitingRun } from './support/workflow-runs.ts';
 
 declare global {
   interface Response {
@@ -1288,6 +1289,20 @@ describe('isolation audit follow-ups', () => {
     expect((await post(manager, `/v1/contacts/${p}/erasure`)).status).toBe(202);
     await drain();
     expect(await scan(['Wrenfallow'])).toEqual({});
+  });
+
+  it('erasing the Contact ends the waiting workflow runs of its Inquiry too (05d 117)', async () => {
+    const owner = await t.raw('postgres');
+    const p = await contact(A, 'Run Inquiry Lead');
+    const created = await post(manager, '/v1/inquiries', { contact_id: p, location_id: A.locationIds[0] });
+    expect(created.status).toBe(201);
+    const inquiryId = (await created.json()).id as string;
+    const onInquiry = await seedWaitingRun(owner, A.tenantId, 'inquiry', inquiryId);
+    const onContact = await seedWaitingRun(owner, A.tenantId, 'contact', p);
+    expect((await post(manager, `/v1/contacts/${p}/erasure`)).status).toBe(202);
+    await drain();
+    expect(await runState(owner, onInquiry.runId)).toBe('exited/record_erased');
+    expect(await runState(owner, onContact.runId)).toBe('exited/record_erased');
   });
 
   it('(f) /v1/referrers lists only Referrers whose Contact the caller may see; a Company Referrer is listed; hidden or erased ones cannot be credited', async () => {

@@ -30,6 +30,12 @@ export interface TriggerDef {
   module: string;
   /** the business event type that starts it */
   eventType: string;
+  /**
+   * The kind of record the event is about (`booking`, `contact`, `inquiry` ...). Required: a condition names a field of
+   * a record, and the field catalogue it is checked against (at publish, and when the run reads its value) is the
+   * trigger's own record type, never a type the workflow author picks.
+   */
+  entityType: string;
   /** conditions checked again when the step runs (consent, status, time window ...) */
   guards: string[];
   expiry: Expiry;
@@ -166,6 +172,8 @@ function validateCommon(
 
 export function validateTrigger(d: TriggerDef): void {
   validateCommon('trigger', d);
+  if (!/^[a-z][a-z0-9_]*$/.test(d.entityType ?? ''))
+    throw new Error(`trigger "${d.name}" must declare the entityType of the record its event is about`);
   if (d.onLateEvent !== 'skip' && d.onLateEvent !== 'start')
     throw new Error(`trigger "${d.name}" must declare onLateEvent: 'skip' or 'start'`);
   if (NON_EVENT_ORIGINS.some((o) => d.eventType.startsWith(`${o}.`) || d.eventType === o)) {

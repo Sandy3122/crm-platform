@@ -23,6 +23,7 @@ import { ProblemError } from '../http/problems.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
 
@@ -44,7 +45,8 @@ const DAY = 24 * HOUR;
 export type Guard = 'booking_active' | 'not_rebooked';
 export type Step =
   | { id: string; type: 'wait_anchor'; anchor: 'booking.starts_at'; offsetMs: number }
-  | { id: string; type: 'action'; action: ActionKind; guards?: string[]; params?: Record<string, string> };
+  | { id: string; type: 'action'; action: ActionKind; guards?: string[]; params?: Record<string, string> }
+  | ConditionStep;
 
 export interface WorkflowDefinition {
   /** sync-origin triggers wait this long, then exit if the record was rebooked (PADR-046) */
@@ -194,6 +196,11 @@ export function validateDefinition(
       for (const [k, v] of Object.entries(s.params ?? {}))
         if (!CODE.test(k) || typeof v !== 'string' || !(CODE.test(v) || NUMBER.test(v)))
           bad('steps.params', 'invalid');
+    } else if (s.type === 'condition') {
+      // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
+      // database and is the publish check's job (publish-check.ts)
+      const why = conditionShapeError(s as unknown as Record<string, unknown>);
+      if (why) bad('steps.condition', why);
     } else bad('steps.type', 'unknown');
   }
 }
@@ -235,7 +242,14 @@ export async function publishWorkflow(
   if (chained) await deps.access.require('workflows.publish_chained');
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   // the escalation rule (PADR-051 05d 135): the publisher holds every permission the actions need, tenant-wide
-  await assertPublisherMayPublish(tx, deps.access, deps.actor, input.definition, deps.automation);
+  await assertPublisherMayPublish(
+    tx,
+    deps.access,
+    deps.actor,
+    input.definition,
+    deps.automation,
+    input.triggerEvent,
+  );
   if (chained) {
     const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
       select name, trigger_event, definition from platform.workflow
@@ -313,10 +327,18 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       starts_at: Date;
       status: 'booked' | 'cancelled';
       rebooked_booking_id: string | null;
-    }>`select starts_at, status, rebooked_booking_id from platform.booking where id = ${id}`.execute(tx.db);
+      location_id: string;
+    }>`select starts_at, status, rebooked_booking_id, location_id from platform.booking where id = ${id}`.execute(
+      tx.db,
+    );
     const b = r.rows[0];
     if (!b) throw new Error('booking_not_found'); // a missing record is an error, not "nothing to do" (PADR-019)
-    return { startsAt: new Date(b.starts_at), status: b.status, rebooked: b.rebooked_booking_id !== null };
+    return {
+      startsAt: new Date(b.starts_at),
+      status: b.status,
+      rebooked: b.rebooked_booking_id !== null,
+      locationId: b.location_id,
+    };
   };
 
   const finish = async (
@@ -604,6 +626,43 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                       where id = ${run.id}`.execute(tx.db);
             if (now < due) return { status: 'reschedule' as const, notBefore: due };
             continue;
+          }
+          if (step.type === 'condition') {
+            // A condition lets the run go on only while it is true. It never sends: a false one ends the run
+            // (`condition_false`), and one that cannot be evaluated BLOCKS it (`blocked_*`): fail closed, audited,
+            // logged, never read as empty (`05d` 90). A real `blocked` run state needs a migration (M6-04b); until
+            // then the run is `exited` with the reason code, the same as a chain stopped at its depth.
+            const verdict = await evaluateCondition(
+              tx,
+              step,
+              { entityType: run.entity_type, entityId: run.entity_id },
+              {
+                clock,
+                locationId: async () =>
+                  run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
+              },
+            );
+            if (verdict === 'true') continue;
+            if (verdict === 'false') {
+              await finish(tx, run.id, 'exited', 'condition_false');
+              return done();
+            }
+            await finish(tx, run.id, 'exited', verdict.blocked);
+            await audit(tx, {
+              actorType: 'automation',
+              actorId: wf.id,
+              action: 'workflow.run_blocked',
+              entityType: 'workflow_run',
+              entityId: run.id,
+              correlationId: run.correlation_id,
+              data: { reason: verdict.blocked, step: step.id },
+            });
+            deps.log?.warn('automation.run_blocked', {
+              reason_code: verdict.blocked,
+              ref_id: wf.id,
+              count: i,
+            });
+            return done();
           }
           const deadline = (
             await sql<{ deadline: Date | null }>`

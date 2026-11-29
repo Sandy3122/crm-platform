@@ -17,6 +17,7 @@
 //  * The search row (M8-09, `indexInquiry`: the Contact's name and the Inquiry's Location) is written in the same
 //    transaction as a create, an update and a merge, and removed by an erasure.
 import { audit } from '../../platform/audit/index.ts';
+import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin, SourceCategory } from '../../platform/db/schema.ts';
 import type { EventBus } from '../../platform/events/index.ts';
@@ -1244,6 +1245,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
       .where('id', '=', r.id)
       .execute();
     await deleteFieldIndexRows(c.tx, 'inquiry', r.id);
+    await exitRunsOfRecord(c.tx, c.clock, 'inquiry', r.id, 'record_erased'); // 05d 117
     // the search row held the erased person's name (M8-09): it goes in the erasure's transaction
     await deleteSearchRows(c.tx, INQUIRY_ENTITY, r.id);
     await recordChange(c.tx, c.registry, c.clock, {

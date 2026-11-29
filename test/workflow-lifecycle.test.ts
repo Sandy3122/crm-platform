@@ -45,6 +45,7 @@ automation.registerTrigger({
   guards: ['record_state'],
   expiry: { dropAfterMs: 24 * 3_600_000 },
   idempotencyKey: 'run_step_anchor',
+  entityType: 'm6_entity',
   onLateEvent: 'start',
 });
 for (const [name, kind] of [

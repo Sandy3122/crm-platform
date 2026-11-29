@@ -157,7 +157,7 @@ export async function publishDraft(
   validateDefinition(definition, triggerEvent, deps.automation);
   // the escalation rule (PADR-051 05d 135), checked again at every publish: the publisher holds every permission the
   // actions need, tenant-wide (M6-08)
-  await assertPublisherMayPublish(tx, deps.access, deps.actor, definition, deps.automation);
+  await assertPublisherMayPublish(tx, deps.access, deps.actor, definition, deps.automation, triggerEvent);
   if (chained) {
     const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
       select name, trigger_event, definition from platform.workflow
@@ -283,7 +283,7 @@ export async function resumeWorkflow(
   await assertNotOperator(tx, deps.actor);
   const live = await tx.db
     .selectFrom('platform.workflow')
-    .select('definition')
+    .select(['definition', 'trigger_event'])
     .where('id', '=', workflowId)
     .where('status', '=', 'paused')
     .executeTakeFirst();
@@ -294,6 +294,7 @@ export async function resumeWorkflow(
     deps.actor,
     live.definition as WorkflowDefinition,
     deps.automation,
+    live.trigger_event,
   );
   const r = await tx.db
     .updateTable('platform.workflow')

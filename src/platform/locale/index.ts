@@ -2,6 +2,7 @@
 export {
   expandHours,
   isHoliday,
+  isOpenAt,
   isoWeekday,
   localDateTime,
   type OpenInterval,

@@ -125,3 +125,23 @@ export function expandHours(
       };
     });
 }
+
+/**
+ * Whether `at` falls inside the Location's business hours: its OWN time zone (never the server's), its weekly ranges,
+ * and no holiday. The local date is taken in the Location's zone, so across a daylight-saving change the answer
+ * follows the wall clock (09:00 local is open both before and after the change). Ranges are half open: the closing
+ * minute itself is closed.
+ */
+export function isOpenAt(
+  at: Date,
+  hours: BusinessHoursRange[],
+  holidays: Holiday[],
+  timeZone: string,
+): boolean {
+  const l = localDateTime(at, timeZone);
+  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+  const date = `${pad(l.year, 4)}-${pad(l.month)}-${pad(l.day)}`;
+  return expandHours(date, hours, holidays, timeZone).some(
+    (i) => at.getTime() >= i.start.getTime() && at.getTime() < i.end.getTime(),
+  );
+}

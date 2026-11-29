@@ -19,6 +19,7 @@
 // (`copyBackContacts`), and the search rebuild indexes only live Contacts (`rebuildContactSearch`).
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
+import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { type Database, sql, type TenantTx } from '../../platform/db/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
@@ -258,6 +259,7 @@ export async function eraseContact(
       .execute();
     await deleteSearchRows(c.tx, 'contact', r.id);
     await deleteFieldIndexRows(c.tx, 'contact', r.id);
+    await exitRunsOfRecord(c.tx, c.clock, 'contact', r.id, 'record_erased'); // 05d 117
     await deleteExternalRefs(c.tx, [r.id]);
     await recordChange(c.tx, c.registry, c.clock, {
       entityType: 'contact',

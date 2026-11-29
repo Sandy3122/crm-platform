@@ -25,6 +25,7 @@
 //  * The feed gets a `merged` entry for the loser and an `updated` entry for the survivor (ids and versions only).
 
 import { audit } from '../../platform/audit/index.ts';
+import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import type { AutomationRegistry } from '../../platform/automation/registry.ts';
 import { reassignAttendees } from '../../platform/booking/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
@@ -404,6 +405,7 @@ export async function confirmMerge(
   // the survivor may have gained the loser's phone
   await indexContact(c.tx, c.clock, survivor.id);
   await deleteFieldIndexRows(c.tx, 'contact', loser.id);
+  await exitRunsOfRecord(c.tx, c.clock, 'contact', loser.id, 'record_merged'); // the survivor's runs go on
   const loserVersion = loser.version + 1;
   await c.tx.db
     .updateTable('contact.contact')

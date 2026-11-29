@@ -50,7 +50,12 @@ import {
   WORKFLOW_TIMER_KIND,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
-import { AutomationRegistry } from '../src/platform/automation/registry.ts';
+import {
+  type ActionDef,
+  AutomationRegistry,
+  validateAction,
+  validateTrigger,
+} from '../src/platform/automation/registry.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
@@ -94,6 +99,7 @@ for (const eventType of [CONTACT_EVENT, INQUIRY_EVENT])
     guards: ['record_state'],
     expiry: { dropAfterMs: 30 * DAY },
     idempotencyKey: 'run_step_anchor',
+    entityType: eventType.includes('inquiry') ? 'inquiry' : 'contact',
     onLateEvent: 'start',
   });
 registerContactGuards(automation);
@@ -308,6 +314,22 @@ describe('the catalogue', () => {
     expect(def?.idempotencyKey).toBe('run_step_anchor');
     for (const g of ['contact_not_merging', 'contact_not_held', 'contact_marketing_allowed'])
       expect(fresh.guard(g), `guard ${g}`).toBeDefined();
+  });
+
+  it('every trigger and action the production wiring registers passes the registry rules, and the sweep can fail (M6-04)', () => {
+    const fresh = new AutomationRegistry();
+    registerContactGuards(fresh);
+    registerTaskAutomation(fresh, { clock, registry });
+    expect(fresh.actions().length).toBeGreaterThan(0);
+    for (const a of fresh.actions()) expect(() => validateAction(a), a.name).not.toThrow();
+    // production registers no TRIGGER yet (M6-04 adds none); this loop covers the first one the day it is added
+    for (const tr of fresh.triggers()) expect(() => validateTrigger(tr), tr.name).not.toThrow();
+    // the sweep is only worth something if a missing piece fails it: break each one on a real declaration
+    const real = fresh.actions().find((a) => a.kind === 'create_task') as ActionDef;
+    expect(() => validateAction({ ...real, guards: [] })).toThrow(/guard/);
+    expect(() => validateAction({ ...real, expiry: undefined as never })).toThrow(/expiry/);
+    expect(() => validateAction({ ...real, idempotencyKey: undefined as never })).toThrow(/idempotency/);
+    expect(() => validateAction({ ...real, permissions: undefined as never })).toThrow(/permissions/);
   });
 
   it('every action the production wiring registers declares permissions that exist in the permission catalogue (M6-08)', () => {
@@ -780,6 +802,7 @@ describe('the production construction order (src/app/main.ts and worker.ts)', ()
         guards: ['record_state'],
         expiry: { dropAfterMs: 30 * DAY },
         idempotencyKey: 'run_step_anchor',
+        entityType: eventType.includes('inquiry') ? 'inquiry' : 'contact',
         onLateEvent: 'start',
       });
     registerContactGuards(rt.automation);
