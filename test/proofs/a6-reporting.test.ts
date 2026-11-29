@@ -1640,6 +1640,12 @@ describe('A6.10 — the funnel, source, referral and outcome numbers equal a han
         { bookingId: l2.bookingId as string, attendeeId: l2.attendeeId as string, action: 'attended' },
       ),
     );
+    // the attendance happened in June; the shared test clock is far past that, so state the date (as the journey helper does)
+    await inTenant(w, ({ db }) =>
+      sql`update platform.booking_attendee set attended_at = ${noon('2026-06-20')} where id = ${l2.attendeeId as string}`.execute(
+        db,
+      ),
+    );
     await drain();
     const after = (await funnel(w, w.admin)).rows.find(
       (r) => r.period === '2026-06-01' && r.locationId === w.location,
