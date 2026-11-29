@@ -228,6 +228,7 @@ const APPEND_ONLY = [
   'platform.audit_log',
   'platform.business_event',
   'platform.workflow_action_log', // S17-13: what a workflow did, never rewritten
+  'platform.workflow_version', // M6-03: a published workflow version is immutable (owner approval 2026-11-29)
   'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence

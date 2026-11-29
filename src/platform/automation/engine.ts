@@ -14,6 +14,7 @@
 //   executor receives it as the idempotency key towards the vendor;
 // - a circuit breaker pauses a workflow that acts faster than its limit (soft: runs acting at the same moment can
 //   overshoot it by the number in flight, never by the backlog; it guards against runaways, not exact quotas).
+import { createHash } from 'node:crypto';
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
@@ -114,9 +115,18 @@ interface WorkflowRow {
   trigger_event: string;
   definition: WorkflowDefinition;
   allow_chained: boolean;
-  status: 'active' | 'paused';
+  status: 'draft' | 'active' | 'paused' | 'archived';
   version: number;
   created_at: Date;
+}
+/** The one thing an in-flight step actually runs on: the version it was pinned to at run creation (PADR-051,
+ *  M6-03) — never the workflow's current live definition, which may have moved on to a later version. */
+interface WorkflowVersionRow {
+  workflow_id: string;
+  version: number;
+  definition: WorkflowDefinition;
+  trigger_event: string;
+  allow_chained: boolean;
 }
 interface EventRow {
   id: string;
@@ -237,17 +247,35 @@ export async function publishWorkflow(
       throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
   }
   try {
+    const now = deps.clock.now();
+    const serialized = JSON.stringify(input.definition);
     const r = await tx.db
       .insertInto('platform.workflow')
       .values({
         name: input.name,
         trigger_event: input.triggerEvent,
-        definition: JSON.stringify(input.definition),
+        definition: serialized,
         allow_chained: chained,
-        created_at: deps.clock.now(),
+        created_at: now,
       })
       .returning('id')
       .executeTakeFirstOrThrow();
+    // M6-03: the first version of a brand-new workflow is pinned the same way a republish will be — an
+    // in-flight run always reads workflow_version, never the live workflow row, so this row must exist
+    // before any run of this workflow can take a step (see the one read site this feeds, below in this file).
+    await tx.db
+      .insertInto('platform.workflow_version')
+      .values({
+        workflow_id: r.id,
+        version: 1,
+        definition: serialized,
+        trigger_event: input.triggerEvent,
+        allow_chained: chained,
+        content_hash: createHash('sha256').update(serialized).digest('hex'),
+        published_by: deps.actor.kind === 'membership' ? deps.actor.id : null,
+        published_at: now,
+      })
+      .execute();
     // Publishing changes what the system sends on its own: it is on the record, with who did it (IDs and codes only).
     await audit(tx, {
       actorType: deps.actor.kind,
@@ -475,15 +503,54 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           return { status: 'done' as const };
         };
         if (run.state !== 'waiting') return done();
-        const wr = await sql<WorkflowRow>`
+        // The workflow's own id and status (a pause stops in-flight runs regardless of version — a
+        // workflow-level switch, PADR-051). The step itself runs on the version it was PINNED to at run
+        // creation (run.workflow_version), never the workflow's current live definition: a republish must
+        // not change what an in-flight run does (M6-03, the version-pinning criterion).
+        const wr = await sql<
+          WorkflowRow & { id: string } // the live row also carries this run's fallback (see below)
+        >`
           select id, trigger_event, definition, allow_chained, status, version, created_at
           from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
-        const wf = wr.rows[0];
-        if (!wf) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
-        if (wf.status === 'paused') {
+        const wfRow = wr.rows[0];
+        if (!wfRow) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
+        if (wfRow.status === 'paused') {
           await finish(tx, run.id, 'exited', 'workflow_paused');
           return done();
         }
+        // M6-03 (isolation-auditor, 2026-11-28): archive is terminal (no un-archive), so an archived
+        // workflow's in-flight runs stop too, the same as paused — never left to keep sending. The full
+        // "cancel in-flight" option (a deliberate choice at pause/republish time) is M6-05.
+        if (wfRow.status === 'archived') {
+          await finish(tx, run.id, 'exited', 'workflow_archived');
+          return done();
+        }
+        const vr = await sql<WorkflowVersionRow>`
+          select workflow_id, version, definition, trigger_event, allow_chained
+          from platform.workflow_version
+          where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
+        let pinned = vr.rows[0];
+        if (!pinned) {
+          // No workflow_version row for this run's pinned version. Two real causes, both legitimate, not
+          // corruption: (a) a workflow published before M6-03 (migrations run as crm_owner under FORCE RLS
+          // with no tenant context, so a migration-time backfill cannot see any rows to backfill — this is
+          // a genuine platform constraint, not an oversight: migration-reviewer, 2026-11-28); (b) a rolling
+          // deploy where an older copy's publishWorkflow (pre-M6-03) created a run with no version row. In
+          // both cases, if the run is still pinned to exactly the workflow's CURRENT live version, the live
+          // row IS that version's content (nothing has republished since), so it is correct, not a pinning
+          // violation, to run the step from it. Only a run pinned to an OLDER version than the live one,
+          // with no row to prove what that version was, is a genuine inconsistency — dead-letter only that.
+          if (run.workflow_version !== wfRow.version)
+            return { status: 'dead' as const, errorCode: 'workflow_version_not_found' };
+          pinned = {
+            workflow_id: wfRow.id,
+            version: wfRow.version,
+            definition: wfRow.definition,
+            trigger_event: wfRow.trigger_event,
+            allow_chained: wfRow.allow_chained,
+          };
+        }
+        const wf = { id: wfRow.id, status: wfRow.status, created_at: wfRow.created_at, ...pinned };
         const steps = wf.definition.steps;
         let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
 

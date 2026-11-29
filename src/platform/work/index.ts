@@ -314,7 +314,9 @@ export class WorkerPool {
       return this.#record(item, kind, { status: 'dropped', reason: 'expired' });
     }
     // Revocation at use (PADR-039): work a person started is re-checked against their Membership by the
-    // platform, not by each handler, so no kind can forget it. A removed person's work delivers nothing.
+    // platform, not by each handler, so no kind can forget it. A removed person's queued work never starts
+    // (dropped below). A handler already running when the Membership is removed still finishes (PADR-074);
+    // its result is withheld at the completion and delivery fence instead — see deliverIn below.
     const stillMember = await this.#db.withTenant(item.tenantId, async (tx) => {
       const r = await tx.db
         .selectFrom('platform.work_item')
@@ -327,6 +329,9 @@ export class WorkerPool {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(new Error('timeout')), kind.timeoutMs);
     let completed = false;
+    // What completeIn/deliverIn actually recorded, so the outcome reported to metrics matches the
+    // database state even though the handler's own return value is always {status: 'done'}.
+    let completedAs: 'done' | 'withheld' | undefined;
     const ctx: WorkContext = {
       item,
       clock: this.#clock,
@@ -342,6 +347,56 @@ export class WorkerPool {
           .where('state', '=', 'claimed')
           .executeTakeFirst();
         if (r.numUpdatedRows !== 1n) throw new FencedOut(item.id, item.attempt);
+        completed = true;
+        completedAs = 'done';
+      },
+      deliverIn: async (tx, deliver) => {
+        const now2 = this.#clock.now();
+        // Lock the fence FIRST, before deliver() runs: a lease already lost (another worker took the
+        // item, or it is no longer 'claimed') throws here, so a stale worker never hands anything over.
+        const locked = await tx.db
+          .selectFrom('platform.work_item')
+          .select('membership_id')
+          .where('id', '=', item.id)
+          .where('attempt', '=', item.attempt)
+          .where('state', '=', 'claimed')
+          .forUpdate()
+          .executeTakeFirst();
+        if (locked === undefined) throw new FencedOut(item.id, item.attempt);
+        // Lock the Membership row too (if any), so a removal racing this delivery either already
+        // committed (seen below) or is serialized to wait for this transaction (PADR-074).
+        const stillOk =
+          locked.membership_id === null ||
+          (await isMembershipActive(tx, locked.membership_id, now2, { lock: true }));
+        if (stillOk) {
+          await deliver();
+          const u = await tx.db
+            .updateTable('platform.work_item')
+            .set({ state: 'done', finished_at: now2, lease_until: null, last_error_code: null })
+            .where('id', '=', item.id)
+            .where('attempt', '=', item.attempt)
+            .where('state', '=', 'claimed')
+            .executeTakeFirst();
+          if (u.numUpdatedRows !== 1n) throw new FencedOut(item.id, item.attempt);
+          completedAs = 'done';
+        } else {
+          // Nothing is handed over: `deliver()` is never called. The item still ends with its work
+          // recorded (PADR-074 Decision 3): terminal state `withheld`, audited `membership_removed`.
+          const u = await tx.db
+            .updateTable('platform.work_item')
+            .set({
+              state: 'withheld',
+              finished_at: now2,
+              lease_until: null,
+              last_error_code: 'membership_removed',
+            })
+            .where('id', '=', item.id)
+            .where('attempt', '=', item.attempt)
+            .where('state', '=', 'claimed')
+            .executeTakeFirst();
+          if (u.numUpdatedRows !== 1n) throw new FencedOut(item.id, item.attempt);
+          completedAs = 'withheld';
+        }
         completed = true;
       },
       stillClaimedIn: async (tx) => {
@@ -387,7 +442,9 @@ export class WorkerPool {
     }
     if (this.#abandoned) return; // the process "died": nothing is recorded
     if (outcome.status === 'done' && completed) {
-      this.#o.onOutcome?.(item, outcome);
+      // The handler's own return value is always {status: 'done'}; completedAs carries what
+      // completeIn/deliverIn actually recorded, so a withheld result is not reported as delivered.
+      this.#o.onOutcome?.(item, completedAs === 'withheld' ? { status: 'withheld' } : { status: 'done' });
       return;
     }
     await this.#record(item, kind, outcome);
@@ -417,6 +474,16 @@ export class WorkerPool {
       switch (outcome.status) {
         case 'done':
           set = { state: 'done', finished_at: now, lease_until: null, last_error_code: null };
+          break;
+        case 'withheld':
+          // Only reached if a kind returns {status:'withheld'} without having called deliverIn (not
+          // the normal path: deliverIn records this state itself, inside the handler's transaction).
+          set = {
+            state: 'withheld',
+            finished_at: now,
+            lease_until: null,
+            last_error_code: 'membership_removed',
+          };
           break;
         case 'dropped':
           set = { state: 'dropped', finished_at: now, lease_until: null, last_error_code: outcome.reason };

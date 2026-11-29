@@ -349,6 +349,9 @@ describe('isolation', () => {
       }),
       inTenant: (fn) => t.db.withTenant(B.tenantId, fn),
       completeIn: async () => undefined,
+      deliverIn: async (_tx, deliver) => {
+        await deliver();
+      },
       stillClaimedIn: async () => true,
       heartbeat: async () => true,
     };
@@ -396,6 +399,9 @@ describe('no request stays pending', () => {
       }),
       inTenant: (fn) => t.db.withTenant(A.tenantId, fn),
       completeIn: async () => undefined,
+      deliverIn: async (_tx, deliver) => {
+        await deliver();
+      },
       stillClaimedIn: async () => true,
       heartbeat: async () => true,
     });

@@ -501,13 +501,24 @@ export async function removeMembership(tx: TenantTx, membershipId: string, now: 
 /**
  * Revocation at use (PADR-039): the one check that background jobs and e-mailed links make, inside the
  * tenant transaction, before they deliver or commit anything on a person's behalf.
+ *
+ * `lock: true` (the completion and delivery fence, PADR-074) takes a `FOR SHARE` row lock on the
+ * Membership so a concurrent `removeMembership` (an UPDATE on the same row) either already committed
+ * and is seen here, or is serialized to wait until this transaction commits — closing the race where a
+ * removal lands between this check and the delivery it guards.
  */
-export async function isMembershipActive(tx: TenantTx, membershipId: string, now: Date): Promise<boolean> {
-  const row = await tx.db
+export async function isMembershipActive(
+  tx: TenantTx,
+  membershipId: string,
+  now: Date,
+  opts?: { lock?: boolean },
+): Promise<boolean> {
+  let q = tx.db
     .selectFrom('iam.membership')
     .select(['status', 'removed_at', 'expires_at'])
-    .where('id', '=', membershipId)
-    .executeTakeFirst();
+    .where('id', '=', membershipId);
+  if (opts?.lock) q = q.forShare();
+  const row = await q.executeTakeFirst();
   return (
     row !== undefined &&
     row.status === 'active' &&
