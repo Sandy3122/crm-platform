@@ -45,6 +45,7 @@ automation.registerTrigger({
   guards: ['record_state'],
   expiry: { dropAfterMs: 24 * 3_600_000 },
   idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'start',
 });
 for (const [name, kind] of [
   ['m6_act_v1', 'send_message'],
@@ -253,7 +254,7 @@ describe('M6-03 criterion 3: draft, publish, pause, resume, archive as plain sta
     ).rejects.toThrow(ProblemError);
 
     await inTenant(A, adminA, (tx, access) =>
-      resumeWorkflow(tx, { access, actor: adminA, correlationId: uuidv7(), automation }, id),
+      resumeWorkflow(tx, { access, actor: adminA, correlationId: uuidv7(), automation, clock, registry }, id),
     );
     expect(
       (
