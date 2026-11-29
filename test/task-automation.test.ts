@@ -94,6 +94,7 @@ for (const eventType of [CONTACT_EVENT, INQUIRY_EVENT])
     guards: ['record_state'],
     expiry: { dropAfterMs: 30 * DAY },
     idempotencyKey: 'run_step_anchor',
+    onLateEvent: 'start',
   });
 registerContactGuards(automation);
 registerTaskAutomation(automation, { clock, registry });
@@ -779,6 +780,7 @@ describe('the production construction order (src/app/main.ts and worker.ts)', ()
         guards: ['record_state'],
         expiry: { dropAfterMs: 30 * DAY },
         idempotencyKey: 'run_step_anchor',
+        onLateEvent: 'start',
       });
     registerContactGuards(rt.automation);
     registerTaskAutomation(rt.automation, { clock, registry: rt.registry });
