@@ -54,9 +54,10 @@ Status: done 2026-11-29 (this file; plan-approver recommendation below).
 
 ## M7-02 Reports foundation and the funnel route
 Status: todo · Depends on: none · Migration: no · Decisions: PADR-052, 040
-Steps: `src/platform/http/routes/reports.ts`, registered with the others; `GET /v1/reports/funnel?from&to` (months `YYYY-MM-01`, max 36) over `readFunnel`; response `{ data_as_of, rows[] }`, each row marked `pending: true` when a `rollup_dirty` key for its cell is waiting (PADR-052: dashboards mark cells with a pending recompute); one revenue gate helper (`revenueVisible` dependency, default false, plus `revenue.view` per Location) used by every later route; OpenAPI and generated types.
-Acceptance: no `reports.view` → 403; Location scope applied; revenue absent for a `revenue.view` holder while `revenueVisible` is false, present only when it is true AND the viewer holds `revenue.view` for that Location; `data_as_of` null when empty; a dirty key marks its cell pending and a recompute clears it; another tenant's rows never shown; bad range → 400.
-Isolation cases: two tenants, two Locations. Reviewers: `isolation-auditor`.
+Steps: `src/platform/http/routes/reports.ts`, registered with the others; `GET /v1/reports/funnel?from&to` (months `YYYY-MM-01`, max 36) over `readFunnel`; response `{ data_as_of, data[] }`, each row marked `pending: true` when a `rollup_dirty` key for its cell is waiting (PADR-052: dashboards mark cells with a pending recompute); one revenue gate helper (`revenueVisible` dependency, default false, plus `revenue.view` per Location) used by every later route; OpenAPI and generated types.
+Acceptance: no `reports.view` → 403; Location scope applied; revenue absent for a `revenue.view` holder while `revenueVisible` is false, present only when it is true AND the viewer holds `revenue.view` for that Location; `data_as_of` null when empty; a dirty key marks its cell pending and the real recompute clears it (A6 proof file); `readFunnel` and `readPortfolio` take the revenue switch as a required argument (no default); another tenant's rows never shown; bad range → 400.
+Isolation cases: two tenants, two Locations, a waiting recompute in the other tenant. Reviewers: `isolation-auditor` (done: no high; the medium and three lows fixed).
+Known gaps (named, not hidden): a cell whose first recompute has not run has no row, so nothing marks it pending; the pending match ignores `dimension` (fine for `funnel_activity`, M7-07 must match it for `funnel_source`).
 
 ## M7-03 Drill-down route (A6 gap a)
 Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 036, 040
