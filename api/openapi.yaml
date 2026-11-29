@@ -5688,6 +5688,39 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/outcomes:
+    get:
+      operationId: getOutcomeReport
+      tags: [Reports]
+      summary: Inquiry outcomes by Location and month
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are
+        first-of-month dates (`YYYY-MM-01`), at most 36 months. Per Location and the month an Inquiry was created: how
+        many there are and how many are open, won and lost, lost split by why (`explicit`, `inactivity`, `automation`),
+        and the inactivity rule versions behind the automatic closes. The outcome is the one stored when the Inquiry was
+        closed, so retiring or renaming a stage, or a new rule version, never changes a past number. `data_as_of` is
+        the oldest recompute shown (null when there is none); `pending: true` means a recompute is waiting (a cell
+        that has never been computed has no row yet, so it is absent rather than pending).
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The outcome rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutcomeReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9470,6 +9503,38 @@ components:
           type: array
           items: { $ref: '#/components/schemas/PortfolioTenant' }
         totals: { $ref: '#/components/schemas/PortfolioTotals' }
+    OutcomeRow:
+      type: object
+      required: [period, location_id, total, open, won, lost, lost_by, rule_versions, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        total: { type: integer }
+        open: { type: integer }
+        won: { type: integer }
+        lost: { type: integer }
+        lost_by:
+          type: object
+          required: [explicit, inactivity, automation]
+          additionalProperties: false
+          properties:
+            explicit: { type: integer }
+            inactivity: { type: integer }
+            automation: { type: integer }
+        rule_versions:
+          type: array
+          items: { type: integer }
+        pending: { type: boolean }
+    OutcomeReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/OutcomeRow' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]

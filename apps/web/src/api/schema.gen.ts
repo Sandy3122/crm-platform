@@ -2559,6 +2559,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inquiry outcomes by Location and month
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Per Location and the month an Inquiry was created: how many there are and how many are open, won and lost, lost split by why (`explicit`, `inactivity`, `automation`), and the inactivity rule versions behind the automatic closes. The outcome is the one stored when the Inquiry was closed, so retiring or renaming a stage, or a new rule version, never changes a past number. `data_as_of` is the oldest recompute shown (null when there is none); `pending: true` means a recompute is waiting (a cell that has never been computed has no row yet, so it is absent rather than pending).
+         */
+        get: operations["getOutcomeReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5009,6 +5029,25 @@ export interface components {
             data_as_of: string | null;
             tenants: components["schemas"]["PortfolioTenant"][];
             totals: components["schemas"]["PortfolioTotals"];
+        };
+        OutcomeRow: {
+            period: string;
+            location_id: string;
+            total: number;
+            open: number;
+            won: number;
+            lost: number;
+            lost_by: {
+                explicit: number;
+                inactivity: number;
+                automation: number;
+            };
+            rule_versions: number[];
+            pending: boolean;
+        };
+        OutcomeReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["OutcomeRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11545,6 +11584,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PortfolioReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getOutcomeReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The outcome rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutcomeReport"];
                 };
             };
             400: components["responses"]["Problem"];
