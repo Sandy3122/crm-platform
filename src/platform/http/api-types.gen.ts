@@ -2579,6 +2579,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/funnel-by-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The funnel by first-touch source, activity and cohort
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and first-touch source category (`source_category` null is "source not known"). `activity` counts each step in the month it happened, so the sum over sources equals `GET /v1/reports/funnel` for that month and Location. `cohort` is the Inquiries created in the month and how many of them have booked and attended since: these grow as the cohort matures, and `maturity_months` says how old it is in UTC calendar months (0 in its own month). `imported` is the share whose first touch came from an import, `captured` the rest, on the activity basis. `rule_versions` are the inactivity rule versions behind the automatic closes of the cohort, as stored. A source never changes after capture. There is no revenue here. `data_as_of` and `pending` work as in the funnel report.
+         */
+        get: operations["getFunnelBySourceReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5048,6 +5068,27 @@ export interface components {
         OutcomeReport: {
             data_as_of: string | null;
             data: components["schemas"]["OutcomeRow"][];
+        };
+        StepCounts: {
+            inquiries: number;
+            booked: number;
+            attended: number;
+        };
+        FunnelBySourceRow: {
+            period: string;
+            location_id: string;
+            source_category: string | null;
+            activity: components["schemas"]["StepCounts"];
+            captured: components["schemas"]["StepCounts"];
+            imported: components["schemas"]["StepCounts"];
+            cohort: components["schemas"]["StepCounts"];
+            maturity_months: number;
+            rule_versions: number[];
+            pending: boolean;
+        };
+        FunnelBySourceReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["FunnelBySourceRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11612,6 +11653,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OutcomeReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getFunnelBySourceReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The funnel rows by source. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FunnelBySourceReport"];
                 };
             };
             400: components["responses"]["Problem"];
