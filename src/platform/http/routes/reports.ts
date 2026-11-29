@@ -8,7 +8,13 @@ import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import type { Database, TenantTx } from '../../db/index.ts';
 import type { PermissionCatalogue } from '../../policy/index.ts';
-import { closeReferralMonth, readFunnel, readPortfolio, readReferralReport } from '../../reporting/index.ts';
+import {
+  closeReferralMonth,
+  readFunnel,
+  readInquiryOutcomeRange,
+  readPortfolio,
+  readReferralReport,
+} from '../../reporting/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
 import { tenantsToTry, usableMembership } from '../session.ts';
@@ -376,6 +382,84 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
         })),
         totals: report.totals,
       };
+    },
+  );
+
+  // ---- the Inquiry outcome report (PADR-052, 038): open, won and lost, lost by why, from the STORED outcome ---------------
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/outcomes',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'total',
+                    'open',
+                    'won',
+                    'lost',
+                    'lost_by',
+                    'rule_versions',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    total: { type: 'integer' },
+                    open: { type: 'integer' },
+                    won: { type: 'integer' },
+                    lost: { type: 'integer' },
+                    lost_by: {
+                      type: 'object',
+                      required: ['explicit', 'inactivity', 'automation'],
+                      properties: {
+                        explicit: { type: 'integer' },
+                        inactivity: { type: 'integer' },
+                        automation: { type: 'integer' },
+                      },
+                    },
+                    rule_versions: { type: 'array', items: { type: 'integer' } },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const report = await readInquiryOutcomeRange(tx, access, range);
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            total: r.total,
+            open: r.open,
+            won: r.won,
+            lost: r.lost,
+            lost_by: r.lostBy,
+            rule_versions: r.ruleVersions,
+            pending: r.pending,
+          })),
+        };
+      });
     },
   );
 }
