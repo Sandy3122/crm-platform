@@ -35,6 +35,11 @@ export interface EnqueueInput {
   notBefore?: Date;
   dropAfter?: Date;
   membershipId?: string;
+  /**
+   * With a dedupe key: when a ready item with the key already exists, keep the EARLIER of the two `notBefore` times
+   * instead of ignoring the new one. For self-arming maintenance work whose next due time can only get sooner.
+   */
+  keepEarliest?: boolean;
 }
 
 /** Insert a work item in the caller's (business) transaction. Returns null when coalesced. */
@@ -58,7 +63,12 @@ export async function enqueue(
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
             ${k.pause.maintenance === 'run'}, ${k.pause.suspended === 'run'}, ${notBefore}, ${dropAfter},
             ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null}, ${input.correlationId})
-    on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null do nothing
+    on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null
+    ${
+      input.keepEarliest
+        ? sql`do update set not_before = least(platform.work_item.not_before, excluded.not_before)`
+        : sql`do nothing`
+    }
     returning id`.execute(tx.db);
   return r.rows[0]?.id ?? null;
 }
