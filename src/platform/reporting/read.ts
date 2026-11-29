@@ -98,6 +98,7 @@ export async function drillDownFunnel(
   tx: TenantTx,
   access: Access,
   cell: { locationId: string; period: string; step: Step },
+  opts: ReadOptions,
 ): Promise<DrillDown> {
   await access.require('reports.view', cell.locationId);
   const col = sql.ref(
@@ -111,7 +112,7 @@ export async function drillDownFunnel(
   const out: DrillDown = {
     inquiries: inq.rows.map((x) => ({ id: x.inquiry_id, patientKind: x.patient_kind })),
   };
-  if (await access.can('revenue.view', cell.locationId)) {
+  if (await mayShowRevenue(access, opts, cell.locationId)) {
     const inv = await sql<{ invoice_id: string; amount_minor: string; currency: string }>`
       select invoice_id, amount_minor::text as amount_minor, currency from platform.rv_invoice_visit
       where location_id = ${cell.locationId} and visit_month = ${cell.period}::date order by invoice_id`.execute(

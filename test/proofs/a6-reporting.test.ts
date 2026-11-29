@@ -883,13 +883,13 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
 
     // drill-down
     const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell));
+    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
     expect(dd.inquiries.map((x) => x.id)).toContain(j.inquiryId);
     expect(dd.invoices).toEqual([{ id: expect.any(String), amountMinor: 18000, currency: 'AED' }]);
-    const ddNo = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, oneLocation), cell));
+    const ddNo = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, oneLocation), cell, { revenueVisible: true }));
     expect(ddNo.inquiries.map((x) => x.id)).toContain(j.inquiryId);
     expect('invoices' in ddNo).toBe(false);
-    const denied = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, nothing), cell)).catch(
+    const denied = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, nothing), cell, { revenueVisible: true })).catch(
       (e: unknown) => e,
     );
     expect((denied as ProblemError).code).toBe('forbidden');
@@ -978,7 +978,7 @@ describe('A6 gap (a) — drill-down composed with the list API: per-record autho
     )?.attended;
     expect(attendedCount).toBe(2);
 
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell));
+    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
     expect(dd.inquiries).toHaveLength(2);
 
     const authorize = async (actor: Actor) => {
@@ -1016,7 +1016,7 @@ describe('A6 gap (a) — drill-down composed with the list API: per-record autho
     const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
 
     // the gap: today's raw drill-down still names the held Contact's Inquiry (no per-record check)
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell));
+    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
     expect(dd.inquiries.map((x) => x.id)).toEqual(expect.arrayContaining([kept.inquiryId, held.inquiryId]));
 
     const authorize = async (actor: Actor) => {
