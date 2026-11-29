@@ -29,6 +29,7 @@ import {
   type InquiryCtx,
   linkAttendee,
   listInquiriesByIds,
+  moveStage,
   registerInquiryPermissions,
   setReferrer,
 } from '../../src/modules/inquiry/index.ts';
@@ -230,6 +231,11 @@ async function journey(
     referrerId?: string;
     kind?: 'new' | 'existing';
     locationId?: string;
+    /** the first-touch source category, and `imported:<system>` provenance (M7-07) */
+    source?: string;
+    provenance?: string;
+    /** book at this Location instead of the Inquiry's own (the cell then follows the first booking, M7-07) */
+    bookAt?: string;
   },
 ): Promise<{ inquiryId: string; contactId: string; bookingId?: string; attendeeId?: string }> {
   const locationId = o.locationId ?? w.location;
@@ -240,6 +246,8 @@ async function journey(
       contactId: p.id,
       locationId,
       patientKind: o.kind ?? 'new',
+      ...(o.source ? { sourceCategory: o.source } : {}),
+      ...(o.provenance ? { provenance: o.provenance } : {}),
     });
     // created WITH its Referrer: both in one transaction, so the state without one never commits and there are no
     // "old keys" to mark (without `reporting` the command marks none); inquiry.created dirties the keys after commit
@@ -248,7 +256,7 @@ async function journey(
     return { inquiryId: i.id, contactId: p.id };
   });
   if (!o.visitIso) return { inquiryId, contactId };
-  const b = await newBooking(w, noon(o.visitIso), locationId, contactId);
+  const b = await newBooking(w, noon(o.visitIso), o.bookAt ?? locationId, contactId);
   await inTenant(w, (tx) =>
     linkAttendee(mod(tx, noon(o.visitIso as string)), inquiryId, {
       bookingAttendeeId: b.attendeeId,
@@ -727,6 +735,12 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
           (v as { total: number }).total -= 1;
           (v as { open: number }).open -= 1;
         }
+        // M7-07: the restored row is an 'unknown'-source Inquiry created in June, so funnel_source counts it too
+        if (r.kind === 'funnel_source' && r.period === '2026-06-01' && r.dimension === 'unknown') {
+          const f = v as unknown as { activity: { inquiries: number }; cohort: { inquiries: number } };
+          f.activity.inquiries -= 1;
+          f.cohort.inquiries -= 1;
+        }
         if (r.kind === 'referral_counts' && r.period === '2026-06-01' && r.dimension === '') {
           (v.enquiries as { new: number }).new -= 1;
           v.ids = undefined;
@@ -883,15 +897,19 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
 
     // drill-down
     const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
+    const dd = await inTenant(w, (tx) =>
+      drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }),
+    );
     expect(dd.inquiries.map((x) => x.id)).toContain(j.inquiryId);
     expect(dd.invoices).toEqual([{ id: expect.any(String), amountMinor: 18000, currency: 'AED' }]);
-    const ddNo = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, oneLocation), cell, { revenueVisible: true }));
+    const ddNo = await inTenant(w, (tx) =>
+      drillDownFunnel(tx, accessFor(tx, oneLocation), cell, { revenueVisible: true }),
+    );
     expect(ddNo.inquiries.map((x) => x.id)).toContain(j.inquiryId);
     expect('invoices' in ddNo).toBe(false);
-    const denied = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, nothing), cell, { revenueVisible: true })).catch(
-      (e: unknown) => e,
-    );
+    const denied = await inTenant(w, (tx) =>
+      drillDownFunnel(tx, accessFor(tx, nothing), cell, { revenueVisible: true }),
+    ).catch((e: unknown) => e);
     expect((denied as ProblemError).code).toBe('forbidden');
   });
 
@@ -978,7 +996,9 @@ describe('A6 gap (a) — drill-down composed with the list API: per-record autho
     )?.attended;
     expect(attendedCount).toBe(2);
 
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
+    const dd = await inTenant(w, (tx) =>
+      drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }),
+    );
     expect(dd.inquiries).toHaveLength(2);
 
     const authorize = async (actor: Actor) => {
@@ -1016,7 +1036,9 @@ describe('A6 gap (a) — drill-down composed with the list API: per-record autho
     const cell = { locationId: w.location, period: '2026-06-01', step: 'attended' as const };
 
     // the gap: today's raw drill-down still names the held Contact's Inquiry (no per-record check)
-    const dd = await inTenant(w, (tx) => drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }));
+    const dd = await inTenant(w, (tx) =>
+      drillDownFunnel(tx, accessFor(tx, finance), cell, { revenueVisible: true }),
+    );
     expect(dd.inquiries.map((x) => x.id)).toEqual(expect.arrayContaining([kept.inquiryId, held.inquiryId]));
 
     const authorize = async (actor: Actor) => {
@@ -1335,5 +1357,173 @@ describe('A6 isolation — another tenant sees none of it', () => {
         .closed,
     ).toBe(false);
     expect((await funnel(B, B.admin)).rows).toEqual([]);
+  });
+});
+
+// ---- 9. funnel by source (M7-07) ----------------------------------------------------------------------------------------
+
+describe('A6.9 — the funnel by first-touch source adds up to the funnel, cohort and imported split included', () => {
+  type SourceVals = {
+    activity: { inquiries: number; booked: number; attended: number };
+    cohort: { inquiries: number; booked: number; attended: number };
+    imported: { inquiries: number; booked: number; attended: number };
+    ruleVersions: number[];
+  };
+  const sourceRows = async (w: World) =>
+    (await snapshot(w)).filter((r) => r.kind === 'funnel_source') as {
+      period: string;
+      location_id: string;
+      dimension: string;
+      values: SourceVals;
+    }[];
+  const funnelRow = async (w: World, period: string) =>
+    (await funnel(w, w.admin)).rows.find((r) => r.period === period && r.locationId === w.location);
+
+  async function populate(w: World) {
+    await journey(w, { createdIso: '2026-05-04', visitIso: '2026-06-02', attend: true, source: 'meta_ads' });
+    await journey(w, { createdIso: '2026-05-20', visitIso: '2026-05-25', source: 'meta_ads' });
+    await journey(w, { createdIso: '2026-05-21', source: 'walk_in' });
+    // created and booked in June, same source: it must not count in May's cohort
+    await journey(w, { createdIso: '2026-06-05', visitIso: '2026-06-10', source: 'meta_ads' });
+    await journey(w, {
+      createdIso: '2026-06-03',
+      visitIso: '2026-06-09',
+      attend: true,
+      source: 'website',
+      provenance: 'imported:ledsak',
+    });
+    await journey(w, { createdIso: '2026-06-04' }); // no source given: stored as 'unknown'
+    await drain();
+  }
+
+  it('the sum over sources equals the funnel for every month, and captured plus imported is the whole', async () => {
+    const w = await world('source-sum');
+    await populate(w);
+    const rows = await sourceRows(w);
+    expect(rows.length).toBeGreaterThan(3);
+    for (const period of ['2026-05-01', '2026-06-01']) {
+      const f = await funnelRow(w, period);
+      const mine = rows.filter((r) => r.period === period);
+      for (const step of ['inquiries', 'booked', 'attended'] as const) {
+        expect(
+          mine.reduce((n, r) => n + r.values.activity[step], 0),
+          `${period} ${step}`,
+        ).toBe(f?.[step]);
+        // imported never exceeds the whole of its own row, so captured (the rest) is never negative
+        for (const r of mine) expect(r.values.imported[step]).toBeLessThanOrEqual(r.values.activity[step]);
+      }
+    }
+    const imported = rows.find((r) => r.period === '2026-06-01' && r.dimension === 'website');
+    expect(imported?.values.imported).toEqual({ inquiries: 1, booked: 1, attended: 1 });
+    expect(rows.find((r) => r.period === '2026-06-01' && r.dimension === 'unknown')?.values.activity).toEqual(
+      {
+        inquiries: 1,
+        booked: 0,
+        attended: 0,
+      },
+    );
+  });
+
+  it('the cohort counts, of the month a lead was created, those that booked and attended later', async () => {
+    const w = await world('source-cohort');
+    await populate(w);
+    const may = (await sourceRows(w)).find((r) => r.period === '2026-05-01' && r.dimension === 'meta_ads');
+    // two meta_ads leads created in May: both booked, one of them attended (in June)
+    expect(may?.values.cohort).toEqual({ inquiries: 2, booked: 2, attended: 1 });
+    // on the activity basis the same leads count where each step happened: May saw two created and one booked
+    expect(may?.values.activity).toEqual({ inquiries: 2, booked: 1, attended: 0 });
+    const june = (await sourceRows(w)).find((r) => r.period === '2026-06-01' && r.dimension === 'meta_ads');
+    expect(june?.values.activity).toEqual({ inquiries: 1, booked: 2, attended: 1 });
+    expect(june?.values.cohort).toEqual({ inquiries: 1, booked: 1, attended: 0 });
+  });
+
+  it('a lead booked at another Location counts at that Location, and the sums hold at both', async () => {
+    const w = await world('source-cross');
+    const second = await secondLocation(w);
+    await journey(w, {
+      createdIso: '2026-06-03',
+      visitIso: '2026-06-09',
+      source: 'meta_ads',
+      bookAt: second,
+    });
+    await journey(w, { createdIso: '2026-06-04', source: 'meta_ads' });
+    await drain();
+    const rows = await sourceRows(w);
+    const report = await funnel(w, w.admin);
+    for (const locationId of [w.location, second])
+      for (const step of ['inquiries', 'booked', 'attended'] as const) {
+        const sum = rows
+          .filter((r) => r.period === '2026-06-01' && r.location_id === locationId)
+          .reduce((n, r) => n + r.values.activity[step], 0);
+        const f = report.rows.find((r) => r.period === '2026-06-01' && r.locationId === locationId);
+        expect(sum, `${locationId} ${step}`).toBe(f?.[step] ?? 0);
+      }
+  });
+
+  it('referrer credit is separate: two leads of one source with different referrers are one source row', async () => {
+    const w = await world('source-referrer');
+    const ref = await referrer(w, 'Dr Source Example');
+    await journey(w, { createdIso: '2026-06-03', source: 'referral', referrerId: ref });
+    await journey(w, { createdIso: '2026-06-04', source: 'referral' });
+    await drain();
+    const rows = (await sourceRows(w)).filter((r) => r.period === '2026-06-01');
+    expect(rows.map((r) => r.dimension)).toEqual(['referral']); // the referrer is not a source dimension
+    expect(rows[0]?.values.activity.inquiries).toBe(2);
+    // the referral report counts the same lead under the referrer, not under the source
+    const credited = (await snapshot(w)).filter((r) => r.kind === 'referral_counts' && r.dimension === ref);
+    expect(credited.length).toBe(1);
+  });
+
+  it('a stage change marks the cohort row, so the rule version an inactivity close stores shows up (PADR-038)', async () => {
+    const w = await world('source-rule');
+    const j = await journey(w, { createdIso: '2026-05-04', source: 'meta_ads' });
+    await drain();
+    expect((await sourceRows(w)).find((r) => r.dimension === 'meta_ads')?.values.ruleVersions).toEqual([]);
+    // the lead is closed (a real stage move, which emits inquiry.stage_changed); the close stores the rule version,
+    // as the inactivity sweep does
+    const lost = await inTenant(w, async (tx) => {
+      const stage = (
+        await sql<{ id: string }>`select id from inquiry.stage where key = 'lost'`.execute(tx.db)
+      ).rows[0]?.id as string;
+      const why = (
+        await sql<{ id: string }>`select id from inquiry.lost_reason where key = 'went_elsewhere'`.execute(
+          tx.db,
+        )
+      ).rows[0]?.id as string;
+      return { stage, why };
+    });
+    await inTenant(w, (tx) =>
+      moveStage(mod(tx, noon('2026-05-10')), j.inquiryId, { stageId: lost.stage, lostReasonId: lost.why }),
+    );
+    const pg = await t.raw('postgres');
+    try {
+      await pg.query(`update inquiry.inquiry set outcome_rule_version = 2 where id = $1`, [j.inquiryId]);
+    } finally {
+      await pg.end();
+    }
+    await drain();
+    expect((await sourceRows(w)).find((r) => r.dimension === 'meta_ads')?.values.ruleVersions).toEqual([2]);
+  });
+
+  it('a rebuild from the views gives exactly the event-built rows (a source never moves)', async () => {
+    const w = await world('source-rebuild');
+    await populate(w);
+    const built = await sourceRows(w);
+    await inTenant(w, async ({ db }) => {
+      await sql`delete from platform.rollup where kind = 'funnel_source'`.execute(db);
+    });
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect(await sourceRows(w)).toEqual(built);
+  });
+
+  it("another tenant's rows are never in this tenant's numbers", async () => {
+    const a = await world('source-iso-a');
+    const b = await world('source-iso-b');
+    await journey(a, { createdIso: '2026-06-03', source: 'meta_ads' });
+    await journey(b, { createdIso: '2026-06-03', source: 'google_ads' });
+    await drain();
+    expect((await sourceRows(a)).map((r) => r.dimension)).toEqual(['meta_ads']);
+    expect((await sourceRows(b)).map((r) => r.dimension)).toEqual(['google_ads']);
   });
 });
