@@ -68,6 +68,8 @@ export interface InquiryMonths {
   attended_month: string | null;
   /** an Inquiry of the Inquiry module (the proof stub's rows have no stage) */
   has_stage: boolean;
+  /** the first-touch source (written once, never changes); null for a row that has none */
+  source_category: string | null;
 }
 
 /**
@@ -82,7 +84,8 @@ export async function inquiryMonths(
   const r = await sql<InquiryMonths>`
     select f.location_id, f.inquiry_location_id as inquiry_location, f.referrer_id,
            f.created_month::text as created_month, f.booked_month::text as booked_month,
-           f.attended_month::text as attended_month, f.stage_id is not null as has_stage
+           f.attended_month::text as attended_month, f.stage_id is not null as has_stage,
+           f.source_category
     from platform.rv_funnel_inquiry f
     where f.inquiry_id = case when ${entityType} = 'inquiry' then ${entityId}::uuid
       else (select inquiry_id from platform.rv_inquiry_attendee where booking_attendee_id = ${entityId}::uuid

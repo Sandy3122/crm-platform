@@ -11,6 +11,7 @@ import type { PermissionCatalogue } from '../../policy/index.ts';
 import {
   closeReferralMonth,
   readFunnel,
+  readFunnelBySource,
   readInquiryOutcomeRange,
   readPortfolio,
   readReferralReport,
@@ -455,6 +456,93 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
             won: r.won,
             lost: r.lost,
             lost_by: r.lostBy,
+            rule_versions: r.ruleVersions,
+            pending: r.pending,
+          })),
+        };
+      });
+    },
+  );
+
+  // ---- the funnel by first-touch source (PADR-052): activity and cohort views, captured and imported -------------------
+
+  const stepCounts = {
+    type: 'object',
+    required: ['inquiries', 'booked', 'attended'],
+    properties: {
+      inquiries: { type: 'integer' },
+      booked: { type: 'integer' },
+      attended: { type: 'integer' },
+    },
+  } as const;
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/funnel-by-source',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'source_category',
+                    'activity',
+                    'captured',
+                    'imported',
+                    'cohort',
+                    'maturity_months',
+                    'rule_versions',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    source_category: { type: ['string', 'null'] },
+                    activity: stepCounts,
+                    captured: stepCounts,
+                    imported: stepCounts,
+                    cohort: stepCounts,
+                    maturity_months: { type: 'integer' },
+                    rule_versions: { type: 'array', items: { type: 'integer' } },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const report = await readFunnelBySource(tx, access, range);
+        const now = deps.clock.now();
+        const monthIndex = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+        const thisMonth = now.getUTCFullYear() * 12 + now.getUTCMonth();
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            source_category: r.sourceCategory,
+            activity: r.activity,
+            captured: r.captured,
+            imported: r.imported,
+            cohort: r.cohort,
+            // how old the cohort is: 0 in the month itself, 1 the month after, ... (a cohort's booked and attended grow with it)
+            maturity_months: Math.max(0, thisMonth - monthIndex(r.period)),
             rule_versions: r.ruleVersions,
             pending: r.pending,
           })),
