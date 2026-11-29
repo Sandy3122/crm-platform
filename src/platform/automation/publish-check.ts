@@ -2,16 +2,23 @@
 // permissions its actions need. Checked again at every publish, by both publish paths (`publishWorkflow` and
 // `publishDraft`), so a person whose rights shrank since the last publish cannot republish what they could once.
 //
-// Built here: the action-permission half. NOT built (M6-04): "and can read every field its conditions and templates
-// reference" — the definition has no conditions or templates yet, so there is nothing to attach it to; M6-04's
-// acceptance list carries it.
+// Built here: the action-permission half (M6-08) and the field-read half for CONDITIONS (M6-04): the publisher can read
+// every field a condition names. Templates carry no field references yet (they arrive with the message action, M6-10).
 //
 // Scope is tenant-wide on purpose: a run acts at every Location its trigger fires for, so a publisher who holds a
 // permission at one Location only would gain reach they do not have. This reads 05d 135 strictly; it is a reading of
 // the accepted rule, not a new decision.
 import type { TenantTx } from '../db/index.ts';
+import { catalogueFor, catalogueId, getFieldDefinition } from '../fields/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
+import {
+  type ConditionStep,
+  needsOperand,
+  OPERATORS_BY_TYPE,
+  operandError,
+  parseFieldRef,
+} from './conditions.ts';
 import type { AutomationRegistry } from './registry.ts';
 
 /** The distinct permissions the actions a definition uses declare, in a stable order. */
@@ -55,9 +62,49 @@ export async function assertPublisherMayPublish(
   actor: Actor,
   definition: { steps: readonly { type: string; action?: string }[] },
   automation: AutomationRegistry,
+  triggerEvent: string,
 ): Promise<void> {
   await assertNotOperator(tx, actor);
   for (const permission of permissionsNeeded(definition, automation)) {
     if (!(await access.can(permission))) throw new ProblemError('forbidden');
+  }
+  await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
+}
+
+/**
+ * Every condition must be one the publisher may set (PADR-051 `05d` 135, 90). For a field condition: it is a field of the
+ * trigger's own record type, it exists and is active, it has an index to read (filterable or unique), THE PUBLISHER CAN
+ * READ IT (tenant-wide, the same strict reading as the action permissions), the operator is one its type offers, and the
+ * operand fits. A field the publisher cannot read, and one that does not exist, get the SAME answer (`unknown_field`):
+ * the error never confirms that a field the person may not see is there. Checked again at every publish and resume.
+ */
+export async function assertConditionsPublishable(
+  tx: TenantTx,
+  access: Access,
+  definition: { steps: readonly { type: string }[] },
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<void> {
+  const bad = (code: string): never => {
+    throw new ProblemError('bad_request', { errors: [{ field: 'steps.condition', code }] });
+  };
+  const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
+  for (const raw of definition.steps) {
+    if (raw.type !== 'condition') continue;
+    const step = raw as ConditionStep;
+    if (step.kind === 'business_hours') {
+      if (trigger?.entityType !== 'booking') bad('not_available'); // only a booking has a Location here
+      continue;
+    }
+    const ref = parseFieldRef(step.field);
+    if (!ref || !trigger || ref.entityType !== trigger.entityType) return bad('wrong_entity');
+    const def = await getFieldDefinition(tx, ref.definitionId);
+    if (!def || def.entityType !== ref.entityType || def.status !== 'active') return bad('unknown_field');
+    const catalogue = await catalogueFor(tx, access.catalogue, ref.entityType);
+    if (!catalogue.canRead(await access.grants(), catalogueId(def))) return bad('unknown_field');
+    if (!def.filterable && !def.unique) bad('not_indexed');
+    if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) bad('operator_not_allowed');
+    if (needsOperand(step.op) && operandError(def.type, step.value, def.options) !== null)
+      bad('value_invalid');
   }
 }
