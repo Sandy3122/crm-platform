@@ -2499,6 +2499,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The referral report for one month
+         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list.
+         */
+        get: operations["getReferralReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/referrals/{month}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a month of the referral report
+         * @description Needs `referral_report.close`. Freezes the month with the IDs behind each count; it is never rewritten, and later changes appear as +1 / -1 lines in the next open month. Only a finished month can be closed (the current or a future month is a 400). Closing a closed month changes nothing and answers `closed: false`. A repeat with the same `Idempotency-Key` returns the first answer.
+         */
+        post: operations["closeReferralMonth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -4899,6 +4939,37 @@ export interface components {
         FunnelReport: {
             data_as_of: string | null;
             data: components["schemas"]["FunnelRow"][];
+        };
+        ReferralCounts: {
+            new: number;
+            existing: number;
+        };
+        ReferralRow: {
+            referrer_id: string | null;
+            enquiries: components["schemas"]["ReferralCounts"];
+            booked: components["schemas"]["ReferralCounts"];
+            attended: components["schemas"]["ReferralCounts"];
+        };
+        /** @description Earlier closed months' late changes, summed per source month, referrer, step and patient kind (a group that nets to zero is left out). Counts only: the patients behind a line are not named here. */
+        ReferralAdjustment: {
+            source_month: string;
+            referrer_id: string | null;
+            /** @enum {string} */
+            step: "enquiries" | "booked" | "attended";
+            /** @enum {string} */
+            patient_kind: "new" | "existing";
+            delta: number;
+        };
+        ReferralReport: {
+            month: string;
+            closed: boolean;
+            data_as_of: string | null;
+            data: components["schemas"]["ReferralRow"][];
+            adjustments: components["schemas"]["ReferralAdjustment"][];
+        };
+        ReferralMonthClosed: {
+            month: string;
+            closed: boolean;
         };
         UniteCredentials: {
             app_id: string;
@@ -11351,6 +11422,67 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getReferralReport: {
+        parameters: {
+            query: {
+                month: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The referral report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    closeReferralMonth: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether this call closed the month. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralMonthClosed"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

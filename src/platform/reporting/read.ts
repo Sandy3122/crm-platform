@@ -181,6 +181,8 @@ type Counts = Record<Step, { new: number; existing: number }>;
 export interface ReferralReport {
   month: string;
   closed: boolean;
+  /** a closed month: when it was closed; an open one: the oldest recompute time among the rows shown (null when none) */
+  dataAsOf: Date | null;
   /** `''` is "no referrer" */
   byReferrer: Record<string, Counts>;
   /** +1 / -1 lines from earlier closed months that landed in this month */
@@ -248,28 +250,38 @@ export async function readReferralReport(
   input: { month: string },
 ): Promise<ReferralReport> {
   const visible = async (locationId: string) => access.can('referral_report.view', locationId);
-  const closed = await sql<{ frozen: ReferralCell[] }>`
-    select frozen from platform.referral_close where month = ${input.month}::date`.execute(tx.db);
+  const closed = await sql<{ frozen: ReferralCell[]; closed_at: Date }>`
+    select frozen, closed_at from platform.referral_close where month = ${input.month}::date`.execute(tx.db);
   let cells: ReferralCell[] = [];
+  let dataAsOf: Date | null = null;
+  const seen = new Map<string, Date>(); // the recompute time of each Location's rows
   if (closed.rows[0]) {
     cells = closed.rows[0].frozen;
+    dataAsOf = new Date(closed.rows[0].closed_at);
   } else {
     const r = await sql<{
       location_id: string;
       dimension: string;
       values: { ids?: Record<string, string[]> };
+      data_as_of: Date;
     }>`
-      select location_id, dimension, "values" from platform.rollup
+      select location_id, dimension, "values", data_as_of from platform.rollup
       where kind = ${REFERRAL_COUNTS.name} and definition_version = ${REFERRAL_COUNTS.definitionVersion}
         and period = ${input.month}::date`.execute(tx.db);
-    for (const x of r.rows)
+    for (const x of r.rows) {
+      const at = new Date(x.data_as_of);
+      const had = seen.get(x.location_id);
+      if (!had || at < had) seen.set(x.location_id, at);
       for (const [k, ids] of Object.entries(x.values.ids ?? {})) {
         const [step, patientKind] = k.split(':') as [Step, ReferralCell['patientKind']];
         cells.push({ locationId: x.location_id, referrerId: x.dimension, step, patientKind, ids });
       }
+    }
   }
   const shown: ReferralCell[] = [];
   for (const c of cells) if (await visible(c.locationId)) shown.push(c);
+  // an open month's "data as of" is the oldest recompute among the Locations the viewer may see
+  for (const [loc, at] of seen) if (await visible(loc)) if (!dataAsOf || at < dataAsOf) dataAsOf = at;
   const adj = await sql<{
     source_month: string;
     location_id: string;
@@ -292,5 +304,11 @@ export async function readReferralReport(
         inquiryId: a.inquiry_id,
         delta: a.delta,
       });
-  return { month: input.month, closed: closed.rows.length > 0, byReferrer: tally(shown), adjustments };
+  return {
+    month: input.month,
+    closed: closed.rows.length > 0,
+    dataAsOf,
+    byReferrer: tally(shown),
+    adjustments,
+  };
 }
