@@ -6,6 +6,7 @@ export * from './read.ts';
 export * from './rollups.ts';
 export * from './source.ts';
 export * from './sources.ts';
+export * from './workflows.ts';
 
 import { FUNNEL_ACTIVITY, funnelActivityImpl, REFERRAL_COUNTS, referralCountsImpl } from './funnel.ts';
 import { INQUIRY_OUTCOME, inquiryOutcomeImpl } from './outcome.ts';

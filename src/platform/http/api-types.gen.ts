@@ -2599,6 +2599,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workflow runs by workflow, version, state and origin
+         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned.
+         */
+        get: operations["getWorkflowRunReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5089,6 +5109,23 @@ export interface components {
         FunnelBySourceReport: {
             data_as_of: string | null;
             data: components["schemas"]["FunnelBySourceRow"][];
+        };
+        WorkflowRunRow: {
+            period: string;
+            workflow_id: string;
+            workflow_name: string | null;
+            workflow_version: number;
+            state: string;
+            reason: string | null;
+            origin: string;
+            chain_depth: number;
+            runs: number;
+        };
+        WorkflowRunReport: {
+            data_as_of: string;
+            truncated: boolean;
+            retained_from: string;
+            data: components["schemas"]["WorkflowRunRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11710,6 +11747,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getWorkflowRunReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunReport"];
+                };
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
