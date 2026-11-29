@@ -58,6 +58,8 @@ export interface StartOptions {
   logSink?: (line: string) => void;
   /** permission catalogue including module permissions */
   permissions?: PermissionCatalogue;
+  /** report routes: the platform switch for revenue (default false) */
+  reports?: { revenueVisible?: boolean };
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
 }
@@ -105,6 +107,7 @@ export async function startApi(
     ...(opts.webhooks ? { webhooks: opts.webhooks } : {}),
     ...(opts.gallabox ? { gallabox: opts.gallabox } : {}),
     ...(opts.permissions ? { permissions: opts.permissions } : {}),
+    ...(opts.reports ? { reports: opts.reports } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();

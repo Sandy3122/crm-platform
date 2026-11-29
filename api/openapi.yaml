@@ -12,6 +12,9 @@ security:
   - sessionCookie: []
   - bearerToken: []
 tags:
+  - name: Reports
+    description: >
+      Reports and dashboards read from stored rollups. Every answer says when its data is as of; revenue is omitted, never 0.
   - name: Contacts
     description: >
       People the tenant deals with. Another tenant's id, an unknown id and a malformed id answer the same 404.
@@ -5519,6 +5522,38 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/funnel:
+    get:
+      operationId: getFunnelReport
+      tags: [Reports]
+      summary: The funnel by Location and month
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month
+        dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database:
+        `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with
+        `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is
+        omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform
+        switch for revenue is off.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The funnel rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9196,6 +9231,29 @@ components:
           type: array
           items: { $ref: '#/components/schemas/OverbookingRow' }
         truncated: { type: boolean }
+    FunnelRow:
+      type: object
+      required: [period, location_id, inquiries, booked, attended, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        inquiries: { type: integer }
+        booked: { type: integer }
+        attended: { type: integer }
+        pending: { type: boolean }
+        revenue:
+          type: object
+          additionalProperties: { type: integer }
+    FunnelReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/FunnelRow' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]

@@ -15,6 +15,8 @@ export interface FunnelRow {
   inquiries: number;
   booked: number;
   attended: number;
+  /** true while a recompute for this cell is waiting: the numbers may be about to change (PADR-052) */
+  pending: boolean;
   /** minor units per currency; absent without `revenue.view` */
   revenue?: Record<string, number>;
 }
@@ -30,16 +32,41 @@ interface RollupRow {
   data_as_of: Date;
 }
 
+export interface ReadOptions {
+  /**
+   * Whether revenue may appear at all. Required, no default: a caller must say. The HTTP routes pass the platform
+   * switch, which is false until the owner decides how revenue shows before the finance link is verified (Q-018).
+   * Even when true, only a viewer with `revenue.view` for the Location sees it.
+   */
+  revenueVisible: boolean;
+}
+
+/** The one revenue gate: the platform switch AND the viewer's `revenue.view` for that Location. */
+export async function mayShowRevenue(
+  access: Access,
+  opts: ReadOptions,
+  locationId: string,
+): Promise<boolean> {
+  return opts.revenueVisible && (await access.can('revenue.view', locationId));
+}
+
 export async function readFunnel(
   tx: TenantTx,
   access: Access,
   range: { from: string; to: string },
+  opts: ReadOptions,
 ): Promise<FunnelReport> {
   const r = await sql<RollupRow>`
     select period::text as period, location_id, "values", data_as_of from platform.rollup
     where kind = ${FUNNEL_ACTIVITY.name} and definition_version = ${FUNNEL_ACTIVITY.definitionVersion}
       and period between ${range.from}::date and ${range.to}::date
     order by period, location_id`.execute(tx.db);
+  // a key waiting for its recompute marks its cell (one dirty row per key; a missing rollup row has no cell to mark)
+  const waiting = await sql<{ period: string; location_id: string }>`
+    select period::text as period, location_id from platform.rollup_dirty
+    where kind = ${FUNNEL_ACTIVITY.name} and definition_version = ${FUNNEL_ACTIVITY.definitionVersion}
+      and period between ${range.from}::date and ${range.to}::date`.execute(tx.db);
+  const pendingCells = new Set(waiting.rows.map((w) => `${w.period}|${w.location_id}`));
   const rows: FunnelRow[] = [];
   let oldest: Date | null = null;
   for (const x of r.rows) {
@@ -50,8 +77,9 @@ export async function readFunnel(
       inquiries: x.values.inquiries,
       booked: x.values.booked,
       attended: x.values.attended,
+      pending: pendingCells.has(`${x.period}|${x.location_id}`),
     };
-    if (await access.can('revenue.view', x.location_id)) row.revenue = x.values.revenue ?? {};
+    if (await mayShowRevenue(access, opts, x.location_id)) row.revenue = x.values.revenue ?? {};
     rows.push(row);
     const at = new Date(x.data_as_of);
     if (!oldest || at < oldest) oldest = at;
@@ -112,7 +140,7 @@ export interface PortfolioReport {
  */
 export async function readPortfolio(
   db: Database,
-  deps: { clock: Clock; catalogue: PermissionCatalogue },
+  deps: { clock: Clock; catalogue: PermissionCatalogue; revenueVisible: boolean },
   viewer: { tenantId: string; actor: { kind: 'membership' | 'service_client'; id: string } }[],
   range: { from: string; to: string },
 ): Promise<PortfolioReport> {
@@ -122,11 +150,11 @@ export async function readPortfolio(
     const shown = await db.withTenant(v.tenantId, async (tx) => {
       const access = createAccess({ tx, catalogue: deps.catalogue, actor: v.actor, clock: deps.clock });
       if (!(await access.can('reports.portfolio'))) return null;
-      const report = await readFunnel(tx, access, range);
+      const report = await readFunnel(tx, access, range, { revenueVisible: deps.revenueVisible });
       const revenueOk =
         report.rows.length > 0
           ? report.rows.every((r) => r.revenue !== undefined)
-          : await access.can('revenue.view');
+          : deps.revenueVisible && (await access.can('revenue.view'));
       return { report, revenueOk };
     });
     if (!shown) continue;
