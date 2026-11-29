@@ -96,10 +96,12 @@ Acceptance: the sum over sources (including the null bucket) equals `funnel_acti
 Reviewers: `isolation-auditor`; A6 proof file extended.
 
 ## M7-08 Inquiry outcome report
-Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 038 (`05c` 86-110)
+Status: done 2026-11-29 (Claude Code, session 984bb413) · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 038 (`05c` 86-110)
 Steps: `GET /v1/reports/outcomes?from&to` over `readInquiryOutcomes`: open, won, lost; lost split by explicit, inactivity (with rule version) and automation, as the existing view holds them. Lost-reason categories and the automation workflow id and version are not in `rv_funnel_inquiry`; they move to M7-15 (reading the table directly would break PADR-034).
 Acceptance: counts equal the Inquiry list for the same filters; rule version shown; `data_as_of`; no personal data; two-tenant isolation case; Location scope.
 Reviewers: `isolation-auditor`.
+
+Evidence: `GET /v1/reports/outcomes` over the new `readInquiryOutcomeRange` (the old one-month `readInquiryOutcomes` is a wrapper); `test/reports-outcomes-api.test.ts`, 9 tests: counts equal the live view, open + won + lost = total, lost by why, the rule version of automatic closes (a stored row), `data_as_of` the oldest among the viewer's own Locations (a hidden Location's older time does not show), pending marking, Location scope, 403/401/400, two tenants, no personal data. `isolation-auditor`: no high; the four lows were test strength and are closed. Named gaps: lost-reason categories and the automation workflow id/version are not in the view (M7-15); a cell never computed has no row (so it is absent, not pending). Full suite: 239 files, 4015 tests green.
 
 ## M7-09 Real sources and A6 on product code (A6 gaps e, h)
 Status: todo · Depends on: M7-07, M7-08 · Migration: no
