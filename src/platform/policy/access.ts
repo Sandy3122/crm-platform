@@ -7,6 +7,8 @@ import type { PermissionCatalogue } from './catalogue.ts';
 import { type Actor, type Grants, loadGrants } from './grants.ts';
 
 export interface Access {
+  /** The permission catalogue this Access answers from (a field catalogue is built on it, PADR-036). */
+  readonly catalogue: PermissionCatalogue;
   grants(): Promise<Grants>;
   /** Throws 403 forbidden unless the caller holds the permission (for the Location, if one is given). */
   require(permission: string, locationId?: string): Promise<void>;
@@ -22,6 +24,7 @@ export function createAccess(deps: {
   let loaded: Promise<Grants> | undefined;
   const grants = () => (loaded ??= loadGrants(deps.tx, deps.catalogue, deps.actor, deps.clock.now()));
   return {
+    catalogue: deps.catalogue,
     grants,
     can: async (permission, locationId) => {
       if (!deps.catalogue.has(permission)) throw new Error(`unknown permission "${permission}"`);
