@@ -5655,6 +5655,39 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/portfolio:
+    get:
+      operationId: getPortfolioReport
+      tags: [Reports]
+      summary: The funnel across every tenant the caller belongs to
+      description: >
+        For a person who works in several tenants. The tenants are found from the caller's own active Memberships,
+        never from the request; a tenant where the caller lacks `reports.portfolio`, or where their Membership was
+        removed or has expired, is left out (not shown as empty). Each tenant is read in its own transaction, combined
+        in memory, and nothing is stored or cached. Rows follow `GET /v1/reports/funnel` for that tenant, with the
+        caller's own permissions and Location scope there. `totals` add counts across the tenants shown; amounts are
+        never summed across currencies, and `revenue` is omitted, never 0, unless the platform switch for revenue is on
+        and the caller may see revenue in every tenant shown. `from` and `to` are first-of-month dates, at most 36 months.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The tenants shown and their combined totals.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortfolioReport' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9405,6 +9438,38 @@ components:
       properties:
         month: { type: string }
         closed: { type: boolean }
+    PortfolioTenant:
+      type: object
+      required: [tenant_id, tenant_name, data_as_of, data]
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string }
+        tenant_name: { type: string }
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/FunnelRow' }
+    PortfolioTotals:
+      type: object
+      required: [inquiries, booked, attended]
+      additionalProperties: false
+      properties:
+        inquiries: { type: integer }
+        booked: { type: integer }
+        attended: { type: integer }
+        revenue:
+          type: object
+          additionalProperties: { type: integer }
+    PortfolioReport:
+      type: object
+      required: [data_as_of, tenants, totals]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        tenants:
+          type: array
+          items: { $ref: '#/components/schemas/PortfolioTenant' }
+        totals: { $ref: '#/components/schemas/PortfolioTotals' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]
