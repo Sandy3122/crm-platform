@@ -2459,6 +2459,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/funnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The funnel by Location and month
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database: `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform switch for revenue is off.
+         */
+        get: operations["getFunnelReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -4844,6 +4864,21 @@ export interface components {
         OverbookingReport: {
             data: components["schemas"]["OverbookingRow"][];
             truncated: boolean;
+        };
+        FunnelRow: {
+            period: string;
+            location_id: string;
+            inquiries: number;
+            booked: number;
+            attended: number;
+            pending: boolean;
+            revenue?: {
+                [key: string]: number;
+            };
+        };
+        FunnelReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["FunnelRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11237,6 +11272,34 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getFunnelReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The funnel rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FunnelReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
