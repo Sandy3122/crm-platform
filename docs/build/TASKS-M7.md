@@ -53,17 +53,19 @@ Verdict: M7 can start now on the no-migration slice. Nothing is "closed" until i
 Status: done 2026-11-29 (this file; plan-approver recommendation below).
 
 ## M7-02 Reports foundation and the funnel route
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-052, 040
+Status: done 2026-11-29 (PR #106; Claude Code, session 984bb413) · Depends on: none · Migration: no · Decisions: PADR-052, 040
 Steps: `src/platform/http/routes/reports.ts`, registered with the others; `GET /v1/reports/funnel?from&to` (months `YYYY-MM-01`, max 36) over `readFunnel`; response `{ data_as_of, data[] }`, each row marked `pending: true` when a `rollup_dirty` key for its cell is waiting (PADR-052: dashboards mark cells with a pending recompute); one revenue gate helper (`revenueVisible` dependency, default false, plus `revenue.view` per Location) used by every later route; OpenAPI and generated types.
 Acceptance: no `reports.view` → 403; Location scope applied; revenue absent for a `revenue.view` holder while `revenueVisible` is false, present only when it is true AND the viewer holds `revenue.view` for that Location; `data_as_of` null when empty; a dirty key marks its cell pending and the real recompute clears it (A6 proof file); `readFunnel` and `readPortfolio` take the revenue switch as a required argument (no default); another tenant's rows never shown; bad range → 400.
 Isolation cases: two tenants, two Locations, a waiting recompute in the other tenant. Reviewers: `isolation-auditor` (done: no high; the medium and three lows fixed).
 Known gaps (named, not hidden): a cell whose first recompute has not run has no row, so nothing marks it pending; the pending match ignores `dimension` (fine for `funnel_activity`, M7-07 must match it for `funnel_source`).
 
 ## M7-03 Drill-down route (A6 gap a)
-Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 036, 040
+Status: done 2026-11-29 (Claude Code, session 984bb413) · Depends on: M7-02 · Migration: no · Decisions: PADR-052, 036, 040
 Steps: `GET /v1/reports/funnel/cells?location_id&period&step` returning the Inquiry list the cell counts, through `listInquiriesByIds` + `seeable()` + the shared field projection (expose it from the inquiry module instead of the route closure); revenue invoices only under the M7-02 gate.
 Acceptance: count of the composed list equals the cell's rollup count for an unrestricted viewer; a held Contact is left out for a non-holder, in for a holder; a viewer with `reports.view` but no `inquiries.view` gets an empty list (not an error that reveals records); hidden fields are not in the response; closes A6 gap (a).
 Reviewers: `isolation-auditor`.
+
+Evidence: the route lives in `src/modules/inquiry/routes.ts` (it reuses the module's own `present()` and `seeable()`, so no projection function had to be exported). `test/reports-drilldown-api.test.ts`, 14 tests: the cell list equals the rollup count for an unrestricted viewer; a held Contact is left out for a non-holder and shown to a holder (audit row for the holder, none for a non-holder, no names in it); `reports.view` without `inquiries.view` gets an empty page and no cursor; a hidden custom field is omitted; Location scope on both permissions; two tenants. `isolation-auditor` found a HIGH (the cursor was the last raw candidate id, so a viewer could collect hidden ids); fixed: candidates are cut to the viewer's visible set before paging and the cursor is the last record shown; tests walk a cell at `limit=1` and prove no cursor names a hidden or cross-Location Inquiry (mutation: removing `seeable` fails the held test). Known cost: the whole cell is read from the view on each page (O(cell)); fine until a cell is far larger than a month of one clinic. A6 gap (a) is closed in `docs/status/PROOFS.md`.
 
 ## M7-04 Referral report routes
 Status: todo · Depends on: M7-02 · Migration: no · Decisions: PADR-052 (`05d` 190-197)
