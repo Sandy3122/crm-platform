@@ -244,7 +244,7 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     access. Open question: tenant admins and operator access, e-mail code only (like today's system) or a stronger method?
     Built as S17-09 (no CI Keycloak container). Still open: tenant admins and operator access, e-mail code only or a stronger method?
 
-17. PADR-082 (drafted 2026-11-28, PROPOSED, `05f` §16): M6 workflow rules — which starter templates are notification
+17. **DECIDED 2026-11-29: accepted as drafted.** PADR-082 (drafted 2026-11-28, `05f` §16): M6 workflow rules — which starter templates are notification
     types (point 1), what counts against the automation allowance (point 2), confirm-by-reply scope on Scheduling vs
     Unite Locations (point 3), the attempt-before-the-provider-call rule given Gallabox has no idempotency key
     (point 4), the terminal state `withheld` for A2-F (point 5), the 14-day duplicate watch (point 6). Recommendation:
@@ -252,14 +252,16 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     the drafter raised: Gallabox has no idempotency key, so a crash after a send with no stored id ends as "not
     sent" plus an alert and a staff Task, never an automatic resend.
 
-18. M6-03 (built 2026-11-28): two small items for the owner. (a) Add `platform.workflow_version` and
+18. M6-03 (built 2026-11-28): two small items for the owner. **(a) DECIDED 2026-11-29: yes, `platform.workflow_version` added to `APPEND_ONLY` with a mutation case (`a1-tenant-isolation.test.ts`); `workflow_run_step` left out because it is pruned at 90 days.** (a, original wording) Add `platform.workflow_version` and
     `platform.workflow_run_step` to the `APPEND_ONLY` list in `tools/checks/db-catalog.ts` (today their
     immutability is proven by the grant and a test, not by the catalog gate — changes to `tools/checks/` need
     your approval). Recommendation: yes, both tables are append-only by design. (b) PADR-051 (`05d` 170) says run
     facts are "kept 13 months", but that cannot be read as the per-step history table, which the same decision
     (`05d` 113-118) prunes at 90 days. Recommendation: `platform.workflow_run` (and so the `rv_workflow_run_fact`
     view over it) is pruned at 13 months; `platform.workflow_run_step` (the per-step detail) at 90 days. M6-11
-    builds both pruners and needs this settled first.
+    builds both pruners and needs this settled first. **(b) still open.**
+
+19. **DECIDED 2026-11-29: accepted.** During a rolling deploy, older app copies run workflow steps from the live definition, so a republish in that window can change in-flight runs on those copies (M6-03 migration review, medium). The owner accepts the risk: the window is minutes and republishing during a deploy is rare.
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
