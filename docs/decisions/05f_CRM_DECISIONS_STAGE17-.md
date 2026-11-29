@@ -1609,3 +1609,59 @@ Build for launch:
 Design the seam now: the Unite `confirm` write behind the Unite adapter (waits for Q-046 B); the assistant hand-off for "Need to change".
 
 Not needed until measurements justify: sharding the usage counter.
+
+## 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED, awaiting the owner (drafted 2026-11-29 for M6-05). Amends PADR-051 (`05d` 83 and 88). Built in `src/platform/automation` (registry, engine, lifecycle), tested in `test/proofs/a4-workflow.test.ts` (A4.9). Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
+
+### Decision
+
+1. **A late event is a per-trigger choice, not a blanket rule.** Every trigger declares `onLateEvent: 'skip' | 'start'` (required; the registry refuses a trigger without it). An event is *late* when another business event for the same record (same entity type and id) already reports a higher record version. The versions are compared as numbers, and a tie is not late.
+2. A trigger that reports a **transition** ("time changed", "stage changed", "attendee status changed") declares `skip`: a late event starts nothing, and is logged with codes and counts only.
+3. A trigger that reports the **creation of something to look after** ("booking created") declares `start`: a late event still starts a run. A run re-reads the record before every step and never uses the event body, so it does not act on stale data.
+4. **Pausing a workflow, by a person or by the circuit breaker, holds its waiting runs; it does not end them.** A held run stays `waiting`; its timer ends without rescheduling (so a held run is not a poll). The run that trips the breaker is held like the others. Resuming wakes every held run; each re-reads its record, sleeps again if not yet due, is dropped and logged on the run if its deadline passed meanwhile, and otherwise goes once. Resuming needs the same permissions as publishing (the escalation rule, M6-08).
+5. **Archiving a workflow ends its waiting runs** (reason `workflow_archived`). **Publishing a new version** may, by the admin's choice, end the waiting runs pinned to older versions (`cancelled_by_publish`); the default leaves them on their own version.
+
+### Problem/Context
+
+`05d` 88 says the consumer "compares the record version it read with the event's version, so a late or repeated event cannot start a run on stale data", and `05d` 83 says a pause "holds waiting runs at their next step". The build did neither as written. A pause or breaker trip *exited* every waiting run, so any pause permanently lost every scheduled reminder of that workflow. And read literally for every trigger, the version compare would skip a `booking.created` event that is consumed after the booking was moved, which is ordinary consumer lag (`orderingKey: none`); the reschedule event then finds no run to move and starts nothing, so the reminder would never exist.
+
+### Alternatives
+
+- **Skip every late event** (the literal text). Strongest case: one simple rule, and it matches the wording. Rejected: it loses reminders under ordinary lag; a missed reminder is a patient-safety problem.
+- **Skip a late event when a newer event of the same type exists.** Strongest case: no per-trigger declaration. Rejected: one event type covers many transitions (field A changed at version 5, field B at version 6): the first would be skipped and A's change lost; the rule would also be hidden logic.
+- **Read the record version through each owning module's interface** (the literal text). Strongest case: exact. Not chosen now: it needs a version reader per module, none exists, and production registers no trigger yet. The event-based lower bound can miss some staleness but never skips a current event. A module reader can replace it later behind the same declaration.
+- **Keep exiting runs on a pause.** Rejected: it ends a patient's reminder because a person paused the workflow, or because a burst tripped the breaker.
+
+### Reason
+
+A reminder that is never sent is worse than a run that starts on slightly stale data, because the run re-reads the record before every step and the guards (record still active, not rebooked, not erased) stop it acting on a cancelled or changed record. A transition trigger has no such protection (its meaning is the old transition), so it is skipped. Holding instead of ending makes a pause what the decision says it is: a stop that can be undone.
+
+### Trade-offs
+
+- Each trigger's author must choose; a wrong `start` on a transition trigger runs on a moved-on record (the guards still apply), a wrong `skip` on a creating trigger can lose a run.
+- The late test is a lower bound: a write that emits no event is invisible to it.
+- Resuming a large workflow wakes every held run at once; the burst can trip the breaker again. Nothing is lost (the tripping run is held), but an admin may have to resume more than once. Spreading the wake-up is a later refinement.
+- A held run waits in `waiting` with no work item until a resume; a mixed fleet where an older API copy serves the resume would leave it unwoken (see Risks).
+
+### Risks
+
+- **Mixed fleet during a deploy:** an older worker still exits a paused workflow's runs (`workflow_paused`); an older API copy that serves a resume only flips the status and does not wake the held runs. The window is minutes; there is no route that resumes yet. Before a resume route ships (M6-15) either deploy API and worker together as a written rule, or add a sweep that wakes `waiting` runs of `active` workflows that have no open timer.
+- Production registers no trigger today, so `onLateEvent` has no real declarations yet: the first trigger's author makes the choice, with this record as the guide.
+- "Never sent late" means not after the run's deadline. For a reminder set before a visit the deadline is the visit time, so a reminder that fell due during a long pause can go out shortly before the visit after a resume. That follows `05d` 83.
+
+### Operational Impact
+
+A held run is visible as `waiting` on the run history; `automation.event_late` is logged (code, event id, count). The breaker's audit row and alert are unchanged. An admin resumes after fixing what tripped it.
+
+### Security/Scalability Impact
+
+No new table or permission. The late check is one indexed existence query per event, only for `skip` triggers, inside the tenant transaction under row-level security. Resume does one insert per held run in the request's transaction; very large workflows should move to a single insert-select. Another tenant's workflow, run or event is never visible to any of these steps (tested).
+
+### Future Migration Path
+
+Replace the event-based version bound with a per-module version reader behind the same `onLateEvent` declaration. Add a real `blocked` run state and wake-up sweep when a migration is next due (M6-04b).
+
+### Sources
+
+`05d` 79-92 (PADR-051); `docs/build/TASKS-M6.md` M6-05; the M6-05 isolation review (2026-11-29); `test/proofs/a4-workflow.test.ts` A4.9 (late skip, numeric compare, ties, entity types, hold and resume, breaker trip and resume, cancel in flight, tenant isolation), each rule broken on purpose and caught.

@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (183 KB, 1612 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (190 KB, 1668 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1141,6 +1141,17 @@
     - 1574: Future Migration Path
     - 1581: Sources
     - 1599: Classification
+  - 1613: 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them
+    - 1617: Decision
+    - 1625: Problem/Context
+    - 1629: Alternatives
+    - 1636: Reason
+    - 1640: Trade-offs
+    - 1647: Risks
+    - 1653: Operational Impact
+    - 1657: Security/Scalability Impact
+    - 1661: Future Migration Path
+    - 1665: Sources
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
