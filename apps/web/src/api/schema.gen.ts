@@ -2479,6 +2479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/funnel/cells": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Inquiries behind one cell of the funnel report
+         * @description Needs `reports.view` for the Location. `period` is a first-of-month date (`YYYY-MM-01`) and `step` is `enquiries`, `booked` or `attended`. The answer is the Inquiry list for that cell, shown through the same record-level rules as `GET /v1/inquiries`: only Inquiries in the caller's `inquiries.view` Locations, a held Contact's Inquiries left out without `retention_hold.view`, hidden fields omitted. A caller with `reports.view` but no `inquiries.view` gets an empty page. A page can hold fewer than `limit` entries. There is no revenue in this answer.
+         */
+        get: operations["listFunnelCellInquiries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -11295,6 +11315,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FunnelReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listFunnelCellInquiries: {
+        parameters: {
+            query: {
+                location_id: string;
+                period: string;
+                step: "enquiries" | "booked" | "attended";
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Inquiries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryPage"];
                 };
             };
             400: components["responses"]["Problem"];
