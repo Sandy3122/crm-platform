@@ -266,6 +266,12 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 20. M6-05 (built 2026-11-29), **PADR-083 (DECIDED 2026-11-29: accepted as drafted, `05f` §17)**: `TriggerDef.onLateEvent: 'skip' | 'start'`, and a pause HOLDS runs instead of ending them. PADR-051 (`05d` 88) says a late event "cannot start a run on stale data". Read literally for every trigger, a `booking.created` event consumed after a reschedule would be skipped and the reminder never created (ordinary consumer lag). So each trigger declares its own policy: transitions skip, creators start (their run re-reads the record before every step). A narrowing of the literal text, not a change of intent. Recommendation: accept. If no: every late event starts nothing, and a reminder can be lost whenever a booking is moved before the consumer catches up.
 
 
+21. M6-04 (built 2026-11-29): a condition that cannot be evaluated (field archived or missing, wrong record type, no Location locale) stops the run as `exited` with a `blocked_*` reason, audited and logged, until the real `blocked` run state exists (needs a migration, `000042`, with the other M6 migration items). A reading of `05d` 90, which names the state `blocked` and a notice to the workflow owner; the notice waits for M6-10. Recommendation: accept. If no: the state and its migration come first and M6-04's condition half waits for your `db:commit`.
+
+
+22. M6-04 (found 2026-11-29): **the typed field index can go stale.** Switching a field's `filterable` flag on after values exist leaves those records with no index row; switching it off and on leaves an outdated row. A workflow condition (and a list filter, before it) would decide on a missing or old value. Nothing rebuilds the index when the flag changes. Recommendation: close it in the `000042` slice (a rebuild from each module's stored values, or an `indexed_since` column that makes a condition block for records written before it). Until then: do not change `filterable` on a field a published condition uses.
+
+
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
 12. Ledsak comparison gaps (2026-10-25): scope IP Restrictions and Product Catalogue into M9 (both are tenant settings
