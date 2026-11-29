@@ -5554,6 +5554,48 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/funnel/cells:
+    get:
+      operationId: listFunnelCellInquiries
+      tags: [Reports]
+      summary: The Inquiries behind one cell of the funnel report
+      description: >
+        Needs `reports.view` for the Location. `period` is a first-of-month date (`YYYY-MM-01`) and `step` is
+        `enquiries`, `booked` or `attended`. The answer is the Inquiry list for that cell, shown through the same
+        record-level rules as `GET /v1/inquiries`: only Inquiries in the caller's `inquiries.view` Locations, a held
+        Contact's Inquiries left out without `retention_hold.view`, hidden fields omitted. A caller with `reports.view`
+        but no `inquiries.view` gets an empty page. A page can hold fewer than `limit` entries. There is no revenue in
+        this answer.
+      parameters:
+        - name: location_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: step
+          in: query
+          required: true
+          schema: { type: string, enum: [enquiries, booked, attended] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of Inquiries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
