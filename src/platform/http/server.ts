@@ -158,7 +158,7 @@ export function buildServer(deps: {
   });
   registerLocationRoutes(app, pipeline);
   registerChangeFeedRoutes(app, pipeline);
-  registerReportRoutes(app, { pipeline, revenueVisible: deps.reports?.revenueVisible === true });
+  registerReportRoutes(app, { pipeline, clock, revenueVisible: deps.reports?.revenueVisible === true });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
   // Team and roles; the sign-in e-mail of a member is read through the invite service's keys (null without it)
