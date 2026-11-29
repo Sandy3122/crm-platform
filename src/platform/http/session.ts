@@ -3,7 +3,7 @@
 // permissions are never stored in it; the Membership is read on every request (see auth.ts).
 import { randomBytes } from 'node:crypto';
 import { audit } from '../audit/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { csrfToken, hashSecret, SESSION_COOKIE, SESSION_OVERALL_MS } from './auth.ts';
 
 export interface NewSession {
@@ -11,6 +11,55 @@ export interface NewSession {
   expiresAt: Date;
   /** sent in the response body for the client to echo in X-CSRF-Token; derived, never stored */
   csrfToken: string;
+}
+
+/** The identity's usable Membership in this tenant (active, not removed, not expired), or null. The one rule for it. */
+export async function activeMembership(
+  tx: TenantTx,
+  identityId: string,
+  now: Date,
+): Promise<{ id: string } | null> {
+  const m = await tx.db
+    .selectFrom('iam.membership')
+    .select(['id', 'expires_at'])
+    .where('identity_id', '=', identityId)
+    .where('status', '=', 'active')
+    .where('removed_at', 'is', null)
+    .executeTakeFirst();
+  if (!m || (m.expires_at !== null && new Date(m.expires_at).getTime() <= now.getTime())) return null;
+  return { id: m.id };
+}
+
+async function tenantIsActive(tx: TenantTx): Promise<boolean> {
+  const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  return tenant?.state === 'active';
+}
+
+/**
+ * The tenants to try for this person, in a fixed order. `iam.identity_tenant` is only an index: authority is the
+ * Membership under each tenant's own row-level security and the tenant being active, which the caller checks INSIDE that
+ * tenant's transaction with `usableMembership` (as at sign-in and on every request). A stale row grants nothing.
+ */
+export async function tenantsToTry(db: Database, identityId: string): Promise<string[]> {
+  const tried = await db.withPlatform(async ({ db: tx }) =>
+    tx
+      .selectFrom('iam.identity_tenant')
+      .select('sign_in_tenant')
+      .where('identity_id', '=', identityId)
+      .orderBy('sign_in_tenant')
+      .execute(),
+  );
+  return tried.map((r) => r.sign_in_tenant);
+}
+
+/** The person's usable Membership in this tenant right now (and the tenant active), or null. One snapshot, one rule. */
+export async function usableMembership(
+  tx: TenantTx,
+  identityId: string,
+  now: Date,
+): Promise<{ id: string } | null> {
+  const m = await activeMembership(tx, identityId, now);
+  return m && (await tenantIsActive(tx)) ? m : null;
 }
 
 /**
@@ -21,16 +70,9 @@ export async function createSession(
   tx: TenantTx,
   input: { identityId: string; now: Date; correlationId: string; method?: 'email_otp' | 'email_link' },
 ): Promise<NewSession | null> {
-  const m = await tx.db
-    .selectFrom('iam.membership')
-    .select(['id', 'expires_at'])
-    .where('identity_id', '=', input.identityId)
-    .where('status', '=', 'active')
-    .where('removed_at', 'is', null)
-    .executeTakeFirst();
-  if (!m || (m.expires_at !== null && new Date(m.expires_at).getTime() <= input.now.getTime())) return null;
-  const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
-  if (tenant?.state !== 'active') return null;
+  const m = await activeMembership(tx, input.identityId, input.now);
+  if (!m) return null;
+  if (!(await tenantIsActive(tx))) return null;
 
   const secret = randomBytes(32).toString('base64url');
   const session = await tx.db

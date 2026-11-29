@@ -2539,6 +2539,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/portfolio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The funnel across every tenant the caller belongs to
+         * @description For a person who works in several tenants. The tenants are found from the caller's own active Memberships, never from the request; a tenant where the caller lacks `reports.portfolio`, or where their Membership was removed or has expired, is left out (not shown as empty). Each tenant is read in its own transaction, combined in memory, and nothing is stored or cached. Rows follow `GET /v1/reports/funnel` for that tenant, with the caller's own permissions and Location scope there. `totals` add counts across the tenants shown; amounts are never summed across currencies, and `revenue` is omitted, never 0, unless the platform switch for revenue is on and the caller may see revenue in every tenant shown. `from` and `to` are first-of-month dates, at most 36 months.
+         */
+        get: operations["getPortfolioReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -4970,6 +4990,25 @@ export interface components {
         ReferralMonthClosed: {
             month: string;
             closed: boolean;
+        };
+        PortfolioTenant: {
+            tenant_id: string;
+            tenant_name: string;
+            data_as_of: string | null;
+            data: components["schemas"]["FunnelRow"][];
+        };
+        PortfolioTotals: {
+            inquiries: number;
+            booked: number;
+            attended: number;
+            revenue?: {
+                [key: string]: number;
+            };
+        };
+        PortfolioReport: {
+            data_as_of: string | null;
+            tenants: components["schemas"]["PortfolioTenant"][];
+            totals: components["schemas"]["PortfolioTotals"];
         };
         UniteCredentials: {
             app_id: string;
@@ -11483,6 +11522,34 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getPortfolioReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenants shown and their combined totals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortfolioReport"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

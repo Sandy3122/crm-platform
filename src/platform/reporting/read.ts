@@ -128,38 +128,50 @@ export async function drillDownFunnel(
 }
 
 export interface PortfolioReport {
-  tenants: { tenantId: string; report: FunnelReport }[];
+  tenants: { tenantId: string; tenantName: string; report: FunnelReport }[];
   totals: { inquiries: number; booked: number; attended: number; revenue?: Record<string, number> };
 }
 
+type Actor = { kind: 'membership' | 'service_client'; id: string };
+
 /**
- * One tenant transaction per tenant, combined in memory; nothing is stored or cached (PADR-052). The caller must build
- * `viewer` from the authenticated principal's own memberships (it is the route's job); an actor with no membership in a
- * tenant has no grants there and the tenant is left out. A tenant the viewer has no `reports.portfolio` in is left out
- * too. Revenue is in the combined totals only when the viewer may see revenue in EVERY tenant shown, including a tenant
- * with no rows in the range: a partial sum would read as the whole.
+ * One tenant transaction per tenant, combined in memory; nothing is stored or cached (PADR-052). The caller builds the
+ * viewer list from the authenticated person's own tenants, never from a request. Each entry names the actor outright
+ * (`actor`) or resolves it INSIDE the tenant's own transaction (`resolve`, which returns null when the person has no
+ * usable Membership there or the tenant is not active): the check and the read then see one snapshot, so a Membership
+ * removed a moment ago is not served. An actor with no membership in a tenant has no grants there and the tenant is
+ * left out; so is a tenant where the viewer lacks `reports.portfolio`. Revenue is in the combined totals only when the
+ * viewer may see revenue in EVERY tenant shown, including a tenant with no rows in the range: a partial sum would read
+ * as the whole.
  */
 export async function readPortfolio(
   db: Database,
   deps: { clock: Clock; catalogue: PermissionCatalogue; revenueVisible: boolean },
-  viewer: { tenantId: string; actor: { kind: 'membership' | 'service_client'; id: string } }[],
+  viewer: ({ tenantId: string } & (
+    | { actor: Actor }
+    | { resolve: (tx: TenantTx) => Promise<Actor | null> }
+  ))[],
   range: { from: string; to: string },
 ): Promise<PortfolioReport> {
   const tenants: PortfolioReport['tenants'] = [];
   let everyRevenue = true;
   for (const v of viewer) {
     const shown = await db.withTenant(v.tenantId, async (tx) => {
-      const access = createAccess({ tx, catalogue: deps.catalogue, actor: v.actor, clock: deps.clock });
+      const actor = 'actor' in v ? v.actor : await v.resolve(tx);
+      if (!actor) return null;
+      const access = createAccess({ tx, catalogue: deps.catalogue, actor, clock: deps.clock });
       if (!(await access.can('reports.portfolio'))) return null;
       const report = await readFunnel(tx, access, range, { revenueVisible: deps.revenueVisible });
       const revenueOk =
         report.rows.length > 0
           ? report.rows.every((r) => r.revenue !== undefined)
           : deps.revenueVisible && (await access.can('revenue.view'));
-      return { report, revenueOk };
+      // the name is read in the same snapshot, and only for a tenant that is shown
+      const named = await tx.db.selectFrom('platform.tenant').select('name').executeTakeFirst();
+      return { report, revenueOk, tenantName: named?.name ?? '' };
     });
     if (!shown) continue;
-    tenants.push({ tenantId: v.tenantId, report: shown.report });
+    tenants.push({ tenantId: v.tenantId, tenantName: shown.tenantName, report: shown.report });
     if (!shown.revenueOk) everyRevenue = false;
   }
   const totals: PortfolioReport['totals'] = { inquiries: 0, booked: 0, attended: 0 };
