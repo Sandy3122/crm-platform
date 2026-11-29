@@ -2468,7 +2468,7 @@ export interface paths {
         };
         /**
          * The funnel by Location and month
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database: `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform switch for revenue is off.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), `to` not before `from`, at most 36 months. Read from stored rollups on the primary database: `data_as_of` is the oldest transaction time among the rows shown (null when there are none), and a row with `pending: true` has a recompute waiting, so its numbers may change. `revenue` (minor units per currency) is omitted, never 0, without `revenue.view` for that Location, and it is omitted for everyone while the platform switch for revenue is off. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getFunnelReport"];
         put?: never;
@@ -2508,7 +2508,7 @@ export interface paths {
         };
         /**
          * The referral report for one month
-         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list.
+         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getReferralReport"];
         put?: never;
@@ -2568,7 +2568,7 @@ export interface paths {
         };
         /**
          * Inquiry outcomes by Location and month
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Per Location and the month an Inquiry was created: how many there are and how many are open, won and lost, lost split by why (`explicit`, `inactivity`, `automation`), and the inactivity rule versions behind the automatic closes. The outcome is the one stored when the Inquiry was closed, so retiring or renaming a stage, or a new rule version, never changes a past number. `data_as_of` is the oldest recompute shown (null when there is none); `pending: true` means a recompute is waiting (a cell that has never been computed has no row yet, so it is absent rather than pending).
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Per Location and the month an Inquiry was created: how many there are and how many are open, won and lost, lost split by why (`explicit`, `inactivity`, `automation`), and the inactivity rule versions behind the automatic closes. The outcome is the one stored when the Inquiry was closed, so retiring or renaming a stage, or a new rule version, never changes a past number. `data_as_of` is the oldest recompute shown (null when there is none); `pending: true` means a recompute is waiting (a cell that has never been computed has no row yet, so it is absent rather than pending). The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getOutcomeReport"];
         put?: never;
@@ -2588,7 +2588,7 @@ export interface paths {
         };
         /**
          * The funnel by first-touch source, activity and cohort
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and first-touch source category (`source_category` null is "source not known"). `activity` counts each step in the month it happened, so the sum over sources equals `GET /v1/reports/funnel` for that month and Location. `cohort` is the Inquiries created in the month and how many of them have booked and attended since: these grow as the cohort matures, and `maturity_months` says how old it is in UTC calendar months (0 in its own month). `imported` is the share whose first touch came from an import, `captured` the rest, on the activity basis. `rule_versions` are the inactivity rule versions behind the automatic closes of the cohort, as stored. A source never changes after capture. There is no revenue here. `data_as_of` and `pending` work as in the funnel report.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and first-touch source category (`source_category` null is "source not known"). `activity` counts each step in the month it happened, so the sum over sources equals `GET /v1/reports/funnel` for that month and Location. `cohort` is the Inquiries created in the month and how many of them have booked and attended since: these grow as the cohort matures, and `maturity_months` says how old it is in UTC calendar months (0 in its own month). `imported` is the share whose first touch came from an import, `captured` the rest, on the activity basis. `rule_versions` are the inactivity rule versions behind the automatic closes of the cohort, as stored. A source never changes after capture. There is no revenue here. `data_as_of` and `pending` work as in the funnel report. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getFunnelBySourceReport"];
         put?: never;
@@ -11507,6 +11507,13 @@ export interface operations {
                     "application/json": components["schemas"]["FunnelReport"];
                 };
             };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
@@ -11564,6 +11571,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReferralReport"];
                 };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
@@ -11655,6 +11669,13 @@ export interface operations {
                     "application/json": components["schemas"]["OutcomeReport"];
                 };
             };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
@@ -11682,6 +11703,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FunnelBySourceReport"];
                 };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
