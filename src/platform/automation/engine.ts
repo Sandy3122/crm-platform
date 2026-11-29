@@ -507,8 +507,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         // workflow-level switch, PADR-051). The step itself runs on the version it was PINNED to at run
         // creation (run.workflow_version), never the workflow's current live definition: a republish must
         // not change what an in-flight run does (M6-03, the version-pinning criterion).
-        const wr = await sql<{ id: string; status: WorkflowRow['status']; created_at: Date }>`
-          select id, status, created_at from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
+        const wr = await sql<
+          WorkflowRow & { id: string } // the live row also carries this run's fallback (see below)
+        >`
+          select id, trigger_event, definition, allow_chained, status, version, created_at
+          from platform.workflow where id = ${run.workflow_id}`.execute(tx.db);
         const wfRow = wr.rows[0];
         if (!wfRow) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
         if (wfRow.status === 'paused') {
@@ -526,8 +529,27 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           select workflow_id, version, definition, trigger_event, allow_chained
           from platform.workflow_version
           where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
-        const pinned = vr.rows[0];
-        if (!pinned) return { status: 'dead' as const, errorCode: 'workflow_version_not_found' };
+        let pinned = vr.rows[0];
+        if (!pinned) {
+          // No workflow_version row for this run's pinned version. Two real causes, both legitimate, not
+          // corruption: (a) a workflow published before M6-03 (migrations run as crm_owner under FORCE RLS
+          // with no tenant context, so a migration-time backfill cannot see any rows to backfill — this is
+          // a genuine platform constraint, not an oversight: migration-reviewer, 2026-11-28); (b) a rolling
+          // deploy where an older copy's publishWorkflow (pre-M6-03) created a run with no version row. In
+          // both cases, if the run is still pinned to exactly the workflow's CURRENT live version, the live
+          // row IS that version's content (nothing has republished since), so it is correct, not a pinning
+          // violation, to run the step from it. Only a run pinned to an OLDER version than the live one,
+          // with no row to prove what that version was, is a genuine inconsistency — dead-letter only that.
+          if (run.workflow_version !== wfRow.version)
+            return { status: 'dead' as const, errorCode: 'workflow_version_not_found' };
+          pinned = {
+            workflow_id: wfRow.id,
+            version: wfRow.version,
+            definition: wfRow.definition,
+            trigger_event: wfRow.trigger_event,
+            allow_chained: wfRow.allow_chained,
+          };
+        }
         const wf = { id: wfRow.id, status: wfRow.status, created_at: wfRow.created_at, ...pinned };
         const steps = wf.definition.steps;
         let anchor = run.anchor_value ? new Date(run.anchor_value) : null;

@@ -267,7 +267,7 @@ export async function resumeWorkflow(
  *  filter in `startRuns`; "cancel in-flight" is M6-05. */
 export async function archiveWorkflow(
   tx: TenantTx,
-  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId' | 'clock'>,
   workflowId: string,
 ): Promise<void> {
   await deps.access.require('workflows.publish');
@@ -278,5 +278,15 @@ export async function archiveWorkflow(
     .where('status', 'in', ['active', 'paused'])
     .executeTakeFirst();
   if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
+  // Archive is terminal (no un-archive): exit every waiting run of this workflow now, in the same
+  // transaction, rather than leaving the step executor's own archived-status check (engine.ts) as the only
+  // thing that stops them — belt and braces for a rolling deploy where an older copy has not learned about
+  // `archived` yet (migration-reviewer, 2026-11-28).
+  await tx.db
+    .updateTable('platform.workflow_run')
+    .set({ state: 'exited', reason: 'workflow_archived', updated_at: deps.clock.now() })
+    .where('workflow_id', '=', workflowId)
+    .where('state', '=', 'waiting')
+    .execute();
   await auditWorkflow(tx, deps, 'workflow.archived', workflowId, {});
 }
