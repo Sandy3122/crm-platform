@@ -1665,3 +1665,56 @@ Replace the event-based version bound with a per-module version reader behind th
 ### Sources
 
 `05d` 79-92 (PADR-051); `docs/build/TASKS-M6.md` M6-05; the M6-05 isolation review (2026-11-29); `test/proofs/a4-workflow.test.ts` A4.9 (late skip, numeric compare, ties, entity types, hold and resume, breaker trip and resume, cancel in flight, tenant isolation), each rule broken on purpose and caught.
+
+## 18. PADR-084 — Run history retention: runs and run facts 13 months, step lines 90 days, the action log goes with its run (AMENDMENT, ACCEPTED by the owner 2026-11-29)
+
+Status: ACCEPTED by the owner on 2026-11-29 (the three ages and the action-log choice were given as multiple-choice answers). Settles what PADR-051 (`05d` 113-118 and 170) leaves ambiguous. Built in `src/platform/automation/retention.ts` and migration 000042; tested in `test/workflow-history-usage.test.ts`. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
+
+### Decision
+
+1. **Finished runs** (`platform.workflow_run`, and so the read view `rv_workflow_run_fact`) are kept **13 months** after their last change, then deleted. A run that is still `waiting` is never deleted, whatever its age.
+2. **Step lines** (`platform.workflow_run_step`) are kept **90 days**, then deleted.
+3. **The action log** (`platform.workflow_action_log`) is deleted **together with its run**, at 13 months. It stays never-rewritten: the application role has no UPDATE on it, only DELETE, and only the retention pass deletes.
+4. One work kind per tenant, `workflow.history_prune` (pool d, priority 3, no ordering key, never expires, held in maintenance and when suspended, 10 attempts, platform operations owns dead letters). The engine arms it 90 days after a run starts or finishes; each pass deletes in bounded batches and arms itself for the next due row.
+5. `tools/checks/db-catalog.ts` gets a `NO_UPDATE` list for tables that are never rewritten but may be deleted by a retention pass; the action log moves from `APPEND_ONLY` to it. A mutation case in `test/proofs/a1-tenant-isolation.test.ts` proves the gate fails when the application role gets UPDATE on it.
+
+### Problem/Context
+
+`05d` 113-118 asks for 90 days of step detail and `05d` 170 for 13 months of run facts, but does not say which table each age belongs to or what happens to the action log, which the circuit breaker reads for its seven-day baseline. The action log was append-only in the catalog gate, which would have made any deletion impossible.
+
+### Alternatives
+
+- **Keep the action log forever.** Strongest case: a complete send history for disputes. Rejected: the table grows without bound and the owner chose deletion with the run. The message itself is on the conversation record, not in this table.
+- **Delete the action log at 90 days with the step lines.** Strongest case: matches the shortest age. Rejected: a run whose log is gone looks like a run that never acted, inside the window its facts are still reported.
+- **Archive to a cold store.** Rejected for now: no reader needs it; scale features come only on measured triggers.
+
+### Reason
+
+One age per kind of row, each aged from the run it belongs to, is easy to explain and to test. Deleting the log with its run keeps every remaining run's history whole.
+
+### Trade-offs
+
+- After 13 months a run's action log is gone; the breaker only reads seven days, so it is unaffected.
+- A tenant whose runs are all `waiting` is looked at again every 30 days, one cheap work item.
+- The pruner deletes by age, not by what a run did, so a long-running `waiting` run keeps its rows until it finishes.
+
+### Risks
+
+- The `DELETE` grants widen what a compromised application role could remove inside its own tenant (row-level security still holds, and the application already could not touch other tenants). The catalog gate still forbids UPDATE on the action log.
+- A mixed fleet during the deploy: an older build never arms the pruner, so history is simply kept a little longer.
+
+### Operational Impact
+
+Counts only in logs (`automation.history_pruned`). Dead letters go to platform operations. No setting; the ages are code constants.
+
+### Security/Scalability Impact
+
+Each pass runs in one tenant's transaction under row-level security, so it cannot reach another tenant's rows (tested: one tenant's due pass leaves the other's old lines in place). Batches of 500, at most 10 per pass, then the pass re-arms itself immediately.
+
+### Future Migration Path
+
+A per-plan retention setting or a cold archive can replace the constants behind the same work kind. A wider partial index for finished runs can be built with `create index concurrently` if the table grows large.
+
+### Sources
+
+`05d` 113-118, 170 (PADR-051); `docs/build/TASKS-M6.md` M6-11; owner answers of 2026-11-29 (13 months, 90 days, delete the action log with its run); `test/workflow-history-usage.test.ts` group R, each age broken on purpose and caught.
