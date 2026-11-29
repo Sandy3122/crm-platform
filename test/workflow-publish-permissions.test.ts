@@ -54,6 +54,7 @@ automation.registerTrigger({
   guards: ['record_state'],
   expiry: { dropAfterMs: 24 * 3_600_000 },
   idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'start',
 });
 // an action that needs a real permission (kind `assign`: nothing else registers it in this test)
 automation.registerAction({
@@ -204,7 +205,11 @@ describe('M6-08: resuming is publishing in effect, so the same rule applies', ()
     const resumer = await member(A, ['workflows.publish']); // may publish, lacks tasks.manage
     const resume = () =>
       inTenant(A, resumer, (tx, access) =>
-        resumeWorkflow(tx, { access, actor: resumer, correlationId: uuidv7(), automation }, id),
+        resumeWorkflow(
+          tx,
+          { access, actor: resumer, correlationId: uuidv7(), automation, clock, registry },
+          id,
+        ),
       );
     expect(await refused(resume())).toBe('forbidden');
     const stillPaused = await t.db.withTenant(A.tenantId, ({ db }) =>
@@ -291,6 +296,7 @@ describe('M6-08: operator support Memberships are read-only (05d 136)', () => {
       correlationId: uuidv7(),
       clock,
       automation,
+      registry,
     });
     expect(await refused(inTenant(A, op, (tx, access) => pauseWorkflow(tx, d(access), id)))).toBe(
       'forbidden',
@@ -355,7 +361,7 @@ describe('M6-08 criterion 3: publish, pause, resume and archive are audited with
       pauseWorkflow(tx, { access, actor: staff, correlationId: uuidv7() }, id),
     );
     await inTenant(A, staff, (tx, access) =>
-      resumeWorkflow(tx, { access, actor: staff, correlationId: uuidv7(), automation }, id),
+      resumeWorkflow(tx, { access, actor: staff, correlationId: uuidv7(), automation, clock, registry }, id),
     );
     await inTenant(A, staff, (tx, access) =>
       archiveWorkflow(tx, { access, actor: staff, correlationId: uuidv7(), clock }, id),

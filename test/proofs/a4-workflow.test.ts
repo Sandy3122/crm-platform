@@ -20,6 +20,14 @@ import {
   WORKFLOW_TIMER_KIND,
   type WorkflowDefinition,
 } from '../../src/platform/automation/engine.ts';
+import {
+  archiveWorkflow,
+  createDraft,
+  editDraft,
+  pauseWorkflow,
+  publishDraft,
+  resumeWorkflow,
+} from '../../src/platform/automation/lifecycle.ts';
 import { AutomationRegistry } from '../../src/platform/automation/registry.ts';
 import {
   type BookingEvents,
@@ -73,6 +81,9 @@ for (const eventType of TRIGGER_EVENTS)
     guards: ['record_state'],
     expiry: { dropAfterMs: 30 * DAY },
     idempotencyKey: 'run_step_anchor',
+    // `booking.rescheduled` is a transition ("time changed"): a late one starts nothing. Every other trigger here
+    // creates or reports something to look after, so a late one still starts (M6-05).
+    onLateEvent: eventType === 'booking.rescheduled' ? 'skip' : 'start',
   });
 
 for (const [name, kind] of [
@@ -352,8 +363,10 @@ describe('A4.8 — registry declarations are checked', () => {
       guards: ['g'],
       expiry: { dropAfterMs: 1 },
       idempotencyKey: 'run_step_anchor' as const,
+      onLateEvent: 'start' as const,
     };
     for (const bad of [
+      { ...base, onLateEvent: undefined as never },
       { ...base, guards: [] },
       { ...base, expiry: { dropAfterMs: 0 } },
       { ...base, idempotencyKey: undefined as never },
@@ -971,9 +984,12 @@ describe('A4.6 — the circuit breaker pauses a runaway workflow', () => {
       ),
     ).toBe(true);
     const states = (await runsOf(fx)).map((r) => r.reason ?? r.state);
-    expect(states.filter((s) => s === 'circuit_breaker').length).toBeGreaterThanOrEqual(1);
-    // every run that did not act ended as exited for the breaker or because the workflow was already paused
-    expect(states.every((s) => ['completed', 'circuit_breaker', 'workflow_paused'].includes(s))).toBe(true);
+    // No run is killed by the trip (M6-05): the run that trips it is held like the rest. Each either acted or is
+    // `waiting` for a resume, and at least one is waiting (the whole point of a trip is that some did not act).
+    expect(states.every((s) => ['completed', 'waiting'].includes(s))).toBe(true);
+    expect(states.filter((s) => s === 'waiting').length).toBeGreaterThanOrEqual(1);
+    expect(states).not.toContain('circuit_breaker');
+    expect(states).not.toContain('workflow_paused');
     const before = (await runsOf(fx)).length;
     await book(fx, at(80));
     await drain();
@@ -1235,5 +1251,443 @@ describe('A4 publish audit', () => {
       entity_id: id,
       data: { trigger_event: 'booking.created', chained: false, steps: sendNow.steps.length },
     });
+  });
+});
+
+// Last in the file on purpose: these tests move the shared clock far forward, and the clock only moves forward.
+// ---- 9. pause holds, resume re-evaluates; late events; versions (M6-05) ----------------------------------------------
+
+describe('A4.9 — a late event, pause and resume, archive, re-publish (M6-05)', () => {
+  const base = () => clock.now();
+  /** a visit `days` ahead of now, at 10:00 UTC (the clock only moves forward, so dates are relative to it) */
+  const visit = (days: number) => {
+    const d = new Date(base().getTime() + days * DAY);
+    d.setUTCHours(10, 0, 0, 0);
+    return d;
+  };
+  const pause = (fx: Fx, id: string) =>
+    inTenant(fx, (tx, access) => pauseWorkflow(tx, { access, actor: fx.admin, correlationId: uuidv7() }, id));
+  const resume = async (fx: Fx, id: string) => {
+    const r = await inTenant(fx, (tx, access) =>
+      resumeWorkflow(
+        tx,
+        { access, actor: fx.admin, correlationId: uuidv7(), automation, clock, registry },
+        id,
+      ),
+    );
+    await drain();
+    return r;
+  };
+  const runOf = async (fx: Fx, entityId: string) =>
+    (
+      await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+        db
+          .selectFrom('platform.workflow_run')
+          .select(['state', 'reason', 'workflow_version', 'trigger_entity_version'])
+          .where('entity_id', '=', entityId)
+          .execute(),
+      )
+    )[0];
+
+  it('a late event of a transition trigger starts nothing; the run is started by the newest event only (A4 (b))', async () => {
+    const fx = await fixture('late-skip');
+    await publish(fx, 'on-move', 'booking.rescheduled', sendNow);
+    const b = await book(fx, visit(10));
+    await drain();
+    // two moves committed before the consumer catches up: the first is late, the second is current
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: visit(12) }),
+    );
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: visit(13) }),
+    );
+    await drain();
+    const runs = await runsOf(fx);
+    expect(runs).toHaveLength(1);
+    expect(Number((await runOf(fx, b))?.trigger_entity_version)).toBe(3); // created = 1, moves = 2 and 3
+    expect(logLines.some((l) => l.includes('automation.event_late'))).toBe(true);
+  });
+
+  it('a late event of a creating trigger still starts, so a reminder survives consumer lag', async () => {
+    const fx = await fixture('late-start');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const first = visit(10);
+    const moved = visit(12); // both dates fixed now: visit() is relative to a clock that is about to move
+    const b = await book(fx, first);
+    // the visit is moved before the created event is consumed: the created event is now late
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: moved }),
+    );
+    await drain();
+    await advanceTo(new Date(first.getTime() - DAY + MIN)); // the OLD reminder time passes
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(new Date(moved.getTime() - DAY + MIN)); // the new one
+    const sent = deliveredFor(b);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(moved.toISOString());
+  });
+
+  describe('pause holds waiting runs; resume re-evaluates them (A4 (c))', () => {
+    it('resume BEFORE the reminder is due: nothing goes at resume, one reminder goes at its time', async () => {
+      const fx = await fixture('pause-early');
+      const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+      const v = visit(10);
+      const b = await book(fx, v);
+      await drain();
+      await pause(fx, id);
+      await advanceTo(new Date(v.getTime() - DAY - 2 * HOUR)); // still before the due time
+      expect((await runOf(fx, b))?.state).toBe('waiting'); // held, not killed
+      await resume(fx, id);
+      expect(deliveredFor(b)).toHaveLength(0); // resume itself sends nothing
+      await advanceTo(new Date(v.getTime() - DAY + MIN));
+      expect(deliveredFor(b)).toHaveLength(1);
+      expect((await runOf(fx, b))?.state).toBe('completed');
+    });
+
+    it('resume AFTER it was due but before the visit: it goes once, straight away, and not while paused', async () => {
+      const fx = await fixture('pause-late-valid');
+      const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+      const v = visit(10);
+      const b = await book(fx, v);
+      await drain();
+      await pause(fx, id);
+      await advanceTo(new Date(v.getTime() - DAY + 2 * HOUR)); // due while paused
+      expect(deliveredFor(b)).toHaveLength(0); // held: nothing goes while paused
+      expect((await runOf(fx, b))?.state).toBe('waiting');
+      await resume(fx, id);
+      expect(deliveredFor(b)).toHaveLength(1);
+      await drain();
+      expect(deliveredFor(b)).toHaveLength(1); // once
+      expect((await runOf(fx, b))?.state).toBe('completed');
+    });
+
+    it('resume AFTER the visit began: the reminder is dropped and logged on the run, never sent late', async () => {
+      const fx = await fixture('pause-expired');
+      const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+      const v = visit(10);
+      const b = await book(fx, v);
+      await drain();
+      await pause(fx, id);
+      await advanceTo(new Date(v.getTime() + HOUR)); // the visit has begun, still paused
+      await resume(fx, id);
+      expect(deliveredFor(b)).toHaveLength(0);
+      expect(await runOf(fx, b)).toMatchObject({ state: 'dropped', reason: 'expired' });
+    });
+
+    it('a paused workflow starts no new run, and resuming it does not backfill the events it missed', async () => {
+      const fx = await fixture('pause-new');
+      const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+      await pause(fx, id);
+      const b = await book(fx, visit(10));
+      await drain();
+      expect(await runsOf(fx)).toHaveLength(0);
+      await resume(fx, id);
+      expect(await runsOf(fx)).toHaveLength(0);
+      expect(deliveredFor(b)).toHaveLength(0);
+    });
+
+    it("pausing tenant A's workflow never holds tenant B's", async () => {
+      const a = await fixture('pause-iso-a');
+      const bFx = await fixture('pause-iso-b');
+      const { id } = await publish(a, 'reminder', 'booking.created', sendNow);
+      await publish(bFx, 'reminder', 'booking.created', sendNow);
+      await pause(a, id);
+      const ba = await book(a, visit(10));
+      const bb = await book(bFx, visit(10));
+      await drain();
+      expect(deliveredFor(ba)).toHaveLength(0);
+      expect(deliveredFor(bb)).toHaveLength(1);
+    });
+  });
+
+  it('archive stops new runs and exits the waiting ones (reason workflow_archived)', async () => {
+    const fx = await fixture('archive');
+    const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+    const v = visit(10);
+    const b1 = await book(fx, v);
+    await drain();
+    await inTenant(fx, (tx, access) =>
+      archiveWorkflow(tx, { access, actor: fx.admin, correlationId: uuidv7(), clock }, id),
+    );
+    expect(await runOf(fx, b1)).toMatchObject({ state: 'exited', reason: 'workflow_archived' });
+    const b2 = await book(fx, visit(11));
+    await advanceTo(new Date(v.getTime() - DAY + MIN));
+    expect(await runsOf(fx)).toHaveLength(1); // no new run for b2
+    expect(deliveredFor(b1)).toHaveLength(0);
+    expect(deliveredFor(b2)).toHaveLength(0);
+  });
+
+  it('re-publish makes version 2 and 3; runs stay on their own version unless the admin cancels them in flight', async () => {
+    const fx = await fixture('republish', { permissions: ['workflows.manage'] });
+    const wf = (offsetDays: number): WorkflowDefinition => ({
+      steps: [
+        { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -offsetDays * DAY },
+        { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'] },
+      ],
+    });
+    const { id } = await inTenant(fx, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: 'republished',
+        triggerEvent: 'booking.created',
+        definition: wf(1),
+      }),
+    );
+    const publishIt = (cancelInFlight = false) =>
+      inTenant(fx, (tx, access) =>
+        publishDraft(tx, { clock, access, automation, actor: fx.admin, correlationId: uuidv7() }, id, {
+          cancelInFlight,
+        }),
+      );
+    const edit = (d: WorkflowDefinition) =>
+      inTenant(fx, (tx, access) =>
+        editDraft(tx, { access, automation }, clock, id, { triggerEvent: 'booking.created', definition: d }),
+      );
+    const v1 = await publishIt();
+    expect(v1.version).toBe(1);
+    const va = visit(10);
+    const vbDate = visit(20); // fixed now, before the clock moves
+    const b1 = await book(fx, va);
+    await drain(); // run 1 sleeps on version 1 (reminder 1 day before)
+
+    await edit(wf(2));
+    const v2 = await publishIt(); // no cancel: run 1 carries on, on version 1
+    expect(v2).toMatchObject({ version: 2, cancelledRuns: 0 });
+    const vb = vbDate; // due 2 days before, long after run 1's reminder
+    const b2 = await book(fx, vb);
+    await drain();
+    expect((await runOf(fx, b1))?.workflow_version).toBe(1);
+    expect((await runOf(fx, b2))?.workflow_version).toBe(2);
+
+    await advanceTo(new Date(va.getTime() - DAY + MIN)); // run 1 acts at ITS version's time (1 day before)
+    expect(deliveredFor(b1)).toHaveLength(1);
+
+    await edit(wf(3));
+    const v3 = await publishIt(true); // cancel in flight: run 2 (on version 2) stops, run 1 already finished
+    expect(v3).toMatchObject({ version: 3, cancelledRuns: 1 });
+    expect(await runOf(fx, b2)).toMatchObject({ state: 'exited', reason: 'cancelled_by_publish' });
+    await advanceTo(new Date(vb.getTime() + HOUR));
+    expect(deliveredFor(b2)).toHaveLength(0);
+    const audits = (await auditsOf(fx, 'workflow.published')).filter((r) => r.entity_id === id);
+    expect(audits.map((r) => r.data.version)).toEqual([1, 2, 3]);
+    expect(audits[2]?.data.cancelled_runs).toBe(1);
+  });
+
+  it('late-event skip is deterministic: the newest event is consumed first, the older one is then skipped, not merely deduped', async () => {
+    const fx = await fixture('late-order');
+    await publish(fx, 'on-move', 'booking.rescheduled', sendNow);
+    const b = await book(fx, visit(10));
+    await drain();
+    for (const day of [12, 13])
+      await inTenant(fx, (tx) =>
+        rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: visit(day) }),
+      );
+    // delay the OLDER event's consumer item, so the newer one is consumed first and its run COMPLETES; without the
+    // skip the older event would then start a second run (the one-active-run rule cannot stop it: none is active)
+    const owner = await t.raw('postgres');
+    await owner.query(
+      `update platform.work_item w set not_before = $2
+         from platform.business_event e
+        where w.kind = 'workflow.event' and w.ref_id = e.id and e.entity_id = $1 and e.entity_version = 2`,
+      [b, new Date(clock.now().getTime() + 10 * MIN)],
+    );
+    await drain();
+    expect((await runsOf(fx)).map((r) => r.state)).toEqual(['completed']);
+    expect(Number((await runOf(fx, b))?.trigger_entity_version)).toBe(3);
+    await advanceTo(new Date(clock.now().getTime() + 11 * MIN)); // now the older event is consumed
+    expect(await runsOf(fx)).toHaveLength(1); // skipped as late, no second run
+    expect(logLines.some((l) => l.includes('automation.event_late'))).toBe(true);
+  });
+
+  it('the late check compares versions as numbers (9 is older than 10), never as a tie, never across entity types', async () => {
+    const fx = await fixture('late-compare');
+    await publish(fx, 'on-thing', 'booking.rescheduled', {
+      steps: [{ id: 'send', type: 'action', action: 'send_message' }],
+    });
+    const thing = uuidv7();
+    const emit = (type: string, entityType: string, entityVersion: number) =>
+      t.db.withTenant(fx.tenant.tenantId, (tx) =>
+        bus.emit(tx, {
+          type,
+          origin: 'user',
+          entityType,
+          entityId: thing,
+          entityVersion,
+          correlationId: uuidv7(),
+        }),
+      );
+    const runCount = async () =>
+      Number(
+        (
+          await t.db.withTenant(
+            fx.tenant.tenantId,
+            async (tx) =>
+              (
+                await sql<{
+                  n: string;
+                }>`select count(*) as n from platform.workflow_run where entity_id = ${thing}`.execute(tx.db)
+              ).rows[0],
+          )
+        )?.n,
+      );
+    await emit('booking.rescheduled', 'm6_thing', 10);
+    await drain();
+    expect(await runCount()).toBe(1);
+    await emit('booking.rescheduled', 'm6_thing', 9); // 9 < 10 as numbers (as text '9' > '10'): late, skipped
+    await drain();
+    expect(await runCount()).toBe(1);
+    await emit('booking.rescheduled', 'm6_thing', 10); // a tie is not late
+    await drain();
+    expect(await runCount()).toBe(2);
+    await emit('booking.created', 'm6_other', 50); // same id, OTHER entity type, no workflow listens: starts nothing
+    await emit('booking.rescheduled', 'm6_thing', 11); // another type's higher version does not make this late
+    await drain();
+    expect(await runCount()).toBe(3);
+  });
+
+  it('a reschedule while paused: nothing goes while paused, and after resume one reminder goes at the NEW time', async () => {
+    const fx = await fixture('pause-move');
+    const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+    const first = visit(10);
+    const moved = visit(12);
+    const b = await book(fx, first);
+    await drain();
+    await pause(fx, id);
+    await inTenant(fx, (tx) =>
+      rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: moved }),
+    );
+    await drain();
+    await advanceTo(new Date(first.getTime() - DAY + 2 * HOUR)); // the OLD due time passes while paused
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect((await runOf(fx, b))?.state).toBe('waiting');
+    await resume(fx, id);
+    expect(deliveredFor(b)).toHaveLength(0); // not due at the new time yet: it sleeps again
+    await advanceTo(new Date(moved.getTime() - DAY + MIN));
+    const sent = deliveredFor(b);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(moved.toISOString());
+  });
+
+  it('a breaker trip loses no reminder: held runs are resumed in turn until every one has gone, each once', async () => {
+    const fx = await fixture('breaker-resume');
+    const { id } = await publish(fx, 'runaway', 'booking.created', sendNow);
+    const bookings: string[] = [];
+    for (let i = 0; i < BREAKER_CAP + 3; i++) bookings.push(await book(fx, visit(30 + i)));
+    await drain();
+    expect((await runsOf(fx)).some((r) => r.state === 'waiting')).toBe(true); // the trip held some
+    for (let round = 0; round < 6; round++) {
+      if ((await runsOf(fx)).every((r) => r.state === 'completed')) break;
+      await advanceTo(new Date(clock.now().getTime() + 2 * HOUR)); // the limit counts the last hour only
+      const wf = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+        db.selectFrom('platform.workflow').select('status').where('id', '=', id).executeTakeFirstOrThrow(),
+      );
+      if (wf.status === 'paused') await resume(fx, id);
+      else await drain();
+    }
+    const runs = await runsOf(fx);
+    expect(runs.map((r) => r.state)).toEqual(runs.map(() => 'completed')); // none lost, none left waiting
+    expect(runs.map((r) => r.reason)).not.toContain('circuit_breaker');
+    for (const b of bookings) expect(deliveredFor(b)).toHaveLength(1); // every booking got exactly one
+  });
+
+  it('resume right after a pause adds no second timer to a run that already has one, and audits the count', async () => {
+    const fx = await fixture('resume-once');
+    const { id } = await publish(fx, 'reminder', 'booking.created', reminder);
+    const b = await book(fx, visit(10));
+    await drain();
+    await pause(fx, id);
+    const r = await inTenant(fx, (tx, access) =>
+      resumeWorkflow(
+        tx,
+        { access, actor: fx.admin, correlationId: uuidv7(), automation, clock, registry },
+        id,
+      ),
+    );
+    expect(r.wokenRuns).toBe(1);
+    const owner = await t.raw('postgres');
+    const open = await owner.query(
+      `select count(*)::int as n from platform.work_item w join platform.workflow_run r on r.id = w.ref_id
+        where w.kind = 'workflow.timer' and r.entity_id = $1 and w.state in ('ready', 'claimed')`,
+      [b],
+    );
+    expect(open.rows[0].n).toBe(1);
+    const audit = (await auditsOf(fx, 'workflow.resumed')).filter((x) => x.entity_id === id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.data).toEqual({ runs: 1 });
+  });
+
+  it("tenant A cannot resume or cancel in flight another tenant's workflow, and B's runs are untouched", async () => {
+    const a = await fixture('iso-resume-a', { permissions: ['workflows.manage'] });
+    const bFx = await fixture('iso-resume-b');
+    const { id: idB } = await publish(bFx, 'reminder', 'booking.created', reminder);
+    const bb = await book(bFx, visit(10));
+    await drain();
+    await pause(bFx, idB);
+    const code = (p: Promise<unknown>) =>
+      p.then(
+        () => 'accepted',
+        (e) => (e as ProblemError).code,
+      );
+    expect(
+      await code(
+        inTenant(a, (tx, access) =>
+          resumeWorkflow(
+            tx,
+            { access, actor: a.admin, correlationId: uuidv7(), automation, clock, registry },
+            idB,
+          ),
+        ),
+      ),
+    ).toBe('not_found');
+    expect(
+      await code(
+        inTenant(a, (tx, access) =>
+          publishDraft(tx, { clock, access, automation, actor: a.admin, correlationId: uuidv7() }, idB, {
+            cancelInFlight: true,
+          }),
+        ),
+      ),
+    ).toBe('not_found');
+    const wfB = await t.db.withTenant(bFx.tenant.tenantId, ({ db }) =>
+      db.selectFrom('platform.workflow').select('status').where('id', '=', idB).executeTakeFirstOrThrow(),
+    );
+    expect(wfB.status).toBe('paused'); // still paused: A's resume did nothing
+    expect((await runOf(bFx, bb))?.state).toBe('waiting'); // and B's run was not cancelled
+  });
+
+  it("cancel in flight stops only this workflow's runs, not another workflow's run on the same booking", async () => {
+    const fx = await fixture('cancel-scope', { permissions: ['workflows.manage'] });
+    const { id } = await inTenant(fx, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: 'first',
+        triggerEvent: 'booking.created',
+        definition: reminder,
+      }),
+    );
+    const publishFirst = (cancelInFlight: boolean) =>
+      inTenant(fx, (tx, access) =>
+        publishDraft(tx, { clock, access, automation, actor: fx.admin, correlationId: uuidv7() }, id, {
+          cancelInFlight,
+        }),
+      );
+    await publishFirst(false);
+    await publish(fx, 'second', 'booking.created', reminder); // another workflow, same trigger
+    const b = await book(fx, visit(10));
+    await drain();
+    const both = await runsOf(fx);
+    expect(both.map((r) => r.state)).toEqual(['waiting', 'waiting']);
+    await inTenant(fx, (tx, access) =>
+      editDraft(tx, { access, automation }, clock, id, {
+        triggerEvent: 'booking.created',
+        definition: reminder,
+      }),
+    );
+    expect((await publishFirst(true)).cancelledRuns).toBe(1);
+    const after = await runsOf(fx);
+    expect(after.find((r) => r.workflow === 'first')).toMatchObject({
+      state: 'exited',
+      reason: 'cancelled_by_publish',
+    });
+    expect(after.find((r) => r.workflow === 'second')).toMatchObject({ state: 'waiting' });
+    expect(b).toBeDefined();
   });
 });

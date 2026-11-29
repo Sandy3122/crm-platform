@@ -392,6 +392,26 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       select id, trigger_event, definition, allow_chained, status, version, created_at from platform.workflow
       where trigger_event = ${ev.type} and status = 'active'`.execute(tx.db);
     const trigger = automation.triggers().find((t) => t.eventType === ev.type);
+    // A late event of a transition trigger starts nothing (PADR-051 `05d` 88, M6-05). "Late" = another event for the
+    // same record already reports a higher record version. That is a lower bound of the record's real version (a write
+    // that emits no event is invisible here), so it can miss some staleness but never skips a current event. The
+    // compare is in SQL: the version is a bigint, and as text '10' < '9'. A `start` trigger is never skipped (its run
+    // re-reads the record before every step), so a reminder survives consumer lag.
+    if (trigger?.onLateEvent === 'skip' && wfs.rows.length > 0) {
+      const late = await sql<{ late: boolean }>`
+        select exists (
+          select 1 from platform.business_event
+          where entity_type = ${ev.entity_type} and entity_id = ${ev.entity_id}
+            and entity_version > ${ev.entity_version}::bigint) as late`.execute(tx.db);
+      if (late.rows[0]?.late === true) {
+        deps.log?.info('automation.event_late', {
+          reason_code: 'late_event',
+          ref_id: ev.id,
+          count: wfs.rows.length,
+        });
+        return;
+      }
+    }
     for (const wf of wfs.rows) {
       // The origin rule: an automation-made event starts only workflows published as chained. By design, no record.
       if (ev.origin === 'automation' && !wf.allow_chained) continue;
@@ -520,7 +540,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         const wfRow = wr.rows[0];
         if (!wfRow) return { status: 'dead' as const, errorCode: 'workflow_not_found' };
         if (wfRow.status === 'paused') {
-          await finish(tx, run.id, 'exited', 'workflow_paused');
+          // HOLD, never exit (PADR-051 `05d` 83): the run stays `waiting` and this tick ends without rescheduling, so
+          // a held run is not a poll. `resumeWorkflow` wakes every waiting run of the workflow; each then re-reads
+          // its record, drops a step whose deadline passed meanwhile (logged on the run) and sleeps again if it is
+          // not due. Exiting here (the old behaviour) killed every scheduled reminder on any pause or breaker trip.
           return done();
         }
         // M6-03 (isolation-auditor, 2026-11-28): archive is terminal (no un-archive), so an archived
@@ -654,7 +677,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                   count: used.rows[0]?.n ?? 0,
                 });
               }
-              await finish(tx, run.id, 'exited', 'circuit_breaker');
+              // HOLD this run too (M6-05): it stays `waiting`, exactly like the runs the pause finds. Exiting it here
+              // lost its reminder for good; resume wakes it, it re-reads its record and goes if still valid in time.
               return done();
             }
             // the owning module's implementation of the kind, else the engine's executor (B2)

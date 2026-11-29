@@ -11,7 +11,8 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
-import { hasChainCycle, validateDefinition, type WorkflowDefinition } from './engine.ts';
+import { enqueue, type WorkRegistry } from '../work/index.ts';
+import { hasChainCycle, validateDefinition, WORKFLOW_TIMER_KIND, type WorkflowDefinition } from './engine.ts';
 import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
 import type { AutomationRegistry } from './registry.ts';
 
@@ -124,7 +125,8 @@ export async function publishDraft(
   tx: TenantTx,
   deps: LifecycleDeps,
   workflowId: string,
-): Promise<{ id: string; version: number }> {
+  opts: { cancelInFlight?: boolean } = {},
+): Promise<{ id: string; version: number; cancelledRuns: number }> {
   const row = await tx.db
     .selectFrom('platform.workflow')
     .select([
@@ -217,13 +219,29 @@ export async function publishDraft(
   if (updated.numUpdatedRows !== 1n)
     throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
 
+  // "Cancel in-flight runs" (PADR-051 `05d` 82), the admin's choice at publish: every waiting run still pinned to an
+  // older version stops now, its remaining steps dropped and logged on the run. Without the flag they carry on, each
+  // on its own version. Moving a run onto the new version is not offered.
+  let cancelledRuns = 0;
+  if (opts.cancelInFlight === true) {
+    const cancelled = await tx.db
+      .updateTable('platform.workflow_run')
+      .set({ state: 'exited', reason: 'cancelled_by_publish', updated_at: now })
+      .where('workflow_id', '=', workflowId)
+      .where('state', '=', 'waiting')
+      .where('workflow_version', '<', nextVersion)
+      .executeTakeFirst();
+    cancelledRuns = Number(cancelled.numUpdatedRows ?? 0n);
+  }
+
   await auditWorkflow(tx, deps, 'workflow.published', workflowId, {
     trigger_event: triggerEvent,
     chained,
     version: nextVersion,
     steps: definition.steps.length,
+    ...(opts.cancelInFlight === true ? { cancelled_runs: cancelledRuns } : {}),
   });
-  return { id: workflowId, version: nextVersion };
+  return { id: workflowId, version: nextVersion, cancelledRuns };
 }
 
 /** A fixed, auditable set of pause reasons — never free text (isolation-auditor, 2026-11-28): a route that let
@@ -256,9 +274,11 @@ export async function pauseWorkflow(
  *  workflow's actions need, which matters most for one the circuit breaker stopped. Re-evaluating held waits is M6-05. */
 export async function resumeWorkflow(
   tx: TenantTx,
-  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId' | 'automation'>,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId' | 'automation' | 'clock'> & {
+    registry: WorkRegistry;
+  },
   workflowId: string,
-): Promise<void> {
+): Promise<{ wokenRuns: number }> {
   await deps.access.require('workflows.publish');
   await assertNotOperator(tx, deps.actor);
   const live = await tx.db
@@ -282,7 +302,34 @@ export async function resumeWorkflow(
     .where('status', '=', 'paused')
     .executeTakeFirst();
   if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
-  await auditWorkflow(tx, deps, 'workflow.resumed', workflowId, {});
+  // Wake every run the pause held (they stayed `waiting`). Each tick re-reads its record: a wait not yet due sleeps
+  // again until its time; a step whose deadline passed during the pause is dropped and logged on the run, never
+  // sent late; one that is due and still valid goes now, once (the execution key makes a repeat harmless).
+  // A run that already has a READY timer needs none: it will be claimed after this commit and sees `active`. A run
+  // whose timer is CLAIMED right now may have read `paused` just before this commit and finished its tick, so it gets
+  // a new one. That one carries NO dedupe key on purpose: a key coalesces only with ready items, and two items with
+  // the same key (the claimed one going back to ready, and this one) collide on the unique index and loop errors
+  // until the lease ends. Two timers for one run are harmless: the run row is locked for update and the execution
+  // key stops a second send.
+  const held = (
+    await sql<{ id: string; correlation_id: string; has_ready: boolean }>`
+      select r.id, r.correlation_id,
+             exists (select 1 from platform.work_item w
+                     where w.kind = ${WORKFLOW_TIMER_KIND} and w.ref_id = r.id and w.state = 'ready') as has_ready
+      from platform.workflow_run r
+      where r.workflow_id = ${workflowId} and r.state = 'waiting'`.execute(tx.db)
+  ).rows;
+  for (const run of held) {
+    if (run.has_ready) continue;
+    await enqueue(tx, deps.registry, deps.clock, {
+      kind: WORKFLOW_TIMER_KIND,
+      correlationId: run.correlation_id,
+      refType: 'workflow_run',
+      refId: run.id,
+    });
+  }
+  await auditWorkflow(tx, deps, 'workflow.resumed', workflowId, { runs: held.length });
+  return { wokenRuns: held.length };
 }
 
 /** Archives a workflow: terminal in M6-03 (no un-archive). Stops new runs via the existing `status = 'active'`

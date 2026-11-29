@@ -263,6 +263,9 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 
 19. **DECIDED 2026-11-29: accepted.** During a rolling deploy, older app copies run workflow steps from the live definition, so a republish in that window can change in-flight runs on those copies (M6-03 migration review, medium). The owner accepts the risk: the window is minutes and republishing during a deploy is rare.
 
+20. M6-05 (built 2026-11-29), **PADR-083 (DECIDED 2026-11-29: accepted as drafted, `05f` §17)**: `TriggerDef.onLateEvent: 'skip' | 'start'`, and a pause HOLDS runs instead of ending them. PADR-051 (`05d` 88) says a late event "cannot start a run on stale data". Read literally for every trigger, a `booking.created` event consumed after a reschedule would be skipped and the reminder never created (ordinary consumer lag). So each trigger declares its own policy: transitions skip, creators start (their run re-reads the record before every step). A narrowing of the literal text, not a change of intent. Recommendation: accept. If no: every late event starts nothing, and a reminder can be lost whenever a booking is moved before the consumer catches up.
+
+
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
 12. Ledsak comparison gaps (2026-10-25): scope IP Restrictions and Product Catalogue into M9 (both are tenant settings

@@ -35,6 +35,17 @@ export interface TriggerDef {
   expiry: Expiry;
   /** how the step key is built; the engine passes (run, step, anchor) as the idempotency key */
   idempotencyKey: 'run_step_anchor';
+  /**
+   * What the consumer does with an event of this type that arrives AFTER a newer event for the same record (PADR-051
+   * `05d` 88: "a late or repeated event cannot start a run on stale data"). Required, so each trigger's author decides:
+   * - `skip`: a transition trigger ("stage changed to X", "time changed", "attendee status changed"). The record has
+   *   moved on, so starting a run on the old transition would act on stale data.
+   * - `start`: a trigger that creates a thing to look after ("booking created"). Starting is right even when late,
+   *   because a run re-reads the record before every step and never uses the event body; skipping would lose the
+   *   reminder whenever the record changed before the consumer caught up.
+   * Narrows the literal "a late event starts nothing" so reminders survive consumer lag (recorded, M6-05).
+   */
+  onLateEvent: 'skip' | 'start';
 }
 
 export interface ActionDef {
@@ -155,6 +166,8 @@ function validateCommon(
 
 export function validateTrigger(d: TriggerDef): void {
   validateCommon('trigger', d);
+  if (d.onLateEvent !== 'skip' && d.onLateEvent !== 'start')
+    throw new Error(`trigger "${d.name}" must declare onLateEvent: 'skip' or 'start'`);
   if (NON_EVENT_ORIGINS.some((o) => d.eventType.startsWith(`${o}.`) || d.eventType === o)) {
     throw new Error(`trigger "${d.name}" cannot start from a ${d.eventType} event`);
   }

@@ -700,6 +700,7 @@ describe('automation guard: no merge in progress', () => {
       guards: ['record_state'],
       expiry: { dropAfterMs: 86_400_000 },
       idempotencyKey: 'run_step_anchor',
+      onLateEvent: 'start',
     });
     automation.registerAction({
       name: 'send_reminder',
