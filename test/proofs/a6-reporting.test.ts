@@ -293,9 +293,9 @@ async function drain(): Promise<void> {
 }
 
 const funnel = (w: World, actor: Actor, from = '2026-01-01', to = '2026-12-01') =>
-  inTenant(w, (tx) => readFunnel(tx, accessFor(tx, actor), { from, to }));
-const row = (
-  r: { rows: { period: string; locationId: string; revenue?: Record<string, number> }[] },
+  inTenant(w, (tx) => readFunnel(tx, accessFor(tx, actor), { from, to }, { revenueVisible: true }));
+const row = <R extends { period: string; locationId: string }>(
+  r: { rows: R[] },
   period: string,
   locationId: string,
 ) => r.rows.find((x) => x.period === period && x.locationId === locationId);
@@ -514,6 +514,22 @@ describe('A6.1 — recomputes: pool d, 1 per tenant and 2 per copy, 30 s limit, 
     }
     const report = await funnel(w, w.admin);
     expect(report.dataAsOf?.toISOString()).toBe(at.toISOString());
+  });
+
+  it('marks a cell whose recompute is waiting as pending, and the real recompute clears the mark (M7-02)', async () => {
+    const w = await world('pending');
+    await journey(w, { createdIso: '2026-06-05' });
+    await drain();
+    const settled = await funnel(w, w.admin);
+    expect(row(settled, '2026-06-01', w.location)?.pending).toBe(false);
+    await journey(w, { createdIso: '2026-06-06' });
+    await drainPool(poolB); // the event consumer marks the key dirty (pool b); the recompute (pool d) has not run yet
+    const waiting = await funnel(w, w.admin);
+    expect(row(waiting, '2026-06-01', w.location)?.pending).toBe(true);
+    await drain();
+    const after = await funnel(w, w.admin);
+    expect(row(after, '2026-06-01', w.location)?.pending).toBe(false);
+    expect(row(after, '2026-06-01', w.location)?.inquiries).toBe(2);
   });
 });
 
@@ -903,7 +919,7 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
     const view = (ws: World[]) =>
       readPortfolio(
         t.db,
-        { clock, catalogue },
+        { clock, catalogue, revenueVisible: true },
         ws.map((w) => ({ tenantId: w.tenant.tenantId, actor: w.admin })),
         range,
       );
@@ -915,7 +931,7 @@ describe('A6.6 — revenue is omitted, never 0, without revenue.view', () => {
     // an actor with no membership in a tenant gets nothing from it
     const stranger = await readPortfolio(
       t.db,
-      { clock, catalogue },
+      { clock, catalogue, revenueVisible: true },
       [{ tenantId: a.tenant.tenantId, actor: { kind: 'membership', id: uuidv7() } }],
       range,
     );
