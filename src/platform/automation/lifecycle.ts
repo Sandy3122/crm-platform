@@ -12,6 +12,7 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { hasChainCycle, validateDefinition, type WorkflowDefinition } from './engine.ts';
+import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
 import type { AutomationRegistry } from './registry.ts';
 
 export interface LifecycleDeps {
@@ -152,6 +153,9 @@ export async function publishDraft(
   await deps.access.require('workflows.publish');
   if (chained) await deps.access.require('workflows.publish_chained');
   validateDefinition(definition, triggerEvent, deps.automation);
+  // the escalation rule (PADR-051 05d 135), checked again at every publish: the publisher holds every permission the
+  // actions need, tenant-wide (M6-08)
+  await assertPublisherMayPublish(tx, deps.access, deps.actor, definition, deps.automation);
   if (chained) {
     const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
       select name, trigger_event, definition from platform.workflow
@@ -236,6 +240,7 @@ export async function pauseWorkflow(
   reason: PauseReason = 'manual',
 ): Promise<void> {
   await deps.access.require('workflows.publish');
+  await assertNotOperator(tx, deps.actor);
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'paused', pause_reason: reason })
@@ -246,13 +251,30 @@ export async function pauseWorkflow(
   await auditWorkflow(tx, deps, 'workflow.paused', workflowId, { reason: reason ?? null });
 }
 
-/** Resumes a paused workflow back to active. Re-evaluating held waits is M6-05. */
+/** Resumes a paused workflow back to active. Re-activating is publishing in effect (`05d` 134 puts "activate" under
+ *  `workflows.publish`), so the escalation rule applies again: the person resuming must hold every permission the
+ *  workflow's actions need, which matters most for one the circuit breaker stopped. Re-evaluating held waits is M6-05. */
 export async function resumeWorkflow(
   tx: TenantTx,
-  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId' | 'automation'>,
   workflowId: string,
 ): Promise<void> {
   await deps.access.require('workflows.publish');
+  await assertNotOperator(tx, deps.actor);
+  const live = await tx.db
+    .selectFrom('platform.workflow')
+    .select('definition')
+    .where('id', '=', workflowId)
+    .where('status', '=', 'paused')
+    .executeTakeFirst();
+  if (!live) throw new ProblemError('not_found');
+  await assertPublisherMayPublish(
+    tx,
+    deps.access,
+    deps.actor,
+    live.definition as WorkflowDefinition,
+    deps.automation,
+  );
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'active', pause_reason: null })
@@ -271,6 +293,7 @@ export async function archiveWorkflow(
   workflowId: string,
 ): Promise<void> {
   await deps.access.require('workflows.publish');
+  await assertNotOperator(tx, deps.actor);
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'archived' })

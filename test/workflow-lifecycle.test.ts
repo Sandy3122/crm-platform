@@ -58,6 +58,8 @@ for (const [name, kind] of [
     expiry: { dropAfterMs: 3_600_000 },
     idempotencyKey: 'run_step_anchor',
     writesVia: 'automation',
+    permissions: [],
+    noPermissionReason: 'a test action with no real permission behind it',
   });
 
 const executor: ActionExecutor = async () => {
@@ -251,7 +253,7 @@ describe('M6-03 criterion 3: draft, publish, pause, resume, archive as plain sta
     ).rejects.toThrow(ProblemError);
 
     await inTenant(A, adminA, (tx, access) =>
-      resumeWorkflow(tx, { access, actor: adminA, correlationId: uuidv7() }, id),
+      resumeWorkflow(tx, { access, actor: adminA, correlationId: uuidv7(), automation }, id),
     );
     expect(
       (

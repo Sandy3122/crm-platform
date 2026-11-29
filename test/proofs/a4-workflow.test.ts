@@ -87,6 +87,8 @@ for (const [name, kind] of [
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',
     writesVia: 'scheduling',
+    permissions: [],
+    noPermissionReason: 'a test action with no real permission behind it',
   });
 
 // The receiver of "send" behaves like a vendor with an idempotency key: the same key is delivered once.
@@ -960,6 +962,9 @@ describe('A4.6 — the circuit breaker pauses a runaway workflow', () => {
     const tripped = await auditsOf(fx, 'workflow.breaker_tripped');
     expect(tripped).toHaveLength(1);
     expect(tripped[0]).toMatchObject({ actor_type: 'automation', data: { limit: BREAKER_CAP } });
+    // ids and counts only (M6-08): the row's data holds exactly these two numbers, nothing else
+    expect(Object.keys(tripped[0]?.data ?? {}).sort()).toEqual(['limit', 'used']);
+    expect(typeof tripped[0]?.data.used).toBe('number');
     expect(
       logLines.some(
         (l) => l.includes('automation.breaker_tripped') && l.includes(tripped[0]?.entity_id ?? '?'),

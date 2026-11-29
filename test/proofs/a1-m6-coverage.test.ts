@@ -47,6 +47,8 @@ automation.registerAction({
   expiry: { dropAfterMs: 3_600_000 },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'automation',
+  permissions: [],
+  noPermissionReason: 'a test action with no real permission behind it',
 });
 const executor: ActionExecutor = async () => {};
 const bus = new EventBus(registry, clock);

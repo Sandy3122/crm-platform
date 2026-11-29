@@ -39,6 +39,7 @@ import { createInquiry, ensureInquirySetup, type InquiryCtx } from '../src/modul
 import {
   deadlineTasksForStricterTemplate,
   registerTaskAutomation,
+  registerTaskPermissions,
   type TaskCtx,
   taskErasureHook,
 } from '../src/modules/task/index.ts';
@@ -68,7 +69,8 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const clock = new TestClock('2026-11-09T08:00:00Z');
-const catalogue = platformPermissions();
+// as the composition root builds it: the platform permissions plus the Task module's (create_task declares tasks.manage)
+const catalogue = registerTaskPermissions(platformPermissions());
 const registry = new WorkRegistry();
 registry.register(feedSequencerKind(clock, () => registry));
 const bus = new EventBus(registry, clock);
@@ -104,6 +106,8 @@ automation.registerAction({
   expiry: { dropAfterMs: DAY },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'tests',
+  permissions: [],
+  noPermissionReason: 'a test action with no real permission behind it',
 });
 /** As buildRuntime: a kind with no implementation reaches this and fails loudly. */
 const fallbackCalls: string[] = [];
@@ -131,7 +135,8 @@ async function fixture(name: string): Promise<Tenant> {
     t.db,
     tenant.tenantId,
     { kind: 'membership', id: tenant.adminMembershipId as string },
-    ['workflows.publish'],
+    // create_task declares tasks.manage, and the publisher must hold it (the escalation rule, M6-08)
+    ['workflows.publish', 'tasks.manage'],
   );
   await t.db.withTenant(tenant.tenantId, (tx) => ensureInquirySetup(ctx(tx) as InquiryCtx));
   return tenant;
@@ -302,6 +307,18 @@ describe('the catalogue', () => {
     expect(def?.idempotencyKey).toBe('run_step_anchor');
     for (const g of ['contact_not_merging', 'contact_not_held', 'contact_marketing_allowed'])
       expect(fresh.guard(g), `guard ${g}`).toBeDefined();
+  });
+
+  it('every action the production wiring registers declares permissions that exist in the permission catalogue (M6-08)', () => {
+    // a misspelt permission would otherwise fail only at a customer's first publish; this makes it fail in CI
+    const fresh = new AutomationRegistry();
+    registerContactGuards(fresh);
+    registerTaskAutomation(fresh, { clock, registry });
+    expect(fresh.actions().length).toBeGreaterThan(0);
+    for (const a of fresh.actions())
+      for (const permission of a.permissions)
+        expect(catalogue.has(permission), `${a.name} declares ${permission}`).toBe(true);
+    expect(fresh.actions().find((a) => a.kind === 'create_task')?.permissions).toEqual(['tasks.manage']);
   });
 
   it('a free-text task type in the step params is refused at publish (B3)', async () => {

@@ -709,6 +709,8 @@ describe('automation guard: no merge in progress', () => {
       expiry: { dropAfterMs: 86_400_000 },
       idempotencyKey: 'run_step_anchor',
       writesVia: 'scheduling',
+      permissions: [],
+      noPermissionReason: 'a test action with no real permission behind it',
     });
     const def = (guards: string[]) => ({
       steps: [{ id: 'send', type: 'action' as const, action: 'send_message' as const, guards }],

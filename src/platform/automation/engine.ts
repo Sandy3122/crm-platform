@@ -23,6 +23,7 @@ import { ProblemError } from '../http/problems.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { assertPublisherMayPublish } from './publish-check.ts';
 import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
@@ -226,11 +227,15 @@ export async function publishWorkflow(
   },
   input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
 ): Promise<{ id: string }> {
-  validateDefinition(input.definition, input.triggerEvent, deps.automation);
   const chained = input.allowChained === true;
+  // permission before validation, as publishDraft does: a person who may not publish gets a plain 403, not 400
+  // detail about a definition they could not publish anyway (M6-08)
   await deps.access.require('workflows.publish');
   // a workflow that may start from another workflow's action needs its own permission (PADR-051 layer 1)
   if (chained) await deps.access.require('workflows.publish_chained');
+  validateDefinition(input.definition, input.triggerEvent, deps.automation);
+  // the escalation rule (PADR-051 05d 135): the publisher holds every permission the actions need, tenant-wide
+  await assertPublisherMayPublish(tx, deps.access, deps.actor, input.definition, deps.automation);
   if (chained) {
     const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
       select name, trigger_event, definition from platform.workflow
