@@ -24,7 +24,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
-import type { Reporting } from '../../platform/reporting/index.ts';
+import { drillDownFunnel, type Reporting, STEPS } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import { assertFilterShape, assertListFilterable, parseFilterValue } from '../../platform/views/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
@@ -625,6 +625,75 @@ export function registerInquiryRoutes(
         return {
           data: await present(p, defs, await seeable(p, req, page)),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
+        };
+      }),
+  );
+
+  // The records behind one cell of the funnel report (M7-03; PADR-052, 036; A6 gap a). The candidate ids come from the
+  // published funnel view for the cell; what the viewer is shown goes through the same record-level steps as the plain
+  // list: the Inquiry's Location scope (`inquiries.view`), the held-Contact check (`seeable`) and the field projection
+  // (`present`). A viewer with `reports.view` but no `inquiries.view` gets an empty page, never the ids. Revenue is
+  // not part of this answer.
+  app.get<{
+    Querystring: { location_id: string; period: string; step: string; limit?: number; cursor?: string };
+  }>(
+    '/v1/reports/funnel/cells',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          required: ['location_id', 'period', 'step'],
+          additionalProperties: false,
+          properties: {
+            ...PAGING,
+            location_id: ID,
+            period: { type: 'string', minLength: 10, maxLength: 10 },
+            step: { type: 'string', enum: [...STEPS] },
+          },
+        },
+        response: { 200: pageOf(inquirySchema) },
+      },
+    },
+    async (req) =>
+      pipeline.run(req, async (p) => {
+        const qy = req.query;
+        if (!(await p.access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        if (!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(qy.period) || Number.isNaN(Date.parse(qy.period)))
+          return bad('period', 'invalid');
+        if (!isUuid(qy.location_id)) return bad('location_id', 'invalid');
+        const limit = req.query.limit ?? DEFAULT_LIMIT;
+        // this route never carries invoices: the revenue switch is false here whatever the platform switch says
+        const cell = await drillDownFunnel(
+          p.tx,
+          p.access,
+          { locationId: qy.location_id, period: qy.period, step: qy.step as (typeof STEPS)[number] },
+          { revenueVisible: false },
+        );
+        const locations = await locationsOf(p);
+        if (locations !== 'all' && locations.length === 0) return { data: [], next_cursor: null };
+        const after = qy.cursor === undefined ? undefined : decodeCursor(qy.cursor);
+        // Only candidates the viewer may see are ever paged: the cell's Location is the first booking's Location, which
+        // can differ from the Inquiry's own, and a held Contact's Inquiry is a candidate too. Paging the raw list would
+        // put a hidden record's id in the cursor and let a short page show that it exists.
+        const grants = await p.access.grants();
+        const mayList = new Set(await visibleInquiryIds(p.tx, { locations }, grants));
+        const candidates = cell.inquiries
+          .map((i) => i.id)
+          .filter((id) => mayList.has(id) && (after === undefined || id > after));
+        // fill the page from the candidates in id order; seeable() stays the exact, final check on every record
+        const out: InquiryRecord[] = [];
+        let used = 0;
+        while (out.length < limit && used < candidates.length) {
+          const chunk = candidates.slice(used, used + (limit - out.length));
+          used += chunk.length;
+          out.push(...(await seeable(p, req, await listInquiriesByIds(p.tx, { ids: chunk, locations }))));
+        }
+        const defs = await listFieldDefinitions(p.tx, 'inquiry');
+        const last = out.at(-1);
+        return {
+          data: await present(p, defs, out),
+          // the cursor is the last record SHOWN, never a candidate that was left out
+          next_cursor: used < candidates.length && last ? encodeCursor(last.id) : null,
         };
       }),
   );
