@@ -46,6 +46,15 @@ export interface ActionDef {
   idempotencyKey: 'run_step_anchor';
   /** actions write through the owning module with origin `automation` */
   writesVia: string;
+  /**
+   * Permissions a person must hold, tenant-wide, to publish a workflow that uses this action (PADR-051 `05d` 135,
+   * the escalation rule). Required: an action either names them or says in `noPermissionReason` why it needs none,
+   * so a new action cannot slip in with no declared reach. Every name must be in the permission catalogue:
+   * `test/task-automation.test.ts` checks the actions `registerTaskAutomation` adds; an action whose permission is
+   * missing from the catalogue makes `Access.can` throw at the first publish (loud, never silently allowed).
+   */
+  permissions: readonly string[];
+  noPermissionReason?: string;
 }
 
 /**
@@ -159,4 +168,10 @@ export function validateAction(d: ActionDef): void {
     );
   }
   if (!d.writesVia) throw new Error(`action "${d.name}" must name the owning module it writes through`);
+  if (!Array.isArray(d.permissions))
+    throw new Error(`action "${d.name}" must declare the permissions a publisher needs (or why none)`);
+  if (d.permissions.length === 0 && (d.noPermissionReason ?? '').trim().length < 10)
+    throw new Error(`action "${d.name}" declares no permission: say why in noPermissionReason`);
+  if (d.permissions.some((x) => !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(x)))
+    throw new Error(`action "${d.name}" has a malformed permission name`);
 }

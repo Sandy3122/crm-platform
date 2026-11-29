@@ -169,6 +169,8 @@ export function registerTaskAutomation(
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',
     writesVia: 'tasks',
+    // the route that makes a Task by hand needs this (routes.ts); a publisher must hold it too, tenant-wide
+    permissions: ['tasks.manage'],
   });
   automation.registerActionImpl('create_task', createTaskAction(deps));
   // the guards a create_task step names; registered here so one call gives a process the whole task catalogue
