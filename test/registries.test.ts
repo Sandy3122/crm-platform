@@ -18,6 +18,7 @@ const trigger: TriggerDef = {
   guards: ['consent_valid'],
   expiry: { dropAfterMs: 86_400_000 },
   idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'start',
 };
 const action: ActionDef = {
   name: 'send_reminder',
@@ -43,6 +44,8 @@ describe('trigger and action registry', () => {
     ['restore event', { ...trigger, eventType: 'restore.completed' }],
     ['import event', { ...trigger, eventType: 'import.row' }],
     ['parameter_change event', { ...trigger, eventType: 'parameter_change.applied' }],
+    ['no late-event policy', { ...trigger, onLateEvent: undefined as never }],
+    ['an unknown late-event policy', { ...trigger, onLateEvent: 'maybe' as never }],
   ])('refuses a trigger with %s', (_n, bad) => {
     expect(() => new AutomationRegistry().registerTrigger(bad)).toThrow();
   });
