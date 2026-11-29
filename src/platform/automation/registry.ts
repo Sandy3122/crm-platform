@@ -72,6 +72,12 @@ export interface ActionDef {
    */
   permissions: readonly string[];
   noPermissionReason?: string;
+  /**
+   * A notification the patient or staff depend on (a booking reminder or confirmation): it never stops when the
+   * plan's monthly allowance is used up (PADR-022). Anything not marked is held once the budget and its grace are
+   * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
+   */
+  transactional?: boolean;
 }
 
 /**
