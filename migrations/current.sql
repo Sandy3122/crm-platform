@@ -5,6 +5,7 @@ set local lock_timeout = '5s';
 -- 1. Ad-level attribution (PADR-052 05d 222-226): the funnel's Inquiry rows with the Meta campaign, ad set, ad and form
 -- ids of the Inquiry's first touch. The click id and the lead id are NOT here: they live in
 -- inquiry.first_touch_identifier, apart, erasable, never reported. Names are fetched from Meta at read time, never stored.
+-- A left join: an Inquiry with no first-touch row still counts (all ad ids null), so the sum over keys equals the funnel.
 create or replace view platform.rv_inquiry_attribution with (security_invoker = true) as
 select f.tenant_id,
        f.inquiry_id,
@@ -21,7 +22,7 @@ select f.tenant_id,
        ft.organic,
        ft.wa_source_type
 from platform.rv_funnel_inquiry f
-join inquiry.first_touch ft on ft.tenant_id = f.tenant_id and ft.inquiry_id = f.inquiry_id;
+left join inquiry.first_touch ft on ft.tenant_id = f.tenant_id and ft.inquiry_id = f.inquiry_id;
 grant select on platform.rv_inquiry_attribution to crm_app;
 
 -- 2. Activity by origin (PADR-052 05d 227-230): what staff did and what integrations and automation did, counted apart.
