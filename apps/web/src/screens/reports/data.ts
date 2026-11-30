@@ -8,6 +8,16 @@ import { useCursorList } from '@/records/hooks';
 import type { MonthRange } from './range';
 import { type FunnelRowView, pickFunnelRow, pickSourceRow, type SourceRowView, type Step } from './rows';
 import {
+  type AttributionRowView,
+  type LostRowView,
+  mergeLostRows,
+  mergeOriginRows,
+  type OriginRowView,
+  pickAttributionRow,
+  pickLostRow,
+  pickOriginRow,
+} from './rows-ads';
+import {
   type AdjustmentView,
   isKnownQueue,
   type KnownQueue,
@@ -121,6 +131,40 @@ export function useWorkflowReport(range: MonthRange) {
         retainedFrom: body.retained_from,
         rows: body.data.map((r) => pickWorkflowRow(r)),
       };
+    },
+  });
+}
+
+/* ---- M7-18: where leads came from (ads), lost leads, what was done and who started it ---- */
+
+export function useAttributionReport(range: MonthRange) {
+  return useQuery<ReportData<AttributionRowView>>({
+    queryKey: ['reports', 'attribution', range.from, range.to],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/attribution', { params: { query: range } }));
+      return { dataAsOf: body.data_as_of, rows: body.data.map((r) => pickAttributionRow(r)) };
+    },
+  });
+}
+
+export function useLostReasonsReport(range: MonthRange) {
+  return useQuery<ReportData<LostRowView>>({
+    queryKey: ['reports', 'lost-reasons', range.from, range.to],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/lost-reasons', { params: { query: range } }));
+      return { dataAsOf: body.data_as_of, rows: mergeLostRows(body.data.map((r) => pickLostRow(r))) };
+    },
+  });
+}
+
+export function useActivityByOriginReport(range: MonthRange) {
+  return useQuery<ReportData<OriginRowView>>({
+    queryKey: ['reports', 'activity-by-origin', range.from, range.to],
+    queryFn: async () => {
+      const body = await unwrap(
+        await api().GET('/v1/reports/activity-by-origin', { params: { query: range } }),
+      );
+      return { dataAsOf: body.data_as_of, rows: mergeOriginRows(body.data.map((r) => pickOriginRow(r))) };
     },
   });
 }

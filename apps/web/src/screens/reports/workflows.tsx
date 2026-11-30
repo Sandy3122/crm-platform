@@ -1,14 +1,12 @@
 // The workflows section: runs by workflow, month, state, reason and who started them. The report needs the reports and
 // the workflows permissions for the whole tenant; without them this section says so and the rest of the page is
 // untouched. Ids, codes and counts only: an id is never shown as a name (a workflow with no name is "Workflow 2").
-import { Info } from 'lucide-react';
 import { useMemo } from 'react';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
-import { Icon } from '@/components/ui/icon';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { num, t } from '@/records/t';
 import { useWorkflowReport, type WorkflowData } from './data';
-import { ReportBody, TableRegion } from './parts';
+import { Note, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
 import { groupWorkflows } from './rows-more';
 import { monthLabel } from './words';
@@ -17,18 +15,6 @@ import { originWord, runReasonWord, runStateWord, workflowNumberWord } from './w
 const NUM = 'border-b border-[var(--color-line)] px-3 py-2 text-end tabular-nums';
 const TEXT = 'border-b border-[var(--color-line)] px-3 py-2 text-start';
 const COLUMNS = 6;
-
-function Note({ children, kind }: { children: string; kind: string }) {
-  return (
-    <p
-      data-note={kind}
-      className="mb-3 flex items-start gap-2 text-[length:var(--text-xs)] text-[var(--color-muted)]"
-    >
-      <Icon icon={Info} name="Info" className="mt-0.5 size-3.5 shrink-0" />
-      <span>{children}</span>
-    </p>
-  );
-}
 
 export function WorkflowsSection({ range }: { range: MonthRange }) {
   const query = useWorkflowReport(range);
