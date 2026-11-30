@@ -59,6 +59,7 @@ import {
   drillDownFunnel,
   funnelActivityImpl,
   IGNORED_EVENTS,
+  inquiryLostImpl,
   type ProbeEvent,
   PUBLISHED_VIEWS,
   RECOMPUTE_STATEMENT_TIMEOUT,
@@ -1861,5 +1862,118 @@ describe('A6.11 — ad-level attribution and activity by origin on the real comm
     await drain();
     expect((await rowsOf(a, 'inquiry_attribution')).map((r) => r.dimension)).toEqual(['ca/sa/aa']);
     expect((await rowsOf(b, 'inquiry_attribution')).map((r) => r.dimension)).toEqual(['cb/sb/ab']);
+  });
+});
+
+describe('A6.12 — lost leads by reason and by workflow on the real commands', () => {
+  type Row = {
+    kind: string;
+    period: string;
+    location_id: string;
+    dimension: string;
+    values: { lost: number };
+  };
+  const rowsOf = async (w: World) =>
+    ((await snapshot(w)) as Row[]).filter((r) => r.kind === 'inquiry_lost' && r.period === '2026-06-01');
+  const ids = (w: World) =>
+    inTenant(w, async (tx) => {
+      const one = async (q: ReturnType<typeof sql<{ id: string }>>) =>
+        (await q.execute(tx.db)).rows[0]?.id as string;
+      return {
+        lost: await one(sql<{ id: string }>`select id from inquiry.stage where key = 'lost'`),
+        contacted: await one(sql<{ id: string }>`select id from inquiry.stage where key = 'contacted'`),
+        why: await one(sql<{ id: string }>`select id from inquiry.lost_reason where key = 'went_elsewhere'`),
+      };
+    });
+  const lose = async (w: World, inquiryId: string, day: string) => {
+    const x = await ids(w);
+    await inTenant(w, (tx) =>
+      moveStage(mod(tx, noon(day)), inquiryId, { stageId: x.lost, lostReasonId: x.why }),
+    );
+  };
+
+  it('counts the leads lost by a reason, and a lead that is reopened leaves the count at the next recompute', async () => {
+    const w = await world('lost-reason');
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const b = await journey(w, { createdIso: '2026-06-04', source: 'website' });
+    await journey(w, { createdIso: '2026-06-05', source: 'website' }); // stays open
+    await lose(w, a.inquiryId, '2026-06-10');
+    await lose(w, b.inquiryId, '2026-06-11');
+    await drain();
+    expect(
+      (await rowsOf(w)).filter((r) => r.values.lost > 0).map((r) => [r.dimension, r.values.lost]),
+    ).toEqual([['reason:went_elsewhere', 2]]);
+    // one lead is opened again: it is no longer lost, and the cell it left is counted again
+    const x = await ids(w);
+    await inTenant(w, (tx) => moveStage(mod(tx, noon('2026-06-12')), b.inquiryId, { stageId: x.contacted }));
+    await drain();
+    expect((await rowsOf(w)).find((r) => r.dimension === 'reason:went_elsewhere')?.values.lost).toBe(1);
+  });
+
+  it('counts the leads an automation closed under their workflow and version, apart from the reasons', async () => {
+    const w = await world('lost-workflow');
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const b = await journey(w, { createdIso: '2026-06-04', source: 'website' });
+    await lose(w, a.inquiryId, '2026-06-10');
+    await lose(w, b.inquiryId, '2026-06-11');
+    // lead B was closed by a workflow (as the automation does; the step itself is M6): its reason becomes the workflow
+    const wf = '01900000-0000-7000-8000-00000000bbbb';
+    const pg = await t.raw('postgres');
+    try {
+      await pg.query(
+        `update inquiry.inquiry set outcome_reason = 'automation', lost_reason_id = null,
+           outcome_workflow_id = $2, outcome_workflow_version = 4 where id = $1`,
+        [b.inquiryId, wf],
+      );
+    } finally {
+      await pg.end();
+    }
+    await drain();
+    const by = Object.fromEntries((await rowsOf(w)).map((r) => [r.dimension, r.values.lost]));
+    expect(by).toEqual({ 'reason:went_elsewhere': 1, [`workflow:${wf}:4`]: 1 });
+  });
+
+  it("a booking-side change marks the lost lead's cell at the Location the view shows it at", async () => {
+    const w = await world('lost-booking');
+    const second = await secondLocation(w);
+    // the lead is linked to a visit booked at the second Location: the view shows it there
+    const a = await journey(w, {
+      createdIso: '2026-06-03',
+      visitIso: '2026-06-09',
+      source: 'website',
+      bookAt: second,
+    });
+    await lose(w, a.inquiryId, '2026-06-10');
+    await drain();
+    const found = await inTenant(w, (tx) =>
+      inquiryLostImpl.keysFor(tx, {
+        type: 'attendance.changed',
+        entityType: 'booking_attendee',
+        entityId: a.attendeeId as string,
+      }),
+    );
+    expect(found.map((k) => [k.locationId, k.dimension])).toEqual(
+      expect.arrayContaining([[second, 'reason:went_elsewhere']]),
+    );
+    expect((await rowsOf(w)).find((r) => r.location_id === second)?.values.lost).toBe(1);
+  });
+
+  it('a rebuild from the views reproduces the event-built rows, and another tenant is never in them', async () => {
+    const w = await world('lost-rebuild');
+    const other = await world('lost-rebuild-b');
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    await lose(w, a.inquiryId, '2026-06-10');
+    const o = await journey(other, { createdIso: '2026-06-03', source: 'website' });
+    await lose(other, o.inquiryId, '2026-06-10');
+    await drain();
+    const built = await rowsOf(w);
+    expect(built.map((r) => [r.dimension, r.values.lost])).toEqual([['reason:went_elsewhere', 1]]);
+    await inTenant(w, async ({ db }) => {
+      await sql`delete from platform.rollup where kind = 'inquiry_lost'`.execute(db);
+    });
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect(await rowsOf(w)).toEqual(built);
+    expect((await rowsOf(other)).map((r) => r.values.lost)).toEqual([1]); // its own, untouched by the first tenant's rebuild
   });
 });

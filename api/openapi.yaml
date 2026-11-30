@@ -5875,6 +5875,41 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/lost-reasons:
+    get:
+      operationId: getLostReasonsReport
+      tags: [Reports]
+      summary: Lost leads by the reason chosen or the workflow that closed them
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are
+        first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month (the month the lead was created)
+        and either `reason_key` (the clinic's own code for the reason staff chose; never the label or free text) or `workflow`
+        (the workflow id and version that closed the lead by automation); exactly one of the two is set. A lead closed by
+        inactivity has neither (see the outcomes report for the rule versions). Counts only the leads that are lost now: a lead
+        that was reopened leaves its row. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of`
+        and `pending` work as in the funnel report.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The lost rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LostReasonsReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/reports/activity-by-origin:
     get:
       operationId: getActivityByOriginReport
@@ -9864,6 +9899,32 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/AttributionRow' }
+    LostReasonRow:
+      type: object
+      required: [period, location_id, reason_key, workflow, lost, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        reason_key: { type: [string, 'null'] }
+        workflow:
+          type: [object, 'null']
+          required: [id, version]
+          additionalProperties: false
+          properties:
+            id: { type: string }
+            version: { type: integer }
+        lost: { type: integer }
+        pending: { type: boolean }
+    LostReasonsReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/LostReasonRow' }
     ActivityByOriginRow:
       type: object
       required: [period, location_id, origin, stage_changes, referrer_changes, tasks_created, pending]

@@ -14,6 +14,7 @@ import {
   FUNNEL_ACTIVITY,
   FUNNEL_SOURCE,
   INQUIRY_ATTRIBUTION,
+  INQUIRY_LOST,
   INQUIRY_OUTCOME,
   PLATFORM_QUEUE_SOURCES,
   type QueueSource,
@@ -23,6 +24,7 @@ import {
   readFunnel,
   readFunnelBySource,
   readInquiryOutcomeRange,
+  readLost,
   readPortfolio,
   readQueues,
   readReferralReport,
@@ -832,6 +834,74 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
             ad_id: r.adId,
             activity: r.activity,
             cohort: r.cohort,
+            pending: r.pending,
+          })),
+        };
+      });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
+    },
+  );
+
+  // lost Inquiries by the reason staff chose (the tenant's own code) or by the workflow version that closed them: stored counts
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/lost-reasons',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['period', 'location_id', 'reason_key', 'workflow', 'lost', 'pending'],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    reason_key: { type: ['string', 'null'] },
+                    workflow: {
+                      type: ['object', 'null'],
+                      required: ['id', 'version'],
+                      properties: { id: { type: 'string' }, version: { type: 'integer' } },
+                    },
+                    lost: { type: 'integer' },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      const out = await pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.lost',
+            permission: 'reports.view',
+            kinds: [{ name: INQUIRY_LOST.name, definitionVersion: INQUIRY_LOST.definitionVersion }],
+            range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
+        const report = await readLost(tx, access, range);
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            reason_key: r.reasonKey,
+            workflow: r.workflow,
+            lost: r.lost,
             pending: r.pending,
           })),
         };
