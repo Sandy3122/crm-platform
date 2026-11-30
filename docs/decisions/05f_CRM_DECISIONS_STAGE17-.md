@@ -1718,3 +1718,78 @@ A per-plan retention setting or a cold archive can replace the constants behind 
 ### Sources
 
 `05d` 113-118, 170 (PADR-051); `docs/build/TASKS-M6.md` M6-11; owner answers of 2026-11-29 (13 months, 90 days, delete the action log with its run); `test/workflow-history-usage.test.ts` group R, each age broken on purpose and caught.
+
+## 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED (drafted 2026-11-30 for M7-12 by the decision-recorder, after the build was merged in PR #125). The route is in `main` and runs under this draft; it is not an accepted decision.
+- It amends 05e §11.1 item 4 (05e:277, accepted 2026-10-15), PADR-052 at 05d:211 and 05d:214, and the PADR-034 Stage 04 note at 05b:460.
+- It refines PADR-004 (the typed index table) and PADR-036 (field visibility in breakdowns).
+
+### Decision
+
+1. **Read source (interim).** `GET /v1/reports/breakdown/inquiries` counts the values of one choice or yes/no custom field from Platform's typed index table `platform.field_value_index`, through the one fields helper (`breakdownFieldIndex`), on the primary. It never reads raw JSONB and uses no published read view until the view (point 6) and a replica exist.
+2. **Who sees what (as built).** Only filterable fields of type choice or boolean. Counts cover only leads the viewer may open (Locations of `reports.view` AND `inquiries.view`; a held Contact's leads only with `retention_hold.view`). A field the viewer cannot read, an unknown id, a malformed id, another entity's field and another tenant's field all answer the same `omitted: true`. Retired options keep their labels; archived fields stay reportable until purge.
+3. **Conditions for running on the primary (05e:277). They must be met before the next release to `prod`; none needs a migration.**
+   a. One breakdown per user at a time: a non-blocking, transaction-scoped advisory lock keyed by tenant and user; a second request answers 409 with a new problem code (proposed `report_in_progress`).
+   b. The 10 s limit is per statement (PostgreSQL applies `statement_timeout` to each statement, not to the request); the route keeps to two heavy statements. The code comment and the task file that say "the whole read" are corrected.
+   c. A statement cancelled at 10 s (SQLSTATE 57014) answers its own problem code (proposed `report_timeout`, 503 with `Retry-After`), never 500.
+   d. No silent undercount: the index gets a row only when a value is written while the field is filterable (`src/platform/fields/index.ts`, `applyFieldValues`), and nothing back-fills when `filterable` is switched on later. Until a backfill work kind exists, `filterable` can be switched on only when a field is created.
+4. **Not cached.** The answer stays `private, no-store`: the PADR-052 key includes a data watermark and a live read has none. Caching under the key starts when the read view brings a watermark.
+5. **Layers.** Core platform capability (constants): the 10 s per-statement limit, one breakdown per user, choice and boolean only, the "omitted is identical" rule. Tenant configuration: the `filterable` flag. Reusable platform capability: `breakdownFieldIndex` (any module, any entity). Domain logic: which leads the viewer may open (Inquiry module). Vertical module: nothing.
+6. **Target.** A published, versioned custom-field read view as PADR-034's Stage 04 note describes (tenant_id, entity_type, record_id, field_id, typed value columns, option_id; contract checked by the CI view-compile check; read on the replica once one exists).
+
+### Problem/Context
+
+PADR-052 (05d:211) says a breakdown is computed on demand from the custom-field read view on the replica and cached under the PADR-052 key. 05e:277 allows the primary before a replica exists, on two conditions: one breakdown per user at a time, and the cache. PADR-034's Stage 04 note asks each module to publish a read view so raw JSONB never becomes the contract. M7-12 had no free migration slot for the view and was built on the typed index table (000014), which is tenant-protected and holds typed values of filterable fields. Not built: the one-per-user guard, the cache, a problem code for a cancelled read (500 today). The build also showed: the index is not back-filled, and the 10 s limit is per statement.
+
+### Alternatives
+
+- **A. Build the full read view now** (migration 000044+) and hold the route. Meets the text, complete by construction (no undercount), but needs a migration slot and the owner's `db:commit`; the merged route would be withdrawn or run unguarded meanwhile; heavier per read.
+- **B. A thin published view over `field_value_index`** joined to the definitions view. Meets the letter of PADR-034 cheaply, but still needs a slot and inherits every gap of the index.
+- **C. Accept the index as interim, with the guard, the timeout code and the no-undercount rule built now (recommended).** No migration; closes the two safety conditions of 05e:277; the source is a Platform component reached through its one helper, so no module reads another's internals.
+- **D. Keep it as built.** Rejected: breaks an accepted condition without a record; one user can hold several primary connections for more than 20 s; a timeout looks like a server fault; a later-filterable field undercounts silently.
+- **E. `transaction_timeout`.** Rejected: it ends the session, which is wrong for a pooled connection.
+
+### Reason
+
+The two conditions of 05e:277 protect bookings on the shared database and can be built today, so they should not wait for the view. The index is a Platform-owned derived table under row-level security reached through one helper; what it can get wrong is completeness, and point 3d closes that without a migration. The view stays the target because it is complete by construction and carries a watermark for the cache.
+
+### Trade-offs
+
+The source is not a versioned contract until the view exists (the 13 route tests are the only guard on `breakdownFieldIndex`). Every chart load reads the primary (bounded by one per user and 10 s per statement). Point 3d removes a choice: an existing field cannot be made reportable without a new field until the backfill lands. Two new problem codes change the API contract and trip the oasdiff gate (needs the owner's approval).
+
+### Risks
+
+- Silent undercount: closed for the breakdown by 3d only. Records whose index rows were lost in a restore still undercount (no rebuild after restore was found in `src/`; unverified whether a restore runbook covers it). Field filters (`queryFieldIndex`) and workflow conditions read the same index and have the same gap: a separate open item.
+- Primary load: the candidate id list is read into memory (now cut by creation month in SQL); 10 s per statement bounds time, not memory.
+- Mixed fleet during a deploy: an older API copy has no guard (minutes).
+- Not settled here: a holder's view of held leads writes no `inquiry.held_read` audit row (a count, not a record); the route is not in the A1 cross-tenant coverage list.
+
+### Operational Impact
+
+Logs carry codes and counts only (`report.breakdown_timeout`, `report.breakdown_busy`); no field ids or values in metrics. Any `report_timeout` in production goes to platform operations and is a trigger below. Nothing to run by hand; the future backfill work kind dead-letters to platform operations.
+
+### Security/Scalability Impact
+
+Every statement runs in the tenant's transaction under row-level security; hidden, unknown and other-tenant fields answer alike (tested with data on both sides). The advisory-lock key holds tenant and user ids only and ends with the transaction. Scale is bounded by one breakdown per user, two statements of at most 10 s, and the indexes `(tenant_id, field_id, value_text)` and `(tenant_id, entity_type, record_id)`.
+
+### Future Migration Path
+
+Move to the published read view, on the replica, cached under the PADR-052 key with its watermark, at the first of: a read replica is added (05e:277); breakdown p95 above 2 s over 7 days (a suggested threshold); any `report_timeout` in production; a second consumer of custom-field values outside the owning module (rollups by a custom field, an export, the change feed); otherwise the first free migration slot from 000044 (M7-15). Build the index backfill work kind before or with the view, then lift point 3d. The response shape does not change.
+
+### Sources
+
+05b:441-463 (PADR-034, note at 460); 05d:178-266 (PADR-052, lines 211, 214, 217); 05e:277; `docs/build/TASKS-M7.md` M7-12; `src/platform/fields/index.ts` (`applyFieldValues`, `breakdownFieldIndex`); `src/modules/inquiry/routes.ts`; migration 000014; `test/reports-breakdown-api.test.ts`; PostgreSQL 18 documentation, Client Connection Defaults (`statement_timeout` "applied to each statement separately") and Appendix A (57014 `query_canceled`), read 2026-11-30.
+
+### Classification
+
+Build for launch: points 1 to 5. Design the seam now: the read view and the index backfill work kind behind `breakdownFieldIndex`'s unchanged result shape. Not needed until measured: the replica and the cache.
+
+### Exact text changes (once accepted)
+
+- 05b:460, add: "Interim (PADR-085): until the custom-field read view exists, an on-demand breakdown reads Platform's typed index table through the fields helper, never raw JSONB."
+- 05d:211: the breakdown is "computed on demand from the custom-field read view on the replica (one custom field per chart, statement time limit); until that view exists, from Platform's typed index table on the primary under PADR-085. Cached under the key below once its source carries a data watermark; until then not cached."
+- 05d:214: "is omitted with a note" becomes "is omitted (`omitted: true`, the same answer as an unknown field)".
+- 05e:277: "one breakdown per user at a time (a second request answers `report_in_progress`), a limit of 10 s per statement (a cancelled statement answers `report_timeout`), not cached until the source carries a data watermark (PADR-085)".
+
+Owner question: accept the typed index table as the interim source, provided the one-per-user guard, the timeout code and "filterable only when the field is created" ship before the next release to `prod` (recommended)? Or hold the route until the read view is built in migration 000044+? Suggested names and numbers (`report_in_progress`, `report_timeout`, 503, 2 s) are proposals, not decided.
