@@ -2659,6 +2659,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/lost-reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lost leads by the reason chosen or the workflow that closed them
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month (the month the lead was created) and either `reason_key` (the clinic's own code for the reason staff chose; never the label or free text) or `workflow` (the workflow id and version that closed the lead by automation); exactly one of the two is set. A lead closed by inactivity has neither (see the outcomes report for the rule versions). Counts only the leads that are lost now: a lead that was reopened leaves its row. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+         */
+        get: operations["getLostReasonsReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports/activity-by-origin": {
         parameters: {
             query?: never;
@@ -5233,6 +5253,21 @@ export interface components {
         AttributionReport: {
             data_as_of: string | null;
             data: components["schemas"]["AttributionRow"][];
+        };
+        LostReasonRow: {
+            period: string;
+            location_id: string;
+            reason_key: string | null;
+            workflow: {
+                id: string;
+                version: number;
+            } | null;
+            lost: number;
+            pending: boolean;
+        };
+        LostReasonsReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["LostReasonRow"][];
         };
         ActivityByOriginRow: {
             period: string;
@@ -11965,6 +12000,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttributionReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getLostReasonsReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lost rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LostReasonsReport"];
                 };
             };
             /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
