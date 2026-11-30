@@ -1,0 +1,268 @@
+// The workflow `send_message` action (M6-10; PADR-035, 048, 051, 082 points 4 and 6). The composition root joins the
+// workflow engine to the one outbound send path, the Scheduling record (the visit and its attendees) and the Contact
+// module. The API registers the declaration (a workflow may name the action at publish); the worker registers the same
+// declaration and the implementation.
+//
+// Readings (recorded in docs/build/TASKS-M6.md, M6-10; none changes an accepted decision):
+//  * The workflow NEVER carries text. A step names a template by name and language (`template`, `language`), resolved
+//    at run time on the connection that serves the visit's Location, and declares its purpose (`category`:
+//    `transactional` or `marketing`). The template's own effective category must agree with the step's purpose: a
+//    `transactional` step never sends a template that Meta or the platform classes as marketing (PADR-048), it never
+//    relabels one.
+//  * Template variables are filled only from a short list of platform-approved fields (`APPROVED_FIELDS`): the step
+//    maps a variable to a field with `var_<variable>: <field>`. No other value can reach a message.
+//  * One send per attendee of the visit (status booked or confirmed, active Contact, a phone contact point), each with
+//    the key `<execution key>|<attendee id>`, so a retried step makes each send once. The step's single action-log row
+//    and single allowance count are written by the engine, not here.
+//  * A step that cannot act ends the run with a code (the engine's `stopped` result): `no_connection`,
+//    `template_unknown`, `template_not_sendable`, `template_category_mismatch`, `no_location_locale`,
+//    `no_recipient`, or the send path's own refusal (`consent_missing`, `opted_out`, ...). For a transactional step the
+//    visit still needs its message, so a staff Task of type `deadline` is made for the visit (due 24 hours before it, or
+//    now when that has passed), keyed by the step, once; a marketing step makes no Task (nothing is owed).
+//  * Permission to publish: `conversations.manage`, the permission a person needs to write to a patient by hand
+//    (`messages.send`, named as an example in `05d` 135, does not exist).
+
+import { getContact, listContactPoints } from '../modules/contact/index.ts';
+import { createTask, DEADLINE_TASK_TYPE, type TaskCtx } from '../modules/task/index.ts';
+import type { ActionRequest } from '../platform/automation/engine.ts';
+import type { ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
+import type { Clock } from '../platform/clock/index.ts';
+import { sql, type TenantTx } from '../platform/db/index.ts';
+import { canSendTemplate, getTemplate } from '../platform/inbound/index.ts';
+import { getLocationLocale, localDateTime } from '../platform/locale/index.ts';
+import { SEND_KIND, type SendPath } from '../platform/messaging/send.ts';
+import type { WorkRegistry } from '../platform/work/index.ts';
+
+const DAY = 86_400_000;
+const DEADLINE_LEAD_MS = 24 * 3_600_000;
+
+/** The only fields a message variable may be filled from (`05d` 132: the visit's time and Location, the Contact's first name). */
+export const APPROVED_FIELDS = [
+  'first_name',
+  'appointment_date',
+  'appointment_time',
+  'location_name',
+] as const;
+export type ApprovedField = (typeof APPROVED_FIELDS)[number];
+const FIELD = new Set<string>(APPROVED_FIELDS);
+const VAR_PREFIX = 'var_';
+const CATEGORIES = new Set(['transactional', 'marketing']);
+
+/** The params of a `send_message` step, checked at publish. */
+export function checkSendMessageParams(p: Readonly<Record<string, string>>): string | null {
+  if (!p.template) return 'template_required';
+  if (!p.language) return 'language_required';
+  if (!p.category || !CATEGORIES.has(p.category)) return 'category_invalid';
+  for (const [k, v] of Object.entries(p)) {
+    if (['template', 'language', 'category'].includes(k)) continue;
+    if (!k.startsWith(VAR_PREFIX) || k.length === VAR_PREFIX.length) return 'param_unknown';
+    if (!FIELD.has(v)) return 'field_not_approved';
+  }
+  return null;
+}
+
+export interface WorkflowMessagingDeps {
+  clock: Clock;
+  registry: WorkRegistry;
+  /** read when a step runs: the runtime sets the send path once the composition root has registered it */
+  sendPath: () => SendPath | undefined;
+}
+
+/** The declaration (API and worker) and, with `deps`, the implementation (worker; harmless in the API). */
+export function registerWorkflowMessaging(
+  automation: AutomationRegistry,
+  deps: WorkflowMessagingDeps,
+): AutomationRegistry {
+  automation.registerAction({
+    name: 'send_message',
+    module: 'messaging',
+    kind: 'send_message',
+    guards: ['record_state'],
+    expiry: { dropAfterMs: DAY },
+    idempotencyKey: 'run_step_anchor',
+    writesVia: 'messaging',
+    pool: 'a',
+    workKind: SEND_KIND,
+    permissions: ['conversations.manage'],
+    // a step that declares itself transactional (a reminder, a confirmation) is never held by the allowance; the
+    // template check below refuses a transactional step whose template is classed as marketing
+    transactional: (params) => params.category === 'transactional',
+    checkParams: checkSendMessageParams,
+    entityTypes: ['booking'],
+  });
+  automation.registerActionImpl('send_message', sendMessageAction(deps));
+  return automation;
+}
+
+interface Recipient {
+  attendeeId: string;
+  contactId: string;
+  firstName: string;
+  pointId: string;
+  digits: string;
+}
+
+/** The attendees a send can go to, and how many an active attendee had to be skipped (no usable phone number). */
+async function recipientsOf(
+  tx: TenantTx,
+  bookingId: string,
+): Promise<{ recipients: Recipient[]; unreachable: number }> {
+  const rows = await sql<{ id: string; contact_id: string }>`
+    select id, contact_id from platform.booking_attendee
+     where booking_id = ${bookingId} and status in ('booked', 'confirmed') order by id`.execute(tx.db);
+  const out: Recipient[] = [];
+  let unreachable = 0;
+  for (const a of rows.rows) {
+    const c = await getContact(tx, a.contact_id);
+    if (!c || c.status !== 'active') continue; // merged and erased Contacts get nothing, and nobody is owed a Task
+    // the primary phone point first: a landline or an opted-out second number must not hide a good one
+    const point = (await listContactPoints(tx, c.id))
+      .filter((p) => p.kind === 'phone')
+      .sort((x, y) => Number(y.isPrimary) - Number(x.isPrimary))[0];
+    const digits = point?.value.replace(/^\+/, '') ?? '';
+    if (!point || !/^[1-9]\d{5,14}$/.test(digits)) {
+      unreachable++;
+      continue;
+    }
+    out.push({
+      attendeeId: a.id,
+      contactId: c.id,
+      firstName: c.name.trim().split(/\s+/)[0] ?? '',
+      pointId: point.id,
+      digits,
+    });
+  }
+  return { recipients: out, unreachable };
+}
+
+function fieldValue(
+  field: ApprovedField,
+  r: Recipient,
+  visit: { startsAt: Date; timeZone: string; locationName: string },
+): string {
+  if (field === 'first_name') return r.firstName;
+  if (field === 'location_name') return visit.locationName;
+  const t = localDateTime(visit.startsAt, visit.timeZone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (field === 'appointment_date') return `${t.year}-${pad(t.month)}-${pad(t.day)}`;
+  return `${pad(Math.floor(t.minutes / 60))}:${pad(t.minutes % 60)}`;
+}
+
+export function sendMessageAction(deps: WorkflowMessagingDeps) {
+  return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
+    const send = deps.sendPath();
+    if (!send) throw new Error('send_message: no send path wired'); // loud: a worker without it must not skip silently
+    if (req.run.entityType !== 'booking') throw new Error('send_message_unsupported_record');
+    const { template, language, category } = req.params;
+    if (!template || !language || !category) throw new Error('send_message_bad_params'); // publish refused these
+    const transactional = category === 'transactional';
+
+    const booking = await tx.db
+      .selectFrom('platform.booking')
+      .select(['id', 'location_id', 'starts_at'])
+      .where('id', '=', req.run.entityId)
+      .executeTakeFirst();
+    if (!booking) throw new Error('booking_not_found'); // PADR-019: a missing record is an error
+
+    // The visit still needs its message when a transactional step cannot send it: one staff Task, once per reason.
+    const visitTask = async (reason: string): Promise<void> => {
+      const startsAt = new Date(booking.starts_at);
+      const c: TaskCtx = {
+        tx,
+        clock: deps.clock,
+        registry: deps.registry,
+        actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
+        origin: 'automation',
+      };
+      await createTask(c, {
+        typeCode: DEADLINE_TASK_TYPE,
+        title: 'visit message could not be sent: check the visit',
+        bookingId: booking.id,
+        locationId: booking.location_id,
+        dueAt: new Date(Math.max(startsAt.getTime() - DEADLINE_LEAD_MS, deps.clock.now().getTime())),
+        executionKey: `wf_blocked:${req.key}${reason}`,
+        workflowRunId: req.run.id,
+      });
+    };
+    // A transactional step that cannot act ENDS the run (the visit owes its message, and staff are told). A marketing
+    // step that cannot act is skipped and the run goes on: missing marketing consent is the normal case, and it must
+    // not take a later reminder with it.
+    const stop = async (code: string): Promise<ActionResult> => {
+      if (!transactional) return { skipped: code };
+      await visitTask('');
+      return { stopped: code };
+    };
+
+    const connection = (
+      await sql<{ connection_id: string }>`
+        select connection_id from inbound.connection_location where location_id = ${booking.location_id}`.execute(
+        tx.db,
+      )
+    ).rows[0]?.connection_id;
+    if (!connection) return stop('no_connection');
+
+    const t = await getTemplate(tx, connection, template, language);
+    if (!t) return stop('template_unknown');
+    if (!canSendTemplate(t).allowed) return stop('template_not_sendable');
+    // the step's purpose and the template's effective category must agree: never relabelled to get a message through
+    if (transactional !== (t.effectiveCategory === 'transactional'))
+      return stop('template_category_mismatch');
+
+    const { recipients, unreachable } = await recipientsOf(tx, booking.id);
+    if (recipients.length === 0) return stop('no_recipient');
+
+    // The visit's time is told in the Location's own zone. With no zone or no name there is no safe value to send:
+    // never a guess (UTC would tell a Dubai patient the wrong hour), so the step stops and the visit gets its Task.
+    const locale = await getLocationLocale(tx.db, booking.location_id);
+    const locationRow = await tx.db
+      .selectFrom('platform.location')
+      .select('name')
+      .where('id', '=', booking.location_id)
+      .executeTakeFirst();
+    if (!locale?.settings.timeZone || !locationRow?.name) return stop('no_location_locale');
+    const visit = {
+      startsAt: new Date(booking.starts_at),
+      timeZone: locale.settings.timeZone,
+      locationName: locationRow.name,
+    };
+    const mapping = Object.entries(req.params)
+      .filter(([k]) => k.startsWith(VAR_PREFIX))
+      .map(([k, v]) => [k.slice(VAR_PREFIX.length), v as ApprovedField] as const);
+
+    let handedOff = 0;
+    let firstRefusal: string | undefined;
+    let notAPatientChoice = unreachable; // attendees nobody chose to skip: staff must hear of them
+    for (const r of recipients) {
+      const bodyValues: Record<string, string> = {};
+      for (const [variable, field] of mapping) bodyValues[variable] = fieldValue(field, r, visit);
+      const res = await send.requestSend(tx, {
+        category: transactional ? 'transactional' : 'deferrable',
+        locationId: booking.location_id,
+        bookingId: booking.id,
+        contactId: r.contactId,
+        contactPointId: r.pointId,
+        senderKey: r.digits,
+        to: { kind: 'phone', digits: r.digits },
+        content: { kind: 'template', templateName: template, language, bodyValues },
+        // the visit's start travels in the key: a visit moved before pool a sends is caught even when the step had no
+        // wait before it (and so no anchor in its key)
+        idempotencyKey: `${req.key}|${r.attendeeId}@${new Date(booking.starts_at).toISOString()}`,
+        ...(req.dropAfter ? { dropAfter: req.dropAfter } : {}),
+        correlationId: req.run.correlationId,
+      });
+      if (res.ok) handedOff++;
+      else {
+        firstRefusal ??= res.code;
+        // a person's own opt-out or missing consent is their choice; anything else is ours to tell staff about
+        if (res.code !== 'consent_missing' && res.code !== 'opted_out') notAPatientChoice++;
+      }
+    }
+    // some attendees may be refused while others go: the step handed off what it could, and for a transactional step
+    // a person skipped for a reason that is not their choice (no usable number ...) gets staff attention, once
+    if (handedOff > 0) {
+      if (transactional && notAPatientChoice > 0) await visitTask('|partial');
+      return 'handed_off';
+    }
+    return stop(firstRefusal ?? 'no_recipient');
+  };
+}
