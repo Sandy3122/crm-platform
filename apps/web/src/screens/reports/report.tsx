@@ -1,5 +1,6 @@
 // /reports: the funnel by Location and month, the funnel by source, and the records behind each count (M7-13); then
-// outcomes, the referral report, the queues and workflow runs (M7-14).
+// outcomes, the referral report, the queues and workflow runs (M7-14); then the funnel by ad, lost leads and who started
+// what was done (M7-18).
 // The months shown are the only thing in the address (`from` and `to`, first-of-month dates, and `month`, the referral
 // report's month once someone picks one). Every section loads on
 // its own: one that is refused or fails says so in its own place and the others still draw. The page title is the
@@ -10,10 +11,13 @@ import { RecordPage } from '@/components/patterns/record-page';
 import { Input } from '@/components/ui/input';
 import { ListHeader } from '@/records/display';
 import { t } from '@/records/t';
+import { ActivityOriginSection } from './activity-origin';
+import { AttributionSection } from './attribution';
 import { SourceSection } from './by-source';
 import type { CellRef } from './data';
 import { CellSheet } from './drill';
 import { FunnelSection } from './funnel';
+import { LostSection } from './lost';
 import { OutcomesSection } from './outcomes';
 import { QueuesSection } from './queues';
 import {
@@ -65,10 +69,13 @@ export function Component() {
           }}
         />
         <SourceSection range={range} />
+        <AttributionSection range={range} />
         <OutcomesSection range={range} />
+        <LostSection range={range} />
         <ReferralSection month={referralMonth} now={now} onMonth={applyMonth} />
         <QueuesSection />
         <WorkflowsSection range={range} />
+        <ActivityOriginSection range={range} />
       </div>
       <CellSheet
         cell={cell}

@@ -1,6 +1,6 @@
 // Pieces the Reports sections share: the designed states of one section (so one refused or failed report never
 // breaks the others), the scrollable table region and the "updating" marker.
-import { BarChart3, Clock } from 'lucide-react';
+import { BarChart3, Clock, Info } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ApiError, problemMessage } from '@/api/errors';
 import { ErrorState, LoadingState, NotPermittedState } from '@/components/patterns/states';
@@ -109,6 +109,19 @@ export function NothingComputed() {
       data-state="no-data-as-of"
     >
       {t('reports.noDataAsOf', 'Nothing is computed yet.')}
+    </p>
+  );
+}
+
+/** A short line of small print above a table: what the numbers are, or what they leave out. */
+export function Note({ children, kind }: { children: ReactNode; kind: string }) {
+  return (
+    <p
+      data-note={kind}
+      className="mb-3 flex items-start gap-2 text-[length:var(--text-xs)] text-[var(--color-muted)]"
+    >
+      <Icon icon={Info} name="Info" className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
     </p>
   );
 }

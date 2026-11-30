@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (195 KB, 1721 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (205 KB, 1796 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1163,6 +1163,19 @@
     - 1710: Security/Scalability Impact
     - 1714: Future Migration Path
     - 1718: Sources
+  - 1722: 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the
+    - 1728: Decision
+    - 1741: Problem/Context
+    - 1745: Alternatives
+    - 1753: Reason
+    - 1757: Trade-offs
+    - 1761: Risks
+    - 1768: Operational Impact
+    - 1772: Security/Scalability Impact
+    - 1776: Future Migration Path
+    - 1780: Sources
+    - 1784: Classification
+    - 1788: Exact text changes (once accepted)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
