@@ -2639,6 +2639,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The funnel by Meta campaign, ad set and ad
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+         */
+        get: operations["getAttributionReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/activity-by-origin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What was done, by who started it
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and origin (`user` for staff, `integration`, `automation`, and the other origins, each apart): how many stage changes, Referrer changes and tasks created. Messages are not counted (a message has no origin). Staff activity is the `user` rows only. Stage and Referrer changes refresh with their events; tasks created refresh with the nightly rebuild of the last three months. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed.
+         */
+        get: operations["getActivityByOriginReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5159,6 +5199,33 @@ export interface components {
         QueuesReport: {
             data_as_of: string;
             data: components["schemas"]["QueueEntry"][];
+        };
+        AttributionRow: {
+            period: string;
+            location_id: string;
+            campaign_id: string | null;
+            adset_id: string | null;
+            ad_id: string | null;
+            activity: components["schemas"]["StepCounts"];
+            cohort: components["schemas"]["StepCounts"];
+            pending: boolean;
+        };
+        AttributionReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["AttributionRow"][];
+        };
+        ActivityByOriginRow: {
+            period: string;
+            location_id: string;
+            origin: string;
+            stage_changes: number;
+            referrer_changes: number;
+            tasks_created: number;
+            pending: boolean;
+        };
+        ActivityByOriginReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["ActivityByOriginRow"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11834,6 +11901,76 @@ export interface operations {
                     "application/json": components["schemas"]["QueuesReport"];
                 };
             };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getAttributionReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attribution rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttributionReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getActivityByOriginReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The activity rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityByOriginReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
