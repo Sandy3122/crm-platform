@@ -9,6 +9,7 @@ import { routes as contactRoutes } from '../screens/contact/routes';
 import { routes as conversationRoutes } from '../screens/conversation/routes';
 import { routes as dealRoutes } from '../screens/deal/routes';
 import { routes as leadRoutes } from '../screens/lead/routes';
+import { routes as reportRoutes } from '../screens/reports/routes';
 import { routes as settingsRoutes } from '../screens/settings/routes';
 import { NAV, type NavItem, type NavRoute, navRoutes } from './config';
 import type { Msg } from './entities';
@@ -39,6 +40,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...activityRoutes,
   ...calendarRoutes,
   ...conversationRoutes,
+  ...reportRoutes,
   ...settingsRoutes,
 };
 
