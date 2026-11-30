@@ -20,6 +20,7 @@ migration 000043 and the Reports screens (M7-13, M7-14) are in `main`. `prod` is
 | M7-11 | workflow run analytics | proven |
 | M7-13 | the Reports screen: funnel, by source, drill-down | `ui-reviewer`: no high or medium |
 | M7-14 | outcomes, referral report with close, queues, workflows on the screen | `ui-reviewer`: fixes applied |
+| M7-12 | `GET /v1/reports/breakdown/inquiries`: one choice or yes/no field by value | `isolation-auditor`: no leak, two mediums fixed; milestone review not yet run |
 | M7-15 (part) | migration 000043; ad-level attribution; activity by origin; ETag/304 | `migration-reviewer` and `isolation-auditor`: fixes applied |
 
 The first nine rows were judged by an independent reviewer on 2026-11-30 (`independent-reviewer`); M7-13, M7-14 and M7-15 by
@@ -31,8 +32,10 @@ that is off, then `revenue.view`); every report says "data as of"; ids, counts a
 
 ## Not built, and why
 
-- **M7-12 custom-field breakdowns:** needs a published custom-field read view (a migration; PADR-034 says raw values are never
-  exposed) and its own rules (one breakdown at a time, 10 s limit, filterable fields only).
+- **M7-12 custom-field breakdowns: BUILT (PR 125) but not as PADR-034 asks.** `GET /v1/reports/breakdown/inquiries` reads the
+  derived `platform.field_value_index` live, not a published read view. Not built: the one-breakdown-at-a-time guard, a cache under
+  the PADR-052 key (the answer is `no-store`), a problem code for a read cancelled at 10 s (it answers 500). The route is not yet in
+  the A1 cross-tenant coverage list, and no screen shows it. See the owner list.
 - **M7-15, the part not built:** lost-reason category and automation workflow id/version on `rv_funnel_inquiry`; the
   "version complete" marker (A6 gap d); ad NAMES (fetched from Meta at read time).
 - **M7-16 link method, unattributed revenue row, lifetime value:** needs a migration and the owner's answer on Q-018 (how revenue
@@ -66,5 +69,9 @@ by origin. Open: (d), (e), (f), the invoice source.
    26 hours behind while `pending` is false); a cell never computed has no row (absent, not pending); an ETag is also set on a
    request that later errors; the thread queue copies the list's visibility rule instead of sharing one predicate.
 
-Next: M7-12 and the rest of M7-15 when a migration slot is wanted; M7-16 after Q-018; then the independent milestone review and
+10. **M7-12 deviation:** it reads the field index directly instead of a published view (PADR-034 / PADR-052). The proposed amendment is
+    PADR-085 (`docs/decisions/05f_*.md` section 19, status PROPOSED); it also names the missing index backfill (a field made
+    filterable later undercounts) and that the 10 s limit is per statement; accept it as an interim with a measured trigger, or build the view in a migration.
+
+Next: the rest of M7-15 when a migration slot is wanted (000044 or later; ask the M6 session first); M7-16 after Q-018; then the independent milestone review and
 `/stage-close M7`.
