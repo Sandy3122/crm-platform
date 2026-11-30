@@ -41,17 +41,24 @@ export function ReportBody({
   query,
   isEmpty,
   rows = 3,
+  empty,
+  loading,
   children,
 }: {
   query: QueryLike;
   isEmpty: boolean;
   rows?: number;
+  /** the empty state of a section whose words are not "choose other months" (the default) */
+  empty?: ReactNode;
+  /** the loading state of a section that is not a table */
+  loading?: ReactNode;
   children: ReactNode;
 }) {
-  if (query.status === 'pending') return <LoadingState variant="table" rows={rows} />;
+  if (query.status === 'pending') return loading ?? <LoadingState variant="table" rows={rows} />;
   if (query.status === 'error')
     return <ReportProblem error={query.error} onRetry={() => void query.refetch()} />;
   if (isEmpty) {
+    if (empty) return <>{empty}</>;
     return (
       <EmptyPlace
         icon={BarChart3}
@@ -74,7 +81,7 @@ export function TableRegion({ label, children }: { label: string; children: Reac
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
       tabIndex={0}
       aria-label={label}
-      className="overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+      className="relative overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
     >
       <Table className="min-w-max">{children}</Table>
     </section>
