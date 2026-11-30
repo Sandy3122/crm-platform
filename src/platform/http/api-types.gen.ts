@@ -2679,6 +2679,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/breakdown/inquiries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One custom field of the leads, counted by value
+         * @description Needs `reports.view`. Counts how many leads created in the months `from` to `to` (first-of-month dates, UTC, at most 36 months) hold each value of ONE choice or yes/no custom field, over the leads the caller may open (their Locations for both `reports.view` and `inquiries.view`; a held Contact's leads are left out without `retention_hold.view`). Only a field marked filterable (400 otherwise) and only a choice or yes/no field (400 for other types). A field the caller cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit: `data_as_of` is the moment of the read.
+         */
+        get: operations["getInquiryFieldBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -5226,6 +5246,25 @@ export interface components {
         ActivityByOriginReport: {
             data_as_of: string | null;
             data: components["schemas"]["ActivityByOriginRow"][];
+        };
+        FieldBreakdownValue: {
+            value: string | boolean;
+            label: string | null;
+            retired: boolean;
+            count: number;
+        };
+        FieldBreakdown: {
+            data_as_of: string;
+            omitted: boolean;
+            field: {
+                id: string;
+                label: string;
+                type: string;
+            } | null;
+            total: number;
+            with_value: number;
+            not_set: number;
+            data: components["schemas"]["FieldBreakdownValue"][];
         };
         UniteCredentials: {
             app_id: string;
@@ -11969,6 +12008,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryFieldBreakdown: {
+        parameters: {
+            query: {
+                field_id: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts, or `omitted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldBreakdown"];
+                };
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];

@@ -593,6 +593,55 @@ const COLUMN: Record<FieldType, 'value_text' | 'value_number' | 'value_bool' | '
   datetime: 'value_ts',
 };
 
+export type FieldBreakdown =
+  /** a missing, other-tenant, wrong-entity or unreadable field: all four answer alike, so the answer never says which */
+  | { kind: 'omitted' }
+  | { kind: 'not_filterable' }
+  | { kind: 'unsupported_type'; type: FieldType }
+  | {
+      kind: 'counts';
+      def: FieldDefinition;
+      /** how many of the given records hold each value (a choice's option id, or a boolean) */
+      counts: { value: string | boolean; count: number }[];
+      /** how many of the given records have any value */
+      withValue: number;
+    };
+
+/**
+ * How many of `recordIds` hold each value of one choice or boolean field (M7-12; PADR-052: custom-field breakdowns, one
+ * field at a time, only fields marked filterable). A field the viewer cannot read is NOT an error: it comes back
+ * `omitted`, the same as a field that does not exist, so the answer never confirms that a hidden field exists. The
+ * caller passes only the records the viewer may open (this checks the FIELD, not the records). An archived field is
+ * still reportable; a retired option keeps its own label (the definition carries it).
+ */
+export async function breakdownFieldIndex(
+  tx: TenantTx,
+  q: {
+    entityType: string;
+    fieldId: string;
+    grants: Grants;
+    recordIds: string[];
+  },
+): Promise<FieldBreakdown> {
+  const def = isUuid(q.fieldId) ? await getFieldDefinition(tx, q.fieldId) : undefined;
+  if (!def || def.entityType !== q.entityType) return { kind: 'omitted' };
+  // readable by the field's own permission; the catalogue is not used because it treats an archived field as unreadable
+  if (def.permission !== null && !q.grants.has(def.permission)) return { kind: 'omitted' };
+  if (!def.filterable) return { kind: 'not_filterable' };
+  if (def.type !== 'choice' && def.type !== 'boolean') return { kind: 'unsupported_type', type: def.type };
+  const recordIds = q.recordIds.filter(isUuid);
+  if (recordIds.length === 0) return { kind: 'counts', def, counts: [], withValue: 0 };
+  const col = COLUMN[def.type];
+  const rows = await sql<{ value: string | boolean | null; n: number }>`
+    select ${sql.ref(col)} as value, count(*)::int as n from platform.field_value_index
+    where entity_type = ${q.entityType} and field_id = ${q.fieldId} and record_id = any(${recordIds}::uuid[])
+    group by ${sql.ref(col)} order by ${sql.ref(col)}`.execute(tx.db);
+  const counts = rows.rows
+    .filter((r) => r.value !== null)
+    .map((r) => ({ value: r.value as string | boolean, count: r.n }));
+  return { kind: 'counts', def, counts, withValue: counts.reduce((n, c) => n + c.count, 0) };
+}
+
 /**
  * Record ids filtered and sorted by one field's typed index. The field must be `filterable`. A field the viewer
  * cannot read is 403 filter_not_permitted (never silently dropped); an unknown or other-tenant id is 404.
