@@ -26,7 +26,7 @@ import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
-import { ACTION_KINDS, type ActionKind, type AutomationRegistry } from './registry.ts';
+import { ACTION_KINDS, type ActionKind, type ActionResult, type AutomationRegistry } from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
 import { checkAutomationAllowance, recordAutomationAction } from './usage.ts';
 
@@ -110,7 +110,7 @@ export interface ActionRequest {
   ): Promise<string>;
 }
 /** `'handed_off'`: the effect was queued in its own pool (an `ActionDef.pool` 'a' action); the step line says so. */
-export type ActionExecutor = (tx: TenantTx, req: ActionRequest) => Promise<void | 'handed_off'>;
+export type ActionExecutor = (tx: TenantTx, req: ActionRequest) => Promise<ActionResult>;
 
 export interface EngineDeps {
   clock: Clock;
@@ -181,6 +181,8 @@ const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
 const ANCHORS: readonly string[] = ['booking.starts_at'];
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
+/** A language tag as the provider writes it (`en`, `ar`, `en_US`); allowed only for the `language` param. */
+const LANGUAGE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
@@ -239,8 +241,22 @@ export function validateDefinition(
         bad('steps.drop_after_ms', 'invalid');
       // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
       for (const [k, v] of Object.entries(s.params ?? {}))
-        if (!CODE.test(k) || typeof v !== 'string' || !(CODE.test(v) || NUMBER.test(v)))
+        if (
+          !CODE.test(k) ||
+          typeof v !== 'string' ||
+          !(CODE.test(v) || NUMBER.test(v) || (k === 'language' && LANGUAGE.test(v)))
+        )
           bad('steps.params', 'invalid');
+      // an action that only serves some record types is refused on a trigger about another one
+      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+      for (const def of automation.actions().filter((a) => a.kind === s.action))
+        if (def.entityTypes && triggerEntity !== undefined && !def.entityTypes.includes(triggerEntity))
+          bad('steps.action', 'not_for_this_record');
+      // what the action itself says a valid set of params is (which template, which category ...)
+      for (const def of automation.actions().filter((a) => a.kind === s.action)) {
+        const why = def.checkParams?.(s.params ?? {});
+        if (why) bad('steps.params', why);
+      }
     } else if (s.type === 'condition') {
       // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
       // database and is the publish check's job (publish-check.ts)
@@ -880,7 +896,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             // Patient safety first: a kind with ANY transactional action registered is never held, so a reminder cannot
             // be held (and then expire unsent) because a marketing action shares its kind. The send action (M6-10)
             // decides per template category; until then the budget still counts these, it just never stops them.
-            const transactional = kindDefs.some((a) => a.transactional === true);
+            const transactional = kindDefs.some((a) =>
+              typeof a.transactional === 'function'
+                ? a.transactional(step.params ?? {})
+                : a.transactional === true,
+            );
             const plan = await planFor(tx);
             const allowance = await checkAutomationAllowance(tx, plan, now, transactional);
             if (!allowance.ok) {
@@ -936,6 +956,23 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                   chainDepth: run.chain_depth + 1,
                 }),
             });
+            // the step did not act (a template that cannot be used, a consent that is missing): the run ends with the
+            // action's code; nothing is logged as done and nothing counts against the allowance
+            if (typeof outcome === 'object' && outcome !== null) {
+              const skipped = 'skipped' in outcome;
+              const code = skipped ? outcome.skipped : outcome.stopped;
+              // run history and logs take codes only: an action that returns anything else is a bug, never free text
+              if (!CODE.test(code))
+                throw new Error(`action ${step.action} returned a result that is not a code`);
+              await recordStep(tx, run.id, step.id, code);
+              deps.log?.info(skipped ? 'automation.step_skipped' : 'automation.step_stopped', {
+                reason_code: code,
+                ref_id: wf.id,
+              });
+              if (skipped) continue; // the run goes on to its next step
+              await finish(tx, run.id, 'exited', code);
+              return done();
+            }
             await sql`insert into platform.workflow_action_log
                       (workflow_id, run_id, step_id, action, execution_key, created_at)
                       values (${wf.id}, ${run.id}, ${step.id}, ${step.action}, ${key}, ${now})`.execute(
@@ -975,7 +1012,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   };
 
   const stepStillValid = async (tx: TenantTx, key: string): Promise<boolean> => {
-    const [runId, stepId, anchorIso] = key.split('|');
+    const [runId, stepId, anchorIso, attendeePart] = key.split('|');
+    // a send for an attendee carries `<attendee id>@<the visit's start>`: the start the message was written for
+    const [attendeeId, visitIso] = (attendeePart ?? '').split('@');
     if (!runId || !stepId || !anchorIso || !/^[0-9a-f-]{36}$/.test(runId)) return true; // not a workflow step's send
     const rr = await sql<RunRow>`select * from platform.workflow_run where id = ${runId}`.execute(tx.db);
     const run = rr.rows[0];
@@ -994,10 +1033,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     // the guards the timer checked when it handed the send off, again, right before the call
     if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
       return false;
+    if (run.entity_type === 'booking' && attendeeId) {
+      // one send per attendee: a person who left the visit, or whose visit was cancelled for them, is not messaged
+      const at = await sql`
+        select 1 from platform.booking_attendee
+         where id = ${attendeeId} and booking_id = ${run.entity_id} and status in ('booked', 'confirmed')`.execute(
+        tx.db,
+      );
+      if (at.rows.length === 0) return false;
+    }
     if (run.entity_type === 'booking') {
       // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is
       // about a time that no longer exists
       if (anchorIso !== '-' && ISO((await bookingOf(tx, run.entity_id)).startsAt) !== anchorIso) return false;
+      // and the start the words were written for (a step with no wait before it has no anchor in its key)
+      if (visitIso !== undefined && ISO((await bookingOf(tx, run.entity_id)).startsAt) !== visitIso)
+        return false;
       if (await attentionHeld(tx, run.entity_id)) return false;
     }
     return true;
