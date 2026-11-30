@@ -145,3 +145,39 @@ export function isOpenAt(
     (i) => at.getTime() >= i.start.getTime() && at.getTime() < i.end.getTime(),
   );
 }
+
+const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+
+/**
+ * The instant `days` working days after `from`, at the same local wall-clock time (PADR-065: "task due dates in working
+ * days"). A working day is a local calendar date of the Location that has business hours and is not a holiday
+ * (`expandHours` is not empty). `days` 0 gives `from` itself. A Friday plus one working day is the Monday, or the Tuesday
+ * when Monday is a holiday; a Location that is open Sunday to Thursday goes from a Thursday to the Sunday. Daylight saving
+ * follows the zone: the wall clock is kept, not the number of hours. Returns null when the calendar has no working day in
+ * the next ten years (closed all week, or every day a holiday): the caller must not guess a date then.
+ */
+export function addWorkingDays(
+  from: Date,
+  days: number,
+  hours: BusinessHoursRange[],
+  holidays: Holiday[],
+  timeZone: string,
+): Date | null {
+  if (!Number.isInteger(days) || days < 0) throw new Error('days must be a whole number, zero or more');
+  if (days === 0) return from;
+  const start = localDateTime(from, timeZone);
+  let cursor = Date.UTC(start.year, start.month - 1, start.day);
+  let remaining = days;
+  for (let i = 0; i < 3660 + days * 8; i++) {
+    cursor += 86_400_000;
+    const d = new Date(cursor);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    if (expandHours(`${pad(y, 4)}-${pad(m)}-${pad(day)}`, hours, holidays, timeZone).length === 0) continue;
+    remaining--;
+    if (remaining === 0)
+      return zonedToUtc(y, m, day, Math.floor(start.minutes / 60), start.minutes % 60, timeZone);
+  }
+  return null;
+}

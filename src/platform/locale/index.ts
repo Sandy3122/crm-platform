@@ -1,5 +1,6 @@
 // Locale component (PADR-060): country packs as starting values, tenant-owned settings, phone numbers, hours.
 export {
+  addWorkingDays,
   expandHours,
   isHoliday,
   isOpenAt,
