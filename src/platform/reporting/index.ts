@@ -2,6 +2,7 @@ export * from './attribution.ts';
 export * from './engine.ts';
 export * from './etag.ts';
 export * from './funnel.ts';
+export * from './lost.ts';
 export * from './outcome.ts';
 export * from './queues.ts';
 export * from './read.ts';
@@ -17,6 +18,7 @@ import {
   inquiryAttributionImpl,
 } from './attribution.ts';
 import { FUNNEL_ACTIVITY, funnelActivityImpl, REFERRAL_COUNTS, referralCountsImpl } from './funnel.ts';
+import { INQUIRY_LOST, inquiryLostImpl } from './lost.ts';
 import { INQUIRY_OUTCOME, inquiryOutcomeImpl } from './outcome.ts';
 import { RollupRegistry } from './rollups.ts';
 import { FUNNEL_SOURCE, funnelSourceImpl } from './source.ts';
@@ -29,7 +31,8 @@ export function createReportingRegistry(): RollupRegistry {
     .register(INQUIRY_OUTCOME)
     .register(FUNNEL_SOURCE)
     .register(INQUIRY_ATTRIBUTION)
-    .register(ACTIVITY_ORIGIN);
+    .register(ACTIVITY_ORIGIN)
+    .register(INQUIRY_LOST);
 }
 export const reportingImpls = [
   funnelActivityImpl,
@@ -38,5 +41,6 @@ export const reportingImpls = [
   funnelSourceImpl,
   inquiryAttributionImpl,
   activityOriginImpl,
+  inquiryLostImpl,
 ];
 export * from './health.ts';
