@@ -3,7 +3,7 @@
 // must never show it, so the spec looks for this sentinel amount anywhere on the page.
 import type { Page, Route } from '@playwright/test';
 import type { components } from '../../src/api/schema.gen';
-import { type Answer, id, inquiry, json, location, mockApi, page1 } from './synthetic';
+import { type Answer, id, inquiry, json, list, location, mockApi, page1 } from './synthetic';
 
 type S = components['schemas'];
 
@@ -197,6 +197,94 @@ export const WORKFLOWS: S['WorkflowRunReport'] = {
   ],
 };
 
+/* ---- M7-18: where leads came from (ads), lost leads, what was done and who started it ---- */
+
+export const CAMPAIGN_A = '120210000000000001';
+export const ADSET_A = '120220000000000002';
+export const AD_A = '120230000000000003';
+export const CAMPAIGN_B = '120210000000000011';
+
+export const attributionRow = (over: Partial<S['AttributionRow']> = {}): S['AttributionRow'] =>
+  ({
+    period: '2030-03-01',
+    location_id: MARINA.id,
+    campaign_id: CAMPAIGN_A,
+    adset_id: ADSET_A,
+    ad_id: AD_A,
+    activity: steps(6, 4, 3),
+    cohort: steps(7, 5, 2),
+    pending: false,
+    revenue: money,
+    ...over,
+  }) as S['AttributionRow'];
+
+/** Marina only. One row with every level, one with a campaign only, one with no ids (organic or untagged). */
+export const ATTRIBUTION: S['AttributionReport'] = {
+  data_as_of: AS_OF,
+  data: [
+    attributionRow({ period: '2030-02-01', activity: steps(4, 2, 1), cohort: steps(4, 3, 2) }),
+    attributionRow(),
+    attributionRow({ campaign_id: CAMPAIGN_B, adset_id: null, ad_id: null, activity: steps(3, 1, 0), cohort: steps(3, 2, 0), pending: true }),
+    attributionRow({ campaign_id: null, adset_id: null, ad_id: null, activity: steps(9, 5, 4), cohort: steps(8, 4, 3) }),
+  ],
+};
+
+/** a workflow id: its end tells it from another (the start is a clock value) */
+export const LOST_WORKFLOW = id('deal', 5);
+
+export const lostRow = (over: Partial<S['LostReasonRow']> = {}): S['LostReasonRow'] =>
+  ({
+    period: '2030-03-01',
+    location_id: MARINA.id,
+    reason_key: 'too_expensive',
+    workflow: null,
+    lost: 4,
+    pending: false,
+    revenue: money,
+    ...over,
+  }) as S['LostReasonRow'];
+
+export const LOST: S['LostReasonsReport'] = {
+  data_as_of: AS_OF,
+  data: [
+    lostRow({ period: '2030-02-01', reason_key: 'no_answer', lost: 7 }),
+    lostRow(),
+    lostRow({ reason_key: 'chose_other_clinic', lost: 2, pending: true }),
+    lostRow({ reason_key: null, workflow: { id: LOST_WORKFLOW, version: 3 }, lost: 5 }),
+  ],
+};
+
+/** The clinic's labels for two of the codes; `chose_other_clinic` is not listed, so its code shows as it is. */
+export const LOST_REASONS = [
+  { id: id('stage', 71), key: 'too_expensive', label: 'Test price too high', retired_at: null, version: 1 },
+  { id: id('stage', 72), key: 'no_answer', label: 'Test no answer', retired_at: '2030-01-01T00:00:00Z', version: 2 },
+];
+
+export const originRow = (over: Partial<S['ActivityByOriginRow']> = {}): S['ActivityByOriginRow'] =>
+  ({
+    period: '2030-03-01',
+    location_id: MARINA.id,
+    origin: 'user',
+    stage_changes: 30,
+    referrer_changes: 4,
+    tasks_created: 12,
+    pending: false,
+    revenue: money,
+    ...over,
+  }) as S['ActivityByOriginRow'];
+
+export const ORIGINS: S['ActivityByOriginReport'] = {
+  data_as_of: AS_OF,
+  data: [
+    originRow({ period: '2030-02-01', stage_changes: 21, referrer_changes: 1, tasks_created: 8 }),
+    originRow(),
+    originRow({ origin: 'automation', stage_changes: 11, referrer_changes: 0, tasks_created: 6, pending: true }),
+    originRow({ origin: 'import', stage_changes: 50, referrer_changes: 2, tasks_created: 0 }),
+    originRow({ origin: 'zz_new_origin', stage_changes: 1, referrer_changes: 1, tasks_created: 1 }),
+    originRow({ origin: 'zz_other_origin', stage_changes: 2, referrer_changes: 0, tasks_created: 3 }),
+  ],
+};
+
 export async function mockReports(page: Page, over: Record<string, Answer> = {}): Promise<void> {
   await mockApi(page, {
     '/v1/locations': page1([MARINA, DEIRA]),
@@ -207,6 +295,10 @@ export async function mockReports(page: Page, over: Record<string, Answer> = {})
     '/v1/reports/referrals': json(referralReport()),
     '/v1/reports/queues': json(QUEUES),
     '/v1/reports/workflows': json(WORKFLOWS),
+    '/v1/inquiry-lost-reasons': list(LOST_REASONS),
+    '/v1/reports/attribution': json(ATTRIBUTION),
+    '/v1/reports/lost-reasons': json(LOST),
+    '/v1/reports/activity-by-origin': json(ORIGINS),
     ...over,
   });
 }
