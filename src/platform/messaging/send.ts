@@ -212,10 +212,16 @@ export interface SendDeps {
   /**
    * A send a workflow step handed off (its `idempotencyKey` is the step's execution key) may run much later than the step
    * checked its guards (a held pool, a retry delay). Asked in the send item's first transaction, right before the call:
-   * false means the visit was cancelled, rebooked or moved (or is held as missing) meanwhile, and the send is DROPPED
-   * (`step_no_longer_valid`): not sent, no staff Task (nothing failed; the world changed), no alert. Absent: no check.
+   * false means the visit was cancelled or rebooked (or is held as missing) meanwhile, and the send is DROPPED
+   * (`step_no_longer_valid`): not sent, no staff Task (nothing failed; the world changed), no alert.
+   * `'visit_moved'` means the visit still happens but at another time than the message says: the send is not made and it
+   * FAILS like any message that could not go (`visit_moved`): a transactional one raises its staff Task and the alert,
+   * because the patient must still be told the new time and the finished workflow run will not do it. Absent: no check.
    */
-  stepStillValid?(tx: TenantTx, a: { idempotencyKey: string; bookingId?: string }): Promise<boolean>;
+  stepStillValid?(
+    tx: TenantTx,
+    a: { idempotencyKey: string; bookingId?: string },
+  ): Promise<boolean | 'visit_moved'>;
   /**
    * The platform key of the recipient hash (HMAC, at least 16 characters); the same in every process. Absent: a random
    * key for this process (development and tests only; `registerSendPath` refuses it in production).
@@ -806,14 +812,15 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     }
     // A workflow step's send may run long after the step checked its guards: ask whether the step still holds (a visit
     // cancelled, rebooked or moved meanwhile). If not, the send is DROPPED: nothing failed, so no staff Task and no alert.
-    if (
-      deps.stepStillValid !== undefined &&
-      a.idempotency_key !== null &&
-      !(await deps.stepStillValid(tx, {
-        idempotencyKey: a.idempotency_key,
-        ...(a.booking_id !== null ? { bookingId: a.booking_id } : {}),
-      }))
-    ) {
+    const verdict =
+      deps.stepStillValid !== undefined && a.idempotency_key !== null
+        ? await deps.stepStillValid(tx, {
+            idempotencyKey: a.idempotency_key,
+            ...(a.booking_id !== null ? { bookingId: a.booking_id } : {}),
+          })
+        : true;
+    if (verdict === 'visit_moved') return fail('visit_moved');
+    if (verdict === false) {
       await tx.db
         .updateTable('inbound.message_attempt')
         .set({ status: 'failed', error_code: 'step_no_longer_valid', updated_at: deps.clock.now() })
