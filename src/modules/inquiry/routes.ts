@@ -768,7 +768,7 @@ export function registerInquiryRoutes(
           not_set: 0,
           data: [],
         };
-        // the whole read runs under the 10 s limit (local to this transaction), the candidate query included
+        // 10 s per statement (local to this transaction; PostgreSQL applies it to each statement, PADR-085), the candidate query included
         await sql`select pg_catalog.set_config('statement_timeout', '10s', true)`.execute(p.tx.db);
         // the leads the viewer may open, created in the months asked for
         const reportScope = grants.locations('reports.view');
