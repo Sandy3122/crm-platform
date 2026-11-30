@@ -85,6 +85,17 @@ const DEF = (action: 'm6_act_v1' | 'm6_act_v2'): WorkflowDefinition => ({
   steps: [{ id: 's1', type: 'action', action: action === 'm6_act_v1' ? 'send_message' : 'notify_staff' }],
 });
 
+// Several workflows listen to the same test event, so a run is always looked up by its own workflow too.
+const runOf = (entityId: string, workflowId: string) =>
+  t.db.withTenant(A.tenantId, ({ db }) =>
+    db
+      .selectFrom('platform.workflow_run')
+      .select(['workflow_version', 'state'])
+      .where('entity_id', '=', entityId)
+      .where('workflow_id', '=', workflowId)
+      .executeTakeFirstOrThrow(),
+  );
+
 function pool(): WorkerPool {
   return new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'm6', concurrency: 4 });
 }
@@ -173,6 +184,12 @@ describe('M6-03 criterion 2: a run stays pinned to the version it started on', (
       }),
     );
 
+    // One pass hands the event to the engine: the run starts now, on version 1, and its step is queued for later.
+    await pool().runOnce();
+    const started = await runOf(entityId, id);
+    expect(started.workflow_version).toBe(1);
+    expect(started.state).toBe('waiting');
+
     // Republish to version 2 with a different action, BEFORE the run's step actually executes.
     await inTenant(A, adminA, (tx, access) =>
       editDraft(tx, { access, automation }, clock, id, {
@@ -188,13 +205,7 @@ describe('M6-03 criterion 2: a run stays pinned to the version it started on', (
     // Now let the run actually execute its step.
     await drain();
 
-    const run = await t.db.withTenant(A.tenantId, ({ db }) =>
-      db
-        .selectFrom('platform.workflow_run')
-        .select(['workflow_version', 'state'])
-        .where('entity_id', '=', entityId)
-        .executeTakeFirstOrThrow(),
-    );
+    const run = await runOf(entityId, id);
     // The run is still pinned to version 1 (it started before version 2 existed), and it completed.
     expect(run.workflow_version).toBe(1);
     expect(run.state).toBe('completed');
