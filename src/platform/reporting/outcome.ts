@@ -9,6 +9,7 @@ import type { Access } from '../policy/index.ts';
 import type { RollupImpl, RollupKey } from './engine.ts';
 import { inquiryMonths } from './funnel.ts';
 import type { RollupKind } from './rollups.ts';
+import { servedVersion } from './served.ts';
 
 export const INQUIRY_OUTCOME: RollupKind = {
   name: 'inquiry_outcome',
@@ -117,7 +118,7 @@ export async function readInquiryOutcomeRange(
     data_as_of: Date;
   }>`
     select period::text as period, location_id, "values", data_as_of from platform.rollup
-    where kind = ${INQUIRY_OUTCOME.name} and definition_version = ${INQUIRY_OUTCOME.definitionVersion}
+    where kind = ${INQUIRY_OUTCOME.name} and definition_version = ${await servedVersion(tx, INQUIRY_OUTCOME)}
       and period between ${q.from}::date and ${q.to}::date
     order by period, location_id`.execute(tx.db);
   const waiting = await sql<{ period: string; location_id: string }>`

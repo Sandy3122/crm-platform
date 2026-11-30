@@ -8,6 +8,7 @@ import { ProblemError } from '../http/problems.ts';
 import { type Access, createAccess, type PermissionCatalogue } from '../policy/index.ts';
 import type { ReferralCell, Step } from './funnel.ts';
 import { FUNNEL_ACTIVITY, REFERRAL_COUNTS, referralCells, referralCountsImpl } from './funnel.ts';
+import { servedVersion } from './served.ts';
 
 export interface FunnelRow {
   period: string;
@@ -58,7 +59,7 @@ export async function readFunnel(
 ): Promise<FunnelReport> {
   const r = await sql<RollupRow>`
     select period::text as period, location_id, "values", data_as_of from platform.rollup
-    where kind = ${FUNNEL_ACTIVITY.name} and definition_version = ${FUNNEL_ACTIVITY.definitionVersion}
+    where kind = ${FUNNEL_ACTIVITY.name} and definition_version = ${await servedVersion(tx, FUNNEL_ACTIVITY)}
       and period between ${range.from}::date and ${range.to}::date
     order by period, location_id`.execute(tx.db);
   // a key waiting for its recompute marks its cell (one dirty row per key; a missing rollup row has no cell to mark)
@@ -278,7 +279,7 @@ export async function readReferralReport(
       data_as_of: Date;
     }>`
       select location_id, dimension, "values", data_as_of from platform.rollup
-      where kind = ${REFERRAL_COUNTS.name} and definition_version = ${REFERRAL_COUNTS.definitionVersion}
+      where kind = ${REFERRAL_COUNTS.name} and definition_version = ${await servedVersion(tx, REFERRAL_COUNTS)}
         and period = ${input.month}::date`.execute(tx.db);
     for (const x of r.rows) {
       const at = new Date(x.data_as_of);
