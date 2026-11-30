@@ -183,6 +183,8 @@ const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
 /** A language tag as the provider writes it (`en`, `ar`, `en_US`); allowed only for the `language` param. */
 const LANGUAGE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
+/** An id (never text): allowed only for the `role_id` param. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
@@ -244,7 +246,12 @@ export function validateDefinition(
         if (
           !CODE.test(k) ||
           typeof v !== 'string' ||
-          !(CODE.test(v) || NUMBER.test(v) || (k === 'language' && LANGUAGE.test(v)))
+          !(
+            CODE.test(v) ||
+            NUMBER.test(v) ||
+            (k === 'language' && LANGUAGE.test(v)) ||
+            (k === 'role_id' && UUID.test(v))
+          )
         )
           bad('steps.params', 'invalid');
       // an action that only serves some record types is refused on a trigger about another one
