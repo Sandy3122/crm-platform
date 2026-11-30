@@ -210,6 +210,13 @@ export interface SendDeps {
   staffTask(tx: TenantTx, a: StaffTaskRequest): Promise<void>;
   alert(a: SendAlert): void;
   /**
+   * A send a workflow step handed off (its `idempotencyKey` is the step's execution key) may run much later than the step
+   * checked its guards (a held pool, a retry delay). Asked in the send item's first transaction, right before the call:
+   * false means the visit was cancelled, rebooked or moved (or is held as missing) meanwhile, and the send is DROPPED
+   * (`step_no_longer_valid`): not sent, no staff Task (nothing failed; the world changed), no alert. Absent: no check.
+   */
+  stepStillValid?(tx: TenantTx, a: { idempotencyKey: string; bookingId?: string }): Promise<boolean>;
+  /**
    * The platform key of the recipient hash (HMAC, at least 16 characters); the same in every process. Absent: a random
    * key for this process (development and tests only; `registerSendPath` refuses it in production).
    */
@@ -750,7 +757,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     if (!(await ctx.stillClaimedIn(tx))) return { go: false, outcome: { status: 'done' } }; // the pool records "fenced"
     const a = await tx.db
       .selectFrom('inbound.message_attempt')
-      .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id'])
+      .select(['id', 'status', 'category', 'connection_id', 'location_id', 'booking_id', 'idempotency_key'])
       .where('id', '=', attemptId)
       .forUpdate()
       .executeTakeFirst();
@@ -796,6 +803,31 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       default: // accepted or a delivery status: the call already succeeded
         await ctx.completeIn(tx);
         return { go: false, outcome: { status: 'done' } };
+    }
+    // A workflow step's send may run long after the step checked its guards: ask whether the step still holds (a visit
+    // cancelled, rebooked or moved meanwhile). If not, the send is DROPPED: nothing failed, so no staff Task and no alert.
+    if (
+      deps.stepStillValid !== undefined &&
+      a.idempotency_key !== null &&
+      !(await deps.stepStillValid(tx, {
+        idempotencyKey: a.idempotency_key,
+        ...(a.booking_id !== null ? { bookingId: a.booking_id } : {}),
+      }))
+    ) {
+      await tx.db
+        .updateTable('inbound.message_attempt')
+        .set({ status: 'failed', error_code: 'step_no_longer_valid', updated_at: deps.clock.now() })
+        .where('id', '=', attemptId)
+        .where('status', '=', 'queued')
+        .execute();
+      await deps.outbox.discard?.(tx, attemptId);
+      counter.inc({ category: a.category, outcome: 'step_no_longer_valid' });
+      log.info('messaging.send_dropped', {
+        ref_type: 'message_attempt',
+        ref_id: attemptId,
+        reason_code: 'step_no_longer_valid',
+      });
+      return { go: false, outcome: { status: 'dropped', reason: 'step_no_longer_valid' } };
     }
     // the connection must still be this tenant's (RLS) and not removed; a paused one waits
     const usable = await connectionUsable(tx, a.connection_id);

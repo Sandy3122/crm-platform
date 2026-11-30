@@ -14,6 +14,7 @@ import {
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import { registerTaskAutomation } from '../modules/task/index.ts';
+import { assertActionPools } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -154,6 +155,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // a missing messaging kind would leave connections without their checks: a loud failure at start
   assertMessagingKindsRegistered(runtime.registry);
   assertConnectionRequestKindRegistered(runtime.registry);
+  // A4 (g): every external workflow action names a registered work kind of pool a, or the worker does not start
+  assertActionPools(runtime.automation, runtime.registry);
   // a worker that cannot reach the provider for a connection is visible at start (M4 review M5)
   for (const code of messagingConfigWarnings({
     publicBaseUrl: config.http.publicBaseUrl,

@@ -87,6 +87,7 @@ automation.registerAction({
   expiry: { dropAfterMs: 3_600_000 },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'tests',
+  pool: 'b',
   permissions: [],
   noPermissionReason: 'a test action with no real permission behind it',
 });

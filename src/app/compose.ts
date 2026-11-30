@@ -65,6 +65,7 @@ import {
   taskErasureHook,
   taskMergeMover,
 } from '../modules/task/index.ts';
+import { assertActionPools } from '../platform/automation/registry.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -262,6 +263,8 @@ export function composeRuntime(
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
+  // A4 (g): every external action names a registered work kind of pool a, or the process does not start
+  assertActionPools(automation, registry);
   return runtime;
 }
 

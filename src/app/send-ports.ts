@@ -251,6 +251,8 @@ export interface SendPortOptions {
   recipientKey?: string;
   /** the Gallabox base address (tests: the local fake); absent = Gallabox itself */
   gallaboxBaseUrl?: string;
+  /** the workflow engine's check of a handed-off step, right before the call (see `SendDeps.stepStillValid`) */
+  stepStillValid?: SendDeps['stepStillValid'];
 }
 
 /** The real ports of the send path. */
@@ -333,6 +335,7 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
     staffTask: staffTaskPort(o.clock, o.registry),
     alert: createSendAlert({ logger: o.logger, metrics: o.metrics }),
     ...(o.recipientKey !== undefined ? { recipientKey: o.recipientKey } : {}),
+    ...(o.stepStillValid !== undefined ? { stepStillValid: o.stepStillValid } : {}),
   };
 }
 
@@ -344,7 +347,12 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
 export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'registry'>): void {
   if (o.recipientKey === undefined && isProductionEnv())
     throw new SendPortError('recipient_key_required_in_production');
-  const deps = createSendDeps({ ...o, registry: runtime.registry });
+  const deps = createSendDeps({
+    ...o,
+    registry: runtime.registry,
+    // a workflow step's send is judged by the engine that handed it off (a visit cancelled or moved while it waited)
+    stepStillValid: (tx, a) => runtime.workflow.stepStillValid(tx, a.idempotencyKey),
+  });
   runtime.registry.register(sendKind(deps));
   runtime.registry.register(sendSweepKind(deps));
   runtime.messaging.send = createSendPath(deps);

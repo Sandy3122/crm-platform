@@ -723,6 +723,7 @@ describe('automation guard: no merge in progress', () => {
       expiry: { dropAfterMs: 86_400_000 },
       idempotencyKey: 'run_step_anchor',
       writesVia: 'scheduling',
+      pool: 'b',
       permissions: [],
       noPermissionReason: 'a test action with no real permission behind it',
     });

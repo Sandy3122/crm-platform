@@ -29,6 +29,8 @@ const action: ActionDef = {
   expiry: { dropAfterMs: 3_600_000 },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'messaging',
+  pool: 'a',
+  workKind: 'messaging.send',
   permissions: ['tasks.manage'],
 };
 
@@ -62,6 +64,11 @@ describe('trigger and action registry', () => {
     ['no permission and no reason', { ...action, permissions: [] }],
     ['no permission and a too-short reason', { ...action, permissions: [], noPermissionReason: 'none' }],
     ['a malformed permission name', { ...action, permissions: ['Tasks Manage'] }],
+    ['no pool (A4 (g))', { ...action, pool: undefined as never }],
+    ['an unknown pool', { ...action, pool: 'z' as never }],
+    ['pool a and no work kind to hand to', { ...action, workKind: undefined }],
+    ['pool a and a malformed work kind', { ...action, workKind: 'Send Now' }],
+    ['pool b and a work kind', { ...action, pool: 'b' as const }],
   ])('refuses an action with %s', (_n, bad) => {
     expect(() => new AutomationRegistry().registerAction(bad)).toThrow();
   });

@@ -99,6 +99,7 @@ for (const [name, kind] of [
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',
     writesVia: 'scheduling',
+    pool: 'b',
     permissions: [],
     noPermissionReason: 'a test action with no real permission behind it',
   });

@@ -2,7 +2,7 @@
 // starts a worker pool for each pool that has kinds. The API process and the worker process both build their
 // registry here, so an item the API enqueues is a kind the worker knows. A test lists the result (A3).
 
-import { createWorkflowEngine } from '../automation/engine.ts';
+import { createWorkflowEngine, type Engine } from '../automation/engine.ts';
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
@@ -53,6 +53,8 @@ export interface Runtime {
    * from compose.ts and worker.ts); the kind is not in this registry by itself because its ports are the modules'.
    */
   messaging: { send: SendPath | undefined };
+  /** the workflow engine's kinds and `stepStillValid`, which the send path asks just before a workflow's send is made */
+  workflow: Engine;
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -80,7 +82,7 @@ export function buildRuntime(clock: Clock): Runtime {
     impls: reportingImpls,
   });
   const automation = new AutomationRegistry();
-  createWorkflowEngine({
+  const workflow = createWorkflowEngine({
     clock,
     registry,
     bus,
@@ -91,7 +93,7 @@ export function buildRuntime(clock: Clock): Runtime {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined } };
+  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined }, workflow };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };

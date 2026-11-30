@@ -50,7 +50,20 @@ const DAY = 24 * HOUR;
 export type Guard = 'booking_active' | 'not_rebooked';
 export type Step =
   | { id: string; type: 'wait_anchor'; anchor: 'booking.starts_at'; offsetMs: number }
-  | { id: string; type: 'action'; action: ActionKind; guards?: string[]; params?: Record<string, string> }
+  | {
+      id: string;
+      type: 'action';
+      action: ActionKind;
+      guards?: string[];
+      params?: Record<string, string>;
+      /**
+       * This step's own `drop_after` (PADR-051 `05d` 99; A4 (d)): how long after the step became due (the end of the wait
+       * before it, else the run's start) it is still worth running. After that it is dropped and recorded, never run
+       * late. It can only shorten the run's own deadline (the visit for a reminder, the trigger's window for a
+       * follow-up), never extend it. Absent: the run's deadline applies.
+       */
+      dropAfterMs?: number;
+    }
   | ConditionStep;
 
 export interface WorkflowDefinition {
@@ -72,6 +85,13 @@ export const DEFAULT_BREAKER: Breaker = { fixedCapPerHour: 200, baselineMultipli
 export interface ActionRequest {
   /** pass to the vendor as its idempotency key: the same step on the same anchor is the same key */
   key: string;
+  /** the step's id in the definition (ids only; never part of any message) */
+  stepId: string;
+  /**
+   * When the step stops being worth running (its `drop_after`, see `Step.dropAfterMs`), or null when nothing limits it.
+   * A pool-a action hands this to the work it enqueues, so the queue drops it instead of sending late.
+   */
+  dropAfter: Date | null;
   action: ActionKind;
   params: Record<string, string>;
   run: {
@@ -89,7 +109,8 @@ export interface ActionRequest {
     e: { type: string; entityType: string; entityId: string; entityVersion: number },
   ): Promise<string>;
 }
-export type ActionExecutor = (tx: TenantTx, req: ActionRequest) => Promise<void>;
+/** `'handed_off'`: the effect was queued in its own pool (an `ActionDef.pool` 'a' action); the step line says so. */
+export type ActionExecutor = (tx: TenantTx, req: ActionRequest) => Promise<void | 'handed_off'>;
 
 export interface EngineDeps {
   clock: Clock;
@@ -122,6 +143,8 @@ interface RunRow {
   anchor_value: Date | null;
   deadline: Date | null;
   correlation_id: string;
+  created_at: Date;
+  origin: string;
 }
 interface WorkflowRow {
   id: string;
@@ -158,6 +181,9 @@ const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
 const ANCHORS: readonly string[] = ['booking.starts_at'];
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
+/** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
+const MIN_STEP_DROP_MS = 60_000;
+const MAX_STEP_DROP_MS = 365 * DAY;
 const MAX_STEPS = 20;
 
 /**
@@ -202,6 +228,15 @@ export function validateDefinition(
       if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
       if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
         bad('steps.guards', 'unknown');
+      if (
+        s.dropAfterMs !== undefined &&
+        !(
+          Number.isInteger(s.dropAfterMs) &&
+          s.dropAfterMs >= MIN_STEP_DROP_MS &&
+          s.dropAfterMs <= MAX_STEP_DROP_MS
+        )
+      )
+        bad('steps.drop_after_ms', 'invalid');
       // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
       for (const [k, v] of Object.entries(s.params ?? {}))
         if (!CODE.test(k) || typeof v !== 'string' || !(CODE.test(v) || NUMBER.test(v)))
@@ -326,6 +361,15 @@ export async function publishWorkflow(
 export interface Engine {
   eventKind: WorkKind;
   timerKind: WorkKind;
+  /**
+   * Is the step that handed this send off (a pool-a action, PADR-082 point 6) still worth running, right before the
+   * provider is called? `key` is the step's execution key. The timer checked the step's guards when it handed the send
+   * off; pool a may run it much later (a held pool, a retry delay), by which time the visit may be cancelled, rebooked
+   * or moved. False: the guards of the step no longer hold, or the anchor it was made for has moved, or the booking
+   * is held as missing; the send is then dropped, never sent. A key that is not a workflow step's answers true (the
+   * send is not a workflow's to judge).
+   */
+  stepStillValid(tx: TenantTx, key: string): Promise<boolean>;
 }
 
 export function createWorkflowEngine(deps: EngineDeps): Engine {
@@ -369,6 +413,45 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       locationId: b.location_id,
     };
   };
+
+  /**
+   * The first guard of a step that no longer holds, or null when all do. A booking guard on a run without a booking
+   * fails loudly (`booking_not_found`); a module guard missing at run time (not registered in this process) fails closed.
+   * One function for the timer (before it acts) and for `stepStillValid` (just before pool a calls the provider).
+   */
+  const failedGuard = async (
+    tx: TenantTx,
+    entity: { type: string; id: string },
+    guards: readonly string[],
+  ): Promise<string | null> => {
+    // B1: a booking run reads its booking before every action as before (a missing one is an error); any other run (a
+    // Contact, an Inquiry) reads one only when a guard of the step needs it, so it acts without one.
+    const b =
+      entity.type === 'booking' || guards.some((g) => g === 'booking_active' || g === 'not_rebooked')
+        ? await bookingOf(tx, entity.id)
+        : undefined;
+    for (const g of guards) {
+      const mod = GUARDS.includes(g) ? undefined : automation.guard(g);
+      const ok =
+        g === 'booking_active'
+          ? b?.status === 'booked'
+          : g === 'not_rebooked'
+            ? b !== undefined && !b.rebooked
+            : mod
+              ? await mod.check(tx, entity)
+              : false;
+      if (!ok) return g;
+    }
+    return null;
+  };
+  /** PADR-046: an open "missing" or "needs attention" item holds a booking that came from an external system. */
+  const attentionHeld = async (tx: TenantTx, bookingId: string): Promise<boolean> =>
+    (
+      await sql`
+        select 1 from platform.sync_attention_item
+         where booking_id = ${bookingId} and state = 'open' and kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])
+         limit 1`.execute(tx.db)
+    ).rows.length > 0;
 
   const finish = async (
     tx: TenantTx,
@@ -650,12 +733,25 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           );
         }
 
+        // When the step in hand became due: the end of the wait before it, else the start of the run. A step's own
+        // `drop_after` counts from here, so a step held for hours (breaker, allowance, an open attention item) keeps
+        // its original window instead of getting a fresh one at every look.
+        // a sync-origin run waited out its grace hold first (PADR-046): the step's window starts when that ended
+        const graceMs =
+          run.origin === 'sync'
+            ? Math.max(
+                wf.definition.syncGraceMs ?? 0,
+                wf.trigger_event === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
+              )
+            : 0;
+        let dueAt = new Date(new Date(run.created_at).getTime() + graceMs);
         for (let i = run.step_index; i < steps.length; i++) {
           const step = steps[i] as Step;
           if (step.type === 'wait_anchor') {
             const b = await bookingOf(tx, run.entity_id);
             anchor = b.startsAt;
             const due = new Date(anchor.getTime() + step.offsetMs);
+            dueAt = due;
             await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
                       deadline = ${deadlineFor(anchor, step.offsetMs, wf.trigger_event)}, updated_at = ${now}
                       where id = ${run.id}`.execute(tx.db);
@@ -705,49 +801,39 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             });
             return done();
           }
-          const deadline = (
+          const runDeadline = (
             await sql<{ deadline: Date | null }>`
             select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
           ).rows[0]?.deadline;
-          if (deadline && now >= new Date(deadline)) {
+          // the step's own window can only shorten the run's deadline (A4 (d))
+          const ownEnd = step.dropAfterMs !== undefined ? new Date(dueAt.getTime() + step.dropAfterMs) : null;
+          const deadline =
+            runDeadline && ownEnd
+              ? new Date(Math.min(new Date(runDeadline).getTime(), ownEnd.getTime()))
+              : runDeadline
+                ? new Date(runDeadline)
+                : ownEnd;
+          if (deadline && now >= deadline) {
             await recordStep(tx, run.id, step.id, 'expired');
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
           }
-          // B1: a booking run reads its booking before every action as before (a missing one is an error); any other
-          // run (a Contact, an Inquiry) reads one only when a guard of the step needs it, so it acts without one. A
-          // booking guard on a run without a booking fails loudly (booking_not_found).
-          const b =
-            run.entity_type === 'booking' ||
-            (step.guards ?? []).some((g) => g === 'booking_active' || g === 'not_rebooked')
-              ? await bookingOf(tx, run.entity_id)
-              : undefined;
-          for (const g of step.guards ?? []) {
-            // a module guard missing at run time (not registered in this process) fails closed
-            const mod = GUARDS.includes(g) ? undefined : automation.guard(g);
-            const ok =
-              g === 'booking_active'
-                ? b?.status === 'booked'
-                : g === 'not_rebooked'
-                  ? b !== undefined && !b.rebooked
-                  : mod
-                    ? await mod.check(tx, { type: run.entity_type, id: run.entity_id })
-                    : false;
-            if (!ok) {
-              await recordStep(tx, run.id, step.id, g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
-              await finish(tx, run.id, 'exited', g === 'not_rebooked' ? 'rebooked' : 'guard_failed');
-              return done();
-            }
+          const failed = await failedGuard(
+            tx,
+            { type: run.entity_type, id: run.entity_id },
+            (step.guards ?? []) as string[],
+          );
+          if (failed !== null) {
+            const code = failed === 'not_rebooked' ? 'rebooked' : 'guard_failed';
+            await recordStep(tx, run.id, step.id, code);
+            await finish(tx, run.id, 'exited', code);
+            return done();
           }
           // PADR-046 (absence handling): while an open "missing" or "needs attention" item holds a booking that came from
           // an external system, a MESSAGE step waits (the appointment may be gone in Unite, and the patient must not be
           // reminded of a visit nobody has confirmed). The run keeps its deadline: if nobody looks in time it expires.
           if (run.entity_type === 'booking' && step.type === 'action' && step.action.startsWith('send_')) {
-            const held = await sql`
-              select 1 from platform.sync_attention_item
-               where booking_id = ${run.entity_id} and state = 'open' and kind = any(${[...ATTENTION_HOLD_KINDS]}::text[])
-               limit 1`.execute(tx.db);
-            if (held.rows.length > 0) {
+            if (await attentionHeld(tx, run.entity_id)) {
               await recordStep(tx, run.id, step.id, 'held_attention');
               return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
             }
@@ -810,10 +896,24 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 notBefore: new Date(now.getTime() + ALLOWANCE_RECHECK_MS),
               };
             }
-            // the owning module's implementation of the kind, else the engine's executor (B2)
-            const act = automation.actionImpl(step.action) ?? deps.executor;
-            await act(tx, {
+            // the owning module's implementation of the kind, else the engine's executor (B2). A pool-a action (an
+            // external effect, A4 (g)) has NO fallback: with no implementation it would run inline here, in pool b, which
+            // is exactly what its declaration forbids, so it fails loudly instead.
+            const poolA = kindDefs.some((a) => a.pool === 'a');
+            const impl = automation.actionImpl(step.action);
+            if (poolA && !impl)
+              throw new Error(`action ${step.action} runs in pool a and has no implementation`);
+            const act = impl ?? deps.executor;
+            // what the work in pool a may wait: the step's own deadline, and never longer than the action's own expiry
+            // counted from now (a step with no wait before it would otherwise inherit the trigger's window, weeks)
+            const actionEnd = new Date(
+              now.getTime() + Math.min(...kindDefs.map((a) => a.expiry.dropAfterMs), 365 * DAY),
+            );
+            const handOffBy = deadline && deadline < actionEnd ? deadline : actionEnd;
+            const outcome = await act(tx, {
               key,
+              stepId: step.id,
+              dropAfter: poolA ? handOffBy : deadline,
               action: step.action,
               params: step.params ?? {},
               run: {
@@ -841,7 +941,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                       values (${wf.id}, ${run.id}, ${step.id}, ${step.action}, ${key}, ${now})`.execute(
               tx.db,
             );
-            await recordStep(tx, run.id, step.id, 'done');
+            if (poolA && outcome !== 'handed_off')
+              throw new Error(`action ${step.action} runs in pool a and must hand its effect off`);
+            // a pool-a action only QUEUED its effect (it may still be dropped or end unknown there): the line says so,
+            // so run history never claims a message went out
+            await recordStep(tx, run.id, step.id, outcome === 'handed_off' ? 'handed_off' : 'done');
             // counted in the action's own transaction; each warning level is raised once a month, by the action
             // that crosses it (an audit row now; the notice to the tenant's admin arrives with `notify_staff`, M6-10)
             const crossed = await recordAutomationAction(tx, plan, now);
@@ -870,6 +974,35 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     },
   };
 
+  const stepStillValid = async (tx: TenantTx, key: string): Promise<boolean> => {
+    const [runId, stepId, anchorIso] = key.split('|');
+    if (!runId || !stepId || !anchorIso || !/^[0-9a-f-]{36}$/.test(runId)) return true; // not a workflow step's send
+    const rr = await sql<RunRow>`select * from platform.workflow_run where id = ${runId}`.execute(tx.db);
+    const run = rr.rows[0];
+    if (!run) return true;
+    const vr = await sql<{ definition: WorkflowDefinition }>`
+      select definition from platform.workflow_version
+       where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
+    const live = vr.rows[0]
+      ? undefined
+      : (
+          await sql<{ definition: WorkflowDefinition }>`
+            select definition from platform.workflow where id = ${run.workflow_id}`.execute(tx.db)
+        ).rows[0];
+    const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
+    if (!step || step.type !== 'action') return true;
+    // the guards the timer checked when it handed the send off, again, right before the call
+    if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
+      return false;
+    if (run.entity_type === 'booking') {
+      // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is
+      // about a time that no longer exists
+      if (anchorIso !== '-' && ISO((await bookingOf(tx, run.entity_id)).startsAt) !== anchorIso) return false;
+      if (await attentionHeld(tx, run.entity_id)) return false;
+    }
+    return true;
+  };
+
   registry.register(eventKind);
   registry.register(timerKind);
   const types = new Set(automation.triggers().map((t) => t.eventType));
@@ -881,5 +1014,5 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   automation.onTriggerRegistered((t) => {
     if (!eventTypes.includes(t.eventType)) eventTypes.push(t.eventType);
   });
-  return { eventKind, timerKind };
+  return { eventKind, timerKind, stepStillValid };
 }

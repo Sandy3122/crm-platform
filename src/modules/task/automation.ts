@@ -168,6 +168,8 @@ export function registerTaskAutomation(
     guards: ['record_state'],
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',
+    // a Task is an internal effect, idempotent on the execution key in the Task module's own transaction (PADR-082 pt 5)
+    pool: 'b',
     writesVia: 'tasks',
     // the route that makes a Task by hand needs this (routes.ts); a publisher must hold it too, tenant-wide
     permissions: ['tasks.manage'],
