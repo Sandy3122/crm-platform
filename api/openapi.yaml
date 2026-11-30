@@ -5911,6 +5911,44 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/breakdown/inquiries:
+    get:
+      operationId: getInquiryFieldBreakdown
+      tags: [Reports]
+      summary: One custom field of the leads, counted by value
+      description: >
+        Needs `reports.view`. Counts how many leads created in the months `from` to `to` (first-of-month dates, UTC, at most 36
+        months) hold each value of ONE choice or yes/no custom field, over the leads the caller may open (their Locations for
+        both `reports.view` and `inquiries.view`; a held Contact's leads are left out without `retention_hold.view`). Only a
+        field marked filterable (400 otherwise) and only a choice or yes/no field (400 for other types). A field the caller
+        cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another
+        tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an
+        archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit:
+        `data_as_of` is the moment of the read.
+      parameters:
+        - name: field_id
+          in: query
+          required: true
+          schema: { type: string, maxLength: 200 }
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The counts, or `omitted`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FieldBreakdown' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9847,6 +9885,37 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/ActivityByOriginRow' }
+    FieldBreakdownValue:
+      type: object
+      required: [value, label, retired, count]
+      additionalProperties: false
+      properties:
+        value:
+          oneOf: [{ type: string }, { type: boolean }]
+        label: { type: [string, 'null'] }
+        retired: { type: boolean }
+        count: { type: integer }
+    FieldBreakdown:
+      type: object
+      required: [data_as_of, omitted, field, total, with_value, not_set, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: string }
+        omitted: { type: boolean }
+        field:
+          type: [object, 'null']
+          required: [id, label, type]
+          additionalProperties: false
+          properties:
+            id: { type: string }
+            label: { type: string }
+            type: { type: string }
+        total: { type: integer }
+        with_value: { type: integer }
+        not_set: { type: integer }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/FieldBreakdownValue' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]

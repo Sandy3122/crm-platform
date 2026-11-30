@@ -10,8 +10,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import { sql } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import {
+  breakdownFieldIndex,
   catalogueFor,
   catalogueId,
   type FieldDefinition,
@@ -22,6 +24,7 @@ import {
 } from '../../platform/fields/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
+import { parseMonthRange } from '../../platform/http/routes/reports.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import { drillDownFunnel, type Reporting, STEPS } from '../../platform/reporting/index.ts';
@@ -36,6 +39,7 @@ import {
   heldVisibleTo,
   projectCustomValues,
 } from '../contact/index.ts';
+import { bothLocations, createdWindow } from './breakdown.ts';
 import { getBulkJob, listBulkItems, parseBulkStage, previewBulkStage, startBulkStage } from './bulk.ts';
 import {
   createInquiry,
@@ -696,6 +700,110 @@ export function registerInquiryRoutes(
           next_cursor: used < candidates.length && last ? encodeCursor(last.id) : null,
         };
       }),
+  );
+
+  // A custom field's values, counted over the leads created in the months asked for (M7-12; PADR-052 05d 211-216): one choice
+  // or yes/no field at a time, only a field marked filterable. Counted over the leads the viewer may open (Location scope of
+  // `reports.view` AND `inquiries.view`, a held Contact's leads left out without `retention_hold.view`). A field the viewer
+  // cannot read is `omitted`, the same answer as a field that does not exist. Read live under a 10 s limit.
+  app.get<{ Querystring: { field_id: string; from: string; to: string } }>(
+    '/v1/reports/breakdown/inquiries',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          required: ['field_id', 'from', 'to'],
+          additionalProperties: false,
+          properties: {
+            field_id: ID,
+            from: { type: 'string', minLength: 10, maxLength: 10 },
+            to: { type: 'string', minLength: 10, maxLength: 10 },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'omitted', 'field', 'total', 'with_value', 'not_set', 'data'],
+            properties: {
+              data_as_of: { type: 'string' },
+              omitted: { type: 'boolean' },
+              field: {
+                type: ['object', 'null'],
+                properties: { id: { type: 'string' }, label: { type: 'string' }, type: { type: 'string' } },
+              },
+              total: { type: 'integer' },
+              with_value: { type: 'integer' },
+              not_set: { type: 'integer' },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['value', 'label', 'retired', 'count'],
+                  properties: {
+                    value: { type: ['string', 'boolean'] },
+                    label: { type: ['string', 'null'] },
+                    retired: { type: 'boolean' },
+                    count: { type: 'integer' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return pipeline.run(req, async (p) => {
+        const grants = await p.access.grants();
+        if (!grants.hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const asOf = clock.now().toISOString();
+        const none = {
+          data_as_of: asOf,
+          omitted: true,
+          field: null,
+          total: 0,
+          with_value: 0,
+          not_set: 0,
+          data: [],
+        };
+        // the whole read runs under the 10 s limit (local to this transaction), the candidate query included
+        await sql`select pg_catalog.set_config('statement_timeout', '10s', true)`.execute(p.tx.db);
+        // the leads the viewer may open, created in the months asked for
+        const reportScope = grants.locations('reports.view');
+        const scope = bothLocations(
+          reportScope === 'all' ? 'all' : reportScope === 'none' ? [] : reportScope.locationIds,
+          await locationsOf(p),
+        );
+        const ids =
+          scope !== 'all' && scope.length === 0
+            ? []
+            : await visibleInquiryIds(p.tx, { locations: scope, created: createdWindow(range) }, grants);
+        const b = await breakdownFieldIndex(p.tx, {
+          entityType: 'inquiry',
+          fieldId: req.query.field_id,
+          grants,
+          recordIds: ids,
+        });
+        if (b.kind === 'omitted') return none;
+        if (b.kind === 'not_filterable' || b.kind === 'unsupported_type')
+          return bad('field_id', b.kind === 'not_filterable' ? 'not_filterable' : 'unsupported_type');
+        const labels = new Map(b.def.options.map((o) => [o.id, o]));
+        return {
+          data_as_of: asOf,
+          omitted: false,
+          field: { id: b.def.id, label: b.def.label, type: b.def.type },
+          total: ids.length,
+          with_value: b.withValue,
+          not_set: ids.length - b.withValue,
+          data: b.counts.map((c) => {
+            const o = typeof c.value === 'string' ? labels.get(c.value) : undefined;
+            return { value: c.value, label: o?.label ?? null, retired: o?.retired ?? false, count: c.count };
+          }),
+        };
+      });
+    },
   );
 
   interface CreateBody {
