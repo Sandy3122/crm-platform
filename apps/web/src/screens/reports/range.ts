@@ -78,6 +78,50 @@ export function fromMonthInput(value: string): string | null {
   return m ? `${m[1]}-${m[2]}-01` : null;
 }
 
+/**
+ * What the address holds after a change: `from` and `to` (a valid range) and `month` (a first-of-month date), and
+ * nothing else. Any other key that was in the address is dropped, so nothing can ride along in it.
+ */
+export function addressParams(
+  prev: { get(name: string): string | null },
+  change: { from?: string; to?: string; month?: string },
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const from = change.from ?? prev.get('from');
+  const to = change.to ?? prev.get('to');
+  if (from && to && checkRange(from, to) === null) {
+    out.from = from;
+    out.to = to;
+  }
+  const month = change.month ?? prev.get('month');
+  if (month && index(month) !== null) out.month = month;
+  return out;
+}
+
+/** The month before the one that holds `now`: the last month that is over (the referral report's default). */
+export function lastFinishedMonth(now: Date): string {
+  return fromIndex((index(monthOf(now)) ?? 0) - 1);
+}
+
+/** A month is finished when it is before the month that holds `now`. Only a finished month can be closed. */
+export function isFinishedMonth(month: string, now: Date): boolean {
+  const m = index(month);
+  const current = index(monthOf(now));
+  return m !== null && current !== null && m < current;
+}
+
+/**
+ * The month in the address (`month`), or the last finished month when it is missing, not a first-of-month date or
+ * after the current month. The current month may be looked at (it is open and cannot be closed).
+ */
+export function referralMonthFromParams(params: { get(name: string): string | null }, now: Date): string {
+  const value = params.get('month');
+  const m = value ? index(value) : null;
+  const current = index(monthOf(now));
+  if (value && m !== null && current !== null && m <= current) return value;
+  return lastFinishedMonth(now);
+}
+
 /** The month a cell holds, as `{ year, month }` for a label (month 1 to 12); null when it is not a month. */
 export function monthParts(period: string): { year: number; month: number } | null {
   const m = FIRST_OF_MONTH.exec(period);

@@ -459,3 +459,24 @@ test.describe('accessibility in light, dark and right-to-left', () => {
     });
   }
 });
+
+// M7-14: the Reports screen links to one tab of this screen (`?tab=`); only this screen's own tab ids count.
+test.describe('the tab in the address', () => {
+  test('a tab id opens that tab; picking another tab changes the address to that id and nothing else', async ({ page }) => {
+    await open(page, populated(), tenants[0], `${PATH}?tab=rebooking`);
+    await expect(tab(page, 'Possible rebooking')).toHaveAttribute('aria-selected', 'true');
+    await expect(rows(page)).toHaveCount(1);
+    await tab(page, 'Missing in Unite').click();
+    await expect.poll(() => new URL(page.url()).search).toBe('?tab=missing');
+    await tab(page, 'All').click();
+    await expect.poll(() => new URL(page.url()).search).toBe('');
+  });
+
+  test('a value that is not a tab id is ignored: the all tab, and no markup or text is read', async ({ page }) => {
+    for (const bad of ['nope', '%3Cb%3Ex%3C%2Fb%3E', 'Missing', 'needs_attention']) {
+      await open(page, populated(), tenants[0], `${PATH}?tab=${bad}`);
+      await expect(tab(page, 'All')).toHaveAttribute('aria-selected', 'true');
+      await expect(rows(page)).toHaveCount(10);
+    }
+  });
+});

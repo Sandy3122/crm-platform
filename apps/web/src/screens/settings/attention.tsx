@@ -13,7 +13,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CircleAlert, ListChecks } from 'lucide-react';
 import { type Key, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -48,6 +48,7 @@ import {
   resolutionsFor,
   TABS,
   type TabId,
+  tabFromParam,
 } from './attention-rules';
 import {
   actionLabel,
@@ -288,7 +289,10 @@ function LocationFilter({
 
 export function Component() {
   const [state, setState] = useState<ItemState>('open');
-  const [tab, setTab] = useState<TabId>('all');
+  // the tab is in the address (`?tab=`, a tab id and nothing else) so another screen can link to one tab
+  const [params, setParams] = useSearchParams();
+  const tab = tabFromParam(params.get('tab'));
+  const setTab = (next: TabId) => setParams(next === 'all' ? {} : { tab: next }, { replace: true });
   const [locationId, setLocationId] = useState<string>(ALL_LOCATIONS);
   const [note, setNote] = useState<string | null>(null);
   const lookup = useLocations();

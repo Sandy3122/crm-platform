@@ -57,6 +57,14 @@ const TAB_OF: Record<Kind, Exclude<TabId, 'all'>> = {
 
 export const tabOf = (kind: Kind): Exclude<TabId, 'all'> => TAB_OF[kind];
 
+/**
+ * The tab in the address (`?tab=`), for a link from another screen. Only this screen's own tab ids count; anything
+ * else (a missing value, another word, markup) is the "all" tab. Nothing but a tab id is ever in the address.
+ */
+export function tabFromParam(value: string | null): TabId {
+  return TABS.find((id) => id === value) ?? 'all';
+}
+
 export const inTab = (kind: Kind, tab: TabId): boolean => tab === 'all' || TAB_OF[kind] === tab;
 
 /** How many items each tab holds (the "all" tab holds them all). */

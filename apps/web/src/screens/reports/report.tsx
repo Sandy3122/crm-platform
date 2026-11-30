@@ -1,5 +1,7 @@
-// /reports: the funnel by Location and month, the funnel by source, and the records behind each count (M7-13).
-// The months shown are the only thing in the address (`from` and `to`, first-of-month dates). Every section loads on
+// /reports: the funnel by Location and month, the funnel by source, and the records behind each count (M7-13); then
+// outcomes, the referral report, the queues and workflow runs (M7-14).
+// The months shown are the only thing in the address (`from` and `to`, first-of-month dates, and `month`, the referral
+// report's month once someone picks one). Every section loads on
 // its own: one that is refused or fails says so in its own place and the others still draw. The page title is the
 // route's fixed one (nav/routes.tsx), never data from the screen. No money appears anywhere on this screen.
 import { useEffect, useRef, useState } from 'react';
@@ -12,15 +14,21 @@ import { SourceSection } from './by-source';
 import type { CellRef } from './data';
 import { CellSheet } from './drill';
 import { FunnelSection } from './funnel';
+import { OutcomesSection } from './outcomes';
+import { QueuesSection } from './queues';
 import {
+  addressParams,
   checkRange,
   fromMonthInput,
   type MonthRange,
   type RangeProblem,
   rangeFromParams,
+  referralMonthFromParams,
   toMonthInput,
 } from './range';
+import { ReferralSection } from './referrals';
 import { rangeProblemWord, reportsIntro } from './words';
+import { WorkflowsSection } from './workflows';
 
 export function Component() {
   const [params, setParams] = useSearchParams();
@@ -31,9 +39,16 @@ export function Component() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const trigger = useRef<HTMLElement | null>(null);
 
+  const referralMonth = referralMonthFromParams(params, now);
+
+  // the address is rebuilt with `from`, `to` and `month` only: any other key is dropped (addressParams)
   const apply = (next: MonthRange) => {
     if (next.from === range.from && next.to === range.to && params.get('from') && params.get('to')) return;
-    setParams({ from: next.from, to: next.to }, { replace: true });
+    setParams(addressParams(params, { from: next.from, to: next.to }), { replace: true });
+  };
+  const applyMonth = (month: string) => {
+    if (month === referralMonth && params.get('month')) return;
+    setParams(addressParams(params, { month }), { replace: true });
   };
 
   return (
@@ -50,6 +65,10 @@ export function Component() {
           }}
         />
         <SourceSection range={range} />
+        <OutcomesSection range={range} />
+        <ReferralSection month={referralMonth} now={now} onMonth={applyMonth} />
+        <QueuesSection />
+        <WorkflowsSection range={range} />
       </div>
       <CellSheet
         cell={cell}

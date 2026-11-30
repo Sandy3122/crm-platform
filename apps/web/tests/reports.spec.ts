@@ -503,7 +503,7 @@ test.describe('privacy and the page frame', () => {
     expect(await page.title()).not.toMatch(/Marina|Deira|Test stage|\d{4}-\d{2}/);
     const stored = await storageText(page);
     expect(stored).not.toMatch(/Marina|Deira|reports|Test stage/i);
-    for (const search of requests) expect(search).toMatch(/^\?[a-z_]+=[\w:.-]+(&[a-z_]+=[\w:.-]+)*$/);
+    for (const search of requests) expect(search).toMatch(/^(\?[a-z_]+=[\w:.-]+(&[a-z_]+=[\w:.-]+)*)?$/); // the queues read has no query at all
     expect(page.url()).not.toMatch(/Marina|Deira/);
   });
 

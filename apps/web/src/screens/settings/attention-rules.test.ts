@@ -9,6 +9,7 @@ import {
   KINDS,
   needsConfirm,
   resolutionsFor,
+  tabFromParam,
   tabOf,
 } from './attention-rules';
 
@@ -104,5 +105,16 @@ describe('ids', () => {
     expect(isId('01900000-0000-7000-8000-e00000000001')).toBe(true);
     expect(isId('test.person@example.test')).toBe(false);
     expect(isId(null)).toBe(false);
+  });
+});
+
+describe('the tab in the address', () => {
+  it("takes only this screen's own tab ids; anything else is the all tab", () => {
+    for (const id of ['all', 'missing', 'decision', 'rebooking', 'unknown', 'other']) {
+      expect(tabFromParam(id)).toBe(id);
+    }
+    for (const bad of [null, '', 'Missing', 'missing ', '<b>x</b>', 'needs_attention', '../x']) {
+      expect(tabFromParam(bad)).toBe('all');
+    }
   });
 });
