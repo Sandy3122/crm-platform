@@ -779,7 +779,7 @@ No outside facts used. Repository only: claude/14 line 53; 05e lines 47 and 52; 
 - Design the seam now: the ready scanner source.
 - Restored with the external identity provider (not on a measurement trigger).
 
-## 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, PROPOSED, awaiting the owner)
+## 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, ACCEPTED by the owner 2026-11-30 as the interim, Alternative C)
 
 Status: PROPOSED, awaiting the owner (drafted 2026-11-14 after the independent M2 review, which found this a medium: an accepted decision changed without a record). Amends PADR-033 (05b lines 420, 421 and 425; ACCEPTED 2026-10-14, consolidated reading 05e §4 row 033). Refines PADR-008 and PADR-016 (module boundaries) for this one projection. Under 05f > 05e > Part 2 it governs once accepted.
 
@@ -1721,7 +1721,7 @@ A per-plan retention setting or a cold archive can replace the constants behind 
 
 ## 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the owner)
 
-Status: PROPOSED (drafted 2026-11-30 for M7-12 by the decision-recorder, after the build was merged in PR #125). The route is in `main` and runs under this draft; it is not an accepted decision.
+Status: ACCEPTED by the owner on 2026-11-30 (multiple-choice answer "Accept as interim"; drafted by the decision-recorder after the build was merged in PR #125). Alternative C is chosen: the route stays on the typed index. Still to build before the next release to `prod` (points 3b to 3d): the timeout problem code, and refusing `filterable` on an existing field until the index backfill exists. Point 3a (one breakdown per user) is built, using the existing `rate_limited` 429 instead of a new code.
 - It amends 05e §11.1 item 4 (05e:277, accepted 2026-10-15), PADR-052 at 05d:211 and 05d:214, and the PADR-034 Stage 04 note at 05b:460.
 - It refines PADR-004 (the typed index table) and PADR-036 (field visibility in breakdowns).
 
@@ -1794,9 +1794,58 @@ Build for launch: points 1 to 5. Design the seam now: the read view and the inde
 
 Owner question: accept the typed index table as the interim source, provided the one-per-user guard, the timeout code and "filterable only when the field is created" ship before the next release to `prod` (recommended)? Or hold the route until the read view is built in migration 000044+? Suggested names and numbers (`report_in_progress`, `report_timeout`, 503, 2 s) are proposals, not decided.
 
-## 20. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved view filtered by tag (REFINEMENT, PROPOSED, awaiting the owner)
+## 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer to Q-018)
 
-Status: PROPOSED (drafted 2026-11-30 for M6-10 by the decision-recorder). Not built. The action kind `tag_or_list` stays declared without an implementation, so a step that names it still fails loudly into the dead letters. Next free decision number after this one: **PADR-087**.
+Status: ACCEPTED by the owner on 2026-11-30 (multiple-choice answer "Hidden until verified", in the M7 session). Governs M7-16 and every report that could show money. Does not change PADR-052's rules on revenue (omitted, never 0; `revenue.view` per Location); it adds the missing rule for the period before the finance link is verified.
+
+### Decision
+
+1. **No revenue number is shown, computed for display, or sent by any report route for a tenant whose finance link is not verified.** The platform switch `reports.revenueVisible` stays off by default and is the first gate; `revenue.view` per Location is the second (unchanged).
+2. **There is no "estimated" mode and no per-clinic choice** at this stage. A report either omits revenue entirely or, once the link is verified and the switch is on for the tenant, shows it as PADR-052 says.
+3. **M7-16 is built behind the switch, hidden:** the link-method split (how a visit was linked to an invoice), the unattributed-revenue row and lifetime value are computed and tested with the switch on, and are never reachable with the switch off (routes answer as if the field did not exist: the key is absent, never null or 0).
+4. **What "verified" means** is set when the Unite finance link is built (the future production consumer); until then nothing turns the switch on.
+
+### Problem/Context
+
+Q-018 asked how revenue should show before the finance link is verified: hidden, "estimated", or the clinic's choice. The finance source (`rv_invoice_visit`) is a stub until the link exists, and the live Unite finance endpoint is consume-once and must not be called from anywhere but the future production consumer.
+
+### Alternatives
+
+- **Shown as "estimated".** Managers see a figure early, but a wrong money number in a dashboard is trusted anyway; the label does not stop decisions on it.
+- **Each clinic chooses.** More flexible, but one more setting to build, test and explain, and the unsafe choice is one click away.
+- **Hidden until verified (chosen).** Safest; costs nothing to build because the switch already exists.
+
+### Reason
+
+A figure that may be wrong is worse than no figure in a reporting screen. The switch already exists and is off, so the decision costs no new setting.
+
+### Trade-offs
+
+Managers see counts but no money until the finance link is verified. The hidden revenue paths are built and tested but can only be exercised with the switch on in tests.
+
+### Risks
+
+Code that is never visible can rot: the tests that turn the switch on are the guard (revenue omitted on every path with the switch off, present and correct with it on). The wiring that turns the switch on per tenant is not built and belongs to the finance-link work.
+
+### Operational Impact
+
+None while the switch is off. Turning it on for a tenant later is an owner action and needs the verified link.
+
+### Security/Scalability Impact
+
+Money figures are financial data: omitted by default reduces exposure. Two-tenant tests apply to every revenue path.
+
+### Future Migration Path
+
+When the finance link is verified for a tenant, the switch is set for that tenant (a per-tenant setting, to be designed with the finance link) and the reports start to show revenue under `revenue.view`. An "estimated" mode can be added by a later decision.
+
+### Sources
+
+Owner answer to Q-018, 2026-11-30; PADR-052 (`05d` 178-266, revenue omitted never 0); `docs/build/TASKS-M7.md` M7-16; `docs/status/M7-CLOSE.md` owner list item 1.
+
+## 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved view filtered by tag (REFINEMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED (drafted 2026-11-30 for M6-10 by the decision-recorder). Not built. The action kind `tag_or_list` stays declared without an implementation, so a step that names it still fails loudly into the dead letters. Next free decision number after this one: **PADR-088** (PADR-087 is §20).
 - Refines PADR-051 (`05d` 92: "add or remove a tag or list membership"; `05d` 90: conditions).
 - Refines PADR-064 (`05e` 293: "an audience from a saved list filter") and the saved views of M1-15 (migration 000027, `platform.saved_view`).
 - Overrides no accepted text. It reads `05d` 92 the way `05e` 293 already points to. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
@@ -1859,6 +1908,6 @@ A static list entity can be added behind the same action kind; Inquiry tags can 
 - After `05d` 92: "A tag is a Contact tag from the tenant's closed list of tag definitions, owned by the Contact module and governed by `contacts.manage`; a 'list' is a saved view filtered by tag, so list membership means carrying that tag (PADR-086)."
 - After `05d` 90: "Catalogue condition 'Contact has tag' (PADR-086), failing closed on a retired or missing tag."
 - After claude/14 277: "Ledsak groups or tags map to tag definitions created by the admin (PADR-086)."
-- The "Next number" line in `AGENTS.md` (stale: it still says PADR-085, which is taken) becomes **PADR-087** (an owner-approved edit, not done here).
+- The "Next number" line in `AGENTS.md` (stale: it still says PADR-085, which is taken) becomes **PADR-088** (an owner-approved edit, not done here).
 
 **Owner question:** accept that "tag or list membership" means a Contact tag from the clinic's own tag list, with a "list" being a saved view filtered by that tag (recommended)? Or use a yes/no custom field per tag, which needs no migration but loses tags on a merge?

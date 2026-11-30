@@ -55,17 +55,17 @@ by origin. Open: (d), (e), (f), the invoice source.
 
 ## Owner list
 
-1. **Q-018:** how revenue shows before the finance link is verified (hidden, "estimated", the tenant's choice). Nothing turns the
-   platform switch on; a decision record (next free PADR number) is needed first.
+1. **Q-018 ANSWERED 2026-11-30:** revenue stays hidden until the finance link is verified (PADR-087, accepted). M7-16 is built behind the switch.
+   (Was: how revenue shows before the finance link is verified.) Nothing turns the
+   platform switch on until the finance link is verified.
 2. The own-words check "Analytics" was not asked: recorded as not counted.
 3. A server-side report cache store: now, or on a measured need.
 4. **Referrer names in the referral report:** no API returns them, so the screen says "Referrer 1, 2, ..." in table order. Decide:
    the API returns a display name for viewers who may read the Contact, or a stable label.
 5. **"Close a month of the referral report"** added to the list of actions that ask first (`docs/ui/DESIGN_SYSTEM.md`): confirm. The Close
    button shows to anyone who can read the report because the client has no permission source; the server answers 403.
-6. Migrations 000043 and 000044 were committed by the M7 session under the owner's session-wide go-ahead for this session (after `migration-reviewer`; 000044 only appends three columns to a view);
-   AGENTS.md lists `db:commit` as the owner's decision, so the owner should look at it and confirm: a committed migration cannot be
-   edited (the two plain, non-concurrent indexes are the thing to check). The next free number is 000045 (the M6 session had no migration in flight when asked; it did not answer).
+6. **Migrations 000043 and 000044 CONFIRMED by the owner 2026-11-30** (committed earlier under the session-wide go-ahead, after
+   `migration-reviewer`).
 7. Known load flakes (pass alone): `test/workflow-lifecycle.test.ts` "a run started on version 1 keeps running version 1..." (M6; it
    seems to rely on a consumer finishing before the republish) and the A1 "404 timing within noise" test under heavy load; seven
    Playwright tests in a full run. In a git worktree whose `node_modules` is a link, fonts answer 403 and one console-error test fails.
@@ -75,7 +75,8 @@ by origin. Open: (d), (e), (f), the invoice source.
    26 hours behind while `pending` is false); a cell never computed has no row (absent, not pending); an ETag is also set on a
    request that later errors; the thread queue copies the list's visibility rule instead of sharing one predicate.
 
-10. **M7-12 deviation:** it reads the field index directly instead of a published view (PADR-034 / PADR-052). The proposed amendment is
+10. **M7-12 deviation ACCEPTED as an interim 2026-11-30 (PADR-085, accepted).** Still to build before the next release to `prod`: a problem
+    code for a read cancelled at 10 s, and refusing `filterable` on an existing field until an index backfill exists. Original note: it reads the field index directly instead of a published view (PADR-034 / PADR-052). The proposed amendment is
     PADR-085 (`docs/decisions/05f_*.md` section 19, status PROPOSED); it also names the missing index backfill (a field made
     filterable later undercounts) and that the 10 s limit is per statement; accept it as an interim with a measured trigger, or build the view in a migration.
 
