@@ -877,6 +877,13 @@ export interface RollupTable {
   data_as_of: Timestamp;
 }
 
+export interface RollupServedTable {
+  tenant_id: TenantId;
+  kind: string;
+  served_version: number;
+  switched_at: Timestamp;
+}
+
 export interface RollupDirtyTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -1778,6 +1785,7 @@ export interface DB {
   'platform.invoice': InvoiceTable;
   'platform.rollup': RollupTable;
   'platform.rollup_dirty': RollupDirtyTable;
+  'platform.rollup_served': RollupServedTable;
   'platform.referral_close': ReferralCloseTable;
   'platform.referral_adjustment': ReferralAdjustmentTable;
   'platform.slot_reservation': SlotReservationTable;
