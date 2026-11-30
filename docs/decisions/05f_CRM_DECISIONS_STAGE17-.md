@@ -1793,3 +1793,72 @@ Build for launch: points 1 to 5. Design the seam now: the read view and the inde
 - 05e:277: "one breakdown per user at a time (a second request answers `report_in_progress`), a limit of 10 s per statement (a cancelled statement answers `report_timeout`), not cached until the source carries a data watermark (PADR-085)".
 
 Owner question: accept the typed index table as the interim source, provided the one-per-user guard, the timeout code and "filterable only when the field is created" ship before the next release to `prod` (recommended)? Or hold the route until the read view is built in migration 000044+? Suggested names and numbers (`report_in_progress`, `report_timeout`, 503, 2 s) are proposals, not decided.
+
+## 20. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved view filtered by tag (REFINEMENT, PROPOSED, awaiting the owner)
+
+Status: PROPOSED (drafted 2026-11-30 for M6-10 by the decision-recorder). Not built. The action kind `tag_or_list` stays declared without an implementation, so a step that names it still fails loudly into the dead letters. Next free decision number after this one: **PADR-087**.
+- Refines PADR-051 (`05d` 92: "add or remove a tag or list membership"; `05d` 90: conditions).
+- Refines PADR-064 (`05e` 293: "an audience from a saved list filter") and the saved views of M1-15 (migration 000027, `platform.saved_view`).
+- Overrides no accepted text. It reads `05d` 92 the way `05e` 293 already points to. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
+
+### What accepted text already decides
+- **PADR-051** (`05d` 92) names the action but no entity, module, permission or record type. It says every action "writes through the owning module's interface with origin `automation`" (`05d` 93) and a step's execution key is its idempotency key (`05d` 103).
+- **PADR-064** (`05e` 293): a campaign audience is "a saved list filter". So an audience is a filter, not a list that people are added to.
+- **The launch plan** names a use: T10(a) "add to 'lapsed'" and T10(b) "send to a saved view or list" (claude/14 248); the Ledsak mapping row "Groups or tags -> Tags or lists, only if wanted" (claude/14 277).
+- **Not decided anywhere:** which module owns a tag, which permission covers it, whether it applies to Contacts, Inquiries or both. This record decides those three points.
+
+### Decision
+1. **A tag is a label from a closed list that the tenant keeps.** Two tenant tables owned by the Contact module: `contact.tag_definition` (id, `code`, a display `label`, `retired`; the code is unique per tenant) and `contact.contact_tag` (tenant_id, contact_id, tag_id, added_at, added_by_origin; unique on tenant, contact, tag). Standard row-level security on both, `tenant_id` NOT NULL with the context default, every unique constraint including `tenant_id`. Staff and workflows only attach or remove an existing tag **id**: nobody types text onto a Contact, so no free text and no personal data can be stored through a tag. A definition is never deleted while a Contact carries it.
+2. **Contacts only.** Inquiries get no tags (stage, source, lost reason and choice fields already describe an Inquiry).
+3. **Permission.** Attaching or removing a tag by hand needs `contacts.manage`. Managing definitions uses the tenant-settings permission the admin screens already use. No new permission. A tag is visible to exactly whoever can see the Contact.
+4. **The workflow action `tag_or_list`.** Params: `op` (`add` or `remove`) and `tag_id` (a uuid, the one id-type param, as `assign` does with `role_id`); the tag must exist and not be retired, checked at publish. It writes through the Contact module with origin `automation`; the execution key makes it idempotent. It declares `entityTypes` and resolves the Contact from a Contact run, an Inquiry run or a booking run's attendees. Publishing needs `contacts.manage` (the escalation rule, `05d` 135). Adding a present tag or removing an absent one changes nothing and emits nothing (`05d` 87); a retired tag cannot be added (`tag_retired`). A Contact under a retention hold, merged away or erased gets no tag.
+5. **Change feed, events, audit.** A real change raises the Contact's version, writes an `updated` feed entry (ids and versions) and the event `contact.tags_changed`. The audit row holds ids only, never the label. Restore, migration and import emit no events.
+6. **Merge and erasure.** A merge moves the loser's tags to the survivor as a union, in the merge transaction. Erasure deletes the person's `contact_tag` rows in the erasure transaction; definitions stay (tenant configuration).
+7. **A tag can be read.** The Contact list accepts a "has tag / has not tag" filter; a saved view stores it (its `filters` JSON needs no migration); the workflow catalogue gains the condition "Contact has tag X", failing closed on a retired or missing tag (`05d` 90).
+8. **A "list" is a saved view filtered by tag.** "Add or remove list membership" means adding or removing the tag the list is filtered on. A campaign (PADR-064) uses such a saved view as its audience, with its consent and category rules on top. No list entity is built.
+9. **Import.** Ledsak groups or tags map, if the tenant wants them, to definitions the admin creates in the mapping step; imported tags carry origin `import` and emit no events.
+10. **Limits** (mentor defaults, platform constants, through the one plan-limit check): 200 definitions per tenant, 50 tags per Contact; over a limit is refused with a clear problem code.
+11. **Migration.** One expand-only migration (000045): the two tables, indexes on (tenant, tag) and (tenant, contact), `protect_tenant_table`, grants for `crm_app` (select, insert, delete on `contact_tag`; select, insert, update of label and retired on `tag_definition`). No existing table changes. The `migration-reviewer` reviews it; **the owner commits it** (`npm run db:commit`).
+
+### Problem/Context
+PADR-051 lists the action "add or remove a tag or list membership" and the registry declares `tag_or_list`, but no tag or list table exists in `src/` or `migrations/`, and no accepted text says who owns a tag, which permission covers it or which records it applies to. T10(a) and (b) of the starter set need it. Saved views exist but store a filter, not members. The missing piece is a small label on a Contact that a filter can read.
+
+### Alternatives
+- **A. Contact tags in the Contact module, lists as saved views filtered by tag (recommended).** A tag describes a person, so the module that owns the person owns it; merge, erasure, visibility and the feed follow rules already tested. Fits PADR-064. One small migration.
+- **B. A yes/no custom field per tag, `tag_or_list` as another name for `change_field`.** No migration, and filters, saved views and erasure classes already exist. Not chosen: a merge keeps only the survivor's field values, so the loser's tags would be lost silently; each tag uses a custom field slot and turns labels into schema; it changes `05d` 92 from a tag action into a field change (an amendment). It stays the fallback if the owner wants no migration now.
+- **C. A platform-wide tag on any record (entity type + id).** One feature for every record type. Rejected: Platform would own data about other modules' records, no foreign key means a merge and erasure hook per module, and it adds a second visibility path.
+- **D. Tags plus a static list entity with members now.** Matches the words literally. Rejected for launch: PADR-064 defines an audience as a saved filter, so nothing reads a static list; a list entity can come later behind the same action kind.
+- **E. Free-text tags typed by staff.** Fastest. Rejected: free text can carry names, numbers or clinical notes into an unprotected place, and spelling variants break filters.
+- **F. Tags on Inquiries as well.** Not now: stages and choice fields already cover lead states; it can be added later as the Inquiry module's own table.
+
+### Reason
+A tag describes a person, and every rule a person needs already lives in the Contact module. A closed list of ids keeps personal data out by design, not by review. Reading "list" as "a saved view filtered by tag" is what PADR-064 already implies, gives T10 its full form with one entity and leaves no unbuilt launch item.
+
+### Trade-offs
+Admins must create a tag before it can be used (slower than free text, but safe). A hand-picked static list is only possible by tagging each person (fine at clinic scale). No tags on Inquiries, Deals or Tasks. One migration and one owner commit are needed, and M6-10 cannot close without them. A tag change raises the Contact's version, so a client with an older version gets 412 on its next PATCH.
+
+### Risks
+- **A label with health meaning.** An admin can name a tag after a condition. Mitigations: tags show only to whoever can see the Contact, are never insertable into patient-facing templates (`05d` 132), the feed, events, logs and audit carry ids only, and the admin screen warns that tags are for operational labels. A "sensitive" class is left open and not built.
+- **Chained workflows.** A tag change by automation starts no workflow unless it opted in (`05d` 107); no "tag added" trigger is added here.
+- **Silent loss on merge or a missed erasure** if those steps forget the new table: closed by a merge test and an erasure test in the same task, and the table goes on the erasure coverage list.
+- **Mixed fleet during a deploy:** an older worker has no executor, so the step dead-letters as today (minutes).
+
+### Operational Impact
+Logs carry codes and counts only (`contact.tag_added`, `contact.tag_removed`, `no_change`, `tag_retired`). No new work kind, no scheduled job. Admins get a small definitions screen; staff get tag chips on the Contact and a filter on the Contact list.
+
+### Security/Scalability Impact
+Both tables are under the standard policy and reached only through `withTenant`. Another tenant's tag id answers like an unknown one. Isolation tests cover the tables, the filter route, the action and the condition with data in two tenants. The filter is an indexed existence check; at 50 tags per Contact and clinic-sized tenants it stays small.
+
+### Future Migration Path
+A static list entity can be added behind the same action kind; Inquiry tags can be added as that module's own table; a sensitive class, a "tag added" trigger and Meta Custom Audience export are later options. Each is additive: the tables and the action contract do not change.
+
+### Sources (all read 2026-11-30; no outside facts used)
+`05d` 79-138 (mainly 87, 88, 90, 92, 93, 100, 103, 107, 120-121, 132, 135); `05e` 293, 296-297, 316; claude/14 233, 248, 251, 277, 381; `migrations/committed/000027-...sql` (`platform.saved_view`); `src/platform/automation/registry.ts` (`ACTION_KINDS`); `src/modules/contact/permissions.ts`, `merge.ts`, `erasure.ts`; `docs/build/TASKS-M6.md` M6-10.
+
+### Exact text changes (once accepted)
+- After `05d` 92: "A tag is a Contact tag from the tenant's closed list of tag definitions, owned by the Contact module and governed by `contacts.manage`; a 'list' is a saved view filtered by tag, so list membership means carrying that tag (PADR-086)."
+- After `05d` 90: "Catalogue condition 'Contact has tag' (PADR-086), failing closed on a retired or missing tag."
+- After claude/14 277: "Ledsak groups or tags map to tag definitions created by the admin (PADR-086)."
+- The "Next number" line in `AGENTS.md` (stale: it still says PADR-085, which is taken) becomes **PADR-087** (an owner-approved edit, not done here).
+
+**Owner question:** accept that "tag or list membership" means a Contact tag from the clinic's own tag list, with a "list" being a saved view filtered by that tag (recommended)? Or use a yes/no custom field per tag, which needs no migration but loses tags on a merge?
