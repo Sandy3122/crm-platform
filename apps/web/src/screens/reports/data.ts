@@ -1,4 +1,5 @@
-// Reads of the Reports screen: the funnel, the funnel by source and the Inquiries behind one funnel cell. Query keys
+// Reads of the Reports screen: the funnel, the funnel by source, the Inquiries behind one funnel cell, and (M7-14)
+// outcomes, the referral report, the queues and workflow runs. Query keys
 // hold the two month dates and ids only. Rows are cut down to the known fields on the way in (rows.ts), so a
 // `revenue` key in an answer never reaches a component.
 import { useQuery } from '@tanstack/react-query';
@@ -6,6 +7,20 @@ import { api, unwrap } from '@/api/client';
 import { useCursorList } from '@/records/hooks';
 import type { MonthRange } from './range';
 import { type FunnelRowView, pickFunnelRow, pickSourceRow, type SourceRowView, type Step } from './rows';
+import {
+  type AdjustmentView,
+  isKnownQueue,
+  type KnownQueue,
+  type OutcomeRowView,
+  orderQueues,
+  pickAdjustment,
+  pickOutcomeRow,
+  pickQueue,
+  pickReferralRow,
+  pickWorkflowRow,
+  type ReferralRowView,
+  type WorkflowRowView,
+} from './rows-more';
 
 export interface ReportData<T> {
   /** the oldest recompute shown; null when nothing is computed yet */
@@ -31,6 +46,81 @@ export function useSourceReport(range: MonthRange) {
         await api().GET('/v1/reports/funnel-by-source', { params: { query: range } }),
       );
       return { dataAsOf: body.data_as_of, rows: body.data.map((r) => pickSourceRow(r)) };
+    },
+  });
+}
+
+export function useOutcomeReport(range: MonthRange) {
+  return useQuery<ReportData<OutcomeRowView>>({
+    queryKey: ['reports', 'outcomes', range.from, range.to],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/outcomes', { params: { query: range } }));
+      return { dataAsOf: body.data_as_of, rows: body.data.map((r) => pickOutcomeRow(r)) };
+    },
+  });
+}
+
+export interface ReferralData {
+  month: string;
+  closed: boolean;
+  dataAsOf: string | null;
+  rows: ReferralRowView[];
+  adjustments: AdjustmentView[];
+}
+
+export function useReferralReport(month: string) {
+  return useQuery<ReferralData>({
+    queryKey: ['reports', 'referrals', month],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/referrals', { params: { query: { month } } }));
+      return {
+        month: body.month,
+        closed: body.closed === true,
+        dataAsOf: body.data_as_of,
+        rows: body.data.map((r) => pickReferralRow(r)),
+        adjustments: (body.adjustments ?? []).flatMap((a) => pickAdjustment(a) ?? []),
+      };
+    },
+  });
+}
+
+export interface QueuesData {
+  /** the moment of the read */
+  dataAsOf: string;
+  queues: KnownQueue[];
+}
+
+export function useQueuesReport() {
+  return useQuery<QueuesData>({
+    queryKey: ['reports', 'queues'],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/queues'));
+      return {
+        dataAsOf: body.data_as_of,
+        queues: orderQueues(body.data.map((r) => pickQueue(r))).filter(isKnownQueue),
+      };
+    },
+  });
+}
+
+export interface WorkflowData {
+  dataAsOf: string;
+  truncated: boolean;
+  retainedFrom: string;
+  rows: WorkflowRowView[];
+}
+
+export function useWorkflowReport(range: MonthRange) {
+  return useQuery<WorkflowData>({
+    queryKey: ['reports', 'workflows', range.from, range.to],
+    queryFn: async () => {
+      const body = await unwrap(await api().GET('/v1/reports/workflows', { params: { query: range } }));
+      return {
+        dataAsOf: body.data_as_of,
+        truncated: body.truncated === true,
+        retainedFrom: body.retained_from,
+        rows: body.data.map((r) => pickWorkflowRow(r)),
+      };
     },
   });
 }
