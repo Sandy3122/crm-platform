@@ -2648,7 +2648,7 @@ export interface paths {
         };
         /**
          * The funnel by Meta campaign, ad set and ad
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
          */
         get: operations["getAttributionReport"];
         put?: never;
@@ -2668,7 +2668,7 @@ export interface paths {
         };
         /**
          * What was done, by who started it
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and origin (`user` for staff, `integration`, `automation`, and the other origins, each apart): how many stage changes, Referrer changes and tasks created. Messages are not counted (a message has no origin). Staff activity is the `user` rows only. Stage and Referrer changes refresh with their events; tasks created refresh with the nightly rebuild of the last three months. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and origin (`user` for staff, `integration`, `automation`, and the other origins, each apart): how many stage changes, Referrer changes and tasks created. Messages are not counted (a message has no origin). Staff activity is the `user` rows only. Every origin the platform records appears as it is (`restore`, `migration`, `import` and the others included). Stage and Referrer changes refresh with their events; tasks created, and changes of an origin that emits no event, refresh with the nightly rebuild of the last three months, so they can be about 26 hours behind while `pending` is false. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed.
          */
         get: operations["getActivityByOriginReport"];
         put?: never;
