@@ -272,6 +272,10 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
       'outcome_rule_version',
       'source_category',
       'attribution_provenance',
+      // appended in migration 000044 (M7-15)
+      'lost_reason_key',
+      'outcome_workflow_id',
+      'outcome_workflow_version',
     ]);
     expect(await cols('rv_inquiry_attendee')).toEqual(['tenant_id', 'inquiry_id', 'booking_attendee_id']);
   });
@@ -298,6 +302,8 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
         const target = entity[type];
         if (!target) continue; // booking and invoice events are covered by A6 itself
         const found = await inTenant(w, (tx) => impl.keysFor(tx, { type, ...target }));
+        // an open lead has no cell of the lost kind (a lead is lost, or it has none): A6.12 covers that kind on real commands
+        if (impl.kind.name === 'inquiry_lost') continue;
         expect(found.length, `${impl.kind.name} / ${type}`).toBeGreaterThan(0);
       }
     // the attendee resolves to the real Inquiry through rv_inquiry_attendee
@@ -306,7 +312,7 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
     ).toEqual([{ inquiry_id: i.id }]);
   });
 
-  it('the stub branch is gone (M1-11b): the view keeps the same 20 columns in order and shows only module Inquiries', async () => {
+  it('the stub branch is gone (M1-11b): the view keeps its first 20 columns in order and shows only module Inquiries', async () => {
     const w = await world('stub');
     const cols = (
       await q<{ column_name: string }>(
@@ -315,9 +321,9 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
             where table_schema = 'platform' and table_name = 'rv_funnel_inquiry' order by ordinal_position`,
       )
     ).map((c) => c.column_name);
-    expect(cols).toHaveLength(20);
+    expect(cols).toHaveLength(23); // 20 + the three appended by 000044
     expect(cols.slice(0, 2)).toEqual(['tenant_id', 'inquiry_id']);
-    expect(cols.at(-1)).toBe('attribution_provenance');
+    expect(cols[19]).toBe('attribution_provenance');
     const i = await newInquiry(w, 'Switch Lead Corvane');
     // a row left in the old stub table (written directly; it stays until the contract release) is not in the view
     const stub = await q<{ id: string }>(
