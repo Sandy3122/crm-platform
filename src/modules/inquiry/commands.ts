@@ -659,7 +659,7 @@ export async function listInquiriesByIds(
  */
 export async function visibleInquiryIds(
   tx: TenantTx,
-  q: { locations: 'all' | string[] },
+  q: { locations: 'all' | string[]; created?: { from: Date; before: Date } },
   grants: Grants,
 ): Promise<string[]> {
   if (q.locations !== 'all' && q.locations.length === 0) return [];
@@ -670,6 +670,8 @@ export async function visibleInquiryIds(
     )
     .select(['i.id', 'i.contact_id', 'c.location_id as contact_location_id']);
   if (q.locations !== 'all') query = query.where('i.location_id', 'in', q.locations);
+  if (q.created)
+    query = query.where('i.created_at', '>=', q.created.from).where('i.created_at', '<', q.created.before);
   const rows = await query.execute();
   const held = await heldAmong(tx, 'contact', [...new Set(rows.map((r) => r.contact_id))]);
   return rows
