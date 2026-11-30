@@ -643,7 +643,7 @@ describe('M6-06 audit: a handed-off send is judged again just before the call (i
     expect(alerts).toHaveLength(0);
   });
 
-  it('the visit is moved after the hand-off: the message about the old time is dropped, not sent', async () => {
+  it('the visit is moved after the hand-off: the message about the old time is NOT sent, and staff get ONE Task and one alert (the patient must still be told the new time)', async () => {
     const w = await world('moved-after');
     const { booking, startsAt, due } = await startedRun(w, reminder());
     clock.set(due);
@@ -658,7 +658,9 @@ describe('M6-06 audit: a handed-off send is judged again just before the call (i
     await drain(poolA);
     expect(w.sim.controls.messages).toHaveLength(0);
     expect((await attemptsOf(w)).map((a) => a.status)).toEqual(['failed']);
-    expect(staffTasks).toHaveLength(0);
+    expect(staffTasks).toHaveLength(1);
+    expect(staffTasks[0]).toMatchObject({ reason: 'transactional_message_failed' });
+    expect(alerts).toHaveLength(1);
   });
 
   it('nothing changed while it waited: it is sent (the check is not a blanket drop)', async () => {
