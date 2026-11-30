@@ -83,10 +83,12 @@ test.describe('record frame: breadcrumbs and tabs', () => {
     await expect(page.getByRole('heading', { name: 'Contacts', level: 1 })).toBeVisible();
   });
 
-  test('a screen that is not built yet says so instead of staying blank', async ({ page }) => {
-    // Reports has no screen yet (every Contact, Company, Lead, Deal and Activity route has one since M1-18b)
+  test('Reports opens its own screen, never the not-built placeholder', async ({ page }) => {
+    // M7-13 built the last screen of the navigation config. The placeholder (ComingSoon, nav/frame.tsx) stays for
+    // the next route that is added to the config before its screen; no real route shows it today.
     await page.goto('/reports', { waitUntil: 'networkidle' });
-    await expect(page.getByText('This screen is not built yet.')).toBeVisible();
+    await expect(page.getByText('This screen is not built yet.')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible();
   });
 });
 
