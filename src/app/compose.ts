@@ -102,6 +102,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
+import { registerWorkflowMessaging } from './workflow-messaging.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -263,6 +264,8 @@ export function composeRuntime(
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
+  // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
+  registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
   assertActionPools(automation, registry);
   return runtime;

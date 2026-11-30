@@ -53,6 +53,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
+import { registerWorkflowMessaging } from './workflow-messaging.ts';
 
 /** What the worker process is built from; tests pass their own (a test clock, a test database, a dev secret store). */
 export interface WorkerDeps {
@@ -82,6 +83,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerContactGuards(runtime.automation);
   // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
   registerTaskAutomation(runtime.automation, { clock, registry: runtime.registry });
+  // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
+  registerWorkflowMessaging(runtime.automation, {
+    clock,
+    registry: runtime.registry,
+    sendPath: () => runtime.messaging.send,
+  });
   // module work kinds (the API registers the same set to enqueue them)
   registerContactKinds(runtime.registry, db);
   registerCompanyKinds(runtime.registry);
