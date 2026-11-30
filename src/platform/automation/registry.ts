@@ -78,7 +78,18 @@ export interface ActionDef {
    * plan's monthly allowance is used up (PADR-022). Anything not marked is held once the budget and its grace are
    * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
    */
-  transactional?: boolean;
+  transactional?: boolean | ((params: Readonly<Record<string, string>>) => boolean);
+  /**
+   * The record types of the trigger this action can serve (`booking`, `contact` ...). A workflow whose trigger is about
+   * another record type is refused at publish, instead of publishing fine and failing on every run. Absent: any.
+   */
+  entityTypes?: readonly string[];
+  /**
+   * Checks the params of a step that names this action, at publish. Returns a short code for the first problem, or null.
+   * An action whose params decide what it does (which template, which category) declares what a valid set looks like,
+   * so a tenant cannot publish a step the action would later refuse for every run.
+   */
+  checkParams?: (params: Readonly<Record<string, string>>) => string | null;
   /**
    * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
    * with no declared place:
@@ -113,7 +124,15 @@ export interface GuardDef {
  * `ActionRequest` (engine.ts), typed loosely here so the registry does not import the engine.
  */
 // biome-ignore lint/suspicious/noExplicitAny: the request type lives in engine.ts, which imports this file
-export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<void | 'handed_off'>;
+export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<ActionResult>;
+/**
+ * What an action reports. Nothing (the effect is done), `'handed_off'` (a pool-a action queued it), or `{ stopped }`:
+ * the step did NOT act and the run ends with that code (a template that cannot be used, a consent that is missing). A
+ * stopped step writes no action-log row and counts nothing against the allowance; its code is ids-and-codes only.
+ * `{ skipped }` is the same for a step the workflow can do without (a marketing message nobody consented to): the line
+ * is written and the run goes on to its next step, so a later reminder is not lost with it.
+ */
+export type ActionResult = void | 'handed_off' | { stopped: string } | { skipped: string };
 
 export class AutomationRegistry {
   readonly #triggers = new Map<string, TriggerDef>();
