@@ -154,8 +154,10 @@ export const ACTIVITY_ORIGIN: RollupKind = {
   name: 'activity_origin',
   module: 'reporting',
   definitionVersion: 1,
-  // a task has no event of its own here: tasks created are counted by the nightly rebuild of the last three months
-  dirtyingEvents: ['inquiry.stage_changed', 'inquiry.referrer_changed'],
+  // `inquiry.created` is also what an Inquiry command marks, before and after, when it moves to another Location.
+  // A task has no event here: tasks created are counted by the nightly rebuild of the last three months, so that count
+  // can be up to about 26 hours behind while `pending` is false (named in the API description and the task file).
+  dirtyingEvents: ['inquiry.created', 'inquiry.stage_changed', 'inquiry.referrer_changed'],
   dimensions: ['origin'],
   pool: 'd',
 };
