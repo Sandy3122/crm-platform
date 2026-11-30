@@ -142,7 +142,8 @@ export type OutboxLoaded = {
 
 /** Ids and fixed codes only. A `type`, not an interface, so a port taking `Record<string, unknown>` fits. */
 export type StaffTaskRequest = {
-  reason: 'transactional_message_failed';
+  /** `visit_moved`: the visit changed time after the message was queued; the patient must still be told the new time */
+  reason: 'transactional_message_failed' | 'visit_moved';
   attemptId: string;
   connectionId: string;
   locationId: string | null;
@@ -216,12 +217,14 @@ export interface SendDeps {
    * (`step_no_longer_valid`): not sent, no staff Task (nothing failed; the world changed), no alert.
    * `'visit_moved'` means the visit still happens but at another time than the message says: the send is not made and it
    * FAILS like any message that could not go (`visit_moved`): a transactional one raises its staff Task and the alert,
-   * because the patient must still be told the new time and the finished workflow run will not do it. Absent: no check.
+   * because the patient must still be told the new time and the finished workflow run will not do it.
+   * `'held'` means the workflow is paused: the send waits (looked at again in 15 minutes) and is dropped by its own
+   * deadline if the pause lasts. Absent: no check.
    */
   stepStillValid?(
     tx: TenantTx,
     a: { idempotencyKey: string; bookingId?: string },
-  ): Promise<boolean | 'visit_moved'>;
+  ): Promise<boolean | 'visit_moved' | 'held'>;
   /**
    * The platform key of the recipient hash (HMAC, at least 16 characters); the same in every process. Absent: a random
    * key for this process (development and tests only; `registerSendPath` refuses it in production).
@@ -693,7 +696,11 @@ async function failAttempt(
   if (r.numUpdatedRows !== 1n) return undefined;
   await deps.outbox.discard?.(tx, a.id);
   if (a.category === 'transactional')
-    await deps.staffTask(tx, { reason: 'transactional_message_failed', attemptId: a.id, ...idsOf(a) });
+    await deps.staffTask(tx, {
+      reason: errorCode === 'visit_moved' ? 'visit_moved' : 'transactional_message_failed',
+      attemptId: a.id,
+      ...idsOf(a),
+    });
   return {
     event: 'send_failed',
     tenantId: tx.tenantId,
@@ -820,6 +827,11 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
           })
         : true;
     if (verdict === 'visit_moved') return fail('visit_moved');
+    if (verdict === 'held')
+      return {
+        go: false,
+        outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + 15 * 60_000) },
+      };
     if (verdict === false) {
       await tx.db
         .updateTable('inbound.message_attempt')
