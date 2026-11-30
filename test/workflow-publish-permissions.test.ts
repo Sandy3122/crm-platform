@@ -66,6 +66,7 @@ automation.registerAction({
   expiry: { dropAfterMs: 3_600_000 },
   idempotencyKey: 'run_step_anchor',
   writesVia: 'automation',
+  pool: 'b',
   permissions: ['tasks.manage'],
 });
 const executor: ActionExecutor = async () => {};
@@ -232,6 +233,7 @@ describe('M6-08: the check itself', () => {
       expiry: { dropAfterMs: 3_600_000 },
       idempotencyKey: 'run_step_anchor' as const,
       writesVia: 'automation',
+      pool: 'b' as const,
     };
     r.registerAction({ ...base, name: 'a_one', permissions: ['tasks.manage'] });
     r.registerAction({ ...base, name: 'a_two', permissions: ['contacts.manage'] });

@@ -73,6 +73,7 @@ for (const [name, kind, transactional] of [
     expiry: { dropAfterMs: HOUR },
     idempotencyKey: 'run_step_anchor',
     writesVia: 'automation',
+    pool: 'b',
     permissions: [],
     noPermissionReason: 'a test action with no real permission behind it',
     transactional,
