@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (205 KB, 1796 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (220 KB, 1914 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1021,7 +1021,7 @@
     - 766: Future Migration Path
     - 771: Sources (read 2026-11-12)
     - 776: Classification
-  - 782: 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, PROPOSED, awaiting t
+  - 782: 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, ACCEPTED by the owne
     - 786: Exact text that changes
     - 795: Decision
     - 803: Problem/Context
@@ -1176,6 +1176,30 @@
     - 1780: Sources
     - 1784: Classification
     - 1788: Exact text changes (once accepted)
+  - 1797: 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer
+    - 1801: Decision
+    - 1808: Problem/Context
+    - 1812: Alternatives
+    - 1818: Reason
+    - 1822: Trade-offs
+    - 1826: Risks
+    - 1830: Operational Impact
+    - 1834: Security/Scalability Impact
+    - 1838: Future Migration Path
+    - 1842: Sources
+  - 1846: 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved
+    - 1853: What accepted text already decides
+    - 1859: Decision
+    - 1872: Problem/Context
+    - 1875: Alternatives
+    - 1883: Reason
+    - 1886: Trade-offs
+    - 1889: Risks
+    - 1895: Operational Impact
+    - 1898: Security/Scalability Impact
+    - 1901: Future Migration Path
+    - 1904: Sources (all read 2026-11-30; no outside facts used)
+    - 1907: Exact text changes (once accepted)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
