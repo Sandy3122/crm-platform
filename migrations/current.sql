@@ -64,8 +64,12 @@ join platform.location loc on loc.tenant_id = t.tenant_id and loc.id = coalesce(
 grant select on platform.rv_activity_origin to crm_app;
 
 -- 3. Indexes the audits named (M7-11 and M7-06). The workflow report reads a tenant's runs by start time; the queues hub
--- counts a tenant's dead and unknown-outcome work items. Non-concurrent, as M6's 000042 did: neither feature is deployed,
--- so the tables are small; once live, a further index here needs `create index concurrently` in its own migration.
+-- counts a tenant's dead and unknown-outcome work items. Non-concurrent, and acceptable ONLY because nothing is deployed
+-- yet (no production environment exists): a plain `create index` takes a SHARE lock, so reads go on but every enqueue,
+-- claim and finish on the table waits for the build. workflow_run is an undeployed M6 table (as in 000042); work_item is
+-- the core queue every module uses. Rule from here on: once a release is deployed, any index on work_item goes in its own
+-- migration with `--! no-transaction` and `create index concurrently`, with a guard that drops an INVALID leftover
+-- (`if not exists` silently skips one).
 create index if not exists workflow_run_created on platform.workflow_run (tenant_id, created_at);
 create index if not exists work_item_dead on platform.work_item (tenant_id, kind)
   where state in ('dead', 'outcome_unknown');
