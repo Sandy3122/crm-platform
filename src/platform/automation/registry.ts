@@ -4,6 +4,7 @@
 // business events (never restore, migration, import or parameter_change), and that there is NO export action
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -78,7 +79,21 @@ export interface ActionDef {
    * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
    */
   transactional?: boolean;
+  /**
+   * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
+   * with no declared place:
+   * - `'a'`: an external effect (a message, a write to an outside system). The due timer does NOT call the provider: the
+   *   action's implementation hands the work to the named `workKind`, a registered work kind of pool a, inside the
+   *   timer's transaction, with the step's execution key as the idempotency key and the step's deadline as its
+   *   `drop_after`. The implementation returns `'handed_off'`; the step's history line says so, never "sent".
+   * - `'b'`: an internal effect (a Task, a field change) that is idempotent on the execution key inside the owning
+   *   module's own transaction (PADR-082 point 5): it runs inline in the timer, which is pool b.
+   */
+  pool: ActionPool;
+  /** pool `'a'` only: the registered work kind (of pool a) the implementation enqueues */
+  workKind?: string;
 }
+export type ActionPool = 'a' | 'b';
 
 /**
  * A guard a module adds to the catalogue (A4 (a)): checked again just before a step's action runs, inside the run's
@@ -98,7 +113,7 @@ export interface GuardDef {
  * `ActionRequest` (engine.ts), typed loosely here so the registry does not import the engine.
  */
 // biome-ignore lint/suspicious/noExplicitAny: the request type lives in engine.ts, which imports this file
-export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<void>;
+export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<void | 'handed_off'>;
 
 export class AutomationRegistry {
   readonly #triggers = new Map<string, TriggerDef>();
@@ -152,6 +167,12 @@ export class AutomationRegistry {
   registerAction(def: ActionDef): this {
     validateAction(def);
     if (this.#actions.has(def.name)) throw new Error(`action "${def.name}" is already registered`);
+    // implementations are keyed by kind, so every action of a kind runs in the same place
+    const other = [...this.#actions.values()].find((x) => x.kind === def.kind && x.pool !== def.pool);
+    if (other)
+      throw new Error(
+        `action "${def.name}" declares pool ${def.pool} but "${other.name}" of the same kind declares ${other.pool}`,
+      );
     this.#actions.set(def.name, def);
     return this;
   }
@@ -195,10 +216,44 @@ export function validateAction(d: ActionDef): void {
     );
   }
   if (!d.writesVia) throw new Error(`action "${d.name}" must name the owning module it writes through`);
+  if (d.pool !== 'a' && d.pool !== 'b')
+    throw new Error(
+      `action "${d.name}" must declare its pool: 'a' (hands off an external effect) or 'b' (inline)`,
+    );
+  if (d.pool === 'a' && !/^[a-z][a-z0-9_.]*$/.test(d.workKind ?? ''))
+    throw new Error(
+      `action "${d.name}" runs in pool a: name the work kind it hands the effect to (workKind)`,
+    );
+  if (d.pool === 'b' && d.workKind !== undefined)
+    throw new Error(`action "${d.name}" runs inline (pool b) and must not name a workKind`);
   if (!Array.isArray(d.permissions))
     throw new Error(`action "${d.name}" must declare the permissions a publisher needs (or why none)`);
   if (d.permissions.length === 0 && (d.noPermissionReason ?? '').trim().length < 10)
     throw new Error(`action "${d.name}" declares no permission: say why in noPermissionReason`);
   if (d.permissions.some((x) => !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(x)))
     throw new Error(`action "${d.name}" has a malformed permission name`);
+}
+
+/**
+ * The wiring check for A4 (g): every pool `'a'` action names a work kind that is registered and really is pool a, so a
+ * step declared as "external" can never end up running inline in the timer's pool. Called by the composition roots
+ * after the modules registered their kinds, and by the tests. Returns the problems (empty when it holds).
+ */
+export function checkActionPools(automation: AutomationRegistry, work: WorkRegistry): string[] {
+  const problems: string[] = [];
+  const kinds = new Map(work.all().map((k) => [k.name, k]));
+  for (const a of automation.actions()) {
+    if (a.pool !== 'a') continue;
+    const k = kinds.get(a.workKind ?? '');
+    if (!k) problems.push(`action ${a.name}: work kind "${a.workKind}" is not registered`);
+    else if (k.pool !== 'a')
+      problems.push(`action ${a.name}: work kind "${a.workKind}" runs in pool ${k.pool}, not a`);
+  }
+  return problems;
+}
+
+/** `checkActionPools`, as a startup refusal: the process does not start with a miswired external action. */
+export function assertActionPools(automation: AutomationRegistry, work: WorkRegistry): void {
+  const problems = checkActionPools(automation, work);
+  if (problems.length > 0) throw new Error(`action pools are miswired: ${problems.join('; ')}`);
 }
