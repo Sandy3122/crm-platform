@@ -56,7 +56,7 @@ export function ReportBody({
       <EmptyPlace
         icon={BarChart3}
         iconName="BarChart3"
-        title={t('reports.empty.title', 'No activity in these months')}
+        title={t('reports.empty.title', 'Nothing to show for these months')}
         description={t('reports.empty.description', 'Choose other months to look at.')}
       />
     );

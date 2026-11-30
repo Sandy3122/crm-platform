@@ -41,10 +41,10 @@ test.describe('funnel by Location and month', () => {
     await mockReports(page);
     await page.goto(RANGE);
     await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible();
-    const table = funnel(page).getByRole('table', { name: 'Enquiries, bookings and attendance by Location and month' });
+    const table = funnel(page).getByRole('table', { name: 'Leads, bookings and attendance by Location and month' });
     await expect(table).toBeVisible();
     await expect(table.locator('caption')).toBeVisible();
-    for (const name of ['Month', 'Enquiries', 'Booked', 'Attended']) {
+    for (const name of ['Month', 'Leads', 'Booked', 'Attended']) {
       await expect(table.getByRole('columnheader', { name })).toHaveAttribute('scope', 'col');
     }
     // known Locations by name, then the one the lookup does not list, under a neutral word
@@ -57,7 +57,7 @@ test.describe('funnel by Location and month', () => {
       expect.stringContaining('Feb 2030'),
       expect.stringContaining('Mar 2030'),
     ]);
-    await expect(count(table, '10 enquiries', 'Test Location Marina', 'Jan 2030')).toHaveText('10');
+    await expect(count(table, '10 leads', 'Test Location Marina', 'Jan 2030')).toHaveText('10');
     // a zero is plain text, not a button
     await expect(table.getByRole('button', { name: /^0 /})).toHaveCount(0);
     await expect(rowFor(table, 'Mar 2030', 'Test Location Deira').getByRole('cell').first()).toHaveText('3');
@@ -99,7 +99,7 @@ test.describe('funnel by Location and month', () => {
     const body = await page.locator('body').innerText();
     expect(body).not.toContain(GONE);
     expect(body).not.toContain(MARINA.id);
-    for (const view of ['Activity', 'Cohort']) {
+    for (const view of ['By event month', 'By creation month']) {
       await bySource(page).getByRole('radio', { name: view }).click();
       const text = await page.locator('main, body').first().innerText();
       expect(text).not.toMatch(/revenue|AED|987|\$|₹|income|billed|invoice/i);
@@ -111,7 +111,7 @@ test.describe('funnel by Location and month', () => {
   test('nothing computed yet: no "data as of", and it says so', async ({ page }) => {
     await mockReports(page, { '/v1/reports/funnel': json({ data_as_of: null, data: [] }) });
     await page.goto(RANGE);
-    await expect(funnel(page).getByText('No activity in these months')).toBeVisible();
+    await expect(funnel(page).getByText('Nothing to show for these months')).toBeVisible();
     await expect(funnel(page).getByText('Nothing is computed yet.')).toBeVisible();
     await expect(funnel(page).locator('time')).toHaveCount(0);
     // the other section is not affected
@@ -120,16 +120,16 @@ test.describe('funnel by Location and month', () => {
 });
 
 test.describe('funnel by source', () => {
-  test('Activity is the default; Cohort shows the age of the group; a source that is not known says so', async ({ page }) => {
+  test('By event month is the default; By creation month shows the age of the group; a source that is not known says so', async ({ page }) => {
     await mockReports(page);
     await page.goto(RANGE);
     const s = bySource(page);
     const toggle = s.getByRole('group', { name: 'Count by' }).or(s.getByRole('radiogroup', { name: 'Count by' }));
     await expect(toggle).toBeVisible();
-    await expect(s.getByRole('radio', { name: 'Activity' })).toBeChecked();
+    await expect(s.getByRole('radio', { name: 'By event month' })).toBeChecked();
     const table = s.getByRole('table');
-    await expect(table.locator('caption')).toHaveText('Activity by Location, month and source');
-    for (const name of ['Month', 'Source', 'Enquiries', 'Booked', 'Attended', 'Enquiries captured', 'Enquiries imported']) {
+    await expect(table.locator('caption')).toHaveText('By Location, month of the step and source');
+    for (const name of ['Month', 'Source', 'Leads', 'Booked', 'Attended', 'Leads captured', 'Leads imported']) {
       await expect(table.getByRole('columnheader', { name, exact: true })).toBeVisible();
     }
     // codes become words
@@ -145,12 +145,12 @@ test.describe('funnel by source', () => {
     await expect(metaRow.getByRole('cell').nth(5)).toHaveText('1'); // imported
     await expect(table.getByText(/months? old/)).toHaveCount(0);
 
-    await s.getByRole('radio', { name: 'Cohort' }).click();
-    await expect(s.getByRole('radio', { name: 'Cohort' })).toBeChecked();
+    await s.getByRole('radio', { name: 'By creation month' }).click();
+    await expect(s.getByRole('radio', { name: 'By creation month' })).toBeChecked();
     await expect(table.locator('caption')).toHaveText('Cohorts by Location, month created and source');
     await expect(table.getByRole('columnheader', { name: 'Month created' })).toBeVisible();
     await expect(table.getByRole('columnheader', { name: 'Age' })).toBeVisible();
-    await expect(table.getByRole('columnheader', { name: 'Enquiries captured' })).toHaveCount(0);
+    await expect(table.getByRole('columnheader', { name: 'Leads captured' })).toHaveCount(0);
     await expect(table.getByText('1 month old')).toBeVisible();
     await page.waitForTimeout(300); // the toggle's colour change settles, for the screenshot
     await expect(table.getByText('Created this month').first()).toBeVisible();
@@ -158,15 +158,15 @@ test.describe('funnel by source', () => {
     await expect(cohortMeta.getByRole('cell').nth(2)).toHaveText('5'); // booked, cohort basis
     await shot(page, 'reports-cohort-ltr-light');
     // and back
-    await s.getByRole('radio', { name: 'Activity' }).click();
-    await expect(table.locator('caption')).toHaveText('Activity by Location, month and source');
+    await s.getByRole('radio', { name: 'By event month' }).click();
+    await expect(table.locator('caption')).toHaveText('By Location, month of the step and source');
   });
 
   test('an older cohort says how old it is, in the right number form', async ({ page }) => {
     const rows = BY_SOURCE.data.map((r) => ({ ...r, maturity_months: 5 }));
     await mockReports(page, { '/v1/reports/funnel-by-source': json({ ...BY_SOURCE, data: rows }) });
     await page.goto(RANGE);
-    await bySource(page).getByRole('radio', { name: 'Cohort' }).click();
+    await bySource(page).getByRole('radio', { name: 'By creation month' }).click();
     await expect(bySource(page).getByText('5 months old').first()).toBeVisible();
   });
 
@@ -195,14 +195,14 @@ test.describe('states of a section', () => {
     await expect(funnel(page).locator('[data-state="loading"]')).toHaveCount(0);
   });
 
-  test('empty: no activity in these months', async ({ page }) => {
+  test('empty: nothing to show for these months', async ({ page }) => {
     await mockReports(page, {
       '/v1/reports/funnel': json({ data_as_of: null, data: [] }),
       '/v1/reports/funnel-by-source': json({ data_as_of: null, data: [] }),
     });
     await page.goto(RANGE);
     for (const s of [funnel(page), bySource(page)]) {
-      await expect(s.getByText('No activity in these months')).toBeVisible();
+      await expect(s.getByText('Nothing to show for these months')).toBeVisible();
       await expect(s.getByRole('table')).toHaveCount(0);
     }
     await shot(page, 'reports-empty');
@@ -300,11 +300,11 @@ test.describe('the records behind a count', () => {
     const cells = seen(cellPages);
     await mockReports(page, { '/v1/reports/funnel/cells': cells });
     await page.goto(RANGE);
-    const button = count(funnel(page), '12 enquiries');
+    const button = count(funnel(page), '12 leads');
     await expect(button).toBeVisible();
     await button.focus();
     await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Enquiries in Mar 2030' });
+    const dialog = page.getByRole('dialog', { name: 'Leads in Mar 2030' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Test Location Marina');
     // what was asked for: ids, a month and a step; no name
@@ -360,8 +360,8 @@ test.describe('the records behind a count', () => {
       '/v1/inquiry-stages': forbidden,
     });
     await page.goto(RANGE);
-    await count(funnel(page), '3 enquiries', 'Test Location Deira').click();
-    const dialog = page.getByRole('dialog', { name: 'Enquiries in Mar 2030' });
+    await count(funnel(page), '3 leads', 'Test Location Deira').click();
+    const dialog = page.getByRole('dialog', { name: 'Leads in Mar 2030' });
     await expect(dialog.getByText('No records you can open in this cell')).toBeVisible();
     await expect(dialog.getByRole('link')).toHaveCount(0);
     await expect(dialog).toContainText('Test Location Deira');
@@ -374,8 +374,8 @@ test.describe('the records behind a count', () => {
   test('the sheet names the Location that was asked for, in its heading area and on every record', async ({ page }) => {
     await mockReports(page);
     await page.goto(RANGE);
-    await count(funnel(page), '3 enquiries', 'Test Location Deira').click();
-    const dialog = page.getByRole('dialog', { name: 'Enquiries in Mar 2030' });
+    await count(funnel(page), '3 leads', 'Test Location Deira').click();
+    const dialog = page.getByRole('dialog', { name: 'Leads in Mar 2030' });
     await expect(dialog.getByRole('link')).toHaveCount(2);
     await expect(dialog.locator('p').filter({ hasText: 'Test Location Deira' })).toHaveCount(2);
     await expect(dialog.getByRole('link').first()).toHaveAttribute('aria-label', /Test Location Deira$/);
@@ -385,7 +385,7 @@ test.describe('the records behind a count', () => {
   test('records still list when the stage names are refused: "Unknown stage", never an id', async ({ page }) => {
     await mockReports(page, { '/v1/inquiry-stages': forbidden });
     await page.goto(RANGE);
-    await count(funnel(page), '12 enquiries').click();
+    await count(funnel(page), '12 leads').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator(`a[href="/leads/${CELL_ONE.id}"]`)).toHaveText('Unknown stage');
     await expect(dialog.getByText(id('stage', 1))).toHaveCount(0);
@@ -397,7 +397,7 @@ test.describe('the records behind a count', () => {
       '/v1/reports/funnel/cells': (route) => (failing ? serverError(route) : cellPages(route)),
     });
     await page.goto(RANGE);
-    await count(funnel(page), '2 enquiries', 'Location not listed', 'Feb 2030').click();
+    await count(funnel(page), '2 leads', 'Location not listed', 'Feb 2030').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Location not listed');
     await expect(dialog.getByRole('alert')).toContainText('We could not load these records', { timeout: 15_000 });
@@ -410,7 +410,7 @@ test.describe('the records behind a count', () => {
   test('a refused read of the records says so in the sheet and leaves the page alone', async ({ page }) => {
     await mockReports(page, { '/v1/reports/funnel/cells': refuse(403, 'forbidden', 'Forbidden') });
     await page.goto(RANGE);
-    await count(funnel(page), '12 enquiries').click();
+    await count(funnel(page), '12 leads').click();
     await expect(page.getByRole('dialog').getByText('You do not have access to this report')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(funnel(page).getByRole('table')).toBeVisible();
@@ -498,7 +498,7 @@ test.describe('privacy and the page frame', () => {
     });
     await mockReports(page);
     await page.goto(RANGE);
-    await count(funnel(page), '12 enquiries').click();
+    await count(funnel(page), '12 leads').click();
     await expect(page.getByRole('dialog')).toBeVisible();
     expect(await page.title()).not.toMatch(/Marina|Deira|Test stage|\d{4}-\d{2}/);
     const stored = await storageText(page);
@@ -523,7 +523,7 @@ test.describe('keyboard', () => {
     await page.goto(RANGE);
     await expect(funnel(page).getByRole('table')).toBeVisible();
     await page.getByLabel('From month').focus();
-    const target = count(funnel(page), '12 enquiries');
+    const target = count(funnel(page), '12 leads');
     const visited: string[] = [];
     let reached = false;
     for (let i = 0; i < 80 && !reached; i++) {
@@ -532,7 +532,7 @@ test.describe('keyboard', () => {
       reached = await target.evaluate((el) => el === document.activeElement);
     }
     expect(reached, 'the count is reachable with Tab alone').toBe(true);
-    expect(visited.some((v) => v === 'Enquiries, bookings and attendance by Location and month')).toBe(true);
+    expect(visited.some((v) => v === 'Leads, bookings and attendance by Location and month')).toBe(true);
     await expect(target).toBeFocused();
     await page.keyboard.press('Space');
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -549,13 +549,13 @@ test.describe('keyboard', () => {
   test('the toggle works with the keyboard: arrows move, Space chooses', async ({ page }) => {
     await mockReports(page);
     await page.goto(RANGE);
-    const activity = bySource(page).getByRole('radio', { name: 'Activity' });
+    const activity = bySource(page).getByRole('radio', { name: 'By event month' });
     await activity.focus();
     await page.keyboard.press('ArrowRight');
     // the arrow moves focus to the next choice; Space chooses it
-    await expect(bySource(page).getByRole('radio', { name: 'Cohort' })).toBeFocused();
+    await expect(bySource(page).getByRole('radio', { name: 'By creation month' })).toBeFocused();
     await page.keyboard.press('Space');
-    await expect(bySource(page).getByRole('radio', { name: 'Cohort' })).toBeChecked();
+    await expect(bySource(page).getByRole('radio', { name: 'By creation month' })).toBeChecked();
     await expect(bySource(page).getByRole('table').locator('caption')).toContainText('Cohorts');
   });
 });
@@ -572,7 +572,7 @@ test.describe('light, dark and right-to-left', () => {
         expect(await page.evaluate(() => document.documentElement.dir)).toBe(dir);
         await expectNoSeriousViolations(page);
         await shot(page, `reports-${scheme}-${dir}`);
-        await bySource(page).getByRole('radio', { name: 'Cohort' }).click();
+        await bySource(page).getByRole('radio', { name: 'By creation month' }).click();
         await expectNoSeriousViolations(page);
         await shot(page, `reports-cohort-${scheme}-${dir}`);
         await page.locator('[data-step="enquiries"] button').first().click();

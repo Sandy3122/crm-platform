@@ -13,7 +13,7 @@ import { useFunnelReport } from './data';
 import { NothingComputed, PendingMark, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
 import { type FunnelRowView, groupByLocation, STEPS, type Step, stepCount } from './rows';
-import { monthLabel, stepWord, unknownLocation } from './words';
+import { funnelCaption, monthLabel, stepWord, unknownLocation } from './words';
 
 export type OpenCell = (cell: CellRef, trigger: HTMLElement) => void;
 
@@ -42,7 +42,7 @@ function FunnelTable({ rows, onOpen }: { rows: FunnelRowView[]; onOpen: OpenCell
   const groups = useMemo(() => groupByLocation(rows, locations.nameOf), [rows, locations.nameOf]);
   // wait for the Location names: a name that has not arrived yet must not read as a Location that is not listed
   if (locations.isLoading) return <LoadingState variant="table" rows={3} />;
-  const caption = t('reports.funnel.caption', 'Enquiries, bookings and attendance by Location and month');
+  const caption = funnelCaption();
   return (
     <TableRegion label={caption}>
       <TableCaption className="mt-0 mb-2 text-start">{caption}</TableCaption>

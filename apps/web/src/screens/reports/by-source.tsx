@@ -6,8 +6,9 @@ import { DashboardSection } from '@/components/patterns/dashboard-section';
 import { LoadingState } from '@/components/patterns/states';
 import { SegmentedControl, SegmentedItem } from '@/components/ui/segmented-control';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { entityLabel } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { type ReportData, useSourceReport } from './data';
 import { NothingComputed, PendingMark, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
@@ -27,7 +28,9 @@ export function SourceSection({ range }: { range: MonthRange }) {
   return (
     <DashboardSection
       title={t('reports.source.title', 'Funnel by source')}
-      subtitle={t('reports.source.subtitle', 'Where each enquiry first came from.')}
+      subtitle={t('reports.source.subtitle', 'Where each {lead} first came from.', {
+        lead: lower(entityLabel('inquiry', 'one')),
+      })}
       isRefreshing={query.isFetching && query.status === 'success'}
       {...(data?.dataAsOf ? { dataAsOf: data.dataAsOf } : {})}
     >
@@ -41,15 +44,16 @@ export function SourceSection({ range }: { range: MonthRange }) {
             if (next === 'activity' || next === 'cohort') setBasis(next);
           }}
         >
-          <SegmentedItem id="activity">{t('reports.source.activity', 'Activity')}</SegmentedItem>
-          <SegmentedItem id="cohort">{t('reports.source.cohort', 'Cohort')}</SegmentedItem>
+          <SegmentedItem id="activity">{t('reports.source.byEvent', 'By event month')}</SegmentedItem>
+          <SegmentedItem id="cohort">{t('reports.source.byCreated', 'By creation month')}</SegmentedItem>
         </SegmentedControl>
         <p id={noteId} className="min-w-0 text-[length:var(--text-xs)] text-[var(--color-muted)]">
           {basis === 'activity'
             ? t('reports.source.activityNote', 'Each step is counted in the month it happened.')
             : t(
                 'reports.source.cohortNote',
-                'Enquiries are counted in the month they were created. Booked and attended grow as they get older.',
+                '{leads} are counted in the month they were created. Booked and attended grow as they get older.',
+                { leads: entityLabel('inquiry', 'many') },
               )}
         </p>
       </div>
@@ -68,7 +72,7 @@ function SourceTable({ rows, basis }: { rows: SourceRowView[]; basis: Basis }) {
   if (locations.isLoading) return <LoadingState variant="table" rows={3} />;
   const activity = basis === 'activity';
   const caption = activity
-    ? t('reports.source.captionActivity', 'Activity by Location, month and source')
+    ? t('reports.source.captionEvent', 'By Location, month of the step and source')
     : t('reports.source.captionCohort', 'Cohorts by Location, month created and source');
   const columns = activity ? 7 : 6;
   return (
@@ -92,10 +96,10 @@ function SourceTable({ rows, basis }: { rows: SourceRowView[]; basis: Basis }) {
           {activity ? (
             <>
               <TableHead scope="col" className="text-end">
-                {t('reports.col.captured', 'Enquiries captured')}
+                {t('reports.col.captured', '{leads} captured', { leads: entityLabel('inquiry', 'many') })}
               </TableHead>
               <TableHead scope="col" className="text-end">
-                {t('reports.col.imported', 'Enquiries imported')}
+                {t('reports.col.imported', '{leads} imported', { leads: entityLabel('inquiry', 'many') })}
               </TableHead>
             </>
           ) : (

@@ -20,7 +20,7 @@ import {
   rangeFromParams,
   toMonthInput,
 } from './range';
-import { rangeProblemWord } from './words';
+import { rangeProblemWord, reportsIntro } from './words';
 
 export function Component() {
   const [params, setParams] = useSearchParams();
@@ -38,10 +38,7 @@ export function Component() {
 
   return (
     <RecordPage className="@container">
-      <ListHeader
-        title={t('reports.title', 'Reports')}
-        description={t('reports.description', 'Enquiries, bookings and attendance by Location and month.')}
-      />
+      <ListHeader title={t('reports.title', 'Reports')} description={reportsIntro()} />
       <RangeControl range={range} onApply={apply} />
       <div className="flex flex-col gap-6">
         <FunnelSection
