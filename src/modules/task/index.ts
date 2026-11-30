@@ -2,7 +2,9 @@
 // its guards, and the deadline tasks of a re-categorized template. Other modules use these, never the table.
 
 export {
+  checkCreateTaskParams,
   createTaskAction,
+  notifyStaffAction,
   registerTaskAutomation,
   registerTaskGuards,
   type TaskAutomationDeps,

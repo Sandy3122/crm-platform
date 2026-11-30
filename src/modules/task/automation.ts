@@ -7,14 +7,15 @@
 //    `contact_marketing_allowed` (an effective marketing opt-in on at least one channel). Both fail closed for an
 //    unknown, merged or erased Contact and for a record type they do not know.
 import type { ActionRequest } from '../../platform/automation/engine.ts';
-import type { AutomationRegistry } from '../../platform/automation/registry.ts';
+import type { ActionResult, AutomationRegistry } from '../../platform/automation/registry.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
+import { addWorkingDays, getLocationLocale } from '../../platform/locale/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { canSendMarketing } from '../contact/index.ts';
-import { createTask, type TaskCtx, TYPE_CODE } from './commands.ts';
+import { ADMIN_ALERT_TASK_TYPE, createTask, type TaskCtx, TYPE_CODE } from './commands.ts';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -46,9 +47,48 @@ async function subjectOf(
   throw new Error('create_task_unsupported_record');
 }
 
+/** The Location whose calendar a due date in working days counts on: the visit's, the Contact's or the Inquiry's. */
+async function calendarLocationOf(tx: TenantTx, run: ActionRequest['run']): Promise<string | null> {
+  const table =
+    run.entityType === 'booking'
+      ? ('platform.booking' as const)
+      : run.entityType === 'contact'
+        ? ('contact.contact' as const)
+        : run.entityType === 'inquiry'
+          ? ('inquiry.inquiry' as const)
+          : null;
+  if (!table) return null; // a record type with no Location of its own
+  const row = await tx.db
+    .selectFrom(table)
+    .select('location_id')
+    .where('id', '=', run.entityId)
+    .executeTakeFirst();
+  // a missing record is an error, never "no calendar" (PADR-019); only an existing record with no Location is null
+  if (!row) throw new Error(`${run.entityType}_not_found`);
+  return row.location_id ?? null;
+}
+
+/** Whole number of days for a due date counted in working days (a year at most). */
+const MAX_WORKING_DAYS = 366;
+
+/** Checks a `create_task` step's params at publish (the run-time reads below stay as the second line). */
+export function checkCreateTaskParams(p: Readonly<Record<string, string>>): string | null {
+  if (p.type_code !== undefined && !TYPE_CODE.test(p.type_code)) return 'type_code_invalid';
+  if (p.due_in_hours !== undefined && p.due_in_working_days !== undefined) return 'due_in_conflict';
+  if (p.due_in_hours !== undefined) {
+    const h = Number(p.due_in_hours);
+    if (!Number.isInteger(h) || h < 0 || h > MAX_DUE_HOURS) return 'due_in_hours_invalid';
+  }
+  if (p.due_in_working_days !== undefined) {
+    const d = Number(p.due_in_working_days);
+    if (!Number.isInteger(d) || d < 0 || d > MAX_WORKING_DAYS) return 'due_in_working_days_invalid';
+  }
+  return null;
+}
+
 /** The `create_task` implementation the engine calls (through the registry) inside the run's transaction. */
 export function createTaskAction(deps: TaskAutomationDeps) {
-  return async (tx: TenantTx, req: ActionRequest): Promise<void> => {
+  return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
     const typeCode = req.params.type_code ?? 'follow_up';
     if (!TYPE_CODE.test(typeCode)) throw new Error('create_task_bad_type_code');
     let dueAt: Date | undefined;
@@ -56,6 +96,24 @@ export function createTaskAction(deps: TaskAutomationDeps) {
       const h = Number(req.params.due_in_hours);
       if (!Number.isInteger(h) || h < 0 || h > MAX_DUE_HOURS) throw new Error('create_task_bad_due_in_hours');
       dueAt = new Date(deps.clock.now().getTime() + h * HOUR);
+    }
+    if (req.params.due_in_working_days !== undefined) {
+      const days = Number(req.params.due_in_working_days);
+      if (!Number.isInteger(days) || days < 0 || days > MAX_WORKING_DAYS)
+        throw new Error('create_task_bad_due_in_working_days');
+      // the Location's own calendar (hours, holidays, zone); without one there is no safe date, so the step stops
+      const locationId = await calendarLocationOf(tx, req.run);
+      const locale = locationId ? await getLocationLocale(tx.db, locationId) : null;
+      if (!locale) return { stopped: 'no_location_calendar' };
+      const due = addWorkingDays(
+        deps.clock.now(),
+        days,
+        locale.settings.businessHours,
+        locale.settings.holidays,
+        locale.settings.timeZone,
+      );
+      if (!due) return { stopped: 'no_working_day' };
+      dueAt = due;
     }
     const c: TaskCtx = {
       tx,
@@ -69,6 +127,29 @@ export function createTaskAction(deps: TaskAutomationDeps) {
       typeCode,
       ...subject,
       ...(dueAt ? { dueAt } : {}),
+      executionKey: req.key,
+      workflowRunId: req.run.id,
+    });
+  };
+}
+
+/** The `notify_staff` implementation: one `admin_alert` Task per step (the execution key makes a retry make one). */
+export function notifyStaffAction(deps: TaskAutomationDeps) {
+  return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
+    const notice = req.params.notice;
+    if (!notice || !TYPE_CODE.test(notice)) throw new Error('notify_staff_bad_notice');
+    const c: TaskCtx = {
+      tx,
+      clock: deps.clock,
+      registry: deps.registry,
+      actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
+      origin: 'automation',
+    };
+    const subject = await subjectOf(tx, req.run);
+    await createTask(c, {
+      typeCode: ADMIN_ALERT_TASK_TYPE,
+      title: notice,
+      ...subject,
       executionKey: req.key,
       workflowRunId: req.run.id,
     });
@@ -173,8 +254,25 @@ export function registerTaskAutomation(
     writesVia: 'tasks',
     // the route that makes a Task by hand needs this (routes.ts); a publisher must hold it too, tenant-wide
     permissions: ['tasks.manage'],
+    checkParams: checkCreateTaskParams,
   });
   automation.registerActionImpl('create_task', createTaskAction(deps));
+  // notify_staff (M6-10): the in-product notice is a Task of the existing `admin_alert` type, the pattern the template
+  // health alert already uses; no notice store exists or is invented. The title is the step's own `notice` code.
+  automation.registerAction({
+    name: 'notify_staff',
+    module: 'tasks',
+    kind: 'notify_staff',
+    guards: ['record_state'],
+    expiry: { dropAfterMs: DAY },
+    idempotencyKey: 'run_step_anchor',
+    pool: 'b',
+    writesVia: 'tasks',
+    permissions: ['tasks.manage'],
+    entityTypes: ['booking', 'contact', 'inquiry'],
+    checkParams: (p) => (p.notice !== undefined && TYPE_CODE.test(p.notice) ? null : 'notice_required'),
+  });
+  automation.registerActionImpl('notify_staff', notifyStaffAction(deps));
   // the guards a create_task step names; registered here so one call gives a process the whole task catalogue
   registerTaskGuards(automation);
   return automation;
