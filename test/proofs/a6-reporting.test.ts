@@ -32,7 +32,9 @@ import {
   moveStage,
   registerInquiryPermissions,
   setReferrer,
+  updateInquiry,
 } from '../../src/modules/inquiry/index.ts';
+import { createTask, type TaskCtx } from '../../src/modules/task/index.ts';
 import {
   type BookingEvents,
   bookingSourceFor,
@@ -236,6 +238,8 @@ async function journey(
     provenance?: string;
     /** book at this Location instead of the Inquiry's own (the cell then follows the first booking, M7-07) */
     bookAt?: string;
+    /** the Meta ids of the first touch (M7-15) */
+    ads?: { campaignId?: string; adsetId?: string; adId?: string };
   },
 ): Promise<{ inquiryId: string; contactId: string; bookingId?: string; attendeeId?: string }> {
   const locationId = o.locationId ?? w.location;
@@ -248,6 +252,7 @@ async function journey(
       patientKind: o.kind ?? 'new',
       ...(o.source ? { sourceCategory: o.source } : {}),
       ...(o.provenance ? { provenance: o.provenance } : {}),
+      ...(o.ads ?? {}),
     });
     // created WITH its Referrer: both in one transaction, so the state without one never commits and there are no
     // "old keys" to mark (without `reporting` the command marks none); inquiry.created dirties the keys after commit
@@ -734,6 +739,12 @@ describe('A6.4 — restore + rebuild reproduces the funnel without events', () =
         if (r.kind === 'inquiry_outcome' && r.period === '2026-06-01') {
           (v as { total: number }).total -= 1;
           (v as { open: number }).open -= 1;
+        }
+        // M7-15: the restored row has no ad ids, so inquiry_attribution counts it under the empty key too
+        if (r.kind === 'inquiry_attribution' && r.period === '2026-06-01' && r.dimension === '') {
+          const f = v as unknown as { activity: { inquiries: number }; cohort: { inquiries: number } };
+          f.activity.inquiries -= 1;
+          f.cohort.inquiries -= 1;
         }
         // M7-07: the restored row is an 'unknown'-source Inquiry created in June, so funnel_source counts it too
         if (r.kind === 'funnel_source' && r.period === '2026-06-01' && r.dimension === 'unknown') {
@@ -1678,5 +1689,177 @@ describe('A6.10 — the funnel, source, referral and outcome numbers equal a han
     expect(await snapshot(w)).toEqual(built);
     expect(await count(w, 'platform.business_event')).toBe(eventsBefore);
     expect(await count(w, 'platform.rollup_dirty')).toBe(0);
+  });
+});
+
+// ---- 11. ad-level attribution and activity by origin (M7-15) ----------------------------------------------------------------
+
+describe('A6.11 — ad-level attribution and activity by origin on the real commands', () => {
+  type Row = {
+    kind: string;
+    period: string;
+    location_id: string;
+    dimension: string;
+    values: Record<string, any>;
+  }; // biome-ignore lint/suspicious/noExplicitAny: loose rollup values
+  const rowsOf = async (w: World, kind: string) =>
+    ((await snapshot(w)) as Row[]).filter((r) => r.kind === kind);
+
+  it('counts per campaign, ad set and ad; the sum equals the funnel; an untagged lead has the empty key', async () => {
+    const w = await world('attr-sum');
+    await journey(w, {
+      createdIso: '2026-06-03',
+      visitIso: '2026-06-09',
+      attend: true,
+      source: 'meta_ads',
+      ads: { campaignId: 'c1', adsetId: 's1', adId: 'a1' },
+    });
+    await journey(w, {
+      createdIso: '2026-06-04',
+      source: 'meta_ads',
+      ads: { campaignId: 'c1', adsetId: 's1', adId: 'a1' },
+    });
+    await journey(w, {
+      createdIso: '2026-06-05',
+      source: 'meta_ads',
+      ads: { campaignId: 'c1', adsetId: 's2', adId: 'a2' },
+    });
+    await journey(w, { createdIso: '2026-06-06', source: 'website' }); // no ad ids
+    await drain();
+    const rows = (await rowsOf(w, 'inquiry_attribution')).filter((r) => r.period === '2026-06-01');
+    expect(rows.map((r) => r.dimension).sort()).toEqual(['', 'c1/s1/a1', 'c1/s2/a2']);
+    const a1 = rows.find((r) => r.dimension === 'c1/s1/a1');
+    expect(a1?.values.activity).toEqual({ inquiries: 2, booked: 1, attended: 1 });
+    expect(a1?.values.cohort).toEqual({ inquiries: 2, booked: 1, attended: 1 });
+    expect(rows.find((r) => r.dimension === '')?.values.activity.inquiries).toBe(1);
+    const f = (await funnel(w, w.admin)).rows.find(
+      (r) => r.period === '2026-06-01' && r.locationId === w.location,
+    );
+    for (const step of ['inquiries', 'booked', 'attended'] as const)
+      expect(
+        rows.reduce((n, r) => n + r.values.activity[step], 0),
+        step,
+      ).toBe(f?.[step]);
+  });
+
+  it('never carries a click id or lead id: the published view has no such column', async () => {
+    const w = await world('attr-columns');
+    const cols = await inTenant(w, async ({ db }) =>
+      (
+        await sql<{ column_name: string }>`select column_name from information_schema.columns
+          where table_schema = 'platform' and table_name = 'rv_inquiry_attribution'`.execute(db)
+      ).rows.map((c) => c.column_name),
+    );
+    expect(cols).toEqual(expect.arrayContaining(['campaign_id', 'adset_id', 'ad_id', 'form_id']));
+    for (const c of cols) expect(c).not.toMatch(/clid|lead_id|identifier|raw|headline|url/i);
+  });
+
+  it('counts stage changes, Referrer changes and tasks created by who started them, apart', async () => {
+    const w = await world('origin');
+    const ref = await referrer(w, 'Dr Origin');
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const b = await journey(w, { createdIso: '2026-06-04', source: 'website' });
+    const stage = async (key: string) =>
+      inTenant(
+        w,
+        async (tx) =>
+          (await sql<{ id: string }>`select id from inquiry.stage where key = ${key}`.execute(tx.db)).rows[0]
+            ?.id as string,
+      );
+    const contacted = await stage('contacted');
+    const won = await stage('won');
+    // staff move one lead twice; an automation moves the other once; staff change a Referrer once and create a task
+    await inTenant(w, (tx) => moveStage(mod(tx, noon('2026-06-10')), a.inquiryId, { stageId: contacted }));
+    await inTenant(w, (tx) => moveStage(mod(tx, noon('2026-06-11')), a.inquiryId, { stageId: won }));
+    await inTenant(w, (tx) =>
+      moveStage({ ...mod(tx, noon('2026-06-12')), origin: 'automation' }, b.inquiryId, {
+        stageId: contacted,
+      }),
+    );
+    await inTenant(w, (tx) => setReferrer(mod(tx, noon('2026-06-13')), b.inquiryId, { referrerId: ref }));
+    await inTenant(w, (tx) =>
+      createTask(
+        { ...(mod(tx, noon('2026-06-14')) as unknown as TaskCtx), origin: 'user' },
+        { typeCode: 'call_back', inquiryId: a.inquiryId },
+      ),
+    );
+    await drain();
+    // a task has no event of its own: the nightly rebuild of the last months picks it up
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    const by = Object.fromEntries(
+      (await rowsOf(w, 'activity_origin'))
+        .filter((r) => r.period === '2026-06-01')
+        .map((r) => [r.dimension, r.values]),
+    );
+    expect(by.user).toMatchObject({ referrerChanges: 1, tasksCreated: 1 });
+    // lead A was moved twice by staff (creating a lead writes no stage change)
+    expect((by.user as { stageChanges: number }).stageChanges).toBe(2);
+    expect(by.automation).toMatchObject({ stageChanges: 1, referrerChanges: 0, tasksCreated: 0 });
+  });
+
+  it('an Inquiry that moves to another Location takes its activity with it', async () => {
+    const w = await world('origin-move');
+    const second = await secondLocation(w);
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const contacted = await inTenant(
+      w,
+      async (tx) =>
+        (await sql<{ id: string }>`select id from inquiry.stage where key = 'contacted'`.execute(tx.db))
+          .rows[0]?.id as string,
+    );
+    await inTenant(w, (tx) => moveStage(mod(tx, noon('2026-06-05')), a.inquiryId, { stageId: contacted }));
+    await drain();
+    const before = (await rowsOf(w, 'activity_origin')).filter((r) => r.location_id === w.location);
+    expect(before.length).toBeGreaterThan(0);
+    await inTenant(w, (tx) =>
+      updateInquiry(mod(tx, noon('2026-06-10')), a.inquiryId, { locationId: second }),
+    );
+    await drain();
+    const rows = await rowsOf(w, 'activity_origin');
+    const at = (loc: string) => rows.filter((r) => r.location_id === loc && r.values.stageChanges > 0);
+    expect(at(second).length).toBeGreaterThan(0);
+    expect(at(w.location)).toEqual([]); // the old Location no longer counts the Inquiry's changes
+  });
+
+  it('a rebuild from the views reproduces the event-built rows of both kinds', async () => {
+    const w = await world('attr-rebuild');
+    await journey(w, {
+      createdIso: '2026-06-03',
+      visitIso: '2026-06-09',
+      source: 'meta_ads',
+      ads: { campaignId: 'c9', adsetId: 's9', adId: 'a9' },
+    });
+    await journey(w, { createdIso: '2026-06-04', source: 'website' });
+    await drain();
+    const kinds = ['inquiry_attribution', 'activity_origin'];
+    const built = (await snapshot(w)).filter((r) => kinds.includes(r.kind));
+    expect(built.length).toBeGreaterThan(0);
+    await inTenant(w, async ({ db }) => {
+      await sql`delete from platform.rollup where kind in ('inquiry_attribution', 'activity_origin')`.execute(
+        db,
+      );
+    });
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    expect((await snapshot(w)).filter((r) => kinds.includes(r.kind))).toEqual(built);
+  });
+
+  it("another tenant's rows are never in this tenant's numbers", async () => {
+    const a = await world('attr-iso-a');
+    const b = await world('attr-iso-b');
+    await journey(a, {
+      createdIso: '2026-06-03',
+      source: 'meta_ads',
+      ads: { campaignId: 'ca', adsetId: 'sa', adId: 'aa' },
+    });
+    await journey(b, {
+      createdIso: '2026-06-03',
+      source: 'meta_ads',
+      ads: { campaignId: 'cb', adsetId: 'sb', adId: 'ab' },
+    });
+    await drain();
+    expect((await rowsOf(a, 'inquiry_attribution')).map((r) => r.dimension)).toEqual(['ca/sa/aa']);
+    expect((await rowsOf(b, 'inquiry_attribution')).map((r) => r.dimension)).toEqual(['cb/sb/ab']);
   });
 });

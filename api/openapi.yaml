@@ -5840,6 +5840,77 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/attribution:
+    get:
+      operationId: getAttributionReport
+      tags: [Reports]
+      summary: The funnel by Meta campaign, ad set and ad
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are
+        first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first
+        touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or
+        untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and
+        how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are
+        not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match`
+        answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The attribution rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttributionReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/activity-by-origin:
+    get:
+      operationId: getActivityByOriginReport
+      tags: [Reports]
+      summary: What was done, by who started it
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are
+        first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and origin (`user` for staff,
+        `integration`, `automation`, and the other origins, each apart): how many stage changes, Referrer changes and tasks
+        created. Messages are not counted (a message has no origin). Staff activity is the `user` rows only. Every origin the
+        platform records appears as it is (`restore`, `migration`, `import` and the others included). Stage and Referrer
+        changes refresh with their events; tasks created, and changes of an origin that emits no event, refresh with the
+        nightly rebuild of the last three months, so they can be about 26 hours behind while `pending` is false.
+        Carries an `ETag`; `If-None-Match` answers 304 while nothing changed.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The activity rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityByOriginReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
@@ -9733,6 +9804,49 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/QueueEntry' }
+    AttributionRow:
+      type: object
+      required: [period, location_id, campaign_id, adset_id, ad_id, activity, cohort, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        campaign_id: { type: [string, 'null'] }
+        adset_id: { type: [string, 'null'] }
+        ad_id: { type: [string, 'null'] }
+        activity: { $ref: '#/components/schemas/StepCounts' }
+        cohort: { $ref: '#/components/schemas/StepCounts' }
+        pending: { type: boolean }
+    AttributionReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AttributionRow' }
+    ActivityByOriginRow:
+      type: object
+      required: [period, location_id, origin, stage_changes, referrer_changes, tasks_created, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        origin: { type: string }
+        stage_changes: { type: integer }
+        referrer_changes: { type: integer }
+        tasks_created: { type: integer }
+        pending: { type: boolean }
+    ActivityByOriginReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ActivityByOriginRow' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]

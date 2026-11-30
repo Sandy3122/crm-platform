@@ -23,11 +23,10 @@ export const SOURCE_EVENTS = [
 ] as const;
 
 /**
- * Events no rollup kind declares. A Booking's own status does not move a funnel step or an invoice month. A Referrer
- * change moves an Inquiry between referral keys: the Inquiry command marks the old keys (before) and the new keys
- * (after) itself with `Reporting.markDirtyFor`, in its own transaction, so the event is not needed for freshness.
+ * Events no rollup kind declares. A Booking's own status does not move a funnel step or an invoice month. (A Referrer change
+ * is declared by activity_origin for its own count; the referral keys are marked by the Inquiry command itself.)
  */
-export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled', 'inquiry.referrer_changed'] as const;
+export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled'] as const;
 
 export interface SourceDeps {
   clock: Clock;

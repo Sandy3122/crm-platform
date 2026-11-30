@@ -1,3 +1,4 @@
+export * from './attribution.ts';
 export * from './engine.ts';
 export * from './etag.ts';
 export * from './funnel.ts';
@@ -9,6 +10,12 @@ export * from './source.ts';
 export * from './sources.ts';
 export * from './workflows.ts';
 
+import {
+  ACTIVITY_ORIGIN,
+  activityOriginImpl,
+  INQUIRY_ATTRIBUTION,
+  inquiryAttributionImpl,
+} from './attribution.ts';
 import { FUNNEL_ACTIVITY, funnelActivityImpl, REFERRAL_COUNTS, referralCountsImpl } from './funnel.ts';
 import { INQUIRY_OUTCOME, inquiryOutcomeImpl } from './outcome.ts';
 import { RollupRegistry } from './rollups.ts';
@@ -20,7 +27,16 @@ export function createReportingRegistry(): RollupRegistry {
     .register(FUNNEL_ACTIVITY)
     .register(REFERRAL_COUNTS)
     .register(INQUIRY_OUTCOME)
-    .register(FUNNEL_SOURCE);
+    .register(FUNNEL_SOURCE)
+    .register(INQUIRY_ATTRIBUTION)
+    .register(ACTIVITY_ORIGIN);
 }
-export const reportingImpls = [funnelActivityImpl, referralCountsImpl, inquiryOutcomeImpl, funnelSourceImpl];
+export const reportingImpls = [
+  funnelActivityImpl,
+  referralCountsImpl,
+  inquiryOutcomeImpl,
+  funnelSourceImpl,
+  inquiryAttributionImpl,
+  activityOriginImpl,
+];
 export * from './health.ts';

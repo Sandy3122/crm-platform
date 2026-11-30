@@ -9,13 +9,17 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database, TenantTx } from '../../db/index.ts';
 import type { PermissionCatalogue } from '../../policy/index.ts';
 import {
+  ACTIVITY_ORIGIN,
   closeReferralMonth,
   FUNNEL_ACTIVITY,
   FUNNEL_SOURCE,
+  INQUIRY_ATTRIBUTION,
   INQUIRY_OUTCOME,
   PLATFORM_QUEUE_SOURCES,
   type QueueSource,
   REFERRAL_COUNTS,
+  readActivityByOrigin,
+  readAttribution,
   readFunnel,
   readFunnelBySource,
   readInquiryOutcomeRange,
@@ -743,6 +747,169 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
           })),
         };
       });
+    },
+  );
+
+  // ---- ad-level attribution and activity by origin (PADR-052 05d 222-230): stored rollups, counts only -------------------
+
+  const steps = {
+    type: 'object',
+    required: ['inquiries', 'booked', 'attended'],
+    properties: {
+      inquiries: { type: 'integer' },
+      booked: { type: 'integer' },
+      attended: { type: 'integer' },
+    },
+  } as const;
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/attribution',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'campaign_id',
+                    'adset_id',
+                    'ad_id',
+                    'activity',
+                    'cohort',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    campaign_id: { type: ['string', 'null'] },
+                    adset_id: { type: ['string', 'null'] },
+                    ad_id: { type: ['string', 'null'] },
+                    activity: steps,
+                    cohort: steps,
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      const out = await pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.attribution',
+            permission: 'reports.view',
+            kinds: [
+              { name: INQUIRY_ATTRIBUTION.name, definitionVersion: INQUIRY_ATTRIBUTION.definitionVersion },
+            ],
+            range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
+        const report = await readAttribution(tx, access, range);
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            campaign_id: r.campaignId,
+            adset_id: r.adsetId,
+            ad_id: r.adId,
+            activity: r.activity,
+            cohort: r.cohort,
+            pending: r.pending,
+          })),
+        };
+      });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
+    },
+  );
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/activity-by-origin',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'origin',
+                    'stage_changes',
+                    'referrer_changes',
+                    'tasks_created',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    origin: { type: 'string' },
+                    stage_changes: { type: 'integer' },
+                    referrer_changes: { type: 'integer' },
+                    tasks_created: { type: 'integer' },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      const out = await pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.activity_origin',
+            permission: 'reports.view',
+            kinds: [{ name: ACTIVITY_ORIGIN.name, definitionVersion: ACTIVITY_ORIGIN.definitionVersion }],
+            range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
+        const report = await readActivityByOrigin(tx, access, range);
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            origin: r.origin,
+            stage_changes: r.stageChanges,
+            referrer_changes: r.referrerChanges,
+            tasks_created: r.tasksCreated,
+            pending: r.pending,
+          })),
+        };
+      });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
     },
   );
 }
