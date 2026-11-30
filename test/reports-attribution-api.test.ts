@@ -249,7 +249,9 @@ describe('GET /v1/reports/attribution', () => {
     const b = await read('viewer-b', ATTR, 'AttributionReport');
     expect(b.data).toHaveLength(1);
     expect(b.data[0]).toMatchObject({ campaign_id: 'cb', activity: c(99, 9, 9) });
-    expect(JSON.stringify(await read('viewer', ATTR, 'AttributionReport'))).not.toContain('cb');
+    expect(
+      (await read('viewer', ATTR, 'AttributionReport')).data.some((r: Json) => r.campaign_id === 'cb'),
+    ).toBe(false);
   });
 
   it('answers 304 to a matching If-None-Match, and the validator differs for another scope', async () => {
@@ -319,8 +321,21 @@ describe('GET /v1/reports/activity-by-origin', () => {
     );
   });
 
-  it('answers 304 to a matching If-None-Match', async () => {
+  it('answers 304 to a matching If-None-Match; another scope gets another validator; another Location moving does not move mine', async () => {
     const tag = (await get('viewer', ORIGIN)).headers.get('etag') as string;
     expect((await get('viewer', ORIGIN, { 'if-none-match': tag })).status).toBe(304);
+    const scoped = (await get('loc2-viewer', ORIGIN)).headers.get('etag') as string;
+    expect(scoped).not.toBe(tag);
+    // a recompute of the FIRST Location does not move the second Location's viewer's validator
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await db
+        .updateTable('platform.rollup')
+        .set({ data_as_of: new Date('2026-11-20T08:00:00Z') })
+        .where('kind', '=', ACTIVITY_ORIGIN.name)
+        .where('location_id', '=', loc1)
+        .execute();
+    });
+    expect((await get('loc2-viewer', ORIGIN)).headers.get('etag')).toBe(scoped);
+    expect((await get('viewer', ORIGIN)).headers.get('etag')).not.toBe(tag);
   });
 });

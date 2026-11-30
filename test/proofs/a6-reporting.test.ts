@@ -32,6 +32,7 @@ import {
   moveStage,
   registerInquiryPermissions,
   setReferrer,
+  updateInquiry,
 } from '../../src/modules/inquiry/index.ts';
 import { createTask, type TaskCtx } from '../../src/modules/task/index.ts';
 import {
@@ -1792,8 +1793,33 @@ describe('A6.11 — ad-level attribution and activity by origin on the real comm
         .map((r) => [r.dimension, r.values]),
     );
     expect(by.user).toMatchObject({ referrerChanges: 1, tasksCreated: 1 });
-    expect((by.user as { stageChanges: number }).stageChanges).toBeGreaterThanOrEqual(2);
+    // lead A was moved twice by staff (creating a lead writes no stage change)
+    expect((by.user as { stageChanges: number }).stageChanges).toBe(2);
     expect(by.automation).toMatchObject({ stageChanges: 1, referrerChanges: 0, tasksCreated: 0 });
+  });
+
+  it('an Inquiry that moves to another Location takes its activity with it', async () => {
+    const w = await world('origin-move');
+    const second = await secondLocation(w);
+    const a = await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    const contacted = await inTenant(
+      w,
+      async (tx) =>
+        (await sql<{ id: string }>`select id from inquiry.stage where key = 'contacted'`.execute(tx.db))
+          .rows[0]?.id as string,
+    );
+    await inTenant(w, (tx) => moveStage(mod(tx, noon('2026-06-05')), a.inquiryId, { stageId: contacted }));
+    await drain();
+    const before = (await rowsOf(w, 'activity_origin')).filter((r) => r.location_id === w.location);
+    expect(before.length).toBeGreaterThan(0);
+    await inTenant(w, (tx) =>
+      updateInquiry(mod(tx, noon('2026-06-10')), a.inquiryId, { locationId: second }),
+    );
+    await drain();
+    const rows = await rowsOf(w, 'activity_origin');
+    const at = (loc: string) => rows.filter((r) => r.location_id === loc && r.values.stageChanges > 0);
+    expect(at(second).length).toBeGreaterThan(0);
+    expect(at(w.location)).toEqual([]); // the old Location no longer counts the Inquiry's changes
   });
 
   it('a rebuild from the views reproduces the event-built rows of both kinds', async () => {
