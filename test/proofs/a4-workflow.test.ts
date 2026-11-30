@@ -921,7 +921,7 @@ describe('A4.5b — version compare: a late event for a changed record still sta
 // ---- 5e. depth limit is recorded, not silent (S17-34) ----------------------------------------------------------------
 
 describe('A4.5e — a run stopped by the chain-depth limit is on the record', () => {
-  it('W4 at depth 4 does not act, but its stop is a run (exited, chain_depth_exceeded) and a log line', async () => {
+  it('W4 at depth 4 does not act, but its stop is a run (blocked, chain_depth_exceeded) and a log line', async () => {
     const link = (emit: string | null): WorkflowDefinition => ({
       ...(emit ? { emits: [emit] } : {}),
       steps: emit
@@ -941,7 +941,7 @@ describe('A4.5e — a run stopped by the chain-depth limit is on the record', ()
     const stopped = runs.filter((r) => r.workflow === 'W4');
     expect(stopped).toEqual([
       expect.objectContaining({
-        state: 'exited',
+        state: 'blocked',
         reason: 'chain_depth_exceeded',
         chain_depth: MAX_CHAIN_DEPTH + 1,
       }),
@@ -1743,7 +1743,7 @@ describe("A4.10 — a business-hours condition reads the booking's own Location 
     const b = await book(fx, new Date(clock.now().getTime() + 5 * DAY));
     await drain();
     expect(deliveredFor(b)).toHaveLength(0);
-    expect((await runsOf(fx))[0]).toMatchObject({ state: 'exited', reason: 'blocked_no_location' });
+    expect((await runsOf(fx))[0]).toMatchObject({ state: 'blocked', reason: 'blocked_no_location' });
     const blocked = (await auditsOf(fx, 'workflow.run_blocked')).filter(
       (r) => r.data.reason === 'blocked_no_location',
     );

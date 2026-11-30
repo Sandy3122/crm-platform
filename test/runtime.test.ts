@@ -30,6 +30,7 @@ const EXPECTED = [
   'reporting.nightly_rebuild',
   'workflow.event',
   'workflow.timer',
+  'workflow.history_prune',
 ];
 
 describe('runtime registry', () => {

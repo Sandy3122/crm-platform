@@ -796,7 +796,7 @@ export interface WorkflowRunTable {
   trigger_entity_version: ColumnType<string, number | string | bigint, never>;
   origin: string;
   chain_depth: number;
-  state: Generated<'waiting' | 'completed' | 'exited' | 'dropped'>;
+  state: Generated<'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked'>;
   reason: string | null;
   step_index: Generated<number>;
   grace_pending: Generated<boolean>;
@@ -804,6 +804,17 @@ export interface WorkflowRunTable {
   deadline: Timestamp | null;
   correlation_id: string;
   created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface UsageCounterTable {
+  tenant_id: TenantId;
+  name: string;
+  /** first day of the month (UTC), as a calendar date */
+  period: ColumnType<string, string, string>;
+  used: ColumnType<string, number | string, number | string>;
+  warned: Generated<0 | 80 | 95 | 100>;
+  over_since: Timestamp | null;
   updated_at: Timestamp;
 }
 
@@ -1758,6 +1769,7 @@ export interface DB {
   'platform.workflow_version': WorkflowVersionTable;
   'platform.workflow_run': WorkflowRunTable;
   'platform.workflow_run_step': WorkflowRunStepTable;
+  'platform.usage_counter': UsageCounterTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
   'platform.rv_workflow_run_fact': WorkflowRunFactView;
   'platform.referrer': ReferrerTable;
