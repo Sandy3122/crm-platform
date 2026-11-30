@@ -17,6 +17,7 @@ import {
   WORKFLOW_TIMER_KIND,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
+import { archiveWorkflow, pauseWorkflow, resumeWorkflow } from '../src/platform/automation/lifecycle.ts';
 import {
   AutomationRegistry,
   assertActionPools,
@@ -659,7 +660,7 @@ describe('M6-06 audit: a handed-off send is judged again just before the call (i
     expect(w.sim.controls.messages).toHaveLength(0);
     expect((await attemptsOf(w)).map((a) => a.status)).toEqual(['failed']);
     expect(staffTasks).toHaveLength(1);
-    expect(staffTasks[0]).toMatchObject({ reason: 'transactional_message_failed' });
+    expect(staffTasks[0]).toMatchObject({ reason: 'visit_moved' });
     expect(alerts).toHaveLength(1);
   });
 
@@ -781,5 +782,100 @@ describe('M6-06 audit: isolation of the execution key', () => {
     expect(ra.ok && rb.ok && ra.attemptId !== rb.attemptId).toBe(true);
     expect(await attemptsOf(a)).toHaveLength(1);
     expect(await attemptsOf(b)).toHaveLength(1);
+  });
+});
+
+describe('M6-06 independent review: the real crash, the deadline, the pause', () => {
+  const workflowIdOf = (w: World) =>
+    t.db.withTenant(
+      w.tenantId,
+      async (tx) =>
+        (await sql<{ id: string }>`select id from platform.workflow limit 1`.execute(tx.db)).rows[0]
+          ?.id as string,
+    );
+
+  it('a worker that DIED after the provider took the message: the lease runs out, the item is claimed again, the vendor is NOT called again', async () => {
+    const w = await world('real-crash');
+    const { due } = await startedRun(w, reminder());
+    clock.set(due);
+    await drain(poolB); // handed off: the attempt is queued
+    // what a dead worker leaves behind: step 1 committed (`pending`, attempt 1) and the item claimed but never finished
+    const root = await t.raw('postgres');
+    await root.query(
+      "update inbound.message_attempt set status = 'pending', attempt_no = 1 where tenant_id = $1",
+      [w.tenantId],
+    );
+    await root.query(
+      "update platform.work_item set state = 'ready', claimed_by = null, lease_until = null where kind = $1 and tenant_id = $2",
+      [SEND_KIND, w.tenantId],
+    );
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0); // no second call: nothing was sent from here
+    expect((await attemptsOf(w)).map((a) => a.status)).toEqual(['outcome_unknown']);
+    expect(alerts).toHaveLength(1);
+    // and it stays that way however often the queue runs it again
+    for (let i = 0; i < 2; i++) {
+      clock.advance(5 * MIN);
+      await root.query(
+        "update platform.work_item set state = 'ready', not_before = $1, claimed_by = null, lease_until = null where kind = $2 and tenant_id = $3",
+        [clock.now(), SEND_KIND, w.tenantId],
+      );
+      await drain(poolA);
+    }
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await attemptsOf(w)).map((a) => a.status)).toEqual(['outcome_unknown']);
+  });
+
+  it('a step window longer than the run deadline does NOT extend it: the reminder is dropped once the visit has started', async () => {
+    const w = await world('only-shorten');
+    const { startsAt } = await startedRun(w, reminder({ dropAfterMs: 10 * DAY }));
+    clock.set(new Date(startsAt.getTime() + MIN)); // the worker woke after the visit began
+    await drain(poolB);
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['dropped:expired']);
+    expect(await sendItems(w)).toHaveLength(0);
+  });
+
+  it('a PAUSED workflow holds a send it already handed off; resumed, it goes; ARCHIVED, it is dropped', async () => {
+    const paused = await world('pause-held');
+    const a = await startedRun(paused, reminder());
+    clock.set(a.due);
+    await drain(poolB);
+    const pausedId = await workflowIdOf(paused);
+    await inTenant(paused, (tx, access) =>
+      pauseWorkflow(tx, { access, actor: paused.admin, correlationId: uuidv7() }, pausedId),
+    );
+    await drain(poolA);
+    expect(paused.sim.controls.messages).toHaveLength(0); // held, not sent
+    expect((await sendItems(paused)).map((i) => i.state)).toEqual(['ready']); // and not lost
+    await inTenant(paused, (tx, access) =>
+      resumeWorkflow(
+        tx,
+        { access, actor: paused.admin, correlationId: uuidv7(), automation, clock, registry },
+        pausedId,
+      ),
+    );
+    clock.advance(16 * MIN);
+    await drain(poolA);
+    expect(paused.sim.controls.messages).toHaveLength(1);
+
+    const archived = await world('archived-dropped');
+    const b = await startedRun(archived, reminder());
+    clock.set(b.due);
+    await drain(poolB);
+    const archivedId = await workflowIdOf(archived);
+    await inTenant(archived, (tx, access) =>
+      archiveWorkflow(tx, { access, actor: archived.admin, correlationId: uuidv7(), clock }, archivedId),
+    );
+    await drain(poolA);
+    expect(archived.sim.controls.messages).toHaveLength(0);
+    expect((await attemptsOf(archived)).map((x) => x.status)).toEqual(['failed']);
+  });
+
+  it('a send key that looks like a workflow step but whose run is gone is NOT sent (fail closed)', async () => {
+    const w = await world('orphan-key');
+    const key = `${uuidv7()}|send|2026-06-02T08:00:00.000Z|${uuidv7()}`;
+    expect(await t.db.withTenant(w.tenantId, (tx) => engine.stepStillValid(tx, key))).toBe(false);
+    // while a key that is not a workflow step's (any other caller's idempotency key) is none of the engine's business
+    expect(await t.db.withTenant(w.tenantId, (tx) => engine.stepStillValid(tx, 'invoice-4711'))).toBe(true);
   });
 });
