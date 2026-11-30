@@ -56,7 +56,9 @@ async function calendarLocationOf(tx: TenantTx, run: ActionRequest['run']): Prom
         ? ('contact.contact' as const)
         : run.entityType === 'inquiry'
           ? ('inquiry.inquiry' as const)
-          : null;
+          : run.entityType === 'task'
+            ? ('task.task' as const)
+            : null;
   if (!table) return null; // a record type with no Location of its own
   const row = await tx.db
     .selectFrom(table)
