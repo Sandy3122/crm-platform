@@ -27,7 +27,7 @@ export const SOURCE_EVENTS = [
  * change moves an Inquiry between referral keys: the Inquiry command marks the old keys (before) and the new keys
  * (after) itself with `Reporting.markDirtyFor`, in its own transaction, so the event is not needed for freshness.
  */
-export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled', 'inquiry.referrer_changed'] as const;
+export const IGNORED_EVENTS = ['booking.created', 'booking.cancelled'] as const;
 
 export interface SourceDeps {
   clock: Clock;

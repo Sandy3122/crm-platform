@@ -39,6 +39,8 @@ export const PUBLISHED_VIEWS = [
   'platform.rv_funnel_inquiry',
   'platform.rv_invoice_visit',
   'platform.rv_inquiry_attendee',
+  'platform.rv_inquiry_attribution',
+  'platform.rv_activity_origin',
 ] as const;
 
 export const STEPS = ['enquiries', 'booked', 'attended'] as const;
@@ -60,6 +62,7 @@ const uniqKeys = (keys: RollupKey[]): RollupKey[] => {
 };
 
 export interface InquiryMonths {
+  inquiry_id: string;
   location_id: string;
   inquiry_location: string;
   referrer_id: string | null;
@@ -82,7 +85,7 @@ export async function inquiryMonths(
   entityId: string,
 ): Promise<InquiryMonths[]> {
   const r = await sql<InquiryMonths>`
-    select f.location_id, f.inquiry_location_id as inquiry_location, f.referrer_id,
+    select f.inquiry_id, f.location_id, f.inquiry_location_id as inquiry_location, f.referrer_id,
            f.created_month::text as created_month, f.booked_month::text as booked_month,
            f.attended_month::text as attended_month, f.stage_id is not null as has_stage,
            f.source_category
