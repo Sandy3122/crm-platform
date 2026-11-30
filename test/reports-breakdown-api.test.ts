@@ -14,6 +14,7 @@ import {
 } from '../src/modules/contact/index.ts';
 import { registerInquiryPermissions, registerInquiryRoutes } from '../src/modules/inquiry/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import {
@@ -463,6 +464,52 @@ describe('GET /v1/reports/breakdown/inquiries', () => {
       ),
       'bad_request',
     );
+  });
+
+  it('one breakdown per user at a time: a second one while the first runs is refused with Retry-After, other users are not', async () => {
+    const viewer = await member(A.tenantId, [
+      ...CONTACTS,
+      'inquiries.view',
+      'reports.view',
+      'health_data.view',
+    ]);
+    const other = await member(A.tenantId, [
+      ...CONTACTS,
+      'inquiries.view',
+      'reports.view',
+      'health_data.view',
+    ]);
+    const key = `breakdown:${A.tenantId}:${membershipOf(viewer)}`;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked: () => void = () => {};
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    // a first breakdown of this user that has not finished: the same lock, held by another connection
+    const first = t.db.withTenant(A.tenantId, async (tx) => {
+      await sql`select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0))`.execute(
+        tx.db,
+      );
+      locked();
+      await held;
+    });
+    await isLocked;
+    try {
+      const res = await get(viewer, `/v1/reports/breakdown/inquiries?field_id=${severity.id}&${RANGE}`);
+      expect({ status: res.status, retry: res.headers.get('retry-after') }).toEqual({
+        status: 429,
+        retry: '2',
+      });
+      expect((await res.json()).code).toBe('rate_limited');
+      expect((await breakdown(other, severity.id)).omitted).toBe(false);
+    } finally {
+      release();
+      await first;
+    }
+    expect((await breakdown(viewer, severity.id)).omitted).toBe(false);
   });
 
   it('keeps to the months asked for, and needs reports.view', async () => {

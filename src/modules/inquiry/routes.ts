@@ -768,6 +768,14 @@ export function registerInquiryRoutes(
           not_set: 0,
           data: [],
         };
+        // one breakdown per user at a time (05e 277): a second one asked while the first runs is refused, never queued. The lock
+        // is held to the end of this transaction, keyed by tenant and user ids only.
+        const key = `breakdown:${p.principal.tenantId}:${p.principal.id}`;
+        const lock = await sql<{ ok: boolean }>`
+          select pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(${key}, 0)) as ok`.execute(
+          p.tx.db,
+        );
+        if (!lock.rows[0]?.ok) throw new ProblemError('rate_limited', undefined, 2);
         // 10 s per statement (local to this transaction; PostgreSQL applies it to each statement, PADR-085), the candidate query included
         await sql`select pg_catalog.set_config('statement_timeout', '10s', true)`.execute(p.tx.db);
         // the leads the viewer may open, created in the months asked for
