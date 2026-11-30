@@ -94,7 +94,9 @@ motion. No entrance animations, parallax or decorative motion.
 - **Confirming an action** (owner decision 2026-11-12, list extended at M3-13 and M4-10): only these actions ask first: unlink a
   company, close a deal, cancel an activity, mark a person attended, mark a person no-show (attended moves the funnel and
   neither can be undone here), disconnect a Location from Unite, remove a WhatsApp number (M4-10), and "It is gone in Unite" in the Needs attention queue
-  (it cancels the booking in the CRM). Nothing else does (complete, reopen, change stage, archive and restore are
+  (it cancels the booking in the CRM), and "Close a month of the referral report" (M7-14: the month is frozen and cannot
+  be reopened; later changes appear as lines in the next open month; the main button is the red one; **owner decision
+  to confirm**: it is added here by the M7-14 build, not yet decided by the owner). Nothing else does (complete, reopen, change stage, archive and restore are
   undoable; complete and change stage open a sheet only for a note or a choice). One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
   - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same
