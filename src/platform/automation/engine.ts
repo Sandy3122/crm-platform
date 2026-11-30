@@ -392,7 +392,7 @@ export interface Engine {
    * is held as missing; the send is then dropped, never sent. A key that is not a workflow step's answers true (the
    * send is not a workflow's to judge).
    */
-  stepStillValid(tx: TenantTx, key: string): Promise<boolean>;
+  stepStillValid(tx: TenantTx, key: string): Promise<boolean | 'visit_moved' | 'held'>;
 }
 
 export function createWorkflowEngine(deps: EngineDeps): Engine {
@@ -1018,14 +1018,24 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     },
   };
 
-  const stepStillValid = async (tx: TenantTx, key: string): Promise<boolean> => {
+  const stepStillValid = async (tx: TenantTx, key: string): Promise<boolean | 'visit_moved' | 'held'> => {
     const [runId, stepId, anchorIso, attendeePart] = key.split('|');
     // a send for an attendee carries `<attendee id>@<the visit's start>`: the start the message was written for
     const [attendeeId, visitIso] = (attendeePart ?? '').split('@');
     if (!runId || !stepId || !anchorIso || !/^[0-9a-f-]{36}$/.test(runId)) return true; // not a workflow step's send
     const rr = await sql<RunRow>`select * from platform.workflow_run where id = ${runId}`.execute(tx.db);
     const run = rr.rows[0];
-    if (!run) return true;
+    // a key shaped like a workflow step's whose run is gone is not one to trust: fail closed, never send on a guess
+    if (!run) return false;
+    // the workflow's own switch (`05d` 100: "tenant and workflow pause" are guards before every action): an archived
+    // workflow sends nothing more; a paused one holds what it already handed off
+    const wf = (
+      await sql<{
+        status: string;
+      }>`select status from platform.workflow where id = ${run.workflow_id}`.execute(tx.db)
+    ).rows[0];
+    if (!wf || wf.status === 'archived') return false;
+    if (wf.status === 'paused') return 'held';
     const vr = await sql<{ definition: WorkflowDefinition }>`
       select definition from platform.workflow_version
        where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
@@ -1036,7 +1046,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             select definition from platform.workflow where id = ${run.workflow_id}`.execute(tx.db)
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
-    if (!step || step.type !== 'action') return true;
+    if (!step || step.type !== 'action') return false;
     // the guards the timer checked when it handed the send off, again, right before the call
     if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
       return false;
@@ -1052,10 +1062,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (run.entity_type === 'booking') {
       // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is
       // about a time that no longer exists
-      if (anchorIso !== '-' && ISO((await bookingOf(tx, run.entity_id)).startsAt) !== anchorIso) return false;
-      // and the start the words were written for (a step with no wait before it has no anchor in its key)
-      if (visitIso !== undefined && ISO((await bookingOf(tx, run.entity_id)).startsAt) !== visitIso)
-        return false;
+      // and the start the words were written for (a step with no wait before it has no anchor in its key). A visit that
+      // MOVED is not the same as one that was cancelled: the patient still comes, at a time this message does not say, and
+      // the finished run will not remind them of the new one. The send path turns this answer into a staff Task.
+      const startsAt = ISO((await bookingOf(tx, run.entity_id)).startsAt);
+      if ((anchorIso !== '-' && startsAt !== anchorIso) || (visitIso !== undefined && startsAt !== visitIso))
+        return 'visit_moved';
       if (await attentionHeld(tx, run.entity_id)) return false;
     }
     return true;

@@ -44,7 +44,12 @@ import {
   getContactPoint,
   listContactPoints,
 } from '../modules/contact/index.ts';
-import { ADMIN_ALERT_TASK_TYPE, createTask, type TaskCtx } from '../modules/task/index.ts';
+import {
+  ADMIN_ALERT_TASK_TYPE,
+  createTask,
+  DEADLINE_TASK_TYPE,
+  type TaskCtx,
+} from '../modules/task/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { isProductionEnv } from '../platform/config/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
@@ -185,7 +190,7 @@ function parsePayload(raw: unknown): OutboxLoaded {
   };
 }
 
-function staffTaskPort(clock: Clock, registry: WorkRegistry) {
+export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
   return async (tx: TenantTx, a: StaffTaskRequest): Promise<void> => {
     const c: TaskCtx = {
       tx,
@@ -194,6 +199,28 @@ function staffTaskPort(clock: Clock, registry: WorkRegistry) {
       actor: { actorType: 'system', actorId: null, correlationId: a.attemptId },
       origin: 'integration',
     };
+    if (a.reason === 'visit_moved' && a.bookingId !== null) {
+      // The visit still happens, at another time than the queued message says, and the finished workflow run will not
+      // remind the patient of the new one: one `deadline` Task per visit and new time (a group visit is ONE Task),
+      // due 24 hours before the new start or now (PADR-082 point 4.3: a Task carrying the booking's deadline).
+      const b = await tx.db
+        .selectFrom('platform.booking')
+        .select(['id', 'starts_at'])
+        .where('id', '=', a.bookingId)
+        .executeTakeFirst();
+      if (b) {
+        const startsAt = new Date(b.starts_at);
+        await createTask(c, {
+          typeCode: DEADLINE_TASK_TYPE,
+          title: 'visit moved: tell the patient the new time',
+          locationId: a.locationId,
+          bookingId: b.id,
+          dueAt: new Date(Math.max(startsAt.getTime() - 24 * 3_600_000, clock.now().getTime())),
+          executionKey: `visit_moved:${b.id}:${startsAt.toISOString()}`,
+        });
+        return;
+      }
+    }
     const input = {
       typeCode: ADMIN_ALERT_TASK_TYPE,
       title: 'whatsapp message failed',
@@ -344,7 +371,7 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
  * alike). In production a recipient key is required: the random per-process fallback would give the API and the worker
  * different hashes, so it is refused before anything is registered (development and tests keep the fallback).
  */
-export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'registry'>): void {
+export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'registry'>): SendDeps {
   if (o.recipientKey === undefined && isProductionEnv())
     throw new SendPortError('recipient_key_required_in_production');
   const deps = createSendDeps({
@@ -356,4 +383,5 @@ export function registerSendPath(runtime: Runtime, o: Omit<SendPortOptions, 'reg
   runtime.registry.register(sendKind(deps));
   runtime.registry.register(sendSweepKind(deps));
   runtime.messaging.send = createSendPath(deps);
+  return deps; // callers ignore it; the wiring test reads it
 }

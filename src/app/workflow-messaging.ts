@@ -164,6 +164,16 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
       .executeTakeFirst();
     if (!booking) throw new Error('booking_not_found'); // PADR-019: a missing record is an error
 
+    // A transactional message (a reminder, a confirmation, a notice) is about a visit that has not started: it never goes
+    // after the start, so a held or retrying queue drops it instead of telling a patient about a visit already under way.
+    // A visit that has already started has nothing left to remind or confirm (and no Task is owed).
+    const visitStart = new Date(booking.starts_at);
+    if (transactional && visitStart.getTime() <= deps.clock.now().getTime())
+      return { stopped: 'visit_passed' };
+    const dropAfter =
+      transactional && (!req.dropAfter || visitStart.getTime() < req.dropAfter.getTime())
+        ? visitStart
+        : req.dropAfter;
     // The visit still needs its message when a transactional step cannot send it: one staff Task, once per reason.
     const visitTask = async (reason: string): Promise<void> => {
       const startsAt = new Date(booking.starts_at);
@@ -247,7 +257,7 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
         // the visit's start travels in the key: a visit moved before pool a sends is caught even when the step had no
         // wait before it (and so no anchor in its key)
         idempotencyKey: `${req.key}|${r.attendeeId}@${new Date(booking.starts_at).toISOString()}`,
-        ...(req.dropAfter ? { dropAfter: req.dropAfter } : {}),
+        ...(dropAfter ? { dropAfter } : {}),
         correlationId: req.run.correlationId,
       });
       if (res.ok) handedOff++;

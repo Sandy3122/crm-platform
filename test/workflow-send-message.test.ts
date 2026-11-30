@@ -69,6 +69,7 @@ const engineLog = createLogger({ clock, destination: captureDestination }).with(
   tenantId: 'platform',
   correlationId: 'm610-engine',
 });
+const staffTaskCalls: Record<string, unknown>[] = [];
 let quietUntil: Date | undefined; // a deferrable send waits for this (the patient's contact window)
 const sims = new Map<string, SimulatedChannel>();
 const optedOut = new Set<string>(); // `${contactId}|${category}`: an explicit opt-out
@@ -116,7 +117,9 @@ const sendDeps = {
   },
   earliestSendTime: async (_p: string | undefined, now: Date) =>
     quietUntil && quietUntil.getTime() > now.getTime() ? quietUntil : now,
-  staffTask: async () => undefined,
+  staffTask: async (_tx: TenantTx, a: Record<string, unknown>) => {
+    staffTaskCalls.push(a);
+  },
   alert: () => undefined,
   stepStillValid: (tx: TenantTx, a: { idempotencyKey: string }) =>
     engine.stepStillValid(tx, a.idempotencyKey),
@@ -184,6 +187,7 @@ afterEach(async () => {
   optedOut.clear();
   marketingConsent.clear();
   quietUntil = undefined;
+  staffTaskCalls.length = 0;
   planMax = 10_000;
 });
 
@@ -759,6 +763,27 @@ describe('M6-10 send_message (audit fixes): nobody is lost silently, a moved vis
     await drain(poolA);
     expect(w.sim.controls.messages).toHaveLength(0);
     expect((await attempts(w)).map((x) => x.status)).toEqual(['failed']);
+    // the patient still comes, at a time the message did not say: staff are told, once
+    expect(staffTaskCalls).toHaveLength(1);
+  });
+
+  it('a visit that is CANCELLED after the hand-off is dropped silently (no Task: nothing is owed)', async () => {
+    const w = await world('cancelled-no-task');
+    const a = await person(w, 'Wafa Test');
+    const { due, bookingId } = await setup(w, reminder(), [a]);
+    clock.set(due);
+    await drain(poolB);
+    await t.db.withTenant(w.tenantId, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: { bus, origin: 'user', correlationId: uuidv7() } },
+        { bookingId, reason: 'asked' },
+      ),
+    );
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await attempts(w)).map((x) => x.status)).toEqual(['failed']);
+    expect(staffTaskCalls).toHaveLength(0);
   });
 
   it('an attendee who leaves the visit between hand-off and delivery is not messaged', async () => {
@@ -809,5 +834,56 @@ describe('M6-10 send_message (audit fixes): nobody is lost silently, a moved vis
     expect(names).toEqual(['appointment_reminder']);
     expect(await tasks(w)).toHaveLength(0);
     expect(await actionLog(w)).toBe(1); // only the reminder counted
+  });
+});
+
+describe('M6-10 independent review: a reminder or confirmation never goes after the visit has started', () => {
+  const noWait = (): WorkflowDefinition => ({
+    steps: [
+      { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'], params: REMINDER },
+    ],
+  });
+
+  it('a confirmation with NO wait step, while the queue is held past the start of the visit: dropped by the queue, never sent', async () => {
+    const w = await world('after-visit');
+    const a = await person(w, 'Xenia Test');
+    await publish(w, `wf-${++seq}`, noWait());
+    // a visit five hours away: the action's own one-day limit alone would let the message go long after it started
+    const startsAt = new Date(clock.now().getTime() + 5 * HOUR);
+    startsAt.setUTCMinutes(0, 0, 0);
+    await book(w, [a], startsAt);
+    await drain(poolB); // handed off at once; pool a is held
+    expect(w.sim.controls.messages).toHaveLength(0);
+    clock.set(new Date(startsAt.getTime() + HOUR)); // an hour after the visit began
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    const items = await t.db.withTenant(
+      w.tenantId,
+      async (tx) =>
+        (
+          await sql<{
+            state: string;
+            drop_after: Date;
+          }>`select state, drop_after from platform.work_item where kind = 'messaging.send'`.execute(tx.db)
+        ).rows,
+    );
+    expect(items.map((i) => i.state)).toEqual(['dropped']);
+    expect(new Date(items[0]?.drop_after as Date).getTime()).toBe(startsAt.getTime()); // the visit's start, not a day or a month
+  });
+
+  it('a step that runs when the visit has already started sends nothing, makes no Task, and ends the run visit_passed', async () => {
+    const w = await world('already-started');
+    const a = await person(w, 'Yara Test');
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 2 * HOUR);
+    startsAt.setUTCMinutes(0, 0, 0);
+    await book(w, [a], startsAt);
+    clock.set(new Date(startsAt.getTime() + 60_000)); // the worker was down until the visit began
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['exited:visit_passed']);
+    expect(await tasks(w)).toHaveLength(0);
+    expect(await attempts(w)).toHaveLength(0);
   });
 });
