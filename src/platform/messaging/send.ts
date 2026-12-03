@@ -331,6 +331,12 @@ interface Checked {
   templateId: string | null;
   /** the Conversation this send belongs to, when one exists yet: the per-conversation caps and the flag need it */
   conversationId: string | null;
+  /**
+   * The category that really applies, not the one the caller named: marketing for a deferrable send OR for a
+   * marketing template sent through a transactional step. PADR-088's hourly exemption reads THIS, so no caller can
+   * win the exemption by labelling a marketing template transactional (independent review, 2026-12-03).
+   */
+  effectiveMarketing: boolean;
 }
 type CheckResult = Checked | { ok: false; code: SendRefusal };
 
@@ -391,7 +397,12 @@ async function check(
     if (allowed === 'recipient_mismatch') return { ok: false, code: 'recipient_mismatch' };
     if (allowed !== true) return { ok: false, code: 'consent_missing' };
   }
-  return { ok: true, templateId, conversationId: conversation?.id ?? null };
+  return {
+    ok: true,
+    templateId,
+    conversationId: conversation?.id ?? null,
+    effectiveMarketing: consentCategory === 'marketing',
+  };
 }
 
 /** The connection exists in this tenant (RLS) and is not removed. */
@@ -472,9 +483,9 @@ export async function scheduleSendSweep(
  */
 async function conversationCapHit(
   tx: TenantTx,
-  a: { conversationId: string; workflowId: string; now: Date; category: OutboundSend['category'] },
+  a: { conversationId: string; workflowId: string; now: Date; marketing: boolean },
 ): Promise<ConversationFlagCode | null> {
-  const hourly = a.category !== 'transactional';
+  const hourly = a.marketing;
   const r = await sql<{ hour: number; day: number }>`
     select
       count(*) filter (where workflow_id = ${a.workflowId}
@@ -590,7 +601,8 @@ export function createSendPath(deps: SendDeps): SendPath {
           conversationId: checked.conversationId,
           workflowId: req.automationWorkflowId,
           now,
-          category: req.category,
+          // the effective category, never the caller's label (see `Checked.effectiveMarketing`)
+          marketing: checked.effectiveMarketing,
         });
         if (hit !== null) {
           await flagConversation(tx, checked.conversationId, hit, now);
