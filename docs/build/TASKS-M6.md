@@ -324,6 +324,12 @@ Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03), independ
   numbers and fixed codes only, and that the notice port stores none of it on the Task.
 - Not taken: nothing. Every finding is fixed or decided.
 
+**Full suite after the fixes (2026-12-03, PostgreSQL 18, `npm test -- --maxWorkers=2`):** 4275 of 4278 passed, 254 of
+256 files. The three reds are not from this task: `apps/web/src/records/words.test.ts` (four `reports.origin.*`
+strings from M7-18, already on `main`) and two latency assertions in `test/proofs/a3-work-queue.test.ts` (the
+documented full-run load flake: the file passed 3 times in a row on its own, 15 of 15 each time, while the machine was
+quieter).
+
 **Built, with the readings it needed (none changes an accepted decision):**
 - `src/platform/automation/limits.ts` is the one constants file the task asks for: the breaker's fixed cap (200/hour),
   the baseline multiplier (10), the new soft fraction (0.8), the 7-day window, and the two conversation caps (1 per
