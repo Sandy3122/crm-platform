@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (227 KB, 2012 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (230 KB, 2037 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1202,16 +1202,16 @@
     - 1910: Exact text changes (once accepted)
   - 1918: 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT
     - 1920: Decision
-    - 1933: Problem / Context
-    - 1945: Alternatives
-    - 1957: Reason
-    - 1964: Trade-offs
-    - 1972: Risks
-    - 1980: Operational Impact
-    - 1985: Security / Scalability Impact
-    - 1990: Future Migration Path
-    - 1996: Sources (read 2026-12-03)
-    - 2003: Exact text changes (once accepted)
+    - 1937: Problem / Context
+    - 1949: Alternatives
+    - 1961: Reason
+    - 1977: Trade-offs
+    - 1987: Risks
+    - 2000: Operational Impact
+    - 2005: Security / Scalability Impact
+    - 2010: Future Migration Path
+    - 2016: Sources (read 2026-12-03)
+    - 2023: Exact text changes (once accepted)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
