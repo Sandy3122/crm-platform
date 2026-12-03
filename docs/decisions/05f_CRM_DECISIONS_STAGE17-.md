@@ -1955,25 +1955,41 @@ clinic that books families would meet this every day.
 4. **The accepted answer: exempt transactional sends from the hourly rule.**
 
 ### Reason
-A loop needs an INBOUND message to feed it. A transactional send is caused by a booking the clinic owns — a visit
-created, moved or cancelled — not by anything the other side sent, so it cannot be driven round by a bot. A marketing
-send is the one that can be triggered by inbound activity and the one a patient never urgently needs, so it keeps the
-tighter rule. The daily cap of 10 still bounds every category, so a runaway transactional workflow is still stopped
-within the hour by the breaker (`05e` §12.1 point 1) and within the day by this cap.
+A loop needs an INBOUND message to feed it, and a transactional send is normally caused by a booking the clinic owns —
+a visit created, moved or cancelled. A marketing send is the one most easily triggered by inbound activity and the one
+a patient never urgently needs, so it keeps the tighter rule.
+
+**Corrected after the independent review of 2026-12-03, two statements in the first draft of this record were wrong,
+and the owner should know them:**
+1. The **breaker does not catch this**. It counts ONE WORKFLOW'S TOTAL actions per hour (soft 160, hard 200 in a
+   workflow's first week), so ten messages to one conversation never come near it. What bounds a transactional send
+   per conversation is this record's daily cap of 10, and nothing else. The decision stands on that cap alone.
+2. A transactional send **can** be caused indirectly by something the other side sent: confirm-by-reply (accepted
+   PADR-082 point 3) turns an inbound reply into an attendee confirmation with origin `automation`, and a booking
+   change can also arrive from Unite sync. That is bounded today — a confirmation acts only while the attendee is
+   pending, an automation-origin event starts only a workflow that opted into chaining, and the daily cap of 10
+   holds — so the risk is real but small. It belongs under Risks (below), not as a premise.
 
 ### Trade-offs
 - A transactional workflow can now send up to 10 messages to one conversation in a day instead of one an hour. For a
-  family of four with two visits each, that is the correct number; for a runaway workflow it is nine more messages
-  than before, caught by the breaker's soft warning and hard cap in the same hour.
+  family of four with two visits each, that is the correct number; for a runaway workflow it is nine more messages to
+  that one conversation than before, and ONLY the daily cap stops them (see the correction above: the breaker counts
+  the workflow's whole hourly volume, not one conversation's).
 - Counting only attempts that did not fail makes the daily count depend on delivery state, which arrives
-  asynchronously. The count is read when the send is requested, so a late `failed` status can let one extra message
-  through. Acceptable: the cap is soft by design (PADR-051).
+  asynchronously. A status that turns `failed` AFTER the count was read makes that count too high, never too low, so
+  the error is on the safe side: the cap may refuse one message it could have allowed. Acceptable: the cap is soft by
+  design (PADR-051).
 
 ### Risks
 - A clinic that wires a transactional template into a reply-triggered workflow could still loop up to 10 messages a
-  day per conversation. Mitigation: the step's category must match the template's effective category (M6-10), so a
-  marketing template cannot be relabelled transactional to escape the hourly rule, and the breaker still watches the
-  workflow's whole hourly volume.
+  day per conversation. Mitigations: the step's category must match the template's effective category (M6-10), and
+  the exemption reads the EFFECTIVE category computed by the send path, not the label the caller passed, so a
+  marketing template can never win the exemption (independent review, L1); the breaker still watches the workflow's
+  whole hourly volume (its own actions, not this conversation's); and the daily cap of 10 holds.
+- Confirm-by-reply (PADR-082 point 3) makes an inbound reply cause an automation-origin event. A workflow that both
+  opted into chaining and sends a transactional message on that event is the one shape where a reply can drive
+  sends. It is bounded by the chain-depth limit of 3, by the confirmation acting only on a pending attendee, and by
+  the daily cap of 10. If a clinic builds that shape, the hourly rule can be reinstated for it without a migration.
 - A flood of failed attempts (a bad number, a paused connection) no longer counts, so a workflow can keep retrying.
   Mitigation: the attempt's own retry and dead-letter rules (PADR-049) and the connection's health alert (M4-03).
 
@@ -2008,4 +2024,9 @@ the migration review and isolation audit of M6-07, 2026-12-03.
 
 **Owner answer, 2026-12-03:** accepted as recommended — "Exempt transactional". Asked as a multiple choice with the
 three alternatives above; the owner chose the exemption with the daily cap kept and failed attempts no longer
-counted.
+counted. **The two corrected facts above were found AFTER the owner answered** (independent review, same day) and are
+recorded here unchanged in effect: the daily cap of 10 is the only bound on a transactional workflow's messages to one
+conversation, and a reply can cause a transactional send through confirm-by-reply. The owner was told both. Nothing in
+the decision was changed without the owner: if they want a bound inside the hour after all, alternative 2 (a higher
+hourly number for transactional sends, for example 5) needs only a constant change in
+`src/platform/automation/limits.ts`.
