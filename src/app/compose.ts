@@ -59,6 +59,7 @@ import {
 } from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
+  engineNoticeTasks,
   registerTaskAutomation,
   registerTaskPermissions,
   registerTaskRoutes,
@@ -265,6 +266,9 @@ export function composeRuntime(
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
+  // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
+  // runaway or throttled workflow is something a person is actually told about
+  runtime.notices.notify = engineNoticeTasks({ clock, registry });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
