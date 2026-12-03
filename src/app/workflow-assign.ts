@@ -53,6 +53,10 @@ export function registerWorkflowAssign(
     pool: 'b',
     writesVia: 'inquiries',
     permissions: ['inquiries.manage', 'tasks.manage'],
+    // A4 (e): assigning writes a change-feed entry (ids and versions), not a business event, so no workflow can
+    // be triggered by it and no chain can start here. A later `inquiry.assigned` event belongs in this list.
+    emits: [],
+    noEmitReason: 'assigning records a change-feed entry only; no business event is published (M6-10)',
     entityTypes: ['inquiry', 'task'],
     checkParams: checkAssignParams,
   });

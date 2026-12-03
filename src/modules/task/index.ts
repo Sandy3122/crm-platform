@@ -4,6 +4,7 @@
 export {
   checkCreateTaskParams,
   createTaskAction,
+  engineNoticeTasks,
   notifyStaffAction,
   registerTaskAutomation,
   registerTaskGuards,
