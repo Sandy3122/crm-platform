@@ -53,6 +53,7 @@
 // No personal data (number, text, name, provider id, sender key) in any log line, error, work item, metric label,
 // alert or staff-task argument: ids and fixed codes only.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { AUTOMATION_CAPS, type ConversationFlagCode, DAY_MS, HOUR_MS } from '../automation/limits.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
@@ -84,6 +85,8 @@ export type SendCategory = 'reply' | 'transactional' | 'deferrable';
 export type ConsentCategory = 'transactional' | 'marketing' | 'none';
 export type SendRefusal =
   | 'consent_missing'
+  /** the per-conversation cap on automated messages (PADR-051 as amended by `05e` §12.1 point 2, M6-07) */
+  | 'conversation_cap'
   | 'outside_window'
   | 'template_not_sendable'
   | 'no_connection'
@@ -120,6 +123,13 @@ export interface OutboundSend {
   readonly membershipId?: string;
   /** the caller's key for this send (1 to 255 characters, ids only): the same key again returns the same attempt */
   readonly idempotencyKey?: string;
+  /**
+   * The workflow whose action asked for this send (an id; no personal data). Present means the send is automated,
+   * so the per-conversation caps apply (`05e` §12.1 point 2): at most one automated message per workflow per
+   * conversation per hour, and at most 10 per conversation per day across every workflow. A staff reply and any
+   * other send by a person leave it out and are never capped.
+   */
+  readonly automationWorkflowId?: string;
 }
 
 /** What the outbox keeps for one attempt; the store is the caller's (src/app keeps it in a tenant table). */
@@ -319,6 +329,8 @@ const validRecipient = (to: unknown): to is ContactRef => {
 interface Checked {
   ok: true;
   templateId: string | null;
+  /** the Conversation this send belongs to, when one exists yet: the per-conversation caps and the flag need it */
+  conversationId: string | null;
 }
 type CheckResult = Checked | { ok: false; code: SendRefusal };
 
@@ -379,7 +391,7 @@ async function check(
     if (allowed === 'recipient_mismatch') return { ok: false, code: 'recipient_mismatch' };
     if (allowed !== true) return { ok: false, code: 'consent_missing' };
   }
-  return { ok: true, templateId };
+  return { ok: true, templateId, conversationId: conversation?.id ?? null };
 }
 
 /** The connection exists in this tenant (RLS) and is not removed. */
@@ -434,6 +446,56 @@ export async function scheduleSendSweep(
     dedupeKey: `send_sweep:${tx.tenantId}`,
     notBefore: at ?? new Date(now.getTime() + SEND_SWEEP_INTERVAL_MS),
   });
+}
+
+/**
+ * The per-conversation cap on workflow message actions (PADR-051 as amended by `05e` §12.1 point 2, M6-07): at most
+ * one automated message per workflow per conversation per hour, and at most 10 per conversation per day across every
+ * workflow. It stops a reply loop with an outside bot long before the circuit breaker would, and it is checked here,
+ * in the one send path, so no action can go around it.
+ *
+ * The counts are read from the send attempts themselves (`workflow_id` and `conversation_id`, migration of M6-07),
+ * not from a second counter table that could disagree with them. Like the breaker it is SOFT: two sends requested in
+ * the same instant can both pass, because neither sees the other's row yet. It is checked when the send is REQUESTED
+ * and never again when it runs, so an attempt can never block itself.
+ *
+ * Returns the flag code when the send must be dropped, or null when it may go.
+ */
+async function conversationCapHit(
+  tx: TenantTx,
+  a: { conversationId: string; workflowId: string; now: Date },
+): Promise<ConversationFlagCode | null> {
+  const r = await sql<{ hour: number; day: number }>`
+    select
+      count(*) filter (where workflow_id = ${a.workflowId}
+        and created_at > ${new Date(a.now.getTime() - HOUR_MS)})::int as hour,
+      count(*)::int as day
+    from inbound.message_attempt
+    where wa_conversation_id = ${a.conversationId}
+      and workflow_id is not null
+      and created_at > ${new Date(a.now.getTime() - DAY_MS)}`.execute(tx.db);
+  const hour = r.rows[0]?.hour ?? 0;
+  const day = r.rows[0]?.day ?? 0;
+  if (hour >= AUTOMATION_CAPS.perConversationPerHourPerWorkflow) return 'automation_cap_hour';
+  if (day >= AUTOMATION_CAPS.perConversationPerDay) return 'automation_cap_day';
+  return null;
+}
+
+/**
+ * Flags the conversation for staff (`05e` §12.1 point 2: "the conversation is flagged for staff"). A fixed reason
+ * code and a time, never free text and never a name. The newest drop wins, so the inbox shows why it was flagged
+ * last; the audit row and the log line keep the history.
+ */
+async function flagConversation(
+  tx: TenantTx,
+  conversationId: string,
+  code: ConversationFlagCode,
+  now: Date,
+): Promise<void> {
+  await sql`
+    update inbound.whatsapp_conversation
+    set automation_flagged_at = ${now}, automation_flag_code = ${code}, updated_at = ${now}
+    where id = ${conversationId}`.execute(tx.db);
 }
 
 export function createSendPath(deps: SendDeps): SendPath {
@@ -506,6 +568,27 @@ export function createSendPath(deps: SendDeps): SendPath {
       });
       if (!checked.ok) return refuse(checked.code);
 
+      // An automated send is capped per conversation (`05e` §12.1 point 2, M6-07). Checked here, after the content
+      // and consent checks and before any row is written, so a dropped send leaves no attempt behind and cannot
+      // count itself. A send with no conversation yet (the first template to a new number) is never capped: there is
+      // nothing to loop with.
+      if (req.automationWorkflowId !== undefined && checked.conversationId !== null) {
+        const hit = await conversationCapHit(tx, {
+          conversationId: checked.conversationId,
+          workflowId: req.automationWorkflowId,
+          now,
+        });
+        if (hit !== null) {
+          await flagConversation(tx, checked.conversationId, hit, now);
+          if (req.correlationId !== undefined) {
+            deps.logger
+              .with({ tenantId: tx.tenantId, correlationId: req.correlationId })
+              .warn('messaging.automation_cap', { reason_code: hit, ref_id: req.automationWorkflowId });
+          }
+          return refuse('conversation_cap');
+        }
+      }
+
       // when: reply and transactional now (never deferred); deferrable after the caller's time and the contact's
       let notBefore = now;
       let dropAfter: Date;
@@ -533,6 +616,10 @@ export function createSendPath(deps: SendDeps): SendPath {
           template_id: checked.templateId,
           category: req.category,
           status: 'queued',
+          // ids only: which workflow asked for this send, and which conversation it belongs to. The
+          // per-conversation caps of the next automated send are counted from exactly these two columns.
+          workflow_id: req.automationWorkflowId ?? null,
+          wa_conversation_id: checked.conversationId,
           recipient_hash: recipientHash(req.to, recipientKeyOf(deps)),
           idempotency_key: key ?? null,
           drop_after: dropAfter,
