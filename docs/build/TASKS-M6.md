@@ -299,7 +299,7 @@ Reviewers: isolation-auditor, migration-reviewer.
 - Reading of "at 100 % a 7-day grace": the grace starts the first time the month's budget is reached (`over_since`); actions still go through it; after 7 days a non-transactional step is held until the next month, a bigger plan, or its own expiry.
 
 ## M6-10 The real actions: send message, notify staff, tag or list, assign, Tasks in working days
-Status: PARTIAL — slice 1 (the real `send_message`, merged, PR #126) and slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30, Claude Code) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`; only `tag_or_list` is open, and it needs an owner decision · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
+Status: PARTIAL — slice 1 (the real `send_message`, merged, PR #126) and slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30, Claude Code) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`; only `tag_or_list` is open; its decision PADR-086 was ACCEPTED by the owner 2026-12-03, so slice 3 builds it · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
 Steps: implement `send_message` **only through** `createSendPath` (category from the template's purpose; consent and contact-time applied by Messaging; the workflow chooses a template **id** from the approved list, never text); `notify_staff` (in-product notice); `tag_or_list`; `assign` with round-robin within a role and Location and a Location queue; Task due dates in working days (Location calendar, locale component). A step that has no executor still fails loudly into the dead letters (kept).
 - [x] A workflow `send_message` reaches the simulator through the one send path and nowhere else. Evidence: `test/workflow-send-message.test.ts` (31 tests: the real action, the real send path, the real Contact and Scheduling records, the simulator); `messaging-send-boundary.test.ts` stays green and fails when the action calls `channel.send` itself (mutation shown).
 - [x] A template not approved or whose effective category is marketing cannot be used by a transactional step; a transactional send blocked this way becomes a staff Task. Evidence: the PADR-048 cases in the same file (unknown, paused, re-classed by Meta, marketing template named by a transactional step, no connection, no Location locale): nothing sent, the run ends with the code, ONE `deadline` Task for the visit, no action-log row, no allowance count. Mutations: removing the category check fails 2 tests, removing the Task fails 6, writing an action-log row for a stopped step fails 4, ignoring the step's own category fails the allowance test, removing the params check fails the publish tests.
@@ -326,7 +326,7 @@ Isolation cases: assignment and queues read the run's tenant only. Reviewers: is
 - **`assign`** needs no migration. A step names a role by id (`role_id`, a uuid, never text). Eligible = an active staff (not operator) Membership holding the role tenant-wide or at the record's Location, not expired. The record is an Inquiry or a Task (the two records that have an assignee); one that already has an assignee is left alone (`already_assigned`: a person's choice wins). The rotation is read from the audit trail of this action (`workflow.assigned`, ids only): longest since last turn goes first, never-assigned before anyone, then fewer turns, then lower id; a per-(tenant, Location, role) advisory lock stops two runs taking the same turn. **Known limits:** the rotation lives in audit rows, so audit retention shortens its memory (a reset is fair, not wrong); and "Location queue" is read as an unassigned record at its Location (nobody eligible stops the step with `no_assignee`). Publish needs `inquiries.manage` and `tasks.manage`.
 
 **Still open in M6-10 (named so it cannot be mistaken for done):**
-- `tag_or_list`: **no tag or list entity exists** and its owning module, permission and scope (Contact or Inquiry) are not decided anywhere. That is a new decision, drafted as **PADR-086** (PROPOSED, `05f` §21, 2026-11-30; PADR-085 and PADR-087 were already taken): a tag is a closed list of tenant tags owned by the Contact module, governed by `contacts.manage`, with a "list" as a saved view filtered by tag; it needs migration 000045, which the owner commits. Not built until the owner accepts it. The action kind stays declared without an implementation, so a step that names it fails loudly into the dead letters, as before.
+- `tag_or_list`: **no tag or list entity exists** and its owning module, permission and scope (Contact or Inquiry) are not decided anywhere. That is a new decision, drafted as **PADR-086** (PROPOSED, `05f` §21, 2026-11-30; PADR-085 and PADR-087 were already taken): a tag is a closed list of tenant tags owned by the Contact module, governed by `contacts.manage`, with a "list" as a saved view filtered by tag; it needs one expand-only migration, which the owner commits (the number is taken at `db:commit` time: M7 has an unmerged branch holding 000045). **ACCEPTED by the owner 2026-12-03 as drafted** (the no-migration custom-field alternative was declined because a Contact merge loses the loser's tags), so slice 3 builds it.
 - The staff Task after an unknown outcome and the cancellation notice belong to M6-12.
 
 ## M6-11 Run history, run facts and retention
@@ -394,21 +394,38 @@ Steps: one screen per type: state, start time, the "old sender is off" confirmat
 - [ ] Every string is through i18n; axe clean in light, dark and right-to-left. Evidence: specs and screenshots.
 Reviewers: ui-reviewer.
 
+## M6-22 The first triggers in production: booking and Contact business events
+Status: todo (added 2026-12-03 by the owner's answer to owner item 29) · Depends on: M6-04 · Migration: no (events
+only, if every event already exists) · Decisions: PADR-051 (`05d` 81-83, triggers come from business events), 005
+(no trigger from restore, migration, import or `parameter_change`), PADR-083 (`onLateEvent` per trigger)
+Steps: (1) list every business event the Scheduling and Contact modules already publish and compare it with the
+trigger names the catalogue registers (`src/platform/automation/registry.ts`, `registerTrigger`); (2) register the
+first four real triggers — a booking created, a booking rescheduled, a booking cancelled, a Contact created — each
+with its `onLateEvent` policy (creators start, transitions skip; PADR-083), its entity types, its anchor
+(`booking.starts_at` where there is one) and its `drop_after`; (3) wire them in the production composition root
+(`src/app/`), not only in tests, so a published workflow can actually run on a deployed copy; (4) prove that a
+restore, a migration, an import and a `parameter_change` start nothing.
+- [ ] A workflow published in the production composition can be triggered by each of the four events. Evidence: a
+      test that builds the production registry (not a test fixture) and starts a run per event.
+- [ ] A late event follows its trigger's declared policy. Evidence: tests per trigger.
+- [ ] Restore, migration, import and `parameter_change` start no run. Evidence: one test per origin.
+Isolation cases: an event of tenant A starts no run in tenant B. Reviewers: isolation-auditor, independent-reviewer.
+
 ## M6-19 A4 and A2 on product code: the proof re-run
-Status: todo · Depends on: M6-02 to M6-13 · Migration: no · Decisions: PADR-051, 073
+Status: todo · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
 Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test table in PROOFS.md for every A4 criterion (`claude/14:46`) and every missing point (a) to (k); A1 re-run for the M6 tables; A3, A5, A11 re-run as regressions; `independent-reviewer` checks each claim against evidence. A4 relabels to "PARTIAL – criteria met except milestone-bound gaps" only if the review agrees; **it is not called PASS while a gap is open** (PADR-073).
 - [ ] Every A4 criterion and every point (a) to (k) has a passing test named in PROOFS.md. Evidence: the table; five green runs.
 - [ ] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
-Status: todo · Depends on: M6-14, M6-12, M6-13, M6-09 · Migration: no · Decisions: PADR-051, 062, 022
+Status: todo · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
 Steps: `test/m6-simulated-day.test.ts`: on the simulators (Unite, Gallabox) and the controllable clock, run the notification types and T1, T2, T5 to T9 end to end; then exhaust the allowance and show reminders still go (including a booking made after exhaustion) and follow-ups wait under `drop_after`; a Unite reschedule and a cancel-and-recreate; a pause and resume; a restore sending nothing. The defects the demo finds are fixed and listed in the task file, as the M5 demo did.
 - [ ] The exit sentence of `claude/14:144` holds in one test file, five green runs. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-21 Exit verification and `/stage-close M6`
-Status: todo · Depends on: M6-19, M6-20 · Migration: no
+Status: todo · Depends on: M6-19, M6-20, M6-22 · Migration: no
 Steps: `node tools/orchestrate/run.ts milestone M6`; independent milestone review; `docs/status/M6-CLOSE.md` (readiness table, gaps, owner decisions, the next-stage prompt); status and proof files match git; the owner list: `db:commit` of M6's migrations, PADR-082, the live cutover inputs (item 15), the merge, and the `prod` release under the milestone flow in `AGENTS.md` (`prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner's list in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled; deploying to AWS stays the owner's action).
 - [ ] `milestone M6` has no FAIL; no open high or medium finding. Evidence: output.
 - [ ] `STAGE17.md`, `PROOFS.md` and this file match `git log`. Evidence: the diff.
