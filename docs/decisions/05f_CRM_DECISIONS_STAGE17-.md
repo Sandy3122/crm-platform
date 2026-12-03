@@ -1382,7 +1382,7 @@ Add the `meta_cloud` adapter behind the same interface; move a tenant by creatin
 
 `docs/status/GALLABOX-CONTRACT-FACTS.md`; Gallabox API documentation https://api-docs.gallabox.com/ (read 2026-11-19); PADR-048 (05c 374-399), 045 (05c 285-312), 035 (05c 5-30; 05e 114), 031 (05b 364-390), 052 (05d 178-269), 024 and 060; the independent review of 2026-11-16 (option c).
 
-## 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld` state, the 14-day duplicate watch (AMENDMENT, ACCEPTED by the owner 2026-11-29)
+## 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld` state, the 14-day duplicate watch (AMENDMENT, ACCEPTED by the owner 2026-11-29; point 4.1 amended by the owner 2026-12-03 to the state names the code uses)
 
 Status: ACCEPTED by the owner on 2026-11-29, as drafted after the independent review (drafted 2026-11-28 for M6-01). Source: `docs/build/TASKS-M6.md`, "Owner decisions and facts", items 3, 4, 5, 6, 7 and 10. The owner took the table's recommendation in each row during `/next-task` on 2026-11-28; the decision record itself still needs the owner's acceptance. Amends PADR-062 (05e 280-285), PADR-022 (05b 101-127; Stage 13 note Part 2 459-463; Q-022 decision 4, 08 241-248), PADR-065 (05e 295-297) and PADR-051 (05d 102-105; 05f §7.1 row 21, line 520). Refines PADR-074 (05f 613-614, 579-581). Confirms PADR-062 (05e 284) against claude/14 223. PADR-047 (05c 346-373) and PADR-061 (05e 182) are not changed. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted. Snapshot lines in `docs/knowledge/` change only at the next `/sync-knowledge`.
 
@@ -1444,14 +1444,17 @@ Text that changes:
 1. The action step writes its action-attempt record and commits it in the step's own database transaction before calling the provider. The record holds:
    - the PADR-051 execution key (the platform's own key, unique per tenant);
    - the attempt number;
-   - the state `pending`, moving to `submitting` once the provider call is actually in flight — the same two-step
-     naming the Unite operation code already uses (`src/platform/unite/write.ts`), not a single `submitting` state
-     as an earlier draft of this point said. (Independent review, 2026-11-28: PADR-081 item 6, accepted
-     2026-11-21, already says "state `pending`, its own id, before the call"; this point must read the same way,
-     not introduce a second name for the same pre-call record.)
+   - **Amended by the owner 2026-12-03** (`STAGE17.md` owner item 28): the state `queued`, moving to `pending`
+     once the provider call is actually in flight. Those are the two names the built send path already uses
+     (`inbound.message_attempt.status`, migration 000039: `queued`, `pending`, `accepted`, `outcome_unknown`,
+     `sent`, `delivered`, `read`, `failed`; `src/platform/messaging/send.ts`). The earlier wording said
+     `pending` then `submitting`, which names no state the code has; the owner chose to amend the wording
+     rather than add a third state to proven messaging code. Read every later "still `submitting`" in this
+     point as "still `pending`". (Independent review, 2026-11-28, had already flagged that PADR-081 item 6,
+     accepted 2026-11-21, must not gain a second name for the same pre-call record.)
    - the vendor's idempotency key or client reference, only where the adapter supports one.
 2. The provider call runs outside any database transaction. A second transaction then records the outcome, fenced by attempt (PADR-049). For Gallabox, the outcome is the provider's `202` id, plus `localMessageId` when present.
-3. A crash or timeout after the call: the reclaiming worker finds the stored attempt still `submitting` and treats it as `outcome_unknown`, never as "not sent" (05a 206 rule 2). It reconciles before anything else:
+3. A crash or timeout after the call: the reclaiming worker finds the stored attempt still `pending` (the in-flight state of point 1 as amended) and treats it as `outcome_unknown`, never as "not sent" (05a 206 rule 2). It reconciles before anything else:
    - An adapter with an idempotency key resends with the same key.
    - An adapter with a stored provider id reads the status.
    - With Gallabox and no stored id (no idempotency key, PADR-081 item 6): no automatic resend, an alert, and for a notification type a staff Task with the booking's deadline, as for a blocked transactional send (PADR-048).
@@ -1843,9 +1846,9 @@ When the finance link is verified for a tenant, the switch is set for that tenan
 
 Owner answer to Q-018, 2026-11-30; PADR-052 (`05d` 178-266, revenue omitted never 0); `docs/build/TASKS-M7.md` M7-16; `docs/status/M7-CLOSE.md` owner list item 1.
 
-## 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved view filtered by tag (REFINEMENT, PROPOSED, awaiting the owner)
+## 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved view filtered by tag (REFINEMENT, ACCEPTED by the owner 2026-12-03)
 
-Status: PROPOSED (drafted 2026-11-30 for M6-10 by the decision-recorder). Not built. The action kind `tag_or_list` stays declared without an implementation, so a step that names it still fails loudly into the dead letters. Next free decision number after this one: **PADR-088** (PADR-087 is §20).
+Status: ACCEPTED 2026-12-03 (owner, asked at `/next-task` "complete M6 milestone": accepted as drafted, alternative B — a yes/no custom field per tag — declined because a merge loses the loser's tags). Drafted 2026-11-30 for M6-10 by the decision-recorder. Built in M6-10 (`tag_or_list`). Next free decision number after this one: **PADR-088** (PADR-087 is §20).
 - Refines PADR-051 (`05d` 92: "add or remove a tag or list membership"; `05d` 90: conditions).
 - Refines PADR-064 (`05e` 293: "an audience from a saved list filter") and the saved views of M1-15 (migration 000027, `platform.saved_view`).
 - Overrides no accepted text. It reads `05d` 92 the way `05e` 293 already points to. Under 05f > 05e > Part 2 > 05a-05d it governs once accepted.
@@ -1867,7 +1870,7 @@ Status: PROPOSED (drafted 2026-11-30 for M6-10 by the decision-recorder). Not bu
 8. **A "list" is a saved view filtered by tag.** "Add or remove list membership" means adding or removing the tag the list is filtered on. A campaign (PADR-064) uses such a saved view as its audience, with its consent and category rules on top. No list entity is built.
 9. **Import.** Ledsak groups or tags map, if the tenant wants them, to definitions the admin creates in the mapping step; imported tags carry origin `import` and emit no events.
 10. **Limits** (mentor defaults, platform constants, through the one plan-limit check): 200 definitions per tenant, 50 tags per Contact; over a limit is refused with a clear problem code.
-11. **Migration.** One expand-only migration (000045): the two tables, indexes on (tenant, tag) and (tenant, contact), `protect_tenant_table`, grants for `crm_app` (select, insert, delete on `contact_tag`; select, insert, update of label and retired on `tag_definition`). No existing table changes. The `migration-reviewer` reviews it; **the owner commits it** (`npm run db:commit`).
+11. **Migration.** One expand-only migration (number taken at `db:commit` time, not fixed at 000045: M7 has an unmerged branch holding 000045): the two tables, indexes on (tenant, tag) and (tenant, contact), `protect_tenant_table`, grants for `crm_app` (select, insert, delete on `contact_tag`; select, insert, update of label and retired on `tag_definition`). No existing table changes. The `migration-reviewer` reviews it; **the owner commits it** (`npm run db:commit`).
 
 ### Problem/Context
 PADR-051 lists the action "add or remove a tag or list membership" and the registry declares `tag_or_list`, but no tag or list table exists in `src/` or `migrations/`, and no accepted text says who owns a tag, which permission covers it or which records it applies to. T10(a) and (b) of the starter set need it. Saved views exist but store a filter, not members. The missing piece is a small label on a Contact that a filter can read.
@@ -1910,4 +1913,124 @@ A static list entity can be added behind the same action kind; Inquiry tags can 
 - After claude/14 277: "Ledsak groups or tags map to tag definitions created by the admin (PADR-086)."
 - The "Next number" line in `AGENTS.md` (stale: it still says PADR-085, which is taken) becomes **PADR-088** (an owner-approved edit, not done here).
 
-**Owner question:** accept that "tag or list membership" means a Contact tag from the clinic's own tag list, with a "list" being a saved view filtered by that tag (recommended)? Or use a yes/no custom field per tag, which needs no migration but loses tags on a merge?
+**Owner answer, 2026-12-03:** accepted as drafted. "Tag or list membership" means a Contact tag from the clinic's own tag list, and a "list" is a saved view filtered by that tag. The no-migration alternative (a yes/no custom field per tag) was declined because a Contact merge would lose the loser's tags.
+
+## 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT to `05e` §12.1 point 2, ACCEPTED by the owner 2026-12-03)
+
+### Decision
+The per-conversation cap on automated messages (`05e` §12.1 point 2) is amended in two ways, both in the one send
+path:
+1. **The hourly rule applies to a marketing send only.** A transactional send (a reminder, a confirmation, a
+   corrected time) is no longer limited to one per workflow per conversation per hour. It remains subject to the
+   daily rule. **A transactional send is the ONLY exemption**: an automated free-text reply keeps the hourly rule,
+   because a reply inside the 24-hour window is the bot loop `05e` §12.1 point 2 was written for (added after the
+   re-check of 2026-12-03; no automated caller sends a reply today). The category that decides this is the one the
+   send path works out from the template, not the label the caller passed, so a marketing template sent through a
+   step labelled transactional is still bound by the hourly rule.
+2. **The daily rule stays exactly as written** — at most 10 automated messages per conversation per day across every
+   workflow, for every category — but an attempt whose status is `failed` does not count, because it never reached
+   anyone. `outcome_unknown` still counts: the provider may have taken it.
+Everything else is unchanged: the caps are checked when the send is requested, an excess send is dropped before any
+row is written, a reason code is logged, the conversation is flagged for staff, and a dropped transactional send
+still makes the visit's staff Task. Sends by a person are never capped.
+
+### Problem / Context
+`05e` §12.1 point 2 was written to stop a reply loop with an outside bot: a bot answers the clinic's automated
+message, the answer starts the workflow again, and the two machines talk to each other. M6-07 built the rule as
+written. The reviews of 2026-12-03 (migration review and isolation audit) found that, read literally, the hourly rule
+also refuses messages a patient is owed:
+- a parent books two children on their own number: both children are attendees of ONE visit, so the step sends twice
+  to the same conversation and the second child's reminder is refused;
+- two visits on one number inside the same hour: the second reminder is refused;
+- a visit moved inside the hour: the corrected time is refused and the patient keeps the old one.
+Each refusal is flagged and makes a staff Task, so nothing is silent, but the patient only hears if staff act. A
+clinic that books families would meet this every day.
+
+### Alternatives
+1. **Leave the rule as written** (every category, 1 an hour). No code change, the three cases are known limits that
+   staff work around. Declined: a missed reminder is a missed visit, and the clinic would learn to ignore the flag.
+2. **Raise the hourly number for transactional sends** (for example 5 an hour). Keeps a bound for every category, but
+   the number is arbitrary, a larger family still loses a message, and the moved-visit case still fails in a busy
+   hour.
+3. **Count the hourly rule per visit, or per attendee, instead of per conversation.** The step's idempotency key
+   already carries the attendee and the visit's start, so "per key" is exactly what the idempotency replay already
+   catches: the rule would then never fire, and the loop it exists for — the same workflow firing again and again
+   with a new key each time — would go unchecked.
+4. **The accepted answer: exempt transactional sends from the hourly rule.**
+
+### Reason
+A loop needs an INBOUND message to feed it, and a transactional send is normally caused by a booking the clinic owns —
+a visit created, moved or cancelled. A marketing send is the one most easily triggered by inbound activity and the one
+a patient never urgently needs, so it keeps the tighter rule.
+
+**Corrected after the independent review of 2026-12-03, two statements in the first draft of this record were wrong,
+and the owner should know them:**
+1. The **breaker does not catch this**. It counts ONE WORKFLOW'S TOTAL actions per hour (soft 160, hard 200 in a
+   workflow's first week), so ten messages to one conversation never come near it. What bounds a transactional send
+   per conversation is this record's daily cap of 10, and nothing else. The decision stands on that cap alone.
+2. A transactional send **can** be caused indirectly by something the other side sent: confirm-by-reply (accepted
+   PADR-082 point 3) turns an inbound reply into an attendee confirmation with origin `automation`, and a booking
+   change can also arrive from Unite sync. That is bounded today — a confirmation acts only while the attendee is
+   pending, an automation-origin event starts only a workflow that opted into chaining, and the daily cap of 10
+   holds — so the risk is real but small. It belongs under Risks (below), not as a premise.
+
+### Trade-offs
+- A transactional workflow can now send up to 10 messages to one conversation in a day instead of one an hour. For a
+  family of four with two visits each, that is the correct number; for a runaway workflow it is nine more messages to
+  that one conversation than before, and ONLY the daily cap stops them (see the correction above: the breaker counts
+  the workflow's whole hourly volume, not one conversation's).
+- Counting only attempts that did not fail makes the daily count depend on delivery state, which arrives
+  asynchronously. A status that turns `failed` AFTER the count was read makes that count too high, never too low, so
+  the error is on the safe side: the cap may refuse one message it could have allowed. Acceptable: the cap is soft by
+  design (PADR-051).
+
+### Risks
+- A clinic that wires a transactional template into a reply-triggered workflow could still loop up to 10 messages a
+  day per conversation. Mitigations: the step's category must match the template's effective category (M6-10), and
+  the exemption reads the EFFECTIVE category computed by the send path, not the label the caller passed, so a
+  marketing template can never win the exemption (independent review, L1); the breaker still watches the workflow's
+  whole hourly volume (its own actions, not this conversation's); and the daily cap of 10 holds.
+- Confirm-by-reply (PADR-082 point 3) makes an inbound reply cause an automation-origin event. A workflow that both
+  opted into chaining and sends a transactional message on that event is the one shape where a reply can drive
+  sends. It is bounded by the chain-depth limit of 3, by the confirmation acting only on a pending attendee, and by
+  the daily cap of 10. If a clinic builds that shape, the hourly rule can be reinstated for it without a migration.
+- A flood of failed attempts (a bad number, a paused connection) no longer counts, so a workflow can keep retrying.
+  Mitigation: the attempt's own retry and dead-letter rules (PADR-049) and the connection's health alert (M4-03).
+
+### Operational Impact
+No migration, no new column, no configuration. The constants stay in `src/platform/automation/limits.ts`
+(platform operations only, no tenant setting). The flag codes are unchanged, so the inbox reader planned for
+`automation_flagged_at` is unaffected. `automation_cap_hour` will now only ever appear on a marketing send.
+
+### Security / Scalability Impact
+No isolation change: the counts are read under row-level security from the tenant's own attempts, and the index
+`message_attempt_conversation` serves them. Nothing new is logged: the log line carries the reason code and the
+workflow id only. No personal data enters the count, the flag or the log.
+
+### Future Migration Path
+If the live load test (Q-039) shows a transactional workflow flooding a conversation, the hourly rule can be
+reinstated for transactional sends with a number above 1, or counted per visit, without a migration: both are reads
+of the same two columns. If a marketing workflow is later allowed more than one message an hour, only the constant
+changes.
+
+### Sources (read 2026-12-03)
+`05e` §12.1 points 1 and 2 (the cap as written); `05d` 106-112 (PADR-051 loop protection); PADR-082 point 4.1 and
+owner item 26 (a marketing step that cannot send is skipped, a transactional one makes the visit's Task);
+`src/platform/messaging/send.ts` (`requestSend`, `conversationCapHit`); `src/app/workflow-messaging.ts`
+(`recipientsOf`, the per-attendee idempotency key); `src/platform/db/schema.ts` (`MessageAttemptStatus`);
+the migration review and isolation audit of M6-07, 2026-12-03.
+
+### Exact text changes (once accepted)
+- `05e` §12.1 point 2, after the two numbers: "The hourly rule applies to marketing sends only; a transactional send
+  (reminder, confirmation, corrected time) is bound by the daily rule alone, because it is caused by a booking and
+  cannot be driven round by an outside bot (PADR-088). An attempt that failed does not count."
+- The "Next number" line in `AGENTS.md` becomes **PADR-089** (an owner-approved edit, not done here).
+
+**Owner answer, 2026-12-03:** accepted as recommended — "Exempt transactional". Asked as a multiple choice with the
+three alternatives above; the owner chose the exemption with the daily cap kept and failed attempts no longer
+counted. **The two corrected facts above were found AFTER the owner answered** (independent review, same day) and are
+recorded here unchanged in effect: the daily cap of 10 is the only bound on a transactional workflow's messages to one
+conversation, and a reply can cause a transactional send through confirm-by-reply. The owner was told both. Nothing in
+the decision was changed without the owner: if they want a bound inside the hour after all, alternative 2 (a higher
+hourly number for transactional sends, for example 5) needs only a constant change in
+`src/platform/automation/limits.ts`.

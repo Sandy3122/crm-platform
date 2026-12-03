@@ -1087,6 +1087,10 @@ export interface WhatsAppConversationTable {
   /** the staff thread (conversation.conversation) of this sender, once processed (000039); no foreign key */
   conversation_id: string | null;
   sender_kind: Generated<'phone' | 'provider_user'>;
+  /** when an automated send was last dropped for this conversation by the per-conversation cap (M6-07) */
+  automation_flagged_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** why it was flagged: a fixed code (`automation_cap_hour`, `automation_cap_day`), never free text */
+  automation_flag_code: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface WhatsAppConsentTable {
@@ -1204,6 +1208,14 @@ export interface MessageAttemptTable {
   status_at: Timestamp | null;
   /** the caller's key: a repeated request returns the same attempt (unique per tenant when given) */
   idempotency_key: ColumnType<string | null, string | null | undefined, never>;
+  /** the workflow whose action asked for the send (M6-07): an id, set once, never changed */
+  workflow_id: ColumnType<string | null, string | null | undefined, never>;
+  /**
+   * The WhatsApp Conversation the send belongs to (M6-07): the per-conversation caps are counted from it. Named
+   * `wa_conversation_id` because `inbound.whatsapp_conversation.conversation_id` is a different record (the staff
+   * thread), and two columns of the same name meaning different things would be a trap.
+   */
+  wa_conversation_id: ColumnType<string | null, string | null | undefined, never>;
   /** after this (plus a grace hour) the sweep expires a queued attempt whose work item is gone */
   drop_after: ColumnType<Date | null, Date | null | undefined, never>;
   /** the send work item (platform.work_item.id); no foreign key, finished items are pruned */

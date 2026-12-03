@@ -6,7 +6,7 @@
 //  * Two guards a step may name: `contact_not_held` (no open retention hold on the step's Contact) and
 //    `contact_marketing_allowed` (an effective marketing opt-in on at least one channel). Both fail closed for an
 //    unknown, merged or erased Contact and for a record type they do not know.
-import type { ActionRequest } from '../../platform/automation/engine.ts';
+import type { ActionRequest, EngineNotify } from '../../platform/automation/engine.ts';
 import type { ActionResult, AutomationRegistry } from '../../platform/automation/registry.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -158,6 +158,41 @@ export function notifyStaffAction(deps: TaskAutomationDeps) {
   };
 }
 
+/**
+ * The engine's notices to people, as `admin_alert` Tasks (M6-07; it closes the open halves of M6-08 and M6-09, where
+ * a breaker trip, a breaker warning and the allowance warnings were an audit row and a log line that nobody sees).
+ * The platform engine cannot import this module (`.dependency-cruiser.cjs`), so the composition root injects this as
+ * `EngineDeps.notify`.
+ *
+ * The Task carries the notice's fixed code as its title and nothing else: no name, no number, no message text. The
+ * notice's own key makes a repeat harmless, exactly as every other automation Task does.
+ */
+export function engineNoticeTasks(deps: TaskAutomationDeps): EngineNotify {
+  return async (tx, notice) => {
+    const c: TaskCtx = {
+      tx,
+      clock: deps.clock,
+      registry: deps.registry,
+      actor: {
+        actorType: 'automation',
+        actorId: notice.workflowId,
+        correlationId: notice.correlationId,
+      },
+      origin: 'automation',
+    };
+    await createTask(c, {
+      typeCode: ADMIN_ALERT_TASK_TYPE,
+      // the fixed notice code and nothing else: no name, no number, no message text (PADR-053)
+      title: notice.code,
+      // a platform-wide notice, not a Location's: the tenant's administrators own it
+      locationId: null,
+      executionKey: notice.key,
+      // which run raised it, so an administrator can reach the workflow from the Task
+      workflowRunId: notice.runId,
+    });
+  };
+}
+
 /** The Contacts a guard checks for the run's record; undefined when the record type is not known (fail closed). */
 async function contactsOf(tx: TenantTx, entity: { type: string; id: string }): Promise<string[] | undefined> {
   if (!isUuid(entity.id)) return undefined;
@@ -256,6 +291,9 @@ export function registerTaskAutomation(
     writesVia: 'tasks',
     // the route that makes a Task by hand needs this (routes.ts); a publisher must hold it too, tenant-wide
     permissions: ['tasks.manage'],
+    // A4 (e): a Task write records a change-feed entry, never a business event, so a created Task starts no run.
+    emits: [],
+    noEmitReason: 'a Task write records a change-feed entry only; no business event is published',
     checkParams: checkCreateTaskParams,
   });
   automation.registerActionImpl('create_task', createTaskAction(deps));
@@ -271,6 +309,8 @@ export function registerTaskAutomation(
     pool: 'b',
     writesVia: 'tasks',
     permissions: ['tasks.manage'],
+    emits: [],
+    noEmitReason: 'an admin-alert Task records a change-feed entry only; no business event is published',
     entityTypes: ['booking', 'contact', 'inquiry'],
     checkParams: (p) => (p.notice !== undefined && TYPE_CODE.test(p.notice) ? null : 'notice_required'),
   });

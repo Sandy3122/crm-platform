@@ -90,6 +90,8 @@ automation.registerAction({
   pool: 'b',
   permissions: [],
   noPermissionReason: 'a test action with no real permission behind it',
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
 });
 const acted: string[] = []; // the entity ids the action ran for
 const executor: ActionExecutor = async (_tx, req) => {

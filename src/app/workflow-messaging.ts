@@ -84,6 +84,10 @@ export function registerWorkflowMessaging(
     pool: 'a',
     workKind: SEND_KIND,
     permissions: ['conversations.manage'],
+    // A4 (e): a send hands the message to the send path; the delivery states it writes are not business events,
+    // so a sent message starts no workflow. A later `message.delivered` event belongs in this list.
+    emits: [],
+    noEmitReason: 'the send path records delivery states, not business events (M4-07, PADR-081)',
     // a step that declares itself transactional (a reminder, a confirmation) is never held by the allowance; the
     // template check below refuses a transactional step whose template is classed as marketing
     transactional: (params) => params.category === 'transactional',
@@ -257,6 +261,9 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
         // the visit's start travels in the key: a visit moved before pool a sends is caught even when the step had no
         // wait before it (and so no anchor in its key)
         idempotencyKey: `${req.key}|${r.attendeeId}@${new Date(booking.starts_at).toISOString()}`,
+        // the per-conversation caps of `05e` §12.1 point 2 apply to automated sends only, so the send path must
+        // know which workflow asked (M6-07). An id; the send path stores it and counts from it.
+        automationWorkflowId: req.run.workflowId,
         ...(dropAfter ? { dropAfter } : {}),
         correlationId: req.run.correlationId,
       });

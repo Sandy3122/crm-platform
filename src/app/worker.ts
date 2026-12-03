@@ -13,7 +13,7 @@ import {
   registerInquiryKinds,
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
-import { registerTaskAutomation } from '../modules/task/index.ts';
+import { engineNoticeTasks, registerTaskAutomation } from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
@@ -84,6 +84,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerContactGuards(runtime.automation);
   // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
   registerTaskAutomation(runtime.automation, { clock, registry: runtime.registry });
+  // the same notice sink as the API process (M6-07): a trip seen by the worker tells the tenant admin too
+  runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
   registerWorkflowMessaging(runtime.automation, {

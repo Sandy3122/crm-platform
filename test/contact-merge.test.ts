@@ -726,6 +726,8 @@ describe('automation guard: no merge in progress', () => {
       pool: 'b',
       permissions: [],
       noPermissionReason: 'a test action with no real permission behind it',
+      emits: [],
+      noEmitReason: 'a test fixture publishes no business event',
     });
     const def = (guards: string[]) => ({
       steps: [{ id: 'send', type: 'action' as const, action: 'send_message' as const, guards }],

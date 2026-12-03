@@ -257,13 +257,141 @@ Isolation cases: the attempt table is tenant-scoped; another tenant's attempt is
   Also: the same execution key in two tenants gives two attempts (test).
 - **Not built here (named):** the real `send_message` action with template and category rules (M6-10; the test file holds its test double, which calls the real send path); the staff Task after an unknown outcome of a notification type (M6-12); the real action's use of the new `stepStillValid` port is already wired for any send that carries a workflow step's key.
 ## M6-07 Loop protection, completed
-Status: todo · Depends on: M6-04 · Migration: yes (counters) · Decisions: PADR-051 (`05d` 106-112), `05e` 320-324, owner item 8
+Status: BUILT 2026-12-03 on branch `m6-owner-answers` (Claude Code); its migration is in `migrations/current.sql`
+and waits for the owner's `db:commit` · Depends on: M6-04 · Migration: yes (the per-conversation cap's two columns,
+the soft-limit marker, the conversation flag; schema 45) · Decisions: PADR-051 (`05d` 106-112), `05e` 320-324
+(§12.1 points 1 and 2), owner item 8
 Steps: the six layers end to end: (1) origin rule (an `automation`-origin write never starts a workflow unless the target opted in); (2) opted-in chains stop at depth 3; (3) the publish-time cycle check derives emitted events from the **registered** actions, not from the declared `emits` (A4 (e)); (4) execution keys; (5) the breaker with a soft limit (warn) and a hard limit (pause plus audit) and the **first-7-days fixed cap** (200 per workflow per hour); (6) the **per-conversation cap** (1 automated message per workflow per conversation per hour, 10 per conversation per day; excess dropped, logged, conversation flagged). The platform counters read from `messaging_send_total` and the action log. One constants file; every number configurable by platform operations only.
-- [ ] Two workflows that feed each other stop at the origin rule; opted-in chains stop at depth 3. Evidence: tests on product code (A4).
-- [ ] A cycle through two registered actions is refused at publish even when `emits` is left empty. Evidence: test and mutation.
-- [ ] A runaway workflow is paused by the breaker, audited, and the tenant admin and platform operations are alerted. Evidence: test (A4 (f)).
-- [ ] The 11th automated message in a day to one conversation is dropped, logged and flags the conversation. Evidence: test.
-Isolation cases: counters are per tenant; a flood in tenant A never trips B's breaker. Reviewers: isolation-auditor, independent-reviewer.
+- [x] Two workflows that feed each other stop at the origin rule; opted-in chains stop at depth 3. Evidence: already
+      on product code before this task — `test/proofs/a4-workflow.test.ts` A4.4 ("A changes a field, which would start
+      B, which would start A: B never starts", which also asserts the two business events and their chain depths) and
+      A4.5 ("a chain of five starts runs only up to depth 3", plus "W4 at depth 4 does not act, but its stop is a run
+      (blocked, `chain_depth_exceeded`)"). Nothing was added here; the criterion is met by those tests.
+- [x] A cycle through two registered actions is refused at publish even when `emits` is left empty. Evidence:
+      `test/proofs/a4-workflow.test.ts` "refuses a loop between registered actions even when the definition declares
+      no emits (A4 (e))". Mutation: with the derivation in `emittedEventsOf` reduced to the declared `emits`, that
+      test fails (checked).
+- [x] A runaway workflow is paused by the breaker, audited, and the tenant admin and platform operations are alerted.
+      Evidence: `test/workflow-loop-protection.test.ts` — "crossing the soft limit (3 of 6 an hour) warns once, and
+      the actions still go", "more actions in the same hour add no second warning", "reaching the hard cap pauses the
+      workflow, audits the trip and tells people", "a notice reaches a person: the engine notice port makes one
+      admin-alert Task, and a repeat makes no second". Mutation: with the soft-limit branch disabled, four of the six
+      fail (checked). A4 (f) is closed for the breaker and its first-7-days cap.
+- [x] The 11th automated message in a day to one conversation is dropped, logged and flags the conversation.
+      Evidence: `test/workflow-send-message.test.ts` block "M6-07 the per-conversation cap" on the REAL send path —
+      "the 11th automated message to one conversation in a day is dropped, whichever workflow asks", and, for the
+      hourly rule as amended by PADR-088, "a second MARKETING message from the same workflow within the hour is
+      dropped, flagged and the step is skipped". Mutation: with the cap check disabled both fail (checked).
+- [x] **PADR-088 (the owner's answer of 2026-12-03, after the reviews):** the hourly rule applies to a MARKETING send
+      only. The reviews found it refusing messages a patient is owed — two children booked on one parent's number
+      (both are attendees of one visit, so the step sends twice to the same conversation), two visits on one number in
+      the same hour, and a visit moved inside the hour (the corrected time was refused and the patient kept the old
+      one). A transactional send is caused by a booking the clinic owns, so it cannot be driven round by an outside
+      bot; the daily cap of 10 still bounds it, as does the breaker. An attempt that `failed` no longer counts
+      (`outcome_unknown` still does: the provider may have taken it). Evidence: "a second TRANSACTIONAL message from
+      the same workflow within the hour still goes (PADR-088)", "two children booked on one parent number both get
+      their reminder", "a send that failed does not count against the daily cap". Mutations: the hourly rule applied
+      to every category fails the first two, failed attempts counted again fails the third (all checked).
+Isolation cases: counters are per tenant; a flood in tenant A never trips B's breaker. Evidence: "a flood in one
+tenant never warns or trips another tenant's workflow" (A paused, B still active, B has no warning row and one
+action), and "another tenant's automated sends to the same number never count against this conversation".
+Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03), independent-reviewer (still owed).
+
+**What the two reviews changed (all before the migration was committed, so nothing was edited after the fact):**
+- **HIGH, both reviews: the new foreign key would have broken contact erasure.** `message_attempt.wa_conversation_id`
+  points at `inbound.whatsapp_conversation`, which the erasure DELETES. With the default NO ACTION the delete is
+  refused for every conversation that has a send attempt, so the WHOLE erasure transaction rolls back, the work item
+  dead-letters and the person's number stays in the inbound tables. `NOT VALID` does not help: it only skips existing
+  rows. Fixed with `on delete set null (wa_conversation_id)` — the column list is required, because a plain `set null`
+  would also null `tenant_id`. Referential actions run as the table owner, so `crm_eraser` needs no new grant. New
+  regression test in `test/erasure.test.ts`: "erases a number that has already been sent an automated message (the
+  attempt is unlinked, not kept)"; with the delete action removed it fails (checked).
+- **MEDIUM (migration review): no index could serve the foreign key**, so every conversation delete would have read
+  the tenant's whole attempt history (the partial index could not be used: the foreign-key lookup has no `workflow_id`
+  condition). The partial index is replaced by one non-partial index that serves both the foreign key and the cap's
+  two counts: `message_attempt_conversation (tenant_id, wa_conversation_id, created_at) include (workflow_id)`.
+- **MEDIUM (migration review): lock safety.** `set local lock_timeout = '5s'` is now at the top, and the conversation
+  columns are added BEFORE the foreign key that reads that table, so its lock is never upgraded from SHARE ROW
+  EXCLUSIVE to ACCESS EXCLUSIVE inside the same transaction (a deadlock risk with the send and inbound paths).
+- **MEDIUM (isolation audit): the hourly cap refused legitimate messages** — the owner's decision, PADR-088, above.
+- **LOWs:** the foreign key is created drop-then-add and validated (a dev database that applied an earlier draft would
+  otherwise keep NO ACTION, and a constraint left NOT VALID for good is only a loose end); the CHECK on
+  `automation_flag_code` is added as its own constraint, so re-running the file over an older draft still ends with it
+  in place; the cap's log line is now written for every drop, even when the caller passed no correlation id (one is
+  made for the request, as the no-connection alert does), and the comment that claimed an audit row is corrected —
+  there is none; `automationWorkflowId` is checked with `isUuid` like every other id (`bad_workflow_id`), so a bad
+  value can never reach the database and abort the transaction; `EngineNotice.data` now says in writing that it holds
+  numbers and fixed codes only, and that the notice port stores none of it on the Task.
+- **The `independent-reviewer` ran on the whole task and then re-checked the fixes (2026-12-03).** It found one thing
+  the other two reviews missed: **a cycle could go live without ever being refused.** Both publish checks compared
+  only ACTIVE workflows, so publishing one half of a loop while the other was paused passed, and resuming the paused
+  one made the loop live; `resumeWorkflow` never re-checked at all. Fixed: one shared `assertNoChainCycle` that reads
+  chained workflows which are active OR paused, used by `publishWorkflow`, `publishDraft` and `resumeWorkflow`.
+  It also found, and each is now fixed with its own mutation check:
+  - A4 (e) was proven only by a SELF-loop through one publish path. Added: a two-workflow loop through registered
+    actions alone (`test/proofs/a4-workflow.test.ts`) and the same for the draft path (`test/workflow-lifecycle.test.ts`).
+  - The production wiring of the notice port had no test, so deleting the line in either composition root failed
+    nothing. Added: `test/m6-notice-wiring.test.ts` over all three real roots.
+  - The allowance notice had no test, although three documents claimed it closed M6-09's open half. Now asserted in
+    `test/workflow-history-usage.test.ts` (one notice per level, three distinct keys, numbers and codes only).
+  - The notice Task did not say WHICH workflow warned: the notice now carries its run id and the Task links to it.
+  - The hourly exemption trusted the caller's label. It now reads the effective category the send path computes, and
+    an automated free-text REPLY keeps the hourly rule (the bot-loop case) — both with tests.
+  - Five tests that could not fail (the by-hand send, the constants, the soft-limit re-arm, the `emits` refusals, the
+    "logged" half of the cap criterion) are strengthened.
+  - Two statements in PADR-088 were wrong and are corrected in `05f` §22: the breaker does NOT bound a flood to one
+    conversation (it counts a workflow's whole hourly volume), so the daily cap of 10 is the only bound; and a
+    transactional send CAN follow an inbound reply through confirm-by-reply (PADR-082 point 3). The owner was told
+    both; the decision stands on the daily cap.
+- Not taken: nothing. Every finding is fixed or decided.
+
+**Full suite after the fixes (2026-12-03, PostgreSQL 18, `npm test -- --maxWorkers=2`):** 4275 of 4278 passed, 254 of
+256 files. The three reds are not from this task: `apps/web/src/records/words.test.ts` (four `reports.origin.*`
+strings from M7-18, already on `main`) and two latency assertions in `test/proofs/a3-work-queue.test.ts` (the
+documented full-run load flake: the file passed 3 times in a row on its own, 15 of 15 each time, while the machine was
+quieter).
+
+**Built, with the readings it needed (none changes an accepted decision):**
+- `src/platform/automation/limits.ts` is the one constants file the task asks for: the breaker's fixed cap (200/hour),
+  the baseline multiplier (10), the new soft fraction (0.8), the 7-day window, and the two conversation caps (1 per
+  workflow per conversation per hour, 10 per conversation per day). Platform operations only: no tenant setting and
+  no route reads or changes them, so a tenant can never raise its own flood limits. A test asserts the numbers, so a
+  change is a deliberate edit, not a drift.
+- **The soft limit** (`05e` §12.1 point 1 asks for the alert; the fraction is the mentor default): crossing it warns
+  and lets the action through; the hard cap still pauses. The hourly count is a rolling window and stays above the
+  threshold once crossed, so `platform.workflow.soft_warned_at` makes the warning once an hour instead of once per
+  action.
+- **The engine's notices now reach people** (`EngineDeps.notify`, an injected port; the platform engine may not
+  import a module). The API and the worker wire it to `engineNoticeTasks` in the Task module, which makes one
+  `admin_alert` Task whose title is the notice's fixed code — no name, no number, no message text. The breaker trip,
+  the breaker warning and M6-09's allowance warnings all use it. **This closes the open half of M6-09** (the notice
+  to the tenant admin was an audit row and a log line) and the "admins get the notice" half of M6-08 for the breaker;
+  a removed publisher still has no notice (named under M6-08, not built here).
+- **`ActionDef.emits` is now required**, exactly like `permissions`: an action names the event types it can cause or
+  says in `noEmitReason` why it causes none. The publish-time cycle check unions the definition's `emits` with the
+  registry's, so an empty `emits` list no longer hides a loop (A4 (e)). All four production actions cause no business
+  event today (a Task write and an assignment record a change-feed entry; a send records delivery states), and each
+  now says so in writing. A future `inquiry.assigned` or `message.delivered` event goes in that list.
+- **The per-conversation cap sits in the one send path** (`requestSend`), not in the engine: the send path is what
+  knows the conversation, and an action can therefore never go around the cap. It applies only when the request
+  carries `automationWorkflowId`, so a staff reply and every other send by a person are never capped. The counts are
+  read from the send attempts themselves (`workflow_id`, `wa_conversation_id`), not from a second counter table that
+  could disagree with them.
+- **Reading: the cap is checked when the send is REQUESTED, never again when it runs.** An attempt row is written
+  after the check, so a send can never block itself, and a dropped send leaves no row behind. Like the breaker and
+  the allowance it is soft: two sends requested in the same instant can both pass.
+- **Reading, SUPERSEDED the same day by PADR-088 (the owner's decision after the reviews):** the first build applied
+  the DAILY and the HOURLY rule to transactional sends as well, because `05e` §12.1 point 2 names no exemption. The
+  reviews showed that refuses messages a patient is owed, so the hourly rule is now for marketing sends only and the
+  daily cap of 10 bounds every category. A transactional send that IS dropped (the 11th in a day) still ends the run
+  with `conversation_cap` and makes the visit's staff Task, the same path a blocked send already took (PADR-048).
+  The exemption reads the EFFECTIVE category the send path computes, not the label the caller passed, so a marketing
+  template sent through a step labelled transactional is still bound by the hourly rule.
+- A send to a number with no conversation row yet is never capped: there is nothing to loop with.
+- `SUPPORTED_SCHEMA` is raised to `{min: 45, latest: 45}`: this build writes the new columns, which schema 44 does
+  not have, so it must not run against 44 (the same reasoning migration 000041 used).
+- **Not built here:** the hot-record alert (owner item 9, an operations item), and a screen for the conversation flag
+  (the inbox shows it when M6-18 or a later inbox task reads `automation_flagged_at`).
 
 ## M6-08 Permissions and the publish-time escalation rule
 Status: PARTIAL — the action-permission half, the operator rule and the audit proofs are built and tested on branch `m6-08-publish-permissions`; two halves are open and named below · Depends on: M6-03 · Migration: no · Decisions: PADR-051 (`05d` 133-138), 040
@@ -284,7 +412,7 @@ Isolation cases: a tenant B role never publishes in A. Evidence: the "another te
 - `deliverIn`/A2-F is unrelated to this task and still open as recorded under M6-02.
 
 ## M6-09 The automation allowance through the plan-limit check
-Status: PARTIAL — counter, metering, warnings, grace and hold built and tested on branch `m6-d-history-usage-blocked` (migration 000042, waiting for the owner's `db:commit`); the admin notice and the real reminder/confirmation types are open and named below · Depends on: M6-06 (built before it, inline in the current step loop) · Migration: yes (usage counter) · Decisions: PADR-022 (`05b` 101-127), `05e` 102, owner item 4
+Status: PARTIAL — counter, metering, warnings, grace and hold built and tested on branch `m6-d-history-usage-blocked` (migration 000042, waiting for the owner's `db:commit`); **the admin notice was CLOSED by M6-07 on 2026-12-03** (each 80, 95 and 100 per cent warning now goes through the engine's notice port and becomes one `admin_alert` Task per level per month, asserted in `test/workflow-history-usage.test.ts` with a mutation check); the real reminder/confirmation types are still open and named below · Depends on: M6-06 (built before it, inline in the current step loop) · Migration: yes (usage counter) · Decisions: PADR-022 (`05b` 101-127), `05e` 102, owner item 4
 Steps: a per-tenant monthly usage counter written in the action step's transaction; `checkAllowance` called before each action of a non-transactional step; at 80 % and 95 % a notice to the tenant admin; at 100 % a 7-day grace, then non-transactional steps are **held under `drop_after`** (not failed, not lost) and a notice says so; **transactional steps (notification types) never stop**, including for bookings made after exhaustion. The plan resolver stays the stub until billing.
 - [x] With the allowance exhausted, reminders and confirmations still go, including for a booking made after exhaustion. Evidence: `test/workflow-history-usage.test.ts` "an exhausted allowance holds a follow-up…" (a test action marked `transactional`), and now on the REAL action: `test/workflow-send-message.test.ts` "after the budget and its grace are used up, a reminder still goes and a marketing follow-up waits" (a visit booked after the grace is over still gets its reminder; the marketing step is held `held_allowance`; mutation: ignoring the step's own category fails it). **Still open (M6-12):** the five notification TYPES are not built, so they are not yet exercised.
 - [x] With the allowance exhausted, a follow-up waits under `drop_after`, sends when the allowance returns before it expires, and is dropped and logged when it does not. Evidence: same test (a 24 h follow-up is dropped `expired` with its history line; a 40-day one goes in the next month and is counted there). Mutations: grace ignored, grace never ending, and the held line removed each fail it.
@@ -299,7 +427,7 @@ Reviewers: isolation-auditor, migration-reviewer.
 - Reading of "at 100 % a 7-day grace": the grace starts the first time the month's budget is reached (`over_since`); actions still go through it; after 7 days a non-transactional step is held until the next month, a bigger plan, or its own expiry.
 
 ## M6-10 The real actions: send message, notify staff, tag or list, assign, Tasks in working days
-Status: PARTIAL — slice 1 (the real `send_message`, merged, PR #126) and slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30, Claude Code) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`; only `tag_or_list` is open, and it needs an owner decision · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
+Status: PARTIAL — slice 1 (the real `send_message`, merged, PR #126) and slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30, Claude Code) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`; only `tag_or_list` is open; its decision PADR-086 was ACCEPTED by the owner 2026-12-03, so slice 3 builds it · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
 Steps: implement `send_message` **only through** `createSendPath` (category from the template's purpose; consent and contact-time applied by Messaging; the workflow chooses a template **id** from the approved list, never text); `notify_staff` (in-product notice); `tag_or_list`; `assign` with round-robin within a role and Location and a Location queue; Task due dates in working days (Location calendar, locale component). A step that has no executor still fails loudly into the dead letters (kept).
 - [x] A workflow `send_message` reaches the simulator through the one send path and nowhere else. Evidence: `test/workflow-send-message.test.ts` (31 tests: the real action, the real send path, the real Contact and Scheduling records, the simulator); `messaging-send-boundary.test.ts` stays green and fails when the action calls `channel.send` itself (mutation shown).
 - [x] A template not approved or whose effective category is marketing cannot be used by a transactional step; a transactional send blocked this way becomes a staff Task. Evidence: the PADR-048 cases in the same file (unknown, paused, re-classed by Meta, marketing template named by a transactional step, no connection, no Location locale): nothing sent, the run ends with the code, ONE `deadline` Task for the visit, no action-log row, no allowance count. Mutations: removing the category check fails 2 tests, removing the Task fails 6, writing an action-log row for a stopped step fails 4, ignoring the step's own category fails the allowance test, removing the params check fails the publish tests.
@@ -326,7 +454,7 @@ Isolation cases: assignment and queues read the run's tenant only. Reviewers: is
 - **`assign`** needs no migration. A step names a role by id (`role_id`, a uuid, never text). Eligible = an active staff (not operator) Membership holding the role tenant-wide or at the record's Location, not expired. The record is an Inquiry or a Task (the two records that have an assignee); one that already has an assignee is left alone (`already_assigned`: a person's choice wins). The rotation is read from the audit trail of this action (`workflow.assigned`, ids only): longest since last turn goes first, never-assigned before anyone, then fewer turns, then lower id; a per-(tenant, Location, role) advisory lock stops two runs taking the same turn. **Known limits:** the rotation lives in audit rows, so audit retention shortens its memory (a reset is fair, not wrong); and "Location queue" is read as an unassigned record at its Location (nobody eligible stops the step with `no_assignee`). Publish needs `inquiries.manage` and `tasks.manage`.
 
 **Still open in M6-10 (named so it cannot be mistaken for done):**
-- `tag_or_list`: **no tag or list entity exists** and its owning module, permission and scope (Contact or Inquiry) are not decided anywhere. That is a new decision, drafted as **PADR-086** (PROPOSED, `05f` §21, 2026-11-30; PADR-085 and PADR-087 were already taken): a tag is a closed list of tenant tags owned by the Contact module, governed by `contacts.manage`, with a "list" as a saved view filtered by tag; it needs migration 000045, which the owner commits. Not built until the owner accepts it. The action kind stays declared without an implementation, so a step that names it fails loudly into the dead letters, as before.
+- `tag_or_list`: **no tag or list entity exists** and its owning module, permission and scope (Contact or Inquiry) are not decided anywhere. That is a new decision, drafted as **PADR-086** (PROPOSED, `05f` §21, 2026-11-30; PADR-085 and PADR-087 were already taken): a tag is a closed list of tenant tags owned by the Contact module, governed by `contacts.manage`, with a "list" as a saved view filtered by tag; it needs one expand-only migration, which the owner commits (the number is taken at `db:commit` time: M7 has an unmerged branch holding 000045). **ACCEPTED by the owner 2026-12-03 as drafted** (the no-migration custom-field alternative was declined because a Contact merge loses the loser's tags), so slice 3 builds it.
 - The staff Task after an unknown outcome and the cancellation notice belong to M6-12.
 
 ## M6-11 Run history, run facts and retention
@@ -394,21 +522,38 @@ Steps: one screen per type: state, start time, the "old sender is off" confirmat
 - [ ] Every string is through i18n; axe clean in light, dark and right-to-left. Evidence: specs and screenshots.
 Reviewers: ui-reviewer.
 
+## M6-22 The first triggers in production: booking and Contact business events
+Status: todo (added 2026-12-03 by the owner's answer to owner item 29) · Depends on: M6-04 · Migration: no (events
+only, if every event already exists) · Decisions: PADR-051 (`05d` 81-83, triggers come from business events), 005
+(no trigger from restore, migration, import or `parameter_change`), PADR-083 (`onLateEvent` per trigger)
+Steps: (1) list every business event the Scheduling and Contact modules already publish and compare it with the
+trigger names the catalogue registers (`src/platform/automation/registry.ts`, `registerTrigger`); (2) register the
+first four real triggers — a booking created, a booking rescheduled, a booking cancelled, a Contact created — each
+with its `onLateEvent` policy (creators start, transitions skip; PADR-083), its entity types, its anchor
+(`booking.starts_at` where there is one) and its `drop_after`; (3) wire them in the production composition root
+(`src/app/`), not only in tests, so a published workflow can actually run on a deployed copy; (4) prove that a
+restore, a migration, an import and a `parameter_change` start nothing.
+- [ ] A workflow published in the production composition can be triggered by each of the four events. Evidence: a
+      test that builds the production registry (not a test fixture) and starts a run per event.
+- [ ] A late event follows its trigger's declared policy. Evidence: tests per trigger.
+- [ ] Restore, migration, import and `parameter_change` start no run. Evidence: one test per origin.
+Isolation cases: an event of tenant A starts no run in tenant B. Reviewers: isolation-auditor, independent-reviewer.
+
 ## M6-19 A4 and A2 on product code: the proof re-run
-Status: todo · Depends on: M6-02 to M6-13 · Migration: no · Decisions: PADR-051, 073
+Status: todo · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
 Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test table in PROOFS.md for every A4 criterion (`claude/14:46`) and every missing point (a) to (k); A1 re-run for the M6 tables; A3, A5, A11 re-run as regressions; `independent-reviewer` checks each claim against evidence. A4 relabels to "PARTIAL – criteria met except milestone-bound gaps" only if the review agrees; **it is not called PASS while a gap is open** (PADR-073).
 - [ ] Every A4 criterion and every point (a) to (k) has a passing test named in PROOFS.md. Evidence: the table; five green runs.
 - [ ] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
-Status: todo · Depends on: M6-14, M6-12, M6-13, M6-09 · Migration: no · Decisions: PADR-051, 062, 022
+Status: todo · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
 Steps: `test/m6-simulated-day.test.ts`: on the simulators (Unite, Gallabox) and the controllable clock, run the notification types and T1, T2, T5 to T9 end to end; then exhaust the allowance and show reminders still go (including a booking made after exhaustion) and follow-ups wait under `drop_after`; a Unite reschedule and a cancel-and-recreate; a pause and resume; a restore sending nothing. The defects the demo finds are fixed and listed in the task file, as the M5 demo did.
 - [ ] The exit sentence of `claude/14:144` holds in one test file, five green runs. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-21 Exit verification and `/stage-close M6`
-Status: todo · Depends on: M6-19, M6-20 · Migration: no
+Status: todo · Depends on: M6-19, M6-20, M6-22 · Migration: no
 Steps: `node tools/orchestrate/run.ts milestone M6`; independent milestone review; `docs/status/M6-CLOSE.md` (readiness table, gaps, owner decisions, the next-stage prompt); status and proof files match git; the owner list: `db:commit` of M6's migrations, PADR-082, the live cutover inputs (item 15), the merge, and the `prod` release under the milestone flow in `AGENTS.md` (`prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner's list in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled; deploying to AWS stays the owner's action).
 - [ ] `milestone M6` has no FAIL; no open high or medium finding. Evidence: output.
 - [ ] `STAGE17.md`, `PROOFS.md` and this file match `git log`. Evidence: the diff.

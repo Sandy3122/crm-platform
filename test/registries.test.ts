@@ -22,6 +22,8 @@ const trigger: TriggerDef = {
   onLateEvent: 'start',
 };
 const action: ActionDef = {
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
   name: 'send_reminder',
   module: 'messaging',
   kind: 'send_message',
@@ -69,6 +71,15 @@ describe('trigger and action registry', () => {
     ['pool a and no work kind to hand to', { ...action, workKind: undefined }],
     ['pool a and a malformed work kind', { ...action, workKind: 'Send Now' }],
     ['pool b and a work kind', { ...action, pool: 'b' as const }],
+    // M6-07, A4 (e): an action must name the events it can cause, because the publish-time cycle check derives a
+    // workflow's events from the registry and not from what the definition declares (independent review: these
+    // three refusals had no test).
+    ['no emits field at all', { ...action, emits: undefined as never }],
+    ['emits that is not a list', { ...action, emits: 'contact.updated' as never }],
+    ['no emits and no reason', { ...action, emits: [], noEmitReason: undefined }],
+    ['no emits and a too-short reason', { ...action, emits: [], noEmitReason: 'none' }],
+    ['a malformed event type in emits', { ...action, emits: ['Contact Updated'] }],
+    ['an event type with no module in emits', { ...action, emits: ['updated'] }],
   ])('refuses an action with %s', (_n, bad) => {
     expect(() => new AutomationRegistry().registerAction(bad)).toThrow();
   });
@@ -77,6 +88,8 @@ describe('trigger and action registry', () => {
       ...action,
       permissions: [],
       noPermissionReason: 'only reads a record the run already holds',
+      emits: [],
+      noEmitReason: 'a test fixture publishes no business event',
     });
     expect(r.actions()).toHaveLength(1);
   });

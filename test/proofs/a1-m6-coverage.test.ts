@@ -54,6 +54,8 @@ automation.registerAction({
   pool: 'b',
   permissions: [],
   noPermissionReason: 'a test action with no real permission behind it',
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
 });
 const executor: ActionExecutor = async () => {};
 const bus = new EventBus(registry, clock);

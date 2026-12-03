@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (220 KB, 1914 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (227 KB, 2012 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1131,75 +1131,87 @@
     - 1381: Sources
   - 1385: 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld`
     - 1389: Decision
-    - 1505: Problem/Context
-    - 1515: Alternatives
-    - 1528: Reason
-    - 1538: Trade-offs
-    - 1547: Risks
-    - 1555: Operational Impact
-    - 1563: Security/Scalability Impact
-    - 1574: Future Migration Path
-    - 1581: Sources
-    - 1599: Classification
-  - 1613: 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them
-    - 1617: Decision
-    - 1625: Problem/Context
-    - 1629: Alternatives
-    - 1636: Reason
-    - 1640: Trade-offs
-    - 1647: Risks
-    - 1653: Operational Impact
-    - 1657: Security/Scalability Impact
-    - 1661: Future Migration Path
-    - 1665: Sources
-  - 1669: 18. PADR-084 — Run history retention: runs and run facts 13 months, step lines 90 days, the action log goes with its run (AMENDMENT, ACCEPTE
-    - 1673: Decision
-    - 1681: Problem/Context
-    - 1685: Alternatives
-    - 1691: Reason
-    - 1695: Trade-offs
-    - 1701: Risks
-    - 1706: Operational Impact
-    - 1710: Security/Scalability Impact
-    - 1714: Future Migration Path
-    - 1718: Sources
-  - 1722: 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the
-    - 1728: Decision
-    - 1741: Problem/Context
-    - 1745: Alternatives
-    - 1753: Reason
-    - 1757: Trade-offs
-    - 1761: Risks
-    - 1768: Operational Impact
-    - 1772: Security/Scalability Impact
-    - 1776: Future Migration Path
-    - 1780: Sources
-    - 1784: Classification
-    - 1788: Exact text changes (once accepted)
-  - 1797: 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer
-    - 1801: Decision
-    - 1808: Problem/Context
-    - 1812: Alternatives
-    - 1818: Reason
-    - 1822: Trade-offs
-    - 1826: Risks
-    - 1830: Operational Impact
-    - 1834: Security/Scalability Impact
-    - 1838: Future Migration Path
-    - 1842: Sources
-  - 1846: 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved
-    - 1853: What accepted text already decides
-    - 1859: Decision
-    - 1872: Problem/Context
-    - 1875: Alternatives
-    - 1883: Reason
-    - 1886: Trade-offs
-    - 1889: Risks
-    - 1895: Operational Impact
-    - 1898: Security/Scalability Impact
-    - 1901: Future Migration Path
-    - 1904: Sources (all read 2026-11-30; no outside facts used)
-    - 1907: Exact text changes (once accepted)
+    - 1508: Problem/Context
+    - 1518: Alternatives
+    - 1531: Reason
+    - 1541: Trade-offs
+    - 1550: Risks
+    - 1558: Operational Impact
+    - 1566: Security/Scalability Impact
+    - 1577: Future Migration Path
+    - 1584: Sources
+    - 1602: Classification
+  - 1616: 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them
+    - 1620: Decision
+    - 1628: Problem/Context
+    - 1632: Alternatives
+    - 1639: Reason
+    - 1643: Trade-offs
+    - 1650: Risks
+    - 1656: Operational Impact
+    - 1660: Security/Scalability Impact
+    - 1664: Future Migration Path
+    - 1668: Sources
+  - 1672: 18. PADR-084 — Run history retention: runs and run facts 13 months, step lines 90 days, the action log goes with its run (AMENDMENT, ACCEPTE
+    - 1676: Decision
+    - 1684: Problem/Context
+    - 1688: Alternatives
+    - 1694: Reason
+    - 1698: Trade-offs
+    - 1704: Risks
+    - 1709: Operational Impact
+    - 1713: Security/Scalability Impact
+    - 1717: Future Migration Path
+    - 1721: Sources
+  - 1725: 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the
+    - 1731: Decision
+    - 1744: Problem/Context
+    - 1748: Alternatives
+    - 1756: Reason
+    - 1760: Trade-offs
+    - 1764: Risks
+    - 1771: Operational Impact
+    - 1775: Security/Scalability Impact
+    - 1779: Future Migration Path
+    - 1783: Sources
+    - 1787: Classification
+    - 1791: Exact text changes (once accepted)
+  - 1800: 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer
+    - 1804: Decision
+    - 1811: Problem/Context
+    - 1815: Alternatives
+    - 1821: Reason
+    - 1825: Trade-offs
+    - 1829: Risks
+    - 1833: Operational Impact
+    - 1837: Security/Scalability Impact
+    - 1841: Future Migration Path
+    - 1845: Sources
+  - 1849: 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved
+    - 1856: What accepted text already decides
+    - 1862: Decision
+    - 1875: Problem/Context
+    - 1878: Alternatives
+    - 1886: Reason
+    - 1889: Trade-offs
+    - 1892: Risks
+    - 1898: Operational Impact
+    - 1901: Security/Scalability Impact
+    - 1904: Future Migration Path
+    - 1907: Sources (all read 2026-11-30; no outside facts used)
+    - 1910: Exact text changes (once accepted)
+  - 1918: 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT
+    - 1920: Decision
+    - 1933: Problem / Context
+    - 1945: Alternatives
+    - 1957: Reason
+    - 1964: Trade-offs
+    - 1972: Risks
+    - 1980: Operational Impact
+    - 1985: Security / Scalability Impact
+    - 1990: Future Migration Path
+    - 1996: Sources (read 2026-12-03)
+    - 2003: Exact text changes (once accepted)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

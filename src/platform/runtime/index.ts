@@ -2,7 +2,7 @@
 // starts a worker pool for each pool that has kinds. The API process and the worker process both build their
 // registry here, so an item the API enqueues is a kind the worker knows. A test lists the result (A3).
 
-import { createWorkflowEngine, type Engine } from '../automation/engine.ts';
+import { createWorkflowEngine, type Engine, type EngineNotify } from '../automation/engine.ts';
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
@@ -55,6 +55,12 @@ export interface Runtime {
   messaging: { send: SendPath | undefined };
   /** the workflow engine's kinds and `stepStillValid`, which the send path asks just before a workflow's send is made */
   workflow: Engine;
+  /**
+   * Where the engine's notices to people go (M6-07): the composition root sets `notify` to the Task module's
+   * admin-alert sink. Unset (a test, a process without the Task module), a breaker trip or warning is still
+   * audited and logged — a notice is never the only record.
+   */
+  notices: { notify?: EngineNotify };
 }
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
@@ -82,18 +88,25 @@ export function buildRuntime(clock: Clock): Runtime {
     impls: reportingImpls,
   });
   const automation = new AutomationRegistry();
+  // The engine is built before the modules register anything, so its notice sink is late-bound: the composition
+  // root (API and worker alike) puts the Task module's admin-alert sink in here. Unset, a notice is still audited
+  // and logged; it just reaches nobody, which is what M6-08 and M6-09 recorded as their open half.
+  const notices: { notify?: EngineNotify } = {};
   const workflow = createWorkflowEngine({
     clock,
     registry,
     bus,
     automation,
+    notify: async (tx, notice) => {
+      await notices.notify?.(tx, notice);
+    },
     // No action is implemented yet (tasks, messages and the rest arrive with their modules). A step that
     // reaches this fails loudly and goes to the dead letters; nothing is silently skipped.
     executor: async (_tx, req) => {
       throw new Error(`action ${String(req.action)} has no implementation yet`);
     },
   });
-  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined }, workflow };
+  return { registry, bus, reporting, automation, inbound, messaging: { send: undefined }, workflow, notices };
 }
 
 const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 2, d: 2, e: 1 };

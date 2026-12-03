@@ -74,6 +74,16 @@ export interface ActionDef {
   permissions: readonly string[];
   noPermissionReason?: string;
   /**
+   * The event types this action can cause, as the publish-time cycle check must see them (A4 point (e), PADR-051
+   * `05d` 107-109). Required, like `permissions`: an action either names its events or says in `noEmitReason` why it
+   * causes none, so a new action cannot quietly open a loop that `hasChainCycle` cannot see. The check unions these
+   * with the `emits` the definition declares, so leaving a definition's `emits` empty no longer hides a cycle.
+   * Where several registered actions share one kind, a step is credited with the events of all of them (the
+   * cautious reading, as for `permissions`).
+   */
+  emits: readonly string[];
+  noEmitReason?: string;
+  /**
    * A notification the patient or staff depend on (a booking reminder or confirmation): it never stops when the
    * plan's monthly allowance is used up (PADR-022). Anything not marked is held once the budget and its grace are
    * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
@@ -202,6 +212,17 @@ export class AutomationRegistry {
   actions(): ActionDef[] {
     return [...this.#actions.values()];
   }
+
+  /**
+   * Every event type a step of this kind can cause: the union over every registered action of the kind. Used by the
+   * publish-time cycle check (A4 (e)); an unregistered kind contributes nothing, and `validateDefinition` has
+   * already refused a step whose kind nothing implements.
+   */
+  emitsOfKind(kind: string): string[] {
+    const out = new Set<string>();
+    for (const a of this.#actions.values()) if (a.kind === kind) for (const e of a.emits) out.add(e);
+    return [...out];
+  }
 }
 
 function validateCommon(
@@ -251,6 +272,14 @@ export function validateAction(d: ActionDef): void {
     throw new Error(`action "${d.name}" declares no permission: say why in noPermissionReason`);
   if (d.permissions.some((x) => !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(x)))
     throw new Error(`action "${d.name}" has a malformed permission name`);
+  if (!Array.isArray(d.emits))
+    throw new Error(
+      `action "${d.name}" must declare the event types it can cause (or why none, in noEmitReason)`,
+    );
+  if (d.emits.length === 0 && (d.noEmitReason ?? '').trim().length < 10)
+    throw new Error(`action "${d.name}" declares no event: say why in noEmitReason`);
+  if (d.emits.some((x) => !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(x)))
+    throw new Error(`action "${d.name}" has a malformed event type in emits`);
 }
 
 /**

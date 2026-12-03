@@ -116,6 +116,8 @@ automation.registerAction({
   pool: 'b',
   permissions: [],
   noPermissionReason: 'a test action with no real permission behind it',
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
 });
 /** As buildRuntime: a kind with no implementation reaches this and fails loudly. */
 const fallbackCalls: string[] = [];

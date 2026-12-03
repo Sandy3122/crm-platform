@@ -71,6 +71,8 @@ const TRIGGER_EVENTS = [
   'booking.rescheduled',
   'booking.field_changed',
   ...CHAIN_EVENTS,
+  // A4 (e): the event the `loop_notifier` action below really declares it publishes
+  'chain.loop',
 ];
 const automation = new AutomationRegistry();
 for (const eventType of TRIGGER_EVENTS)
@@ -102,7 +104,44 @@ for (const [name, kind] of [
     pool: 'b',
     permissions: [],
     noPermissionReason: 'a test action with no real permission behind it',
+    // This fixture publishes whatever the step's own `emit` param says, which is a test-only arrangement: the
+    // chain tests below name those events in the definition's `emits`. A real action's events are fixed by the
+    // action, which is what `emits` declares (A4 (e)).
+    emits: [],
+    noEmitReason: "a test fixture; its event comes from the step's own emit param, named in the definition",
   });
+
+// A4 (e): an action that really does declare its events. The cycle check must see THESE, not only what a
+// definition declares, or a loop between two workflows hides behind an empty `emits` list.
+automation.registerAction({
+  name: 'loop_notifier',
+  module: 'scheduling',
+  kind: 'notify_staff',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: DAY },
+  idempotencyKey: 'run_step_anchor',
+  writesVia: 'scheduling',
+  pool: 'b',
+  permissions: [],
+  noPermissionReason: 'a test action with no real permission behind it',
+  emits: ['chain.loop'],
+});
+
+// A4 (e), second half: a loop needs TWO workflows, so the fixture needs a second action that declares a different
+// event. `loop_tagger` (kind `tag_or_list`) declares `chain.e1`, which `loop_notifier`'s workflow is triggered by.
+automation.registerAction({
+  name: 'loop_tagger',
+  module: 'scheduling',
+  kind: 'tag_or_list',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: DAY },
+  idempotencyKey: 'run_step_anchor',
+  writesVia: 'scheduling',
+  pool: 'b',
+  permissions: [],
+  noPermissionReason: 'a test action with no real permission behind it',
+  emits: ['chain.e1'],
+});
 
 // The receiver of "send" behaves like a vendor with an idempotency key: the same key is delivered once.
 const delivered = new Map<string, number>(); // key -> times it reached the vendor
@@ -154,7 +193,9 @@ beforeAll(async () => {
     bus,
     automation,
     executor,
-    breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10 },
+    // softFraction 1 keeps this file's hard-cap assertions exactly as they were: the soft warning can never fire
+    // before the trip. The soft limit itself is proven in `test/workflow-loop-protection.test.ts` (M6-07).
+    breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10, softFraction: 1 },
     log: engineLog,
   });
   registry.register(idempotencyExpireKind(clock, () => registry));
@@ -864,6 +905,97 @@ describe('A4.5 — opted-in chains stop at depth 3', () => {
     await publish(fx, 'P', 'chain.e1', link('chain.e2'), true);
     const e = await publish(fx, 'Q', 'chain.e2', link('chain.e1'), true).catch((x: unknown) => x);
     expect((e as ProblemError).code).toBe('bad_request');
+  });
+
+  // A4 missing point (e): the cycle check must derive the events from the REGISTERED actions. Before M6-07 it read
+  // the definition's `emits` only, so a workflow that left `emits` empty published fine and then looped at run time.
+  it('refuses a loop between registered actions even when the definition declares no emits (A4 (e))', async () => {
+    const fx = await fixture('chain-cycle-registered', { permissions: ['workflows.publish_chained'] });
+    // `loop_notifier` declares emits: ['chain.loop'], and this workflow is triggered BY chain.loop: it feeds itself.
+    const selfFeeding: WorkflowDefinition = {
+      steps: [{ id: 's', type: 'action', action: 'notify_staff' }],
+    };
+    expect(selfFeeding).not.toHaveProperty('emits'); // nothing declared: the registry is the only source
+    const e = await publish(fx, 'LOOP', 'chain.loop', selfFeeding, true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+    // the same definition is fine when nothing is triggered by what the action emits
+    expect((await publish(fx, 'NOLOOP', 'chain.e1', selfFeeding, true)).id).toBeTruthy();
+  });
+
+  // The independent review of 2026-12-03 found the test above proves only a SELF-loop, through one publish path.
+  // This is the case A4 (e) is written for: two workflows, neither declaring any event, that loop through their
+  // registered actions alone.
+  it('refuses a loop between TWO workflows whose actions emit, with no emits declared anywhere (A4 (e))', async () => {
+    const fx = await fixture('chain-cycle-two', { permissions: ['workflows.publish_chained'] });
+    // W1: started by chain.e1, its action emits chain.loop. W2: started by chain.loop, its action emits chain.e1.
+    const tagStep: WorkflowDefinition = { steps: [{ id: 's', type: 'action', action: 'tag_or_list' }] };
+    const notifyStep: WorkflowDefinition = { steps: [{ id: 's', type: 'action', action: 'notify_staff' }] };
+    expect(tagStep).not.toHaveProperty('emits');
+    expect(notifyStep).not.toHaveProperty('emits');
+    // W1 alone is fine: nothing is triggered by chain.loop yet
+    expect((await publish(fx, 'TWO_A', 'chain.e1', notifyStep, true)).id).toBeTruthy();
+    // W2 closes the loop (chain.loop -> chain.e1 -> chain.loop): refused
+    const e = await publish(fx, 'TWO_B', 'chain.loop', tagStep, true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+  });
+
+  // Also found by the independent review: a PAUSED workflow was left out of the check, so a cycle could be published
+  // while one half was paused and then made live by resuming it. The check now reads active AND paused, and resume
+  // runs it again.
+  it('a cycle cannot be published while one half is paused, nor resumed into life (A4 (e))', async () => {
+    const fx = await fixture('chain-cycle-paused', {
+      permissions: ['workflows.publish_chained'],
+    });
+    const tagStep: WorkflowDefinition = { steps: [{ id: 's', type: 'action', action: 'tag_or_list' }] };
+    const notifyStep: WorkflowDefinition = { steps: [{ id: 's', type: 'action', action: 'notify_staff' }] };
+    const first = await publish(fx, 'PAUSED_A', 'chain.e1', notifyStep, true);
+    // the breaker, or an admin, pauses it
+    await inTenant(fx, (tx, access) =>
+      pauseWorkflow(tx, { access, actor: fx.admin, correlationId: uuidv7() }, first.id, 'manual'),
+    );
+    // publishing the other half is STILL refused, because the paused one can be resumed with one click
+    const e = await publish(fx, 'PAUSED_B', 'chain.loop', tagStep, true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+    // and nothing was published, so resuming the first one is fine
+    const resumed = await inTenant(fx, (tx, access) =>
+      resumeWorkflow(
+        tx,
+        { clock, access, actor: fx.admin, correlationId: uuidv7(), automation, registry },
+        first.id,
+      ),
+    );
+    expect(resumed.wokenRuns).toBe(0);
+
+    // The other half of the guard: a workflow row that ALREADY closes a loop (one written before this check
+    // existed, which is what a deployed database holds) must not be resumed into life. The row is put in that state
+    // directly, because no route can create it any more.
+    const second = await publish(fx, 'PAUSED_C', 'chain.e2', tagStep, true);
+    await inTenant(fx, (tx, access) =>
+      pauseWorkflow(tx, { access, actor: fx.admin, correlationId: uuidv7() }, second.id, 'manual'),
+    );
+    await inTenant(fx, async (tx) => {
+      await sql`update platform.workflow set trigger_event = 'chain.loop' where id = ${second.id}`.execute(
+        tx.db,
+      );
+    });
+    const refused = await inTenant(fx, (tx, access) =>
+      resumeWorkflow(
+        tx,
+        { clock, access, actor: fx.admin, correlationId: uuidv7(), automation, registry },
+        second.id,
+      ),
+    ).catch((x: unknown) => x);
+    expect((refused as ProblemError).code).toBe('bad_request');
+    // it stays paused: a refused resume changes nothing
+    const still = await inTenant(
+      fx,
+      async (tx) =>
+        (
+          await sql<{ status: string }>`
+          select status from platform.workflow where id = ${second.id}`.execute(tx.db)
+        ).rows[0],
+    );
+    expect(still?.status).toBe('paused');
   });
 
   it(`a chain of five starts runs only up to depth ${MAX_CHAIN_DEPTH}`, async () => {

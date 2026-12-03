@@ -53,6 +53,39 @@ for (const [name, kind] of [
   ['m6_act_v2', 'notify_staff'],
 ] as const)
   automation.registerAction({
+    emits: [],
+    noEmitReason: 'a test fixture publishes no business event',
+    name,
+    module: 'automation',
+    kind,
+    guards: ['record_state'],
+    expiry: { dropAfterMs: 3_600_000 },
+    idempotencyKey: 'run_step_anchor',
+    writesVia: 'automation',
+    pool: 'b',
+    permissions: [],
+    noPermissionReason: 'a test action with no real permission behind it',
+  });
+
+// A4 (e), the draft path (independent re-check, 2026-12-03): two triggers and two actions that really declare each
+// other's trigger event, so a loop can be built through the registry alone, with nothing declared in a definition.
+for (const eventType of ['m6.loop_a', 'm6.loop_b'])
+  automation.registerTrigger({
+    name: eventType,
+    module: 'automation',
+    eventType,
+    guards: ['record_state'],
+    expiry: { dropAfterMs: 24 * 3_600_000 },
+    idempotencyKey: 'run_step_anchor',
+    entityType: 'm6_entity',
+    onLateEvent: 'start',
+  });
+for (const [name, kind, emits] of [
+  ['m6_loop_a', 'create_task', 'm6.loop_b'],
+  ['m6_loop_b', 'assign', 'm6.loop_a'],
+] as const)
+  automation.registerAction({
+    emits: [emits],
     name,
     module: 'automation',
     kind,
@@ -447,5 +480,70 @@ describe('M6-03 running without a workflow_version row (pre-M6-03 data, or a rol
     // Still 'waiting': the item dead-lettered (errorCode workflow_version_not_found) rather than silently
     // running the wrong (live, version-2) definition for a run genuinely pinned to version 1.
     expect(run.state).toBe('waiting');
+  });
+});
+
+// A4 point (e), the DRAFT publish path. The two A4 proof tests go through `publishWorkflow`; the re-check of
+// 2026-12-03 showed the same check could be deleted from `publishDraft` without any test failing. This closes that:
+// the loop is built through the registered actions only, and neither definition declares an event.
+describe('A4 (e): the draft publish path refuses a chain cycle too', () => {
+  const step = (action: 'create_task' | 'assign'): WorkflowDefinition => ({
+    steps: [{ id: 's1', type: 'action', action }],
+  });
+
+  it('a draft that closes a loop through its action is refused at publishDraft', async () => {
+    await grantPermissions(t.db, A.tenantId, adminA, ['workflows.publish_chained']);
+    // W1: started by m6.loop_a, its create_task action declares m6.loop_b
+    const first = await inTenant(A, adminA, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: `draft-loop-a-${uuidv7()}`,
+        triggerEvent: 'm6.loop_a',
+        definition: step('create_task'),
+        allowChained: true,
+      }),
+    );
+    await inTenant(A, adminA, (tx, access) =>
+      publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, first.id),
+    );
+
+    // W2: started by m6.loop_b, its assign action declares m6.loop_a — the loop closes
+    const second = await inTenant(A, adminA, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: `draft-loop-b-${uuidv7()}`,
+        triggerEvent: 'm6.loop_b',
+        definition: step('assign'),
+        allowChained: true,
+      }),
+    );
+    const e = await inTenant(A, adminA, (tx, access) =>
+      publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, second.id),
+    ).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+    // the draft is still a draft: a refused publish writes no version
+    const versions = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_version')
+        .select('version')
+        .where('workflow_id', '=', second.id)
+        .execute(),
+    );
+    expect(versions).toEqual([]);
+
+    // and a draft that does NOT close a loop publishes
+    const open = await inTenant(A, adminA, (tx, access) =>
+      createDraft(tx, { access, automation }, clock, {
+        name: `draft-loop-open-${uuidv7()}`,
+        triggerEvent: 'm6.test_event',
+        definition: step('assign'),
+        allowChained: true,
+      }),
+    );
+    expect(
+      (
+        await inTenant(A, adminA, (tx, access) =>
+          publishDraft(tx, { clock, access, automation, actor: adminA, correlationId: uuidv7() }, open.id),
+        )
+      ).version,
+    ).toBe(1);
   });
 });

@@ -25,10 +25,11 @@ import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
+import { AUTOMATION_CAPS } from './limits.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
 import { ACTION_KINDS, type ActionKind, type ActionResult, type AutomationRegistry } from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
-import { checkAutomationAllowance, recordAutomationAction } from './usage.ts';
+import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
 
 export const MAX_CHAIN_DEPTH = 3;
 /** How soon a message step held by an open attention item looks again. */
@@ -79,8 +80,18 @@ export interface Breaker {
   fixedCapPerHour: number;
   /** after 7 days: this many times the highest hourly count of the previous 7 days */
   baselineMultiplier: number;
+  /**
+   * The soft limit as a fraction of the hard cap (`05e` §12.1 point 1). Crossing it warns the tenant admin and
+   * platform operations once an hour and lets the action through; the hard cap pauses the workflow.
+   */
+  softFraction: number;
 }
-export const DEFAULT_BREAKER: Breaker = { fixedCapPerHour: 200, baselineMultiplier: 10 };
+/** The numbers live in one file, `limits.ts`, and are platform-operations only (no tenant configuration). */
+export const DEFAULT_BREAKER: Breaker = {
+  fixedCapPerHour: AUTOMATION_CAPS.breakerFixedCapPerHour,
+  baselineMultiplier: AUTOMATION_CAPS.breakerBaselineMultiplier,
+  softFraction: AUTOMATION_CAPS.breakerSoftFraction,
+};
 
 export interface ActionRequest {
   /** pass to the vendor as its idempotency key: the same step on the same anchor is the same key */
@@ -127,7 +138,42 @@ export interface EngineDeps {
   planFor?: (tx: TenantTx) => Promise<PlanLimits>;
   /** receives `automation.run_blocked` and `automation.breaker_tripped`; the audit entries are written either way */
   log?: BoundLogger;
+  /**
+   * How the engine tells PEOPLE what a log line and an audit row only record: a breaker warning or trip, and (in
+   * `usage.ts`) the allowance warnings and hold. An injected port, because the platform engine must not import a
+   * module (`.dependency-cruiser.cjs` platform-does-not-import-modules): the composition root wires it to the
+   * admin-alert Task of `notify_staff`. Unwired (a test, a worker without the Task module), the audit row and the
+   * log line are still written: a notice is never the only record.
+   */
+  notify?: EngineNotify;
 }
+
+/** A notice to the tenant's administrators and platform operations. Ids, codes and counts only — never a name. */
+export interface EngineNotice {
+  /** a fixed code, the same one the log line uses */
+  code: string;
+  workflowId: string;
+  /**
+   * The run that raised the notice. The Task made from it links to this run, so an administrator can see WHICH
+   * workflow warned or tripped instead of only that one did (independent review, 2026-12-03). An id: no personal
+   * data travels with it.
+   */
+  runId: string;
+  correlationId: string;
+  /**
+   * The notice's own idempotency key: the same key twice is the same notice, so a retried step, a second run
+   * seeing the same trip, or a replayed work item never make a second Task. The caller chooses what makes it
+   * unique (the hour for a repeating warning, the trip's time for a trip).
+   */
+  key: string;
+  /**
+   * Numbers and FIXED CODES only (a counter name, a level), never free text and never a value a tenant typed: a
+   * notice crosses into the audit row and the log line, where PADR-053 allows no personal data. The notice port
+   * stores none of it on the Task it makes (`engineNoticeTasks`): the Task carries the notice's code alone.
+   */
+  data: Record<string, number | string>;
+}
+export type EngineNotify = (tx: TenantTx, notice: EngineNotice) => Promise<void>;
 
 interface RunRow {
   id: string;
@@ -290,6 +336,55 @@ export function hasChainCycle(chained: { name: string; triggerEvent: string; emi
   return chained.some((w) => visit(w));
 }
 
+/**
+ * Refuses a chain cycle at publish and at resume (A4 point (e)). The workflows it compares against are the chained
+ * ones that are active OR PAUSED: a paused workflow can be resumed by one click, so leaving it out would let a cycle
+ * go live without ever being refused — publish W2 while W1 is paused, then resume W1 (independent review,
+ * 2026-12-03). `exclude` leaves out the workflow being published itself, by id (a draft) or by name (a re-publish).
+ */
+export async function assertNoChainCycle(
+  tx: TenantTx,
+  automation: AutomationRegistry,
+  self: { name: string; triggerEvent: string; definition: Pick<WorkflowDefinition, 'steps' | 'emits'> },
+  exclude: { id?: string; name?: string },
+): Promise<void> {
+  let q = tx.db
+    .selectFrom('platform.workflow')
+    .select(['name', 'trigger_event', 'definition'])
+    .where('allow_chained', '=', true)
+    .where('status', 'in', ['active', 'paused']);
+  if (exclude.id !== undefined) q = q.where('id', '<>', exclude.id);
+  if (exclude.name !== undefined) q = q.where('name', '<>', exclude.name);
+  const others = await q.execute();
+  const all = [
+    ...others.map((w) => ({
+      name: w.name,
+      triggerEvent: w.trigger_event,
+      emits: emittedEventsOf(w.definition as WorkflowDefinition, automation),
+    })),
+    { name: self.name, triggerEvent: self.triggerEvent, emits: emittedEventsOf(self.definition, automation) },
+  ];
+  if (hasChainCycle(all))
+    throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
+}
+
+/**
+ * Every event type a workflow can cause: what its definition declares, plus what the REGISTERED actions of its
+ * steps declare they emit (`ActionDef.emits`). A4 point (e): the cycle check must not trust the declared `emits`
+ * alone, or a definition that leaves `emits` empty hides a loop between two workflows whose actions really do emit.
+ */
+export function emittedEventsOf(
+  definition: Pick<WorkflowDefinition, 'steps' | 'emits'>,
+  automation: AutomationRegistry,
+): string[] {
+  const out = new Set<string>(definition.emits ?? []);
+  for (const step of definition.steps ?? []) {
+    if (step.type !== 'action') continue;
+    for (const e of automation.emitsOfKind(step.action)) out.add(e);
+  }
+  return [...out];
+}
+
 export async function publishWorkflow(
   tx: TenantTx,
   deps: {
@@ -319,19 +414,12 @@ export async function publishWorkflow(
     input.triggerEvent,
   );
   if (chained) {
-    const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
-      select name, trigger_event, definition from platform.workflow
-      where allow_chained and status = 'active' and name <> ${input.name}`.execute(tx.db);
-    const all = [
-      ...others.rows.map((w) => ({
-        name: w.name,
-        triggerEvent: w.trigger_event,
-        emits: w.definition.emits ?? [],
-      })),
-      { name: input.name, triggerEvent: input.triggerEvent, emits: input.definition.emits ?? [] },
-    ];
-    if (hasChainCycle(all))
-      throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
+    await assertNoChainCycle(
+      tx,
+      deps.automation,
+      { name: input.name, triggerEvent: input.triggerEvent, definition: input.definition },
+      { name: input.name },
+    );
   }
   try {
     const now = deps.clock.now();
@@ -490,7 +578,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   };
 
   const limitFor = async (tx: TenantTx, wf: WorkflowRow, now: Date): Promise<number> => {
-    if (now.getTime() - new Date(wf.created_at).getTime() < 7 * DAY) return breaker.fixedCapPerHour;
+    if (now.getTime() - new Date(wf.created_at).getTime() < AUTOMATION_CAPS.newWorkflowDays * DAY)
+      return breaker.fixedCapPerHour;
     const r = await sql<{ top: number | null }>`
       select max(c)::int as top from (
         select count(*) as c from platform.workflow_action_log
@@ -889,11 +978,59 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                   ref_id: wf.id,
                   count: used.rows[0]?.n ?? 0,
                 });
+                // the tenant admin and platform operations are told the workflow is paused (`05e` §12.1 point 1)
+                await deps.notify?.(tx, {
+                  code: 'automation.breaker_tripped',
+                  workflowId: wf.id,
+                  runId: run.id,
+                  correlationId: run.correlation_id,
+                  // one notice per trip: only the run that paused the workflow gets here, and a replay of that
+                  // same step finds the Task already made
+                  key: `wf_breaker_trip:${wf.id}:${ISO(now)}`,
+                  data: { limit, used: used.rows[0]?.n ?? 0 },
+                });
               }
               // HOLD this run too (M6-05): it stays `waiting`, exactly like the runs the pause finds. Exiting it here
               // lost its reminder for good; resume wakes it, it re-reads its record and goes if still valid in time.
               await recordStep(tx, run.id, step.id, 'held_breaker');
               return done();
+            }
+            // The SOFT limit (`05e` §12.1 point 1, M6-07): the action goes through, and the tenant admin and
+            // platform operations are told BEFORE the hard cap pauses the workflow. The hourly count is a rolling
+            // window and stays above the threshold once crossed, so `soft_warned_at` makes this once an hour
+            // instead of once per action.
+            const soft = Math.floor(limit * breaker.softFraction);
+            if (soft > 0 && (used.rows[0]?.n ?? 0) >= soft) {
+              const warned = await sql<{ id: string }>`
+                update platform.workflow set soft_warned_at = ${now}
+                where id = ${wf.id}
+                  and (soft_warned_at is null or soft_warned_at <= ${new Date(now.getTime() - HOUR)})
+                returning id`.execute(tx.db);
+              if (warned.rows[0]) {
+                await audit(tx, {
+                  actorType: 'automation',
+                  actorId: wf.id,
+                  action: 'workflow.breaker_warning',
+                  entityType: 'workflow',
+                  entityId: wf.id,
+                  correlationId: run.correlation_id,
+                  data: { limit, soft, used: used.rows[0]?.n ?? 0 },
+                });
+                deps.log?.warn('automation.breaker_soft_limit', {
+                  reason_code: 'circuit_breaker_soft',
+                  ref_id: wf.id,
+                  count: used.rows[0]?.n ?? 0,
+                });
+                await deps.notify?.(tx, {
+                  code: 'automation.breaker_soft_limit',
+                  workflowId: wf.id,
+                  runId: run.id,
+                  correlationId: run.correlation_id,
+                  // at most one notice an hour, like the warning itself
+                  key: `wf_breaker_soft:${wf.id}:${ISO(new Date(Math.floor(now.getTime() / HOUR) * HOUR))}`,
+                  data: { limit, soft, used: used.rows[0]?.n ?? 0 },
+                });
+              }
             }
             // The plan allowance (PADR-022, M6-09). A transactional action (a reminder or a confirmation) is never
             // refused. Any other waits once the month's budget is used up AND its 7-day grace is over: the run keeps
@@ -951,6 +1088,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 chainDepth: run.chain_depth,
                 correlationId: run.correlation_id,
               },
+              // What an action actually publishes is NOT checked against its declared `emits` here (independent
+              // review, 2026-12-03). The declaration is a publish-time promise used by the cycle check; at run time
+              // the chain-depth limit (3) and the breaker are what bound a chain, so an action that emitted an
+              // undeclared event could lengthen a chain but never run away. Enforcing it here would also break the
+              // A4 fixture, whose event comes from the step's own parameter.
               emit: (etx, e) =>
                 bus.emit(etx, {
                   type: e.type,
@@ -991,7 +1133,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             // so run history never claims a message went out
             await recordStep(tx, run.id, step.id, outcome === 'handed_off' ? 'handed_off' : 'done');
             // counted in the action's own transaction; each warning level is raised once a month, by the action
-            // that crosses it (an audit row now; the notice to the tenant's admin arrives with `notify_staff`, M6-10)
+            // that crosses it. The notice now reaches people too (M6-07 wired `notify` to the admin-alert Task),
+            // which closes M6-09's open half: it was an audit row and a log line nobody sees.
             const crossed = await recordAutomationAction(tx, plan, now);
             if (crossed !== null) {
               await audit(tx, {
@@ -1006,6 +1149,15 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               deps.log?.warn('automation.allowance_warning', {
                 reason_code: `level_${crossed}`,
                 ref_id: wf.id,
+              });
+              await deps.notify?.(tx, {
+                code: 'automation.allowance_warning',
+                workflowId: wf.id,
+                runId: run.id,
+                correlationId: run.correlation_id,
+                // one notice per level per month: the same guard the audit row has
+                key: `usage_allowance:${AUTOMATION_ACTIONS}:${periodOf(now)}:${crossed}`,
+                data: { limit: AUTOMATION_ACTIONS, level: crossed },
               });
             }
           } else {
