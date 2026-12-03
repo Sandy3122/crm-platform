@@ -1074,6 +1074,81 @@ describe('M6-07 the per-conversation cap', () => {
     expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_day');
   });
 
+  // PADR-088 cites this as a mitigation, so it is proven: the exemption reads the category the SEND PATH works out
+  // from the template, not the label the caller passed. The workflow action refuses a category mismatch itself
+  // (M6-10), so this goes straight to the send path, the way a future automated caller could.
+  it('a MARKETING template labelled transactional does not win the hourly exemption', async () => {
+    const w = await world('cap-relabelled', {
+      templates: [
+        { name: 'appointment_reminder', meta: 'UTILITY', platform: 'transactional' },
+        { name: 'spring_offer', meta: 'MARKETING', platform: 'marketing' },
+      ],
+    });
+    const a = await person(w, 'Zain Test');
+    marketingConsent.add(a);
+    const conv = await conversation(w, a);
+    const point = await t.db.withTenant(
+      w.tenantId,
+      async (tx) => (await listContactPoints(tx, a)).filter((x) => x.kind === 'phone')[0],
+    );
+    const digits = (point?.value ?? '').replace(/^\+/, '');
+    const workflowId = uuidv7();
+    const ask = (n: number) =>
+      t.db.withTenant(w.tenantId, (tx) =>
+        send.requestSend(tx, {
+          // the caller SAYS transactional; the template is a marketing one
+          category: 'transactional',
+          locationId: w.locationId,
+          contactId: a,
+          contactPointId: point?.id as string,
+          senderKey: digits,
+          to: { kind: 'phone', digits },
+          content: { kind: 'template', templateName: 'spring_offer', language: 'en', bodyValues: {} },
+          idempotencyKey: `relabelled-${n}-${uuidv7()}`,
+          correlationId: uuidv7(),
+          automationWorkflowId: workflowId,
+        }),
+      );
+    expect((await ask(1)).ok).toBe(true);
+    const second = await ask(2);
+    expect(second).toEqual({ ok: false, code: 'conversation_cap' });
+    expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_hour');
+  });
+
+  // The re-check of 2026-12-03 found that reading the effective category alone let an automated free-text REPLY past
+  // the hourly rule — and a reply inside the 24-hour window is exactly the bot loop `05e` §12.1 point 2 exists for.
+  // PADR-088 exempts a transactional send and nothing else, so a reply keeps the hourly rule. No automated caller
+  // sends `reply` today; this holds the rule in place before one does.
+  it('an automated free-text REPLY is still bound by the hourly rule (the bot-loop case)', async () => {
+    const w = await world('cap-auto-reply');
+    const a = await person(w, 'Maher Test');
+    const conv = await conversation(w, a); // the 24-hour window is open
+    const point = await t.db.withTenant(
+      w.tenantId,
+      async (tx) => (await listContactPoints(tx, a)).filter((x) => x.kind === 'phone')[0],
+    );
+    const digits = (point?.value ?? '').replace(/^\+/, '');
+    const workflowId = uuidv7();
+    const ask = (n: number) =>
+      t.db.withTenant(w.tenantId, (tx) =>
+        send.requestSend(tx, {
+          category: 'reply',
+          locationId: w.locationId,
+          contactId: a,
+          contactPointId: point?.id as string,
+          senderKey: digits,
+          to: { kind: 'phone', digits },
+          content: { kind: 'text', body: 'thank you, we have your message' },
+          idempotencyKey: `auto-reply-${n}-${uuidv7()}`,
+          correlationId: uuidv7(),
+          automationWorkflowId: workflowId,
+        }),
+      );
+    expect((await ask(1)).ok).toBe(true);
+    expect(await ask(2)).toEqual({ ok: false, code: 'conversation_cap' });
+    expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_hour');
+  });
+
   // PADR-088: an attempt that FAILED never reached anyone, so it cannot have flooded the conversation.
   it('a send that failed does not count against the daily cap', async () => {
     const w = await world('cap-day-failed');
