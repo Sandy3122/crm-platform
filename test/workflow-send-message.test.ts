@@ -930,36 +930,105 @@ describe('M6-07 the per-conversation cap', () => {
         ).rows[0],
     );
 
-  it('a second automated message from the same workflow to the same conversation within the hour is dropped, flagged and left to staff', async () => {
-    const w = await world('cap-hour');
+  // PADR-088 (accepted by the owner 2026-12-03): the hourly rule does NOT apply to a transactional send. A reminder
+  // is caused by a visit the clinic owns, so it cannot loop with an outside bot, and the hourly rule was refusing
+  // messages a patient is owed. The daily cap of 10 still holds for every category.
+  it('a second TRANSACTIONAL message from the same workflow within the hour still goes (PADR-088)', async () => {
+    const w = await world('cap-hour-transactional');
     const a = await person(w, 'Nadia Test');
     const conv = await conversation(w, a);
-    // ONE workflow, two visits for the same person two hours apart: both reminders fall in the same hour
+    // ONE workflow, two visits for the same person twenty minutes apart: both reminders fall in the same hour
     await publish(w, `wf-${++seq}`, noWait());
     const first = new Date(clock.now().getTime() + 30 * MIN);
     first.setUTCSeconds(0, 0);
     await book(w, [a], first);
     await drain(poolB);
     await drain(poolA);
-    expect(w.sim.controls.messages).toHaveLength(1); // the first one goes
+    expect(w.sim.controls.messages).toHaveLength(1);
 
     const second = new Date(first.getTime() + 20 * MIN);
     await book(w, [a], second);
     await drain(poolB);
     await drain(poolA);
-    // the second is never handed to the provider
-    expect(w.sim.controls.messages).toHaveLength(1);
-    // the run says why, with a code; the conversation is flagged for staff
+    // both reminders reach the patient, nothing is flagged and no staff Task is owed
+    expect(w.sim.controls.messages).toHaveLength(2);
     expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual([
       'completed:null',
-      'exited:conversation_cap',
+      'completed:null',
+    ]);
+    expect((await flag(w, conv.id))?.automation_flag_code).toBeNull();
+    expect(await tasks(w)).toHaveLength(0);
+  });
+
+  // The case the isolation audit of 2026-12-03 found: a parent books two children on their own number. Both children
+  // are attendees of ONE visit, so the step sends twice to the SAME conversation inside one step.
+  it('two children booked on one parent number both get their reminder', async () => {
+    const w = await world('cap-shared-number');
+    const one = await person(w, 'Layla Test');
+    const two = await person(w, 'Yousef Test', false);
+    const shared = await t.db.withTenant(w.tenantId, async (tx) => {
+      const point = (await listContactPoints(tx, one)).filter((x) => x.kind === 'phone')[0];
+      return point?.value as string;
+    });
+    // the second child's only number is the parent's: one conversation, two attendees
+    await t.db.withTenant(w.tenantId, (tx) =>
+      addContactPoint(ctxOf(tx), two, { kind: 'phone', value: shared }),
+    );
+    const conv = await conversation(w, one);
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 30 * MIN);
+    startsAt.setUTCSeconds(0, 0);
+    await book(w, [one, two], startsAt);
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(2);
+    expect((await flag(w, conv.id))?.automation_flag_code).toBeNull();
+    expect(await tasks(w)).toHaveLength(0);
+  });
+
+  it('a second MARKETING message from the same workflow within the hour is dropped, flagged and the step is skipped', async () => {
+    const w = await world('cap-hour-marketing', {
+      templates: [
+        { name: 'appointment_reminder', meta: 'UTILITY', platform: 'transactional' },
+        { name: 'spring_offer', meta: 'MARKETING', platform: 'marketing' },
+      ],
+    });
+    const a = await person(w, 'Dalia Test');
+    marketingConsent.add(a);
+    const conv = await conversation(w, a);
+    const offer = (): WorkflowDefinition => ({
+      steps: [
+        {
+          id: 'send',
+          type: 'action',
+          action: 'send_message',
+          guards: ['booking_active'],
+          params: { template: 'spring_offer', language: 'en', category: 'marketing' },
+        },
+      ],
+    });
+    await publish(w, `wf-${++seq}`, offer());
+    // two visits for the same person. What the hourly cap counts is when each send is REQUESTED, so both runs act on
+    // the same clock; the offer itself is deferrable and goes out later (quiet hours), which is why pool a is drained
+    // once at the end.
+    const first = visitTime();
+    await book(w, [a], first);
+    await drain(poolB); // run 1 asks for its send: the attempt row is written
+    await book(w, [a], new Date(first.getTime() + HOUR));
+    await drain(poolB); // run 2 asks within the same hour, for the same workflow and conversation: dropped
+    clock.set(new Date(first.getTime() - 2 * HOUR));
+    await drain(poolA);
+    // only the first offer is ever handed to the provider
+    expect(w.sim.controls.messages).toHaveLength(1);
+    // a marketing step that cannot send is skipped and the run goes on (owner item 26); the conversation is flagged
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual([
+      'completed:null',
+      'completed:null',
     ]);
     expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_hour');
     expect((await flag(w, conv.id))?.automation_flagged_at).not.toBeNull();
-    // a transactional message the patient is owed is never just lost: one staff Task for the visit
-    const made = await tasks(w);
-    expect(made.map((x) => x.type_code)).toEqual(['deadline']);
-    // the dropped send leaves no attempt row behind, so it can never count itself
+    // nobody is owed a Task for an offer, and the dropped send leaves no attempt row behind
+    expect(await tasks(w)).toHaveLength(0);
     expect(await attempts(w)).toHaveLength(1);
   });
 
@@ -989,6 +1058,34 @@ describe('M6-07 the per-conversation cap', () => {
     expect(w.sim.controls.messages).toHaveLength(0);
     expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['exited:conversation_cap']);
     expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_day');
+  });
+
+  // PADR-088: an attempt that FAILED never reached anyone, so it cannot have flooded the conversation.
+  it('a send that failed does not count against the daily cap', async () => {
+    const w = await world('cap-day-failed');
+    const a = await person(w, 'Farah Test');
+    const conv = await conversation(w, a);
+    // eleven automated sends today, but two of them failed: nine reached the person, so the next one may go
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      for (let i = 0; i < 11; i++) {
+        await sql`
+          insert into inbound.message_attempt
+            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+             created_at, updated_at)
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional',
+                  ${i < 2 ? 'failed' : 'sent'}, ${'c'.repeat(32)}, ${uuidv7()}, ${conv.id},
+                  ${new Date(clock.now().getTime() - (i + 2) * HOUR)},
+                  ${new Date(clock.now().getTime() - (i + 2) * HOUR)})`.execute(tx.db);
+      }
+    });
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 30 * MIN);
+    startsAt.setUTCSeconds(0, 0);
+    await book(w, [a], startsAt);
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(1);
+    expect((await flag(w, conv.id))?.automation_flag_code).toBeNull();
   });
 
   it("another tenant's automated sends to the same number never count against this conversation", async () => {
