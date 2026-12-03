@@ -322,6 +322,27 @@ Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03), independ
   there is none; `automationWorkflowId` is checked with `isUuid` like every other id (`bad_workflow_id`), so a bad
   value can never reach the database and abort the transaction; `EngineNotice.data` now says in writing that it holds
   numbers and fixed codes only, and that the notice port stores none of it on the Task.
+- **The `independent-reviewer` ran on the whole task and then re-checked the fixes (2026-12-03).** It found one thing
+  the other two reviews missed: **a cycle could go live without ever being refused.** Both publish checks compared
+  only ACTIVE workflows, so publishing one half of a loop while the other was paused passed, and resuming the paused
+  one made the loop live; `resumeWorkflow` never re-checked at all. Fixed: one shared `assertNoChainCycle` that reads
+  chained workflows which are active OR paused, used by `publishWorkflow`, `publishDraft` and `resumeWorkflow`.
+  It also found, and each is now fixed with its own mutation check:
+  - A4 (e) was proven only by a SELF-loop through one publish path. Added: a two-workflow loop through registered
+    actions alone (`test/proofs/a4-workflow.test.ts`) and the same for the draft path (`test/workflow-lifecycle.test.ts`).
+  - The production wiring of the notice port had no test, so deleting the line in either composition root failed
+    nothing. Added: `test/m6-notice-wiring.test.ts` over all three real roots.
+  - The allowance notice had no test, although three documents claimed it closed M6-09's open half. Now asserted in
+    `test/workflow-history-usage.test.ts` (one notice per level, three distinct keys, numbers and codes only).
+  - The notice Task did not say WHICH workflow warned: the notice now carries its run id and the Task links to it.
+  - The hourly exemption trusted the caller's label. It now reads the effective category the send path computes, and
+    an automated free-text REPLY keeps the hourly rule (the bot-loop case) — both with tests.
+  - Five tests that could not fail (the by-hand send, the constants, the soft-limit re-arm, the `emits` refusals, the
+    "logged" half of the cap criterion) are strengthened.
+  - Two statements in PADR-088 were wrong and are corrected in `05f` §22: the breaker does NOT bound a flood to one
+    conversation (it counts a workflow's whole hourly volume), so the daily cap of 10 is the only bound; and a
+    transactional send CAN follow an inbound reply through confirm-by-reply (PADR-082 point 3). The owner was told
+    both; the decision stands on the daily cap.
 - Not taken: nothing. Every finding is fixed or decided.
 
 **Full suite after the fixes (2026-12-03, PostgreSQL 18, `npm test -- --maxWorkers=2`):** 4275 of 4278 passed, 254 of

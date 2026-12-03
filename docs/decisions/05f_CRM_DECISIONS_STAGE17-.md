@@ -1922,7 +1922,11 @@ The per-conversation cap on automated messages (`05e` §12.1 point 2) is amended
 path:
 1. **The hourly rule applies to a marketing send only.** A transactional send (a reminder, a confirmation, a
    corrected time) is no longer limited to one per workflow per conversation per hour. It remains subject to the
-   daily rule.
+   daily rule. **A transactional send is the ONLY exemption**: an automated free-text reply keeps the hourly rule,
+   because a reply inside the 24-hour window is the bot loop `05e` §12.1 point 2 was written for (added after the
+   re-check of 2026-12-03; no automated caller sends a reply today). The category that decides this is the one the
+   send path works out from the template, not the label the caller passed, so a marketing template sent through a
+   step labelled transactional is still bound by the hourly rule.
 2. **The daily rule stays exactly as written** — at most 10 automated messages per conversation per day across every
    workflow, for every category — but an attempt whose status is `failed` does not count, because it never reached
    anyone. `outcome_unknown` still counts: the provider may have taken it.
