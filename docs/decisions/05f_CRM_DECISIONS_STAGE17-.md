@@ -1914,3 +1914,98 @@ A static list entity can be added behind the same action kind; Inquiry tags can 
 - The "Next number" line in `AGENTS.md` (stale: it still says PADR-085, which is taken) becomes **PADR-088** (an owner-approved edit, not done here).
 
 **Owner answer, 2026-12-03:** accepted as drafted. "Tag or list membership" means a Contact tag from the clinic's own tag list, and a "list" is a saved view filtered by that tag. The no-migration alternative (a yes/no custom field per tag) was declined because a Contact merge would lose the loser's tags.
+
+## 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT to `05e` §12.1 point 2, ACCEPTED by the owner 2026-12-03)
+
+### Decision
+The per-conversation cap on automated messages (`05e` §12.1 point 2) is amended in two ways, both in the one send
+path:
+1. **The hourly rule applies to a marketing send only.** A transactional send (a reminder, a confirmation, a
+   corrected time) is no longer limited to one per workflow per conversation per hour. It remains subject to the
+   daily rule.
+2. **The daily rule stays exactly as written** — at most 10 automated messages per conversation per day across every
+   workflow, for every category — but an attempt whose status is `failed` does not count, because it never reached
+   anyone. `outcome_unknown` still counts: the provider may have taken it.
+Everything else is unchanged: the caps are checked when the send is requested, an excess send is dropped before any
+row is written, a reason code is logged, the conversation is flagged for staff, and a dropped transactional send
+still makes the visit's staff Task. Sends by a person are never capped.
+
+### Problem / Context
+`05e` §12.1 point 2 was written to stop a reply loop with an outside bot: a bot answers the clinic's automated
+message, the answer starts the workflow again, and the two machines talk to each other. M6-07 built the rule as
+written. The reviews of 2026-12-03 (migration review and isolation audit) found that, read literally, the hourly rule
+also refuses messages a patient is owed:
+- a parent books two children on their own number: both children are attendees of ONE visit, so the step sends twice
+  to the same conversation and the second child's reminder is refused;
+- two visits on one number inside the same hour: the second reminder is refused;
+- a visit moved inside the hour: the corrected time is refused and the patient keeps the old one.
+Each refusal is flagged and makes a staff Task, so nothing is silent, but the patient only hears if staff act. A
+clinic that books families would meet this every day.
+
+### Alternatives
+1. **Leave the rule as written** (every category, 1 an hour). No code change, the three cases are known limits that
+   staff work around. Declined: a missed reminder is a missed visit, and the clinic would learn to ignore the flag.
+2. **Raise the hourly number for transactional sends** (for example 5 an hour). Keeps a bound for every category, but
+   the number is arbitrary, a larger family still loses a message, and the moved-visit case still fails in a busy
+   hour.
+3. **Count the hourly rule per visit, or per attendee, instead of per conversation.** The step's idempotency key
+   already carries the attendee and the visit's start, so "per key" is exactly what the idempotency replay already
+   catches: the rule would then never fire, and the loop it exists for — the same workflow firing again and again
+   with a new key each time — would go unchecked.
+4. **The accepted answer: exempt transactional sends from the hourly rule.**
+
+### Reason
+A loop needs an INBOUND message to feed it. A transactional send is caused by a booking the clinic owns — a visit
+created, moved or cancelled — not by anything the other side sent, so it cannot be driven round by a bot. A marketing
+send is the one that can be triggered by inbound activity and the one a patient never urgently needs, so it keeps the
+tighter rule. The daily cap of 10 still bounds every category, so a runaway transactional workflow is still stopped
+within the hour by the breaker (`05e` §12.1 point 1) and within the day by this cap.
+
+### Trade-offs
+- A transactional workflow can now send up to 10 messages to one conversation in a day instead of one an hour. For a
+  family of four with two visits each, that is the correct number; for a runaway workflow it is nine more messages
+  than before, caught by the breaker's soft warning and hard cap in the same hour.
+- Counting only attempts that did not fail makes the daily count depend on delivery state, which arrives
+  asynchronously. The count is read when the send is requested, so a late `failed` status can let one extra message
+  through. Acceptable: the cap is soft by design (PADR-051).
+
+### Risks
+- A clinic that wires a transactional template into a reply-triggered workflow could still loop up to 10 messages a
+  day per conversation. Mitigation: the step's category must match the template's effective category (M6-10), so a
+  marketing template cannot be relabelled transactional to escape the hourly rule, and the breaker still watches the
+  workflow's whole hourly volume.
+- A flood of failed attempts (a bad number, a paused connection) no longer counts, so a workflow can keep retrying.
+  Mitigation: the attempt's own retry and dead-letter rules (PADR-049) and the connection's health alert (M4-03).
+
+### Operational Impact
+No migration, no new column, no configuration. The constants stay in `src/platform/automation/limits.ts`
+(platform operations only, no tenant setting). The flag codes are unchanged, so the inbox reader planned for
+`automation_flagged_at` is unaffected. `automation_cap_hour` will now only ever appear on a marketing send.
+
+### Security / Scalability Impact
+No isolation change: the counts are read under row-level security from the tenant's own attempts, and the index
+`message_attempt_conversation` serves them. Nothing new is logged: the log line carries the reason code and the
+workflow id only. No personal data enters the count, the flag or the log.
+
+### Future Migration Path
+If the live load test (Q-039) shows a transactional workflow flooding a conversation, the hourly rule can be
+reinstated for transactional sends with a number above 1, or counted per visit, without a migration: both are reads
+of the same two columns. If a marketing workflow is later allowed more than one message an hour, only the constant
+changes.
+
+### Sources (read 2026-12-03)
+`05e` §12.1 points 1 and 2 (the cap as written); `05d` 106-112 (PADR-051 loop protection); PADR-082 point 4.1 and
+owner item 26 (a marketing step that cannot send is skipped, a transactional one makes the visit's Task);
+`src/platform/messaging/send.ts` (`requestSend`, `conversationCapHit`); `src/app/workflow-messaging.ts`
+(`recipientsOf`, the per-attendee idempotency key); `src/platform/db/schema.ts` (`MessageAttemptStatus`);
+the migration review and isolation audit of M6-07, 2026-12-03.
+
+### Exact text changes (once accepted)
+- `05e` §12.1 point 2, after the two numbers: "The hourly rule applies to marketing sends only; a transactional send
+  (reminder, confirmation, corrected time) is bound by the daily rule alone, because it is caused by a booking and
+  cannot be driven round by an outside bot (PADR-088). An attempt that failed does not count."
+- The "Next number" line in `AGENTS.md` becomes **PADR-089** (an owner-approved edit, not done here).
+
+**Owner answer, 2026-12-03:** accepted as recommended — "Exempt transactional". Asked as a multiple choice with the
+three alternatives above; the owner chose the exemption with the daily cap kept and failed attempts no longer
+counted.
