@@ -12,7 +12,13 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
-import { hasChainCycle, validateDefinition, WORKFLOW_TIMER_KIND, type WorkflowDefinition } from './engine.ts';
+import {
+  emittedEventsOf,
+  hasChainCycle,
+  validateDefinition,
+  WORKFLOW_TIMER_KIND,
+  type WorkflowDefinition,
+} from './engine.ts';
 import { assertNotOperator, assertPublisherMayPublish } from './publish-check.ts';
 import type { AutomationRegistry } from './registry.ts';
 
@@ -166,9 +172,9 @@ export async function publishDraft(
       ...others.rows.map((w) => ({
         name: w.name,
         triggerEvent: w.trigger_event,
-        emits: w.definition.emits ?? [],
+        emits: emittedEventsOf(w.definition, deps.automation),
       })),
-      { name: row.name, triggerEvent, emits: definition.emits ?? [] },
+      { name: row.name, triggerEvent, emits: emittedEventsOf(definition, deps.automation) },
     ];
     if (hasChainCycle(all))
       throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
