@@ -13,8 +13,7 @@ import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkRegistry } from '../work/index.ts';
 import {
-  emittedEventsOf,
-  hasChainCycle,
+  assertNoChainCycle,
   validateDefinition,
   WORKFLOW_TIMER_KIND,
   type WorkflowDefinition,
@@ -164,21 +163,13 @@ export async function publishDraft(
   // the escalation rule (PADR-051 05d 135), checked again at every publish: the publisher holds every permission the
   // actions need, tenant-wide (M6-08)
   await assertPublisherMayPublish(tx, deps.access, deps.actor, definition, deps.automation, triggerEvent);
-  if (chained) {
-    const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
-      select name, trigger_event, definition from platform.workflow
-      where allow_chained and status = 'active' and id <> ${workflowId}`.execute(tx.db);
-    const all = [
-      ...others.rows.map((w) => ({
-        name: w.name,
-        triggerEvent: w.trigger_event,
-        emits: emittedEventsOf(w.definition, deps.automation),
-      })),
-      { name: row.name, triggerEvent, emits: emittedEventsOf(definition, deps.automation) },
-    ];
-    if (hasChainCycle(all))
-      throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
-  }
+  if (chained)
+    await assertNoChainCycle(
+      tx,
+      deps.automation,
+      { name: row.name, triggerEvent, definition },
+      { id: workflowId },
+    );
 
   const now = deps.clock.now();
   const serialized = JSON.stringify(definition);
@@ -289,7 +280,7 @@ export async function resumeWorkflow(
   await assertNotOperator(tx, deps.actor);
   const live = await tx.db
     .selectFrom('platform.workflow')
-    .select(['definition', 'trigger_event'])
+    .select(['name', 'definition', 'trigger_event', 'allow_chained'])
     .where('id', '=', workflowId)
     .where('status', '=', 'paused')
     .executeTakeFirst();
@@ -302,6 +293,20 @@ export async function resumeWorkflow(
     deps.automation,
     live.trigger_event,
   );
+  // Resuming is publishing in effect, so the cycle check runs again (A4 (e), independent review 2026-12-03): while
+  // this one was paused another chained workflow may have been published that closes a loop with it. Refusing here
+  // is the only place that can catch it, because the pause itself is not a refusal.
+  if (live.allow_chained)
+    await assertNoChainCycle(
+      tx,
+      deps.automation,
+      {
+        name: live.name,
+        triggerEvent: live.trigger_event,
+        definition: live.definition as WorkflowDefinition,
+      },
+      { id: workflowId },
+    );
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'active', pause_reason: null })

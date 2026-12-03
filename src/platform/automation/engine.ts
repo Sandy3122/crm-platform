@@ -153,6 +153,12 @@ export interface EngineNotice {
   /** a fixed code, the same one the log line uses */
   code: string;
   workflowId: string;
+  /**
+   * The run that raised the notice. The Task made from it links to this run, so an administrator can see WHICH
+   * workflow warned or tripped instead of only that one did (independent review, 2026-12-03). An id: no personal
+   * data travels with it.
+   */
+  runId: string;
   correlationId: string;
   /**
    * The notice's own idempotency key: the same key twice is the same notice, so a retried step, a second run
@@ -335,6 +341,38 @@ export function hasChainCycle(chained: { name: string; triggerEvent: string; emi
  * steps declare they emit (`ActionDef.emits`). A4 point (e): the cycle check must not trust the declared `emits`
  * alone, or a definition that leaves `emits` empty hides a loop between two workflows whose actions really do emit.
  */
+/**
+ * Refuses a chain cycle at publish and at resume (A4 point (e)). The workflows it compares against are the chained
+ * ones that are active OR PAUSED: a paused workflow can be resumed by one click, so leaving it out would let a cycle
+ * go live without ever being refused — publish W2 while W1 is paused, then resume W1 (independent review,
+ * 2026-12-03). `exclude` leaves out the workflow being published itself, by id (a draft) or by name (a re-publish).
+ */
+export async function assertNoChainCycle(
+  tx: TenantTx,
+  automation: AutomationRegistry,
+  self: { name: string; triggerEvent: string; definition: Pick<WorkflowDefinition, 'steps' | 'emits'> },
+  exclude: { id?: string; name?: string },
+): Promise<void> {
+  let q = tx.db
+    .selectFrom('platform.workflow')
+    .select(['name', 'trigger_event', 'definition'])
+    .where('allow_chained', '=', true)
+    .where('status', 'in', ['active', 'paused']);
+  if (exclude.id !== undefined) q = q.where('id', '<>', exclude.id);
+  if (exclude.name !== undefined) q = q.where('name', '<>', exclude.name);
+  const others = await q.execute();
+  const all = [
+    ...others.map((w) => ({
+      name: w.name,
+      triggerEvent: w.trigger_event,
+      emits: emittedEventsOf(w.definition as WorkflowDefinition, automation),
+    })),
+    { name: self.name, triggerEvent: self.triggerEvent, emits: emittedEventsOf(self.definition, automation) },
+  ];
+  if (hasChainCycle(all))
+    throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
+}
+
 export function emittedEventsOf(
   definition: Pick<WorkflowDefinition, 'steps' | 'emits'>,
   automation: AutomationRegistry,
@@ -376,23 +414,12 @@ export async function publishWorkflow(
     input.triggerEvent,
   );
   if (chained) {
-    const others = await sql<{ name: string; trigger_event: string; definition: WorkflowDefinition }>`
-      select name, trigger_event, definition from platform.workflow
-      where allow_chained and status = 'active' and name <> ${input.name}`.execute(tx.db);
-    const all = [
-      ...others.rows.map((w) => ({
-        name: w.name,
-        triggerEvent: w.trigger_event,
-        emits: emittedEventsOf(w.definition, deps.automation),
-      })),
-      {
-        name: input.name,
-        triggerEvent: input.triggerEvent,
-        emits: emittedEventsOf(input.definition, deps.automation),
-      },
-    ];
-    if (hasChainCycle(all))
-      throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
+    await assertNoChainCycle(
+      tx,
+      deps.automation,
+      { name: input.name, triggerEvent: input.triggerEvent, definition: input.definition },
+      { name: input.name },
+    );
   }
   try {
     const now = deps.clock.now();
@@ -955,6 +982,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 await deps.notify?.(tx, {
                   code: 'automation.breaker_tripped',
                   workflowId: wf.id,
+                  runId: run.id,
                   correlationId: run.correlation_id,
                   // one notice per trip: only the run that paused the workflow gets here, and a replay of that
                   // same step finds the Task already made
@@ -996,6 +1024,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 await deps.notify?.(tx, {
                   code: 'automation.breaker_soft_limit',
                   workflowId: wf.id,
+                  runId: run.id,
                   correlationId: run.correlation_id,
                   // at most one notice an hour, like the warning itself
                   key: `wf_breaker_soft:${wf.id}:${ISO(new Date(Math.floor(now.getTime() / HOUR) * HOUR))}`,
@@ -1059,6 +1088,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 chainDepth: run.chain_depth,
                 correlationId: run.correlation_id,
               },
+              // What an action actually publishes is NOT checked against its declared `emits` here (independent
+              // review, 2026-12-03). The declaration is a publish-time promise used by the cycle check; at run time
+              // the chain-depth limit (3) and the breaker are what bound a chain, so an action that emitted an
+              // undeclared event could lengthen a chain but never run away. Enforcing it here would also break the
+              // A4 fixture, whose event comes from the step's own parameter.
               emit: (etx, e) =>
                 bus.emit(etx, {
                   type: e.type,
@@ -1119,6 +1153,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               await deps.notify?.(tx, {
                 code: 'automation.allowance_warning',
                 workflowId: wf.id,
+                runId: run.id,
                 correlationId: run.correlation_id,
                 // one notice per level per month: the same guard the audit row has
                 key: `usage_allowance:${AUTOMATION_ACTIONS}:${periodOf(now)}:${crossed}`,
