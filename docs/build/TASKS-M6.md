@@ -279,13 +279,50 @@ Steps: the six layers end to end: (1) origin rule (an `automation`-origin write 
       fail (checked). A4 (f) is closed for the breaker and its first-7-days cap.
 - [x] The 11th automated message in a day to one conversation is dropped, logged and flags the conversation.
       Evidence: `test/workflow-send-message.test.ts` block "M6-07 the per-conversation cap" on the REAL send path —
-      "a second automated message from the same workflow to the same conversation within the hour is dropped, flagged
-      and left to staff", "the 11th automated message to one conversation in a day is dropped, whichever workflow
-      asks". Mutation: with the cap check disabled, both fail (checked).
+      "the 11th automated message to one conversation in a day is dropped, whichever workflow asks", and, for the
+      hourly rule as amended by PADR-088, "a second MARKETING message from the same workflow within the hour is
+      dropped, flagged and the step is skipped". Mutation: with the cap check disabled both fail (checked).
+- [x] **PADR-088 (the owner's answer of 2026-12-03, after the reviews):** the hourly rule applies to a MARKETING send
+      only. The reviews found it refusing messages a patient is owed — two children booked on one parent's number
+      (both are attendees of one visit, so the step sends twice to the same conversation), two visits on one number in
+      the same hour, and a visit moved inside the hour (the corrected time was refused and the patient kept the old
+      one). A transactional send is caused by a booking the clinic owns, so it cannot be driven round by an outside
+      bot; the daily cap of 10 still bounds it, as does the breaker. An attempt that `failed` no longer counts
+      (`outcome_unknown` still does: the provider may have taken it). Evidence: "a second TRANSACTIONAL message from
+      the same workflow within the hour still goes (PADR-088)", "two children booked on one parent number both get
+      their reminder", "a send that failed does not count against the daily cap". Mutations: the hourly rule applied
+      to every category fails the first two, failed attempts counted again fails the third (all checked).
 Isolation cases: counters are per tenant; a flood in tenant A never trips B's breaker. Evidence: "a flood in one
 tenant never warns or trips another tenant's workflow" (A paused, B still active, B has no warning row and one
 action), and "another tenant's automated sends to the same number never count against this conversation".
-Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03; findings below), independent-reviewer (still owed).
+Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03), independent-reviewer (still owed).
+
+**What the two reviews changed (all before the migration was committed, so nothing was edited after the fact):**
+- **HIGH, both reviews: the new foreign key would have broken contact erasure.** `message_attempt.wa_conversation_id`
+  points at `inbound.whatsapp_conversation`, which the erasure DELETES. With the default NO ACTION the delete is
+  refused for every conversation that has a send attempt, so the WHOLE erasure transaction rolls back, the work item
+  dead-letters and the person's number stays in the inbound tables. `NOT VALID` does not help: it only skips existing
+  rows. Fixed with `on delete set null (wa_conversation_id)` — the column list is required, because a plain `set null`
+  would also null `tenant_id`. Referential actions run as the table owner, so `crm_eraser` needs no new grant. New
+  regression test in `test/erasure.test.ts`: "erases a number that has already been sent an automated message (the
+  attempt is unlinked, not kept)"; with the delete action removed it fails (checked).
+- **MEDIUM (migration review): no index could serve the foreign key**, so every conversation delete would have read
+  the tenant's whole attempt history (the partial index could not be used: the foreign-key lookup has no `workflow_id`
+  condition). The partial index is replaced by one non-partial index that serves both the foreign key and the cap's
+  two counts: `message_attempt_conversation (tenant_id, wa_conversation_id, created_at) include (workflow_id)`.
+- **MEDIUM (migration review): lock safety.** `set local lock_timeout = '5s'` is now at the top, and the conversation
+  columns are added BEFORE the foreign key that reads that table, so its lock is never upgraded from SHARE ROW
+  EXCLUSIVE to ACCESS EXCLUSIVE inside the same transaction (a deadlock risk with the send and inbound paths).
+- **MEDIUM (isolation audit): the hourly cap refused legitimate messages** — the owner's decision, PADR-088, above.
+- **LOWs:** the foreign key is created drop-then-add and validated (a dev database that applied an earlier draft would
+  otherwise keep NO ACTION, and a constraint left NOT VALID for good is only a loose end); the CHECK on
+  `automation_flag_code` is added as its own constraint, so re-running the file over an older draft still ends with it
+  in place; the cap's log line is now written for every drop, even when the caller passed no correlation id (one is
+  made for the request, as the no-connection alert does), and the comment that claimed an audit row is corrected —
+  there is none; `automationWorkflowId` is checked with `isUuid` like every other id (`bad_workflow_id`), so a bad
+  value can never reach the database and abort the transaction; `EngineNotice.data` now says in writing that it holds
+  numbers and fixed codes only, and that the notice port stores none of it on the Task.
+- Not taken: nothing. Every finding is fixed or decided.
 
 **Built, with the readings it needed (none changes an accepted decision):**
 - `src/platform/automation/limits.ts` is the one constants file the task asks for: the breaker's fixed cap (200/hour),
