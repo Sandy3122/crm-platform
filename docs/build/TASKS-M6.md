@@ -359,10 +359,13 @@ quieter).
 - **Reading: the cap is checked when the send is REQUESTED, never again when it runs.** An attempt row is written
   after the check, so a send can never block itself, and a dropped send leaves no row behind. Like the breaker and
   the allowance it is soft: two sends requested in the same instant can both pass.
-- **Reading: the cap applies to transactional sends too** (`05e` §12.1 point 2 says "workflow message actions" and
-  names no exemption; its purpose is to stop a reply loop with an outside bot). A patient is never left without the
-  message, though: a dropped transactional send ends the run with `conversation_cap` and makes the visit's staff
-  Task, the same path a blocked send already took (PADR-048).
+- **Reading, SUPERSEDED the same day by PADR-088 (the owner's decision after the reviews):** the first build applied
+  the DAILY and the HOURLY rule to transactional sends as well, because `05e` §12.1 point 2 names no exemption. The
+  reviews showed that refuses messages a patient is owed, so the hourly rule is now for marketing sends only and the
+  daily cap of 10 bounds every category. A transactional send that IS dropped (the 11th in a day) still ends the run
+  with `conversation_cap` and makes the visit's staff Task, the same path a blocked send already took (PADR-048).
+  The exemption reads the EFFECTIVE category the send path computes, not the label the caller passed, so a marketing
+  template sent through a step labelled transactional is still bound by the hourly rule.
 - A send to a number with no conversation row yet is never capped: there is nothing to loop with.
 - `SUPPORTED_SCHEMA` is raised to `{min: 45, latest: 45}`: this build writes the new columns, which schema 44 does
   not have, so it must not run against 44 (the same reasoning migration 000041 used).
@@ -388,7 +391,7 @@ Isolation cases: a tenant B role never publishes in A. Evidence: the "another te
 - `deliverIn`/A2-F is unrelated to this task and still open as recorded under M6-02.
 
 ## M6-09 The automation allowance through the plan-limit check
-Status: PARTIAL — counter, metering, warnings, grace and hold built and tested on branch `m6-d-history-usage-blocked` (migration 000042, waiting for the owner's `db:commit`); the admin notice and the real reminder/confirmation types are open and named below · Depends on: M6-06 (built before it, inline in the current step loop) · Migration: yes (usage counter) · Decisions: PADR-022 (`05b` 101-127), `05e` 102, owner item 4
+Status: PARTIAL — counter, metering, warnings, grace and hold built and tested on branch `m6-d-history-usage-blocked` (migration 000042, waiting for the owner's `db:commit`); **the admin notice was CLOSED by M6-07 on 2026-12-03** (each 80, 95 and 100 per cent warning now goes through the engine's notice port and becomes one `admin_alert` Task per level per month, asserted in `test/workflow-history-usage.test.ts` with a mutation check); the real reminder/confirmation types are still open and named below · Depends on: M6-06 (built before it, inline in the current step loop) · Migration: yes (usage counter) · Decisions: PADR-022 (`05b` 101-127), `05e` 102, owner item 4
 Steps: a per-tenant monthly usage counter written in the action step's transaction; `checkAllowance` called before each action of a non-transactional step; at 80 % and 95 % a notice to the tenant admin; at 100 % a 7-day grace, then non-transactional steps are **held under `drop_after`** (not failed, not lost) and a notice says so; **transactional steps (notification types) never stop**, including for bookings made after exhaustion. The plan resolver stays the stub until billing.
 - [x] With the allowance exhausted, reminders and confirmations still go, including for a booking made after exhaustion. Evidence: `test/workflow-history-usage.test.ts` "an exhausted allowance holds a follow-up…" (a test action marked `transactional`), and now on the REAL action: `test/workflow-send-message.test.ts` "after the budget and its grace are used up, a reminder still goes and a marketing follow-up waits" (a visit booked after the grace is over still gets its reminder; the marketing step is held `held_allowance`; mutation: ignoring the step's own category fails it). **Still open (M6-12):** the five notification TYPES are not built, so they are not yet exercised.
 - [x] With the allowance exhausted, a follow-up waits under `drop_after`, sends when the allowance returns before it expires, and is dropped and logged when it does not. Evidence: same test (a 24 h follow-up is dropped `expired` with its history line; a 40-day one goes in the next month and is counted there). Mutations: grace ignored, grace never ending, and the held line removed each fail it.
