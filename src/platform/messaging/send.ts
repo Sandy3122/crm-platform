@@ -125,9 +125,9 @@ export interface OutboundSend {
   readonly idempotencyKey?: string;
   /**
    * The workflow whose action asked for this send (an id; no personal data). Present means the send is automated,
-   * so the per-conversation caps apply (`05e` §12.1 point 2): at most one automated message per workflow per
-   * conversation per hour, and at most 10 per conversation per day across every workflow. A staff reply and any
-   * other send by a person leave it out and are never capped.
+   * so the per-conversation caps apply (`05e` §12.1 point 2 as amended by PADR-088): at most 10 automated messages
+   * per conversation per day across every workflow, and — for a marketing send only — at most one per workflow per
+   * conversation per hour. A staff reply and any other send by a person leave it out and are never capped.
    */
   readonly automationWorkflowId?: string;
 }
@@ -449,12 +449,21 @@ export async function scheduleSendSweep(
 }
 
 /**
- * The per-conversation cap on workflow message actions (PADR-051 as amended by `05e` §12.1 point 2, M6-07): at most
- * one automated message per workflow per conversation per hour, and at most 10 per conversation per day across every
- * workflow. It stops a reply loop with an outside bot long before the circuit breaker would, and it is checked here,
- * in the one send path, so no action can go around it.
+ * The per-conversation cap on workflow message actions (PADR-051 as amended by `05e` §12.1 point 2, M6-07, and by
+ * PADR-088 of 2026-12-03): at most 10 automated messages per conversation per day across every workflow, and at most
+ * one per workflow per conversation per hour for a MARKETING send. It stops a reply loop with an outside bot long
+ * before the circuit breaker would, and it is checked here, in the one send path, so no action can go around it.
  *
- * The counts are read from the send attempts themselves (`workflow_id` and `conversation_id`, migration of M6-07),
+ * PADR-088: a TRANSACTIONAL send (a reminder, a confirmation, a corrected time) is exempt from the hourly rule and
+ * keeps only the daily one. A loop is caused by an INBOUND message; a transactional message is caused by a visit the
+ * clinic owns, so it cannot loop with a bot, and the hourly rule dropped real messages: two children booked on one
+ * parent's number, two visits on one number in the same hour, and a visit moved inside the hour (the corrected time
+ * was refused and the patient kept the old one). 10 a day still stops a flood.
+ *
+ * An attempt that FAILED never reached anyone, so it does not count (`outcome_unknown` does count: the provider may
+ * have taken it).
+ *
+ * The counts are read from the send attempts themselves (`workflow_id` and `wa_conversation_id`, migration of M6-07),
  * not from a second counter table that could disagree with them. Like the breaker it is SOFT: two sends requested in
  * the same instant can both pass, because neither sees the other's row yet. It is checked when the send is REQUESTED
  * and never again when it runs, so an attempt can never block itself.
@@ -463,8 +472,9 @@ export async function scheduleSendSweep(
  */
 async function conversationCapHit(
   tx: TenantTx,
-  a: { conversationId: string; workflowId: string; now: Date },
+  a: { conversationId: string; workflowId: string; now: Date; category: OutboundSend['category'] },
 ): Promise<ConversationFlagCode | null> {
+  const hourly = a.category !== 'transactional';
   const r = await sql<{ hour: number; day: number }>`
     select
       count(*) filter (where workflow_id = ${a.workflowId}
@@ -473,10 +483,11 @@ async function conversationCapHit(
     from inbound.message_attempt
     where wa_conversation_id = ${a.conversationId}
       and workflow_id is not null
+      and status <> 'failed'
       and created_at > ${new Date(a.now.getTime() - DAY_MS)}`.execute(tx.db);
   const hour = r.rows[0]?.hour ?? 0;
   const day = r.rows[0]?.day ?? 0;
-  if (hour >= AUTOMATION_CAPS.perConversationPerHourPerWorkflow) return 'automation_cap_hour';
+  if (hourly && hour >= AUTOMATION_CAPS.perConversationPerHourPerWorkflow) return 'automation_cap_hour';
   if (day >= AUTOMATION_CAPS.perConversationPerDay) return 'automation_cap_day';
   return null;
 }
@@ -484,7 +495,7 @@ async function conversationCapHit(
 /**
  * Flags the conversation for staff (`05e` §12.1 point 2: "the conversation is flagged for staff"). A fixed reason
  * code and a time, never free text and never a name. The newest drop wins, so the inbox shows why it was flagged
- * last; the audit row and the log line keep the history.
+ * last; the log line keeps the history (no audit row: a dropped send is an operations fact, not a tenant one).
  */
 async function flagConversation(
   tx: TenantTx,
@@ -512,6 +523,8 @@ export function createSendPath(deps: SendDeps): SendPath {
       if (req.contactId !== undefined && !isUuid(req.contactId)) throw new SendError('bad_contact_id');
       if (req.connectionId !== undefined && !isUuid(req.connectionId))
         throw new SendError('bad_connection_id');
+      if (req.automationWorkflowId !== undefined && !isUuid(req.automationWorkflowId))
+        throw new SendError('bad_workflow_id');
       if (!validContent(req.content)) throw new SendError('bad_content');
       if (!validRecipient(req.to)) throw new SendError('bad_recipient');
       const key = req.idempotencyKey;
@@ -577,14 +590,21 @@ export function createSendPath(deps: SendDeps): SendPath {
           conversationId: checked.conversationId,
           workflowId: req.automationWorkflowId,
           now,
+          category: req.category,
         });
         if (hit !== null) {
           await flagConversation(tx, checked.conversationId, hit, now);
-          if (req.correlationId !== undefined) {
-            deps.logger
-              .with({ tenantId: tx.tenantId, correlationId: req.correlationId })
-              .warn('messaging.automation_cap', { reason_code: hit, ref_id: req.automationWorkflowId });
-          }
+          // always logged, even when the caller passed no correlation id (then one is made for this request, as the
+          // no-connection alert does): the log line is the only history a dropped send leaves behind.
+          deps.logger
+            .with({
+              tenantId: tx.tenantId,
+              correlationId:
+                req.correlationId !== undefined && isUuid(req.correlationId)
+                  ? req.correlationId
+                  : uuidv7(now.getTime()),
+            })
+            .warn('messaging.automation_cap', { reason_code: hit, ref_id: req.automationWorkflowId });
           return refuse('conversation_cap');
         }
       }

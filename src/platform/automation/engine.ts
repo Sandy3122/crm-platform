@@ -160,6 +160,11 @@ export interface EngineNotice {
    * unique (the hour for a repeating warning, the trip's time for a trip).
    */
   key: string;
+  /**
+   * Numbers and FIXED CODES only (a counter name, a level), never free text and never a value a tenant typed: a
+   * notice crosses into the audit row and the log line, where PADR-053 allows no personal data. The notice port
+   * stores none of it on the Task it makes (`engineNoticeTasks`): the Task carries the notice's code alone.
+   */
   data: Record<string, number | string>;
 }
 export type EngineNotify = (tx: TenantTx, notice: EngineNotice) => Promise<void>;

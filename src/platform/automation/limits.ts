@@ -25,7 +25,12 @@ export const AUTOMATION_CAPS = {
   breakerSoftFraction: 0.8,
   /** A workflow this new has no 7-day baseline, so the fixed cap is its limit. */
   newWorkflowDays: 7,
-  /** At most this many automated messages per workflow per conversation per hour (`05e` §12.1 point 2). */
+  /**
+   * At most this many automated messages per workflow per conversation per hour (`05e` §12.1 point 2). Applies to a
+   * MARKETING send only: PADR-088 (accepted 2026-12-03) exempts a transactional send, which is caused by a visit the
+   * clinic owns and so cannot loop with an outside bot, and which the hourly rule was dropping for real (two
+   * children on one number, two visits in one hour, a visit moved inside the hour). The daily cap still holds.
+   */
   perConversationPerHourPerWorkflow: 1,
   /** At most this many automated messages per conversation per day, across every workflow (`05e` §12.1 point 2). */
   perConversationPerDay: 10,
