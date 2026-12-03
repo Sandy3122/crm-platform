@@ -182,10 +182,13 @@ export function engineNoticeTasks(deps: TaskAutomationDeps): EngineNotify {
     };
     await createTask(c, {
       typeCode: ADMIN_ALERT_TASK_TYPE,
+      // the fixed notice code and nothing else: no name, no number, no message text (PADR-053)
       title: notice.code,
       // a platform-wide notice, not a Location's: the tenant's administrators own it
       locationId: null,
       executionKey: notice.key,
+      // which run raised it, so an administrator can reach the workflow from the Task
+      workflowRunId: notice.runId,
     });
   };
 }
