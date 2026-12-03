@@ -53,6 +53,8 @@ for (const [name, kind] of [
   ['m6_act_v2', 'notify_staff'],
 ] as const)
   automation.registerAction({
+    emits: [],
+    noEmitReason: 'a test fixture publishes no business event',
     name,
     module: 'automation',
     kind,

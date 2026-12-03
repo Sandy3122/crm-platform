@@ -66,6 +66,8 @@ for (const [name, kind, transactional] of [
   ['m6d_other', 'notify_staff', false],
 ] as const)
   automation.registerAction({
+    emits: [],
+    noEmitReason: 'a test fixture publishes no business event',
     name,
     module: 'automation',
     kind,

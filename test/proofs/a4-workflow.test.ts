@@ -71,6 +71,8 @@ const TRIGGER_EVENTS = [
   'booking.rescheduled',
   'booking.field_changed',
   ...CHAIN_EVENTS,
+  // A4 (e): the event the `loop_notifier` action below really declares it publishes
+  'chain.loop',
 ];
 const automation = new AutomationRegistry();
 for (const eventType of TRIGGER_EVENTS)
@@ -102,7 +104,28 @@ for (const [name, kind] of [
     pool: 'b',
     permissions: [],
     noPermissionReason: 'a test action with no real permission behind it',
+    // This fixture publishes whatever the step's own `emit` param says, which is a test-only arrangement: the
+    // chain tests below name those events in the definition's `emits`. A real action's events are fixed by the
+    // action, which is what `emits` declares (A4 (e)).
+    emits: [],
+    noEmitReason: "a test fixture; its event comes from the step's own emit param, named in the definition",
   });
+
+// A4 (e): an action that really does declare its events. The cycle check must see THESE, not only what a
+// definition declares, or a loop between two workflows hides behind an empty `emits` list.
+automation.registerAction({
+  name: 'loop_notifier',
+  module: 'scheduling',
+  kind: 'notify_staff',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: DAY },
+  idempotencyKey: 'run_step_anchor',
+  writesVia: 'scheduling',
+  pool: 'b',
+  permissions: [],
+  noPermissionReason: 'a test action with no real permission behind it',
+  emits: ['chain.loop'],
+});
 
 // The receiver of "send" behaves like a vendor with an idempotency key: the same key is delivered once.
 const delivered = new Map<string, number>(); // key -> times it reached the vendor
@@ -154,7 +177,9 @@ beforeAll(async () => {
     bus,
     automation,
     executor,
-    breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10 },
+    // softFraction 1 keeps this file's hard-cap assertions exactly as they were: the soft warning can never fire
+    // before the trip. The soft limit itself is proven in `test/workflow-loop-protection.test.ts` (M6-07).
+    breaker: { fixedCapPerHour: BREAKER_CAP, baselineMultiplier: 10, softFraction: 1 },
     log: engineLog,
   });
   registry.register(idempotencyExpireKind(clock, () => registry));
@@ -864,6 +889,21 @@ describe('A4.5 — opted-in chains stop at depth 3', () => {
     await publish(fx, 'P', 'chain.e1', link('chain.e2'), true);
     const e = await publish(fx, 'Q', 'chain.e2', link('chain.e1'), true).catch((x: unknown) => x);
     expect((e as ProblemError).code).toBe('bad_request');
+  });
+
+  // A4 missing point (e): the cycle check must derive the events from the REGISTERED actions. Before M6-07 it read
+  // the definition's `emits` only, so a workflow that left `emits` empty published fine and then looped at run time.
+  it('refuses a loop between registered actions even when the definition declares no emits (A4 (e))', async () => {
+    const fx = await fixture('chain-cycle-registered', { permissions: ['workflows.publish_chained'] });
+    // `loop_notifier` declares emits: ['chain.loop'], and this workflow is triggered BY chain.loop: it feeds itself.
+    const selfFeeding: WorkflowDefinition = {
+      steps: [{ id: 's', type: 'action', action: 'notify_staff' }],
+    };
+    expect(selfFeeding).not.toHaveProperty('emits'); // nothing declared: the registry is the only source
+    const e = await publish(fx, 'LOOP', 'chain.loop', selfFeeding, true).catch((x: unknown) => x);
+    expect((e as ProblemError).code).toBe('bad_request');
+    // the same definition is fine when nothing is triggered by what the action emits
+    expect((await publish(fx, 'NOLOOP', 'chain.e1', selfFeeding, true)).id).toBeTruthy();
   });
 
   it(`a chain of five starts runs only up to depth ${MAX_CHAIN_DEPTH}`, async () => {

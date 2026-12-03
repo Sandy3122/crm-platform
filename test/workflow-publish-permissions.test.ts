@@ -59,6 +59,8 @@ automation.registerTrigger({
 });
 // an action that needs a real permission (kind `assign`: nothing else registers it in this test)
 automation.registerAction({
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
   name: 'm6p_assign',
   module: 'automation',
   kind: 'assign',
@@ -234,6 +236,8 @@ describe('M6-08: the check itself', () => {
       idempotencyKey: 'run_step_anchor' as const,
       writesVia: 'automation',
       pool: 'b' as const,
+      emits: [] as string[],
+      noEmitReason: 'a test fixture publishes no business event',
     };
     r.registerAction({ ...base, name: 'a_one', permissions: ['tasks.manage'] });
     r.registerAction({ ...base, name: 'a_two', permissions: ['contacts.manage'] });

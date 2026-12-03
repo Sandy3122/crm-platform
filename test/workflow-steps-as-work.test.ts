@@ -132,6 +132,8 @@ for (const [name, kind] of [
   ['tag_it', 'tag_or_list'],
 ] as const)
   automation.registerAction({
+    emits: [],
+    noEmitReason: 'a test fixture publishes no business event',
     name,
     module: 'messaging',
     kind,
@@ -145,6 +147,8 @@ for (const [name, kind] of [
     noPermissionReason: 'a test action with no real permission behind it',
   });
 automation.registerAction({
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
   name: 'send_reminder',
   module: 'messaging',
   kind: 'send_message',

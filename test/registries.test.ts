@@ -22,6 +22,8 @@ const trigger: TriggerDef = {
   onLateEvent: 'start',
 };
 const action: ActionDef = {
+  emits: [],
+  noEmitReason: 'a test fixture publishes no business event',
   name: 'send_reminder',
   module: 'messaging',
   kind: 'send_message',
@@ -77,6 +79,8 @@ describe('trigger and action registry', () => {
       ...action,
       permissions: [],
       noPermissionReason: 'only reads a record the run already holds',
+      emits: [],
+      noEmitReason: 'a test fixture publishes no business event',
     });
     expect(r.actions()).toHaveLength(1);
   });

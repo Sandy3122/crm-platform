@@ -11,7 +11,12 @@
 // Synthetic data only: reserved phone range 97150000xxxx.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
-import { addContactPoint, type ContactCtx, createContact } from '../src/modules/contact/index.ts';
+import {
+  addContactPoint,
+  type ContactCtx,
+  createContact,
+  listContactPoints,
+} from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import {
   createWorkflowEngine,
@@ -885,5 +890,163 @@ describe('M6-10 independent review: a reminder or confirmation never goes after 
     expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['exited:visit_passed']);
     expect(await tasks(w)).toHaveLength(0);
     expect(await attempts(w)).toHaveLength(0);
+  });
+});
+
+// ====================================================================================================================
+// M6-07: the per-conversation cap on workflow message actions (PADR-051 as amended by `05e` §12.1 point 2).
+// At most ONE automated message per workflow per conversation per hour, and at most 10 per conversation per day
+// across every workflow; an excess send is dropped, logged and the conversation is flagged for staff. It stops a
+// reply loop with an outside bot long before the circuit breaker would.
+describe('M6-07 the per-conversation cap', () => {
+  /** A step with no wait: the reminder is sent as soon as the run starts, which keeps these tests short. */
+  const noWait = (): WorkflowDefinition => ({
+    steps: [
+      { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'], params: REMINDER },
+    ],
+  });
+  /** The WhatsApp conversation of a person's own number: what the cap counts against. */
+  async function conversation(w: World, contactId: string): Promise<{ id: string; digits: string }> {
+    return t.db.withTenant(w.tenantId, async (tx) => {
+      const point = (await listContactPoints(tx, contactId)).filter((x) => x.kind === 'phone')[0];
+      const digits = (point?.value ?? '').replace(/^\+/, '');
+      const row = await sql<{ id: string }>`
+        insert into inbound.whatsapp_conversation
+          (connection_id, contact_wa_id, last_inbound_at, window_expires_at, created_at, updated_at)
+        values (${w.connection}, ${digits}, ${clock.now()}, ${new Date(clock.now().getTime() + DAY)},
+                ${clock.now()}, ${clock.now()})
+        returning id`.execute(tx.db);
+      return { id: row.rows[0]?.id as string, digits };
+    });
+  }
+  const flag = (w: World, conversationId: string) =>
+    t.db.withTenant(
+      w.tenantId,
+      async (tx) =>
+        (
+          await sql<{ automation_flag_code: string | null; automation_flagged_at: Date | null }>`
+          select automation_flag_code, automation_flagged_at from inbound.whatsapp_conversation
+          where id = ${conversationId}`.execute(tx.db)
+        ).rows[0],
+    );
+
+  it('a second automated message from the same workflow to the same conversation within the hour is dropped, flagged and left to staff', async () => {
+    const w = await world('cap-hour');
+    const a = await person(w, 'Nadia Test');
+    const conv = await conversation(w, a);
+    // ONE workflow, two visits for the same person two hours apart: both reminders fall in the same hour
+    await publish(w, `wf-${++seq}`, noWait());
+    const first = new Date(clock.now().getTime() + 30 * MIN);
+    first.setUTCSeconds(0, 0);
+    await book(w, [a], first);
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(1); // the first one goes
+
+    const second = new Date(first.getTime() + 20 * MIN);
+    await book(w, [a], second);
+    await drain(poolB);
+    await drain(poolA);
+    // the second is never handed to the provider
+    expect(w.sim.controls.messages).toHaveLength(1);
+    // the run says why, with a code; the conversation is flagged for staff
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual([
+      'completed:null',
+      'exited:conversation_cap',
+    ]);
+    expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_hour');
+    expect((await flag(w, conv.id))?.automation_flagged_at).not.toBeNull();
+    // a transactional message the patient is owed is never just lost: one staff Task for the visit
+    const made = await tasks(w);
+    expect(made.map((x) => x.type_code)).toEqual(['deadline']);
+    // the dropped send leaves no attempt row behind, so it can never count itself
+    expect(await attempts(w)).toHaveLength(1);
+  });
+
+  it('the 11th automated message to one conversation in a day is dropped, whichever workflow asks', async () => {
+    const w = await world('cap-day');
+    const a = await person(w, 'Omar Test');
+    const conv = await conversation(w, a);
+    // ten automated sends already made today, each by a DIFFERENT workflow, so the hourly cap is not what bites
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      for (let i = 0; i < 10; i++) {
+        await sql`
+          insert into inbound.message_attempt
+            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+             created_at, updated_at)
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional', 'sent',
+                  ${'a'.repeat(32)}, ${uuidv7()}, ${conv.id},
+                  ${new Date(clock.now().getTime() - (i + 2) * HOUR)},
+                  ${new Date(clock.now().getTime() - (i + 2) * HOUR)})`.execute(tx.db);
+      }
+    });
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 30 * MIN);
+    startsAt.setUTCSeconds(0, 0);
+    await book(w, [a], startsAt);
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['exited:conversation_cap']);
+    expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_day');
+  });
+
+  it("another tenant's automated sends to the same number never count against this conversation", async () => {
+    const other = await world('cap-other-tenant');
+    const b = await person(other, 'Rania Test');
+    const convOther = await conversation(other, b);
+    // tenant B is already far over the daily cap on its own conversation
+    await t.db.withTenant(other.tenantId, async (tx) => {
+      for (let i = 0; i < 12; i++) {
+        await sql`
+          insert into inbound.message_attempt
+            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+             created_at, updated_at)
+          values (${uuidv7()}, ${other.connection}, ${other.locationId}, 'transactional', 'sent',
+                  ${'b'.repeat(32)}, ${uuidv7()}, ${convOther.id},
+                  ${clock.now()}, ${clock.now()})`.execute(tx.db);
+      }
+    });
+    // tenant A, its own conversation, nothing sent yet: the reminder goes
+    const w = await world('cap-own-tenant');
+    const a = await person(w, 'Hind Test');
+    await conversation(w, a);
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 30 * MIN);
+    startsAt.setUTCSeconds(0, 0);
+    await book(w, [a], startsAt);
+    await drain(poolB);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(1);
+    expect((await runs(w)).map((r) => `${r.state}:${r.reason}`)).toEqual(['completed:null']);
+  });
+
+  it('a send a person asks for is never capped: only an automated send carries a workflow id', async () => {
+    const w = await world('cap-staff-reply');
+    const a = await person(w, 'Sami Test');
+    const conv = await conversation(w, a);
+    const point = await t.db.withTenant(
+      w.tenantId,
+      async (tx) => (await listContactPoints(tx, a)).filter((x) => x.kind === 'phone')[0],
+    );
+    const digits = (point?.value ?? '').replace(/^\+/, '');
+    // three sends by hand, one after another, with no workflow id: the cap does not look at them
+    for (let i = 0; i < 3; i++) {
+      const res = await t.db.withTenant(w.tenantId, (tx) =>
+        send.requestSend(tx, {
+          category: 'transactional',
+          locationId: w.locationId,
+          contactId: a,
+          contactPointId: point?.id as string,
+          senderKey: digits,
+          to: { kind: 'phone', digits },
+          content: { kind: 'template', templateName: 'appointment_reminder', language: 'en', bodyValues: {} },
+          idempotencyKey: `by-hand-${i}-${uuidv7()}`,
+          correlationId: uuidv7(),
+        }),
+      );
+      expect(res.ok).toBe(true);
+    }
+    expect((await flag(w, conv.id))?.automation_flag_code).toBeNull();
   });
 });
