@@ -337,11 +337,6 @@ export function hasChainCycle(chained: { name: string; triggerEvent: string; emi
 }
 
 /**
- * Every event type a workflow can cause: what its definition declares, plus what the REGISTERED actions of its
- * steps declare they emit (`ActionDef.emits`). A4 point (e): the cycle check must not trust the declared `emits`
- * alone, or a definition that leaves `emits` empty hides a loop between two workflows whose actions really do emit.
- */
-/**
  * Refuses a chain cycle at publish and at resume (A4 point (e)). The workflows it compares against are the chained
  * ones that are active OR PAUSED: a paused workflow can be resumed by one click, so leaving it out would let a cycle
  * go live without ever being refused — publish W2 while W1 is paused, then resume W1 (independent review,
@@ -373,6 +368,11 @@ export async function assertNoChainCycle(
     throw new ProblemError('bad_request', { errors: [{ field: 'emits', code: 'cycle' }] });
 }
 
+/**
+ * Every event type a workflow can cause: what its definition declares, plus what the REGISTERED actions of its
+ * steps declare they emit (`ActionDef.emits`). A4 point (e): the cycle check must not trust the declared `emits`
+ * alone, or a definition that leaves `emits` empty hides a loop between two workflows whose actions really do emit.
+ */
 export function emittedEventsOf(
   definition: Pick<WorkflowDefinition, 'steps' | 'emits'>,
   automation: AutomationRegistry,

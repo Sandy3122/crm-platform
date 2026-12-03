@@ -483,9 +483,19 @@ export async function scheduleSendSweep(
  */
 async function conversationCapHit(
   tx: TenantTx,
-  a: { conversationId: string; workflowId: string; now: Date; marketing: boolean },
+  a: {
+    conversationId: string;
+    workflowId: string;
+    now: Date;
+    marketing: boolean;
+    category: OutboundSend['category'];
+  },
 ): Promise<ConversationFlagCode | null> {
-  const hourly = a.marketing;
+  // Marketing, OR an automated free-text reply. The re-check of 2026-12-03 found that reading the effective category
+  // alone let an automated `reply` past the hourly rule, and a reply inside the 24-hour window is exactly the
+  // bot-loop `05e` §12.1 point 2 was written for. PADR-088 exempts a TRANSACTIONAL send and nothing else, so a reply
+  // keeps the tighter rule. No automated caller sends `reply` today; the rule is here before one does.
+  const hourly = a.marketing || a.category === 'reply';
   const r = await sql<{ hour: number; day: number }>`
     select
       count(*) filter (where workflow_id = ${a.workflowId}
@@ -603,6 +613,7 @@ export function createSendPath(deps: SendDeps): SendPath {
           now,
           // the effective category, never the caller's label (see `Checked.effectiveMarketing`)
           marketing: checked.effectiveMarketing,
+          category: req.category,
         });
         if (hit !== null) {
           await flagConversation(tx, checked.conversationId, hit, now);
