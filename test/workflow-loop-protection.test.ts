@@ -15,6 +15,7 @@ import { engineNoticeTasks } from '../src/modules/task/index.ts';
 import {
   type ActionExecutor,
   createWorkflowEngine,
+  DEFAULT_BREAKER,
   type EngineNotice,
   type EngineNotify,
   publishWorkflow,
@@ -228,6 +229,26 @@ describe('M6-07 the circuit breaker warns before it pauses', () => {
     expect(await auditOf(fx, 'workflow.breaker_tripped')).toHaveLength(0);
   });
 
+  // The independent review of 2026-12-03 found that "warn once EVER" passed every test. The marker must re-arm, or a
+  // workflow that floods again tomorrow warns nobody.
+  it('the warning comes again in the NEXT hour: the marker re-arms, it is not a one-off', async () => {
+    const fx = await fixture('soft-rearm');
+    await publish(fx);
+    notices.length = 0;
+    await act(fx, SOFT + 1);
+    expect(await auditOf(fx, 'workflow.breaker_warning')).toHaveLength(1);
+    // an hour and a minute later the rolling window is empty again, so the count climbs from zero
+    clock.advance(61 * 60 * 1000);
+    await act(fx, SOFT + 1);
+    expect(await auditOf(fx, 'workflow.breaker_warning')).toHaveLength(2);
+    expect(notices.map((n) => n.code)).toEqual([
+      'automation.breaker_soft_limit',
+      'automation.breaker_soft_limit',
+    ]);
+    // and the two notices have different keys, so each makes its own Task
+    expect(new Set(notices.map((n) => n.key)).size).toBe(2);
+  });
+
   it('reaching the hard cap pauses the workflow, audits the trip and tells people', async () => {
     const fx = await fixture('trip');
     const id = await publish(fx);
@@ -284,6 +305,7 @@ describe('M6-07 the circuit breaker warns before it pauses', () => {
         realSink(tx, {
           code: 'automation.breaker_soft_limit',
           workflowId: uuidv7(),
+          runId: uuidv7(),
           correlationId: uuidv7(),
           key: `wf_breaker_soft:repeat:${fx.tenantId}`,
           data: {},
@@ -293,6 +315,7 @@ describe('M6-07 the circuit breaker warns before it pauses', () => {
         realSink(tx, {
           code: 'automation.breaker_soft_limit',
           workflowId: uuidv7(),
+          runId: uuidv7(),
           correlationId: uuidv7(),
           key: `wf_breaker_soft:repeat:${fx.tenantId}`,
           data: {},
@@ -335,5 +358,12 @@ describe('M6-07 the circuit breaker warns before it pauses', () => {
     expect(AUTOMATION_CAPS.newWorkflowDays).toBe(7);
     expect(AUTOMATION_CAPS.perConversationPerHourPerWorkflow).toBe(1);
     expect(AUTOMATION_CAPS.perConversationPerDay).toBe(10);
+    // and the engine's own default breaker is built from them: the numbers are read, not copied (the independent
+    // review found this test could not fail)
+    expect(DEFAULT_BREAKER).toEqual({
+      fixedCapPerHour: AUTOMATION_CAPS.breakerFixedCapPerHour,
+      baselineMultiplier: AUTOMATION_CAPS.breakerBaselineMultiplier,
+      softFraction: AUTOMATION_CAPS.breakerSoftFraction,
+    });
   });
 });

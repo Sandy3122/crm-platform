@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type ActionExecutor,
   createWorkflowEngine,
+  type EngineNotice,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
@@ -193,6 +194,7 @@ const warningsOf = async (fx: Fx): Promise<number[]> =>
         .execute(),
     )
   ).map((r) => Number((r.data as { level: number }).level));
+const notices: EngineNotice[] = [];
 const actionLogCount = async (fx: Fx): Promise<number> =>
   (
     await t.db.withTenant(fx.tenantId, async ({ db }) =>
@@ -209,6 +211,11 @@ beforeAll(async () => {
     automation,
     executor,
     planFor: async () => ({ ...PLANS.plan1, automation_actions_month: planMax }),
+    // M6-07: where the engine's notices go. The real one makes an admin-alert Task; here they are collected, so a
+    // test can see that a tenant admin is told its budget is running out (independent review, 2026-12-03).
+    notify: async (_tx, n) => {
+      notices.push(n);
+    },
   });
   bus.subscribe({ consumer: 'm6d', eventTypes: Object.values(TRIGGERS), kind: 'workflow.event' });
 }, 60_000);
@@ -253,14 +260,29 @@ describe('U: the monthly automation allowance (M6-09)', () => {
     expect((await counterOf(a))[0]?.used).toBe('3');
   });
 
-  it('raises the 80, 95 and 100 percent warnings once each per month', async () => {
+  it('raises the 80, 95 and 100 percent warnings once each per month, and each one reaches a person', async () => {
     planMax = 20;
+    notices.length = 0;
     const fx = await fixture('warn');
     await publish(fx, TRIGGERS.short, 'send_message');
     for (let i = 0; i < 21; i++) await fire(fx, TRIGGERS.short);
     await drain();
     // 16 = 80 %, 19 = 95 %, 20 = 100 %; the 21st (still inside the 7-day grace) crosses nothing new
     expect(await warningsOf(fx)).toEqual([80, 95, 100]);
+    // M6-07 closed M6-09's open half: the warning is no longer only an audit row and a log line. One notice per
+    // level, each with its own key, so the Task module makes one Task per level and no more.
+    expect(notices.map((n) => n.code)).toEqual([
+      'automation.allowance_warning',
+      'automation.allowance_warning',
+      'automation.allowance_warning',
+    ]);
+    expect(notices.map((n) => n.data.level)).toEqual([80, 95, 100]);
+    expect(new Set(notices.map((n) => n.key)).size).toBe(3);
+    // ids and numbers only: no name and no text travels with a notice (PADR-053)
+    for (const n of notices) {
+      expect(Object.keys(n.data).sort()).toEqual(['level', 'limit']);
+      expect(n.runId).toMatch(/^[0-9a-f-]{36}$/);
+    }
     const c = await counterOf(fx);
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ used: '21', warned: 100 });

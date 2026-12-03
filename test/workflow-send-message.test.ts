@@ -63,8 +63,11 @@ let planMax = 10_000;
 
 // ---- the send path with its test-side ports (the consent port is the only fake that matters here) ----------------------
 // what the send path and the engine log goes to the privacy scan (proof A11): names, numbers and values must not show
+/** every log line this file writes, so a test can assert what was logged (and the privacy scan still sees it) */
+const logLines: string[] = [];
 const captureDestination = {
   write: (line: string) => {
+    logLines.push(line);
     recordLog(line);
     return true;
   },
@@ -987,6 +990,7 @@ describe('M6-07 the per-conversation cap', () => {
   });
 
   it('a second MARKETING message from the same workflow within the hour is dropped, flagged and the step is skipped', async () => {
+    logLines.length = 0;
     const w = await world('cap-hour-marketing', {
       templates: [
         { name: 'appointment_reminder', meta: 'UTILITY', platform: 'transactional' },
@@ -1027,6 +1031,16 @@ describe('M6-07 the per-conversation cap', () => {
     ]);
     expect((await flag(w, conv.id))?.automation_flag_code).toBe('automation_cap_hour');
     expect((await flag(w, conv.id))?.automation_flagged_at).not.toBeNull();
+    // and it is LOGGED: a reason code and the workflow id, nothing else (the criterion says "dropped, logged and
+    // flags the conversation"; the independent review found the log half unasserted)
+    const logged = logLines.filter((l) => l.includes('messaging.automation_cap')).map((l) => JSON.parse(l));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ level: 'warn', reason_code: 'automation_cap_hour' });
+    expect(logged[0].ref_id).toMatch(/^[0-9a-f-]{36}$/);
+    // no name, no number, no message text ever reaches a log line
+    expect(Object.keys(logged[0]).sort()).toEqual(
+      ['correlation_id', 'event', 'level', 'reason_code', 'ref_id', 'tenant_id', 'time'].sort(),
+    );
     // nobody is owed a Task for an offer, and the dropped send leaves no attempt row behind
     expect(await tasks(w)).toHaveLength(0);
     expect(await attempts(w)).toHaveLength(1);
@@ -1127,6 +1141,18 @@ describe('M6-07 the per-conversation cap', () => {
       async (tx) => (await listContactPoints(tx, a)).filter((x) => x.kind === 'phone')[0],
     );
     const digits = (point?.value ?? '').replace(/^\+/, '');
+    // this conversation is ALREADY over the daily cap: an automated send would be dropped here (the independent
+    // review found this test could not fail, because nothing had been sent to the conversation yet)
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      for (let i = 0; i < 12; i++) {
+        await sql`
+          insert into inbound.message_attempt
+            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+             created_at, updated_at)
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional', 'sent',
+                  ${'d'.repeat(32)}, ${uuidv7()}, ${conv.id}, ${clock.now()}, ${clock.now()})`.execute(tx.db);
+      }
+    });
     // three sends by hand, one after another, with no workflow id: the cap does not look at them
     for (let i = 0; i < 3; i++) {
       const res = await t.db.withTenant(w.tenantId, (tx) =>
