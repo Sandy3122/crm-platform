@@ -257,13 +257,74 @@ Isolation cases: the attempt table is tenant-scoped; another tenant's attempt is
   Also: the same execution key in two tenants gives two attempts (test).
 - **Not built here (named):** the real `send_message` action with template and category rules (M6-10; the test file holds its test double, which calls the real send path); the staff Task after an unknown outcome of a notification type (M6-12); the real action's use of the new `stepStillValid` port is already wired for any send that carries a workflow step's key.
 ## M6-07 Loop protection, completed
-Status: todo · Depends on: M6-04 · Migration: yes (counters) · Decisions: PADR-051 (`05d` 106-112), `05e` 320-324, owner item 8
+Status: BUILT 2026-12-03 on branch `m6-owner-answers` (Claude Code); its migration is in `migrations/current.sql`
+and waits for the owner's `db:commit` · Depends on: M6-04 · Migration: yes (the per-conversation cap's two columns,
+the soft-limit marker, the conversation flag; schema 45) · Decisions: PADR-051 (`05d` 106-112), `05e` 320-324
+(§12.1 points 1 and 2), owner item 8
 Steps: the six layers end to end: (1) origin rule (an `automation`-origin write never starts a workflow unless the target opted in); (2) opted-in chains stop at depth 3; (3) the publish-time cycle check derives emitted events from the **registered** actions, not from the declared `emits` (A4 (e)); (4) execution keys; (5) the breaker with a soft limit (warn) and a hard limit (pause plus audit) and the **first-7-days fixed cap** (200 per workflow per hour); (6) the **per-conversation cap** (1 automated message per workflow per conversation per hour, 10 per conversation per day; excess dropped, logged, conversation flagged). The platform counters read from `messaging_send_total` and the action log. One constants file; every number configurable by platform operations only.
-- [ ] Two workflows that feed each other stop at the origin rule; opted-in chains stop at depth 3. Evidence: tests on product code (A4).
-- [ ] A cycle through two registered actions is refused at publish even when `emits` is left empty. Evidence: test and mutation.
-- [ ] A runaway workflow is paused by the breaker, audited, and the tenant admin and platform operations are alerted. Evidence: test (A4 (f)).
-- [ ] The 11th automated message in a day to one conversation is dropped, logged and flags the conversation. Evidence: test.
-Isolation cases: counters are per tenant; a flood in tenant A never trips B's breaker. Reviewers: isolation-auditor, independent-reviewer.
+- [x] Two workflows that feed each other stop at the origin rule; opted-in chains stop at depth 3. Evidence: already
+      on product code before this task — `test/proofs/a4-workflow.test.ts` A4.4 ("A changes a field, which would start
+      B, which would start A: B never starts", which also asserts the two business events and their chain depths) and
+      A4.5 ("a chain of five starts runs only up to depth 3", plus "W4 at depth 4 does not act, but its stop is a run
+      (blocked, `chain_depth_exceeded`)"). Nothing was added here; the criterion is met by those tests.
+- [x] A cycle through two registered actions is refused at publish even when `emits` is left empty. Evidence:
+      `test/proofs/a4-workflow.test.ts` "refuses a loop between registered actions even when the definition declares
+      no emits (A4 (e))". Mutation: with the derivation in `emittedEventsOf` reduced to the declared `emits`, that
+      test fails (checked).
+- [x] A runaway workflow is paused by the breaker, audited, and the tenant admin and platform operations are alerted.
+      Evidence: `test/workflow-loop-protection.test.ts` — "crossing the soft limit (3 of 6 an hour) warns once, and
+      the actions still go", "more actions in the same hour add no second warning", "reaching the hard cap pauses the
+      workflow, audits the trip and tells people", "a notice reaches a person: the engine notice port makes one
+      admin-alert Task, and a repeat makes no second". Mutation: with the soft-limit branch disabled, four of the six
+      fail (checked). A4 (f) is closed for the breaker and its first-7-days cap.
+- [x] The 11th automated message in a day to one conversation is dropped, logged and flags the conversation.
+      Evidence: `test/workflow-send-message.test.ts` block "M6-07 the per-conversation cap" on the REAL send path —
+      "a second automated message from the same workflow to the same conversation within the hour is dropped, flagged
+      and left to staff", "the 11th automated message to one conversation in a day is dropped, whichever workflow
+      asks". Mutation: with the cap check disabled, both fail (checked).
+Isolation cases: counters are per tenant; a flood in tenant A never trips B's breaker. Evidence: "a flood in one
+tenant never warns or trips another tenant's workflow" (A paused, B still active, B has no warning row and one
+action), and "another tenant's automated sends to the same number never count against this conversation".
+Reviewers: isolation-auditor, migration-reviewer (both ran 2026-12-03; findings below), independent-reviewer (still owed).
+
+**Built, with the readings it needed (none changes an accepted decision):**
+- `src/platform/automation/limits.ts` is the one constants file the task asks for: the breaker's fixed cap (200/hour),
+  the baseline multiplier (10), the new soft fraction (0.8), the 7-day window, and the two conversation caps (1 per
+  workflow per conversation per hour, 10 per conversation per day). Platform operations only: no tenant setting and
+  no route reads or changes them, so a tenant can never raise its own flood limits. A test asserts the numbers, so a
+  change is a deliberate edit, not a drift.
+- **The soft limit** (`05e` §12.1 point 1 asks for the alert; the fraction is the mentor default): crossing it warns
+  and lets the action through; the hard cap still pauses. The hourly count is a rolling window and stays above the
+  threshold once crossed, so `platform.workflow.soft_warned_at` makes the warning once an hour instead of once per
+  action.
+- **The engine's notices now reach people** (`EngineDeps.notify`, an injected port; the platform engine may not
+  import a module). The API and the worker wire it to `engineNoticeTasks` in the Task module, which makes one
+  `admin_alert` Task whose title is the notice's fixed code — no name, no number, no message text. The breaker trip,
+  the breaker warning and M6-09's allowance warnings all use it. **This closes the open half of M6-09** (the notice
+  to the tenant admin was an audit row and a log line) and the "admins get the notice" half of M6-08 for the breaker;
+  a removed publisher still has no notice (named under M6-08, not built here).
+- **`ActionDef.emits` is now required**, exactly like `permissions`: an action names the event types it can cause or
+  says in `noEmitReason` why it causes none. The publish-time cycle check unions the definition's `emits` with the
+  registry's, so an empty `emits` list no longer hides a loop (A4 (e)). All four production actions cause no business
+  event today (a Task write and an assignment record a change-feed entry; a send records delivery states), and each
+  now says so in writing. A future `inquiry.assigned` or `message.delivered` event goes in that list.
+- **The per-conversation cap sits in the one send path** (`requestSend`), not in the engine: the send path is what
+  knows the conversation, and an action can therefore never go around the cap. It applies only when the request
+  carries `automationWorkflowId`, so a staff reply and every other send by a person are never capped. The counts are
+  read from the send attempts themselves (`workflow_id`, `wa_conversation_id`), not from a second counter table that
+  could disagree with them.
+- **Reading: the cap is checked when the send is REQUESTED, never again when it runs.** An attempt row is written
+  after the check, so a send can never block itself, and a dropped send leaves no row behind. Like the breaker and
+  the allowance it is soft: two sends requested in the same instant can both pass.
+- **Reading: the cap applies to transactional sends too** (`05e` §12.1 point 2 says "workflow message actions" and
+  names no exemption; its purpose is to stop a reply loop with an outside bot). A patient is never left without the
+  message, though: a dropped transactional send ends the run with `conversation_cap` and makes the visit's staff
+  Task, the same path a blocked send already took (PADR-048).
+- A send to a number with no conversation row yet is never capped: there is nothing to loop with.
+- `SUPPORTED_SCHEMA` is raised to `{min: 45, latest: 45}`: this build writes the new columns, which schema 44 does
+  not have, so it must not run against 44 (the same reasoning migration 000041 used).
+- **Not built here:** the hot-record alert (owner item 9, an operations item), and a screen for the conversation flag
+  (the inbox shows it when M6-18 or a later inbox task reads `automation_flagged_at`).
 
 ## M6-08 Permissions and the publish-time escalation rule
 Status: PARTIAL — the action-permission half, the operator rule and the audit proofs are built and tested on branch `m6-08-publish-permissions`; two halves are open and named below · Depends on: M6-03 · Migration: no · Decisions: PADR-051 (`05d` 133-138), 040
