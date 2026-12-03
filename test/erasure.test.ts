@@ -582,6 +582,73 @@ describe('what the erasure work must not delete, and what it must also clear', (
     expect(Object.keys(await scan([other]))).toContain('inbound.whatsapp_conversation');
   });
 
+  // Regression, M6-07 (found by the migration review and the isolation audit of 2026-12-03, before the migration was
+  // committed): `inbound.message_attempt.wa_conversation_id` points at `inbound.whatsapp_conversation`, which the
+  // erasure DELETES. With the foreign key's default NO ACTION the delete is refused for every conversation that has a
+  // send attempt, the whole erasure transaction rolls back, the work item dead-letters and the person's number stays
+  // in the inbound tables. The migration uses `on delete set null (wa_conversation_id)`; this test fails without it.
+  it('erases a number that has already been sent an automated message (the attempt is unlinked, not kept)', async () => {
+    const rec = await person(A, 'Sendhistory Veltrane');
+    await run(A, (c) => addContactPoint(c, rec.id, { kind: 'phone', value: '+971507770601' }));
+    const conn = await t.db.withConnector(A.tenantId, async (tx) => {
+      const route = await connectRoute(tx, 'whatsapp', 'wa-erasure-sent-A');
+      return createWhatsAppConnection(tx, {
+        routeId: route,
+        phoneNumberId: 'pn_erasure_sent_A',
+        displayPhone: '+971500000019',
+        wabaId: 'waba_erasure_sent_A',
+      });
+    });
+    const attemptId = uuidv7();
+    const workflowId = uuidv7();
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      const convo = await tx.db
+        .insertInto('inbound.whatsapp_conversation')
+        .values({
+          connection_id: conn,
+          contact_wa_id: '971507770601',
+          last_inbound_at: clock.now(),
+          window_expires_at: clock.now(),
+          updated_at: clock.now(),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await tx.db
+        .insertInto('inbound.message_attempt')
+        .values({
+          id: attemptId,
+          connection_id: conn,
+          category: 'transactional',
+          status: 'sent',
+          // the recipient is a 32-character hash on the attempt, never the number itself (PADR-053)
+          recipient_hash: 'ab'.repeat(16),
+          created_at: clock.now(),
+          updated_at: clock.now(),
+          workflow_id: workflowId,
+          wa_conversation_id: convo.id,
+        })
+        .execute();
+    });
+
+    await erase(A, rec.id);
+    await drain();
+    // the erasure finished: not retried, not dead-lettered
+    expect(await workState(A, rec.id)).toEqual(['done']);
+    // the number is gone from every inbound table
+    expect(await scan(['971507770601', 'Veltrane'])).toEqual({});
+    // the delivery history stays, unlinked from the conversation that no longer exists
+    const left = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.message_attempt')
+        .select(['status', 'workflow_id', 'wa_conversation_id'])
+        .where('id', '=', attemptId)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(left.status).toBe('sent');
+    expect(left.workflow_id).toBe(workflowId);
+    expect(left.wa_conversation_id).toBeNull();
+  });
+
   it('a merge that commits during the erasure cannot leave the duplicate behind (5 rounds)', async () => {
     for (let round = 0; round < 5; round++) {
       const keep = await person(A, `Race Keep Dravmoor ${round}`);
