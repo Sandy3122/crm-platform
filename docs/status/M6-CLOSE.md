@@ -115,7 +115,19 @@ pass when the two files are run alone (checked straight afterwards: 2 files, 35 
 five runs the M6-20 criterion rests on; the 22 consecutive runs taken earlier the same day were taken while the
 sweep's first load was still wrong, so they do not count.
 
-Still to run before the milestone is closed: ONE full `npm run ci`, which adds the knowledge index, the dependency
-audit, migrations-from-empty, the web build, the size limit, the Playwright browser gate and the privacy scan. **The
-browser gate must run in the main checkout, never in this worktree:** a symlinked `node_modules` makes Vite answer
-403 for files outside its root, so every browser test fails for a reason that is not the code (recorded 2026-11-30).
+**The same suite again at 17:34, with the last pending fix in place: 270 files, 4,637 tests, ALL passed in 134 s,
+no flake at all.** This is the better evidence; the 17:26 run above is kept only to show what the two load flakes look
+like. The A11 privacy scan ran in the same job straight after it (the capture folder is emptied at the start of every
+vitest run, so it cannot be run on its own): `covered app-log, metrics, traces, errors, postgres` /
+`NOT COVERED keycloak` / `OK`.
+
+**Every local gate is green on this branch:** `lint`, `typecheck`, `boundaries`, `check:repo`, `db-catalog`, the
+knowledge index, `security:audit` (`--audit-level=high`), the OpenAPI lint, migrations-from-empty, the full test
+suite, the web build (all JavaScript 528.1 kB of 550; entry 138.92 of 170 kB; CSS 13.43 of 50 kB) and the privacy
+scan.
+
+**ONE gate is still unrun: the Playwright browser gate** (`npx --workspace apps/web playwright test --grep-invert
+screenshots`). It **must run in the main checkout, never in this worktree:** a symlinked `node_modules` makes Vite
+answer 403 for files outside its root, so every browser test fails for a reason that is not the code (recorded
+2026-11-30). Nothing in M6 touched `apps/web`, so no browser behaviour changed on this branch, but the gate has not
+been run and is not being called green.
