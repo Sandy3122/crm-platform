@@ -115,6 +115,7 @@ export {
   type SearchRouteDeps,
 } from './search-routes.ts';
 export { MAX_SUGGESTIONS, registerContactSuggestRoutes } from './suggest-routes.ts';
+export { registerContactTagRoutes, type TagRouteDeps } from './tag-routes.ts';
 export {
   addContactTag,
   CONTACT_TAGS_CHANGED,

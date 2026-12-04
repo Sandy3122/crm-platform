@@ -21,6 +21,7 @@ import {
   registerContactRoutes,
   registerContactSearchRoutes,
   registerContactSuggestRoutes,
+  registerContactTagRoutes,
   registerErasureRoutes,
   registerMergeRoutes,
   registerRetentionRoutes,
@@ -361,6 +362,8 @@ export function composeApi(deps: {
     breakGlassAlert: breakGlass,
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
+  // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
+  registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
   // server's one rate limiter (60 searches a minute per user) and share one search telemetry (no search text)
   const searchMetrics = searchTelemetry(metrics, clock);
