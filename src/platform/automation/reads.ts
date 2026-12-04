@@ -341,3 +341,20 @@ export function catalogueOf(automation: AutomationRegistry): Catalogue {
   const guards = automation.guardNames();
   return { triggers: triggers.sort(byName), actions: actions.sort(byName), guards };
 }
+
+/**
+ * The live automations a Membership published (M6-08). When that person is removed their workflows keep running —
+ * the engine acts as the system, not as them — but the tenant's administrators have to know, because the publish
+ * escalation rule is checked again at every resume and a workflow nobody present published can no longer be
+ * resumed. Ids only: no name of the person, no name of the workflow.
+ */
+export async function liveWorkflowsPublishedBy(tx: TenantTx, membershipId: string): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    select distinct w.id
+      from platform.workflow w
+      join platform.workflow_version v on v.workflow_id = w.id and v.version = w.version
+     where v.published_by = ${membershipId}
+       and w.status in ('active', 'paused')
+     order by w.id`.execute(tx.db);
+  return r.rows.map((x) => x.id);
+}
