@@ -109,7 +109,387 @@ tags:
       system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
       Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
       404.
+  - name: Workflows
+    description: >
+      Tenant automations (PADR-051): a draft is written and edited freely, a publish makes an immutable version the
+      runs follow, and pause, resume and archive control what may start. Reading needs `workflows.view` tenant-wide;
+      writing needs `workflows.manage`, publishing `workflows.publish` (and `workflows.publish_chained` for a workflow
+      that may start another). Publishing also needs every permission the workflow's own actions need, so nobody can
+      make an automation do what they may not do by hand. A run says which RECORD it is about by id and nothing about
+      the person. Another tenant's workflow, version or run answers the same 404 as an unknown id.
 paths:
+  /v1/workflow-catalogue:
+    get:
+      operationId: getWorkflowCatalogue
+      tags: [Workflows]
+      summary: What a workflow may be built from
+      description: >
+        Needs `workflows.view`. The platform's catalogue - the triggers, actions and step guards a tenant may pick -
+        the same for every tenant. A tenant cannot add to it; nothing here is tenant data.
+      responses:
+        '200':
+          description: The catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowCatalogue' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows:
+    get:
+      operationId: listWorkflows
+      tags: [Workflows]
+      summary: List the tenant's workflows
+      description: Needs `workflows.view`. In creation order, oldest first; `status` narrows it.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, active, paused, archived] }
+      responses:
+        '200':
+          description: A page of workflows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createWorkflowDraft
+      tags: [Workflows]
+      summary: Create a workflow as a draft
+      description: >
+        Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it
+        is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never
+        free text and never personal data. A name already used in the tenant is 400.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraftCreate' }
+      responses:
+        '201':
+          description: The new workflow's id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}:
+    get:
+      operationId: getWorkflow
+      tags: [Workflows]
+      summary: One workflow, with its draft and its run counts
+      description: >
+        Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published;
+        `draft` is the version being written, or null. `run_counts` is how many runs are in each state.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The workflow
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workflow' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/draft:
+    put:
+      operationId: putWorkflowDraft
+      tags: [Workflows]
+      summary: Write the draft
+      description: >
+        Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. There is
+        no `If-Match`: the version number counts PUBLISHED versions and does not move when a draft changes, so an
+        ETag on it would promise a staleness check it cannot make. An archived workflow refuses the edit (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraft' }
+      responses:
+        '204': { description: Saved. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/publish:
+    post:
+      operationId: publishWorkflow
+      tags: [Workflows]
+      summary: Publish the draft as the next version
+      description: >
+        Needs `workflows.publish`, plus `workflows.publish_chained` when the draft may start other workflows, plus
+        every permission the draft's own actions need (the escalation rule). The publish is refused if the draft names
+        a field the publisher cannot read, a tag that was retired or deleted, or would close a loop of chained
+        workflows. `cancel_in_flight` ends the runs of the previous version instead of letting them finish.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                cancel_in_flight: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowPublished' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/pause:
+    post:
+      operationId: pauseWorkflow
+      tags: [Workflows]
+      summary: Pause a workflow
+      description: >
+        Needs `workflows.publish`. No new run starts and waiting runs hold at their next step. Only an active workflow
+        can be paused; anything else answers 404. A pause the circuit breaker made is not reachable from here.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Paused. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/resume:
+    post:
+      operationId: resumeWorkflow
+      tags: [Workflows]
+      summary: Resume a paused workflow
+      description: >
+        Needs `workflows.publish` and, again, every permission the workflow's actions need: resuming is publishing in
+        effect. The chain-cycle check runs again, because another chained workflow may have been published while this
+        one was paused. `woken_runs` is how many waiting runs were given a new due time.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Resumed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [woken_runs]
+                additionalProperties: false
+                properties:
+                  woken_runs: { type: integer }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/archive:
+    post:
+      operationId: archiveWorkflow
+      tags: [Workflows]
+      summary: Archive a workflow
+      description: >
+        Needs `workflows.publish`. Archiving is final - there is no way back - and it ends every waiting run of the
+        workflow at once. Only an active or paused workflow can be archived; anything else answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Archived. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/versions:
+    get:
+      operationId: listWorkflowVersions
+      tags: [Workflows]
+      summary: The published versions
+      description: >
+        Needs `workflows.view`. Newest first, without the definitions; read one version for its definition.
+        `published_by` is the Membership's id, or null for a system publish - never a name.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/WorkflowVersion' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/versions/{version}:
+    get:
+      operationId: getWorkflowVersion
+      tags: [Workflows]
+      summary: One published version, with its definition
+      description: Needs `workflows.view`. A version this workflow never had answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: version
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowVersion' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/runs:
+    get:
+      operationId: listWorkflowRuns
+      tags: [Workflows]
+      summary: The workflow's runs
+      description: >
+        Needs `workflows.view`. Newest first. A run carries the id of the record it is about and the codes of what
+        happened - never a name, a number or any message text.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: state
+          in: query
+          schema: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+      responses:
+        '200':
+          description: A page of runs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/runs/{run_id}:
+    get:
+      operationId: getWorkflowRun
+      tags: [Workflows]
+      summary: One run, with its step history
+      description: >
+        Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of
+        another workflow answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRun' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/locations:
     get:
       operationId: listLocations
@@ -10678,6 +11058,159 @@ components:
         morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    WorkflowDefinition:
+      type: object
+      required: [steps]
+      additionalProperties: false
+      description: >
+        The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a
+        wait, a wait on an anchor, or a condition. No free text and no personal data ever enters a definition.
+      properties:
+        steps:
+          type: array
+          maxItems: 20
+          items: { type: object, additionalProperties: true }
+    WorkflowSummary:
+      type: object
+      required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        status: { type: string, enum: [draft, active, paused, archived] }
+        version: { type: integer, description: 'The published version the runs follow; 0 = never published.' }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean, description: 'Whether a run may be started by another automation.' }
+        pause_reason: { type: [string, 'null'], enum: [manual, circuit_breaker, null] }
+        created_at: { type: string, format: date-time }
+        has_draft: { type: boolean }
+        draft_updated_at: { type: [string, 'null'], format: date-time }
+    Workflow:
+      allOf:
+        - $ref: '#/components/schemas/WorkflowSummary'
+        - type: object
+          required: [definition, draft]
+          properties:
+            definition:
+              oneOf:
+                - $ref: '#/components/schemas/WorkflowDefinition'
+                - type: 'null'
+            draft:
+              oneOf:
+                - $ref: '#/components/schemas/WorkflowDraft'
+                - type: 'null'
+            run_counts:
+              type: object
+              additionalProperties: { type: integer }
+    WorkflowPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkflowSummary' } }
+        next_cursor: { type: [string, 'null'] }
+    WorkflowDraft:
+      type: object
+      required: [trigger_event, definition]
+      additionalProperties: false
+      properties:
+        trigger_event: { type: string, minLength: 1, maxLength: 80 }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        allow_chained: { type: boolean, default: false }
+    WorkflowDraftCreate:
+      type: object
+      required: [name, trigger_event, definition]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        trigger_event: { type: string, minLength: 1, maxLength: 80 }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        allow_chained: { type: boolean, default: false }
+    WorkflowPublished:
+      type: object
+      required: [id, version, cancelled_runs]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        cancelled_runs: { type: integer, description: 'Runs of the previous version that were ended.' }
+    WorkflowVersion:
+      type: object
+      required: [version, trigger_event, allow_chained, content_hash, published_at, published_by]
+      additionalProperties: false
+      properties:
+        version: { type: integer }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean }
+        content_hash: { type: string, description: 'SHA-256 of the definition, so two versions can be compared.' }
+        published_at: { type: string, format: date-time }
+        published_by: { type: [string, 'null'], description: 'The Membership id, or null for a system publish.' }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+    WorkflowRun:
+      type: object
+      required: [id, workflow_id, workflow_version, entity_type, entity_id, state, reason, step_index, origin, chain_depth, anchor_value, deadline, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        workflow_id: { type: string, format: uuid }
+        workflow_version: { type: integer }
+        entity_type: { type: string }
+        entity_id: { type: string, format: uuid, description: 'The record the run is about. Its id only.' }
+        state: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+        reason: { type: [string, 'null'], description: 'Why it ended or blocked, as a code.' }
+        step_index: { type: integer }
+        origin: { type: string }
+        chain_depth: { type: integer }
+        anchor_value: { type: [string, 'null'], format: date-time }
+        deadline: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [step_id, outcome_code, created_at]
+            additionalProperties: false
+            properties:
+              step_id: { type: string }
+              outcome_code: { type: string }
+              created_at: { type: string, format: date-time }
+    WorkflowRunPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkflowRun' } }
+        next_cursor: { type: [string, 'null'] }
+    WorkflowCatalogue:
+      type: object
+      required: [triggers, actions, guards]
+      additionalProperties: false
+      properties:
+        triggers:
+          type: array
+          items:
+            type: object
+            required: [name, module, event_type, entity_type]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              module: { type: string }
+              event_type: { type: string }
+              entity_type: { type: string }
+        actions:
+          type: array
+          items:
+            type: object
+            required: [name, module, kind, permissions, entity_types]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              module: { type: string }
+              kind: { type: string }
+              permissions: { type: array, items: { type: string } }
+              entity_types: { type: array, items: { type: string } }
+        guards: { type: array, items: { type: string } }
     ContactTagDefinition:
       type: object
       required: [id, code, label, retired]
