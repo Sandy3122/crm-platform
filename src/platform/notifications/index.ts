@@ -142,7 +142,9 @@ export interface NotificationCtx {
   correlationId: string;
 }
 
-const bad = (field: string, code: string): never => {
+// annotated on the variable, not only on the arrow: that is what lets TypeScript see a `bad(...)` statement as the
+// end of the path, so the line after it knows the value it checked is there
+const bad: (field: string, code: string) => never = (field, code) => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
@@ -222,6 +224,14 @@ export async function setNotificationConfig(
   if (input.templateLanguage !== undefined && !/^[a-z]{2}(_[A-Z]{2})?$/.test(input.templateLanguage))
     bad('template_language', 'invalid');
   await ensureRow(c, def);
+  // A type that is already ON is a live sender. Changing its wording or its timing decides what reaches patients
+  // next, so it is the same act as switching it on and needs the same permission; `workflows.manage` alone is for a
+  // type that is still off. The row is locked first, as the switch-on does, so a change and a switch-on at the same
+  // moment cannot write two different live definitions (independent review of M6, 2026-12-04, finding M5).
+  await sql`select 1 from platform.notification_type where type_code = ${def.code} for update`.execute(
+    c.tx.db,
+  );
+  if ((await getNotificationType(c.tx, def.code))?.enabled) await c.access.require('workflows.publish');
   const now = c.clock.now();
   await c.tx.db
     .updateTable('platform.notification_type')
@@ -256,7 +266,13 @@ export async function setNotificationConfig(
   }
   // the live definition follows the configuration at once, so a type already on sends the new wording next time
   const state = (await getNotificationType(c.tx, def.code)) as NotificationTypeState;
-  if (state.enabled && state.workflowId) await writeSystemWorkflow(c, def, state);
+  if (state.enabled && state.workflowId) {
+    // the new wording has to pass the same template checks as the switch-on, or a change could put a marketing or
+    // unapproved template in front of patients without ever going near `switchNotificationOn`
+    if (!state.templateName || !state.templateLanguage) bad('template_name', 'required');
+    await assertTemplateUsable(c, state.templateName, state.templateLanguage);
+    await writeSystemWorkflow(c, def, state);
+  }
   await audit(c.tx, {
     actorType: c.actor.kind,
     actorId: c.actor.id,
@@ -422,6 +438,30 @@ async function writeSystemWorkflow(
 }
 
 /**
+ * The template a notification type sends under must be usable before a single patient can be reached by it: known,
+ * classed transactional, classified, and APPROVED by Meta. Checked at the switch-on AND on every change to a type
+ * that is already on, because that change rewrites the live definition (independent review of M6, 2026-12-04,
+ * finding M5). One place, so the two paths cannot drift.
+ */
+async function assertTemplateUsable(c: NotificationCtx, name: string, language: string): Promise<void> {
+  const template = await c.tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['effective_category', 'meta_status', 'awaiting_platform_category'])
+    .where('template_name', '=', name)
+    .where('language', '=', language)
+    .executeTakeFirst();
+  if (!template) bad('template_name', 'unknown_template');
+  // a marketing-classed template blocks the switch (PADR-062): a reminder sent as marketing is how a number gets
+  // blocked, and Meta's category wins when it is the stricter one (PADR-035/048)
+  if (template?.effective_category !== 'transactional') bad('template_name', 'template_is_marketing');
+  if (template?.awaiting_platform_category === true) bad('template_name', 'template_not_classified');
+  // and Meta must have APPROVED it (PADR-062, M6-12 criterion: "an approved, visit-category template"). A
+  // template still pending review cannot be sent: the provider refuses it, so the clinic would switch the type
+  // on, believe the patients are being told, and find out only from the 14-day report.
+  if (template?.meta_status !== 'APPROVED') bad('template_name', 'template_not_approved');
+}
+
+/**
  * Switch a type on from `startAt`. Refuses unless the wording is set, the old sender was confirmed off and the
  * template is not one Meta classes as marketing. Nothing is sent before T: the workflow's own steps check it.
  */
@@ -444,21 +484,7 @@ export async function switchNotificationOn(
   if (!state) throw new ProblemError('not_found');
   if (!state.templateName || !state.templateLanguage) bad('template_name', 'required');
   if (!state.oldSenderOffAt) bad('old_sender_off_at', 'required');
-  const template = await c.tx.db
-    .selectFrom('inbound.whatsapp_template')
-    .select(['effective_category', 'meta_status', 'awaiting_platform_category'])
-    .where('template_name', '=', state.templateName)
-    .where('language', '=', state.templateLanguage)
-    .executeTakeFirst();
-  if (!template) bad('template_name', 'unknown_template');
-  // a marketing-classed template blocks the switch (PADR-062): a reminder sent as marketing is how a number gets
-  // blocked, and Meta's category wins when it is the stricter one (PADR-035/048)
-  if (template?.effective_category !== 'transactional') bad('template_name', 'template_is_marketing');
-  if (template?.awaiting_platform_category === true) bad('template_name', 'template_not_classified');
-  // and Meta must have APPROVED it (PADR-062, M6-12 criterion: "an approved, visit-category template"). A
-  // template still pending review cannot be sent: the provider refuses it, so the clinic would switch the type
-  // on, believe the patients are being told, and find out only from the 14-day report.
-  if (template?.meta_status !== 'APPROVED') bad('template_name', 'template_not_approved');
+  await assertTemplateUsable(c, state.templateName, state.templateLanguage);
   const now = c.clock.now();
   const workflowId = await writeSystemWorkflow(c, def, state);
   await c.tx.db

@@ -688,6 +688,56 @@ describe('M6-12 the five types are protected system workflows, off by default', 
       ),
     ).rejects.toMatchObject({ code: expect.stringMatching(denied) });
   });
+
+  // Independent review of M6, 2026-12-04 (finding M5). A type that is already ON is a live sender: a change to its
+  // wording rewrites the live definition and decides what reaches patients next. It used to take `workflows.manage`
+  // and skip every template check the switch-on makes, so a member who may only edit drafts could put a marketing
+  // or unapproved template in front of patients without ever calling `switchNotificationOn`.
+  it('a change to a type that is ON needs workflows.publish, not workflows.manage', async () => {
+    const w = await world('live-change');
+    await switchOn(w, 'reminder', visitAt(1));
+    const editor = await addStaffMember(t.db, keys, {
+      tenantId: w.tenantId,
+      email: `m612-${++seq}.example@example.invalid`,
+    });
+    const e = { kind: 'membership' as const, id: editor.membershipId };
+    await grantPermissions(t.db, w.tenantId, e, ['workflows.view', 'workflows.manage']);
+    await expect(
+      t.db.withTenant(w.tenantId, (tx) =>
+        setNotificationConfig(nctx(w, tx, e), 'reminder', { offsetMinutes: -120 }),
+      ),
+    ).rejects.toMatchObject({ code: expect.stringMatching(/forbidden|permission/) });
+    // unchanged: the refusal is not a half-written change
+    expect((await typeOf(w, 'reminder'))?.offsetMinutes).toBe(-24 * 60);
+    // the same member may still set the wording of a type that is OFF
+    await t.db.withTenant(w.tenantId, (tx) =>
+      setNotificationConfig(nctx(w, tx, e), 'cancellation_notice', {
+        templateName: UTILITY,
+        templateLanguage: 'en',
+      }),
+    );
+    expect((await typeOf(w, 'cancellation_notice'))?.templateName).toBe(UTILITY);
+  });
+
+  it('a change to a type that is ON is refused for a marketing or unapproved template, as the switch-on is', async () => {
+    const w = await world('live-template');
+    await switchOn(w, 'reminder', visitAt(1));
+    for (const [what, template, code] of [
+      ['marketing', NEWS, 'template_is_marketing'],
+      ['not yet approved', PENDING, 'template_not_approved'],
+      ['unknown', 'no_such_template', 'unknown_template'],
+    ] as const) {
+      await refused(
+        asAdmin(w, (c) =>
+          setNotificationConfig(c, 'reminder', { templateName: template, templateLanguage: 'en' }),
+        ),
+        'template_name',
+        code,
+      );
+      // the live type still sends what it sent before: the refusal rolled the whole change back
+      expect((await typeOf(w, 'reminder'))?.templateName, what).toBe(UTILITY);
+    }
+  });
 });
 
 // ====================================================================================================================
