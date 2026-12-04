@@ -809,9 +809,8 @@ describe('M6-12 switching on: the recorded old-sender confirmation and a visit-c
     );
   });
 
-  // KNOWN GAP, written as the criterion reads ("an approved, visit-category template"): `it.fails` keeps the suite green
-  // while it is open and turns red the day the code refuses a template that Meta has not approved - then change it to `it`.
-  it.fails('KNOWN GAP: refused with a template that Meta has not approved (still pending)', async () => {
+  // Fixed 2026-12-04: switch-on now checks Meta's own status too, not only the platform classification.
+  it('refused with a template that Meta has not approved (still pending)', async () => {
     const w = await world('pending-template');
     await asAdmin(w, async (c) => {
       await setNotificationConfig(c, 'reminder', { templateName: PENDING, templateLanguage: 'en' });
@@ -1433,10 +1432,11 @@ describe('M6-12 reschedule notice, cancellation notice and the rebooked case (PA
     expect(await attemptCount(w)).toBe(1);
   });
 
-  // KNOWN DEFECT: the step hands the notice off, but pool a asks the engine's `stepStillValid` just before the provider
-  // is called, and that insists the attendee is still booked or confirmed - which a cancelled attendee never is. The
-  // send is dropped as `step_no_longer_valid` and the patient is never told. Change to `it` when the notice arrives.
-  it.fails('KNOWN DEFECT: the cancellation notice is actually delivered to the cancelled patient', async () => {
+  // Fixed 2026-12-04. Pool a asks the engine's `stepStillValid` just before the provider is called, and that check used
+  // to insist the attendee was still booked or confirmed - which a cancelled attendee never is, so the notice was
+  // dropped as `step_no_longer_valid` and the patient was never told. The seat is now judged against the state the
+  // run's own trigger event is about, so a cancellation notice accepts a cancelled seat and only that.
+  it('the cancellation notice is actually delivered to the cancelled patient', async () => {
     const w = await world('cancel-delivered');
     const a = await person(w, 'Latif Delivered');
     await switchOn(w, 'cancellation_notice', visitAt(0));

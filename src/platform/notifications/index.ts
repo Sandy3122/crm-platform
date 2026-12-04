@@ -425,6 +425,10 @@ export async function switchNotificationOn(
   // blocked, and Meta's category wins when it is the stricter one (PADR-035/048)
   if (template?.effective_category !== 'transactional') bad('template_name', 'template_is_marketing');
   if (template?.awaiting_platform_category === true) bad('template_name', 'template_not_classified');
+  // and Meta must have APPROVED it (PADR-062, M6-12 criterion: "an approved, visit-category template"). A
+  // template still pending review cannot be sent: the provider refuses it, so the clinic would switch the type
+  // on, believe the patients are being told, and find out only from the 14-day report.
+  if (template?.meta_status !== 'APPROVED') bad('template_name', 'template_not_approved');
   const now = c.clock.now();
   const workflowId = await writeSystemWorkflow(c, def, state);
   await c.tx.db
