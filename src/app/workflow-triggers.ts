@@ -26,6 +26,13 @@ const DAY = 86_400_000;
 const BOOKING_DROP_MS = 97 * DAY;
 /** Nothing about a brand-new Contact is worth doing a year later; a welcome message a week late is already odd. */
 const CONTACT_DROP_MS = 30 * DAY;
+/** An enquiry nobody answered for a month is a lost enquiry, not one to chase. */
+const INQUIRY_DROP_MS = 30 * DAY;
+/**
+ * What follows a visit runs long after it: the recall of T8 waits six months and then another fortnight, so a step
+ * of such a workflow stays worth running for a year and a half. A step with its own `dropAfterMs` overrides this.
+ */
+const AFTER_VISIT_DROP_MS = 550 * DAY;
 
 export function registerWorkflowTriggers(automation: AutomationRegistry): AutomationRegistry {
   automation.registerTrigger({
@@ -74,5 +81,38 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
     idempotencyKey: 'run_step_anchor',
     onLateEvent: 'start',
   });
+  // ---- the triggers the starter automations need (M6-14) -------------------------------------------------------
+  automation.registerTrigger({
+    name: 'inquiry_created',
+    module: 'inquiries',
+    eventType: 'inquiry.created',
+    entityType: 'inquiry',
+    // the Inquiry's own state is re-read by every step; a merging or held Contact behind it stops the write there
+    guards: ['contact_not_merging'],
+    expiry: { dropAfterMs: INQUIRY_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    // a creator: the enquiry exists and still wants an answer, so a late event must still start the chase
+    onLateEvent: 'start',
+  });
+  // The three attendance moves, as events about the VISIT (src/platform/booking/commands.ts): what follows a visit
+  // (a check-in, a review request, a recall) needs the visit's Location, time and attendees, which a seat row has
+  // not got. All three are transitions: the seat has moved on, so a late event acts on nothing.
+  for (const [name, eventType] of [
+    ['attendee_attended', 'attendance.attended'],
+    ['attendee_no_show', 'attendance.no_show'],
+    ['attendee_seat_cancelled', 'attendance.seat_cancelled'],
+  ] as const) {
+    automation.registerTrigger({
+      name,
+      module: 'scheduling',
+      eventType,
+      entityType: 'booking',
+      // NOT `booking_active`: all three are about a visit that is over or a seat that is gone
+      guards: ['not_rebooked'],
+      expiry: { dropAfterMs: AFTER_VISIT_DROP_MS },
+      idempotencyKey: 'run_step_anchor',
+      onLateEvent: 'skip',
+    });
+  }
   return automation;
 }
