@@ -6,7 +6,7 @@
 // as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, Clock, Lock, Send, UserRoundSearch } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, Clock, Ellipsis, Lock, Send, UserRoundSearch } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
@@ -582,9 +582,6 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               {t('inbox.resolve', 'Resolve')}
             </Button>
           )}
-          <Button size="sm" variant="outline" data-action="sent-twice" onPress={() => setSentTwice(true)}>
-            {t('inbox.sentTwice.open', 'Sent twice')}
-          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -596,6 +593,27 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             <Icon icon={CalendarPlus} name="CalendarPlus" className="size-4" />
             {bookTitle()}
           </Button>
+          <DropdownMenu>
+            <Button
+              size="sm"
+              variant="outline"
+              data-action="more"
+              aria-label={t('inbox.more', 'More actions')}
+            >
+              <Icon icon={Ellipsis} name="Ellipsis" className="size-4" />
+            </Button>
+            <DropdownMenuContent
+              aria-label={t('inbox.more.menu', 'More actions')}
+              placement="bottom end"
+              onAction={(key) => {
+                if (key === 'sent-twice') setSentTwice(true);
+              }}
+            >
+              <DropdownMenuItem id="sent-twice" data-action="sent-twice">
+                {t('inbox.sentTwice.open', 'Report a message sent twice')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
