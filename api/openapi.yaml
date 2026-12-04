@@ -938,7 +938,7 @@ paths:
       description: >
         Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is
         permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the
-        list is 400, and the plan's cap on tags is 429 `plan_limit_reached`.
+        list is 400, and the plan's cap on tags is 403 `plan_limit_reached`.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8468,7 +8468,7 @@ paths:
       summary: Put a tag on a Contact
       description: >
         Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes
-        nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 429
+        nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 403
         `plan_limit_reached`.
       parameters:
         - name: id
