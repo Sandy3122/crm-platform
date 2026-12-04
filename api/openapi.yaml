@@ -512,7 +512,9 @@ paths:
       description: >
         Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it
         is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never
-        free text and never personal data. A name already used in the tenant is 400.
+        free text and never personal data. A name already used in the tenant is 400 (`errors[].code` `duplicate`).
+        Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard
+        message is named - and are refused with 400 `errors[].code` `name_reserved`.
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'

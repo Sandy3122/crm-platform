@@ -247,7 +247,7 @@ export interface paths {
         put?: never;
         /**
          * Create a workflow as a draft
-         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. A name already used in the tenant is 400.
+         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
          */
         post: operations["createWorkflowDraft"];
         delete?: never;
@@ -528,7 +528,7 @@ export interface paths {
         put?: never;
         /**
          * Add a tag to the tenant's list
-         * @description Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the list is 400, and the plan's cap on tags is 429 `plan_limit_reached`.
+         * @description Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the list is 400, and the plan's cap on tags is 403 `plan_limit_reached`.
          */
         post: operations["createContactTag"];
         delete?: never;
@@ -4164,7 +4164,7 @@ export interface paths {
         get?: never;
         /**
          * Put a tag on a Contact
-         * @description Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 429 `plan_limit_reached`.
+         * @description Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 403 `plan_limit_reached`.
          */
         put: operations["addTagToContact"];
         post?: never;

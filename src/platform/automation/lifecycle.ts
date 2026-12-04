@@ -63,6 +63,14 @@ async function assertNotSystem(tx: TenantTx, workflowId: string): Promise<void> 
     throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'system_workflow' }] });
 }
 
+/**
+ * The platform's own namespace for workflow names. The system workflow behind each standard message is named
+ * `notification:<code>` (M6-12), and a name is unique per tenant, so a tenant workflow in this namespace would make
+ * the switch-on of that standard message fail on the unique index - a database error, not an answer - and the
+ * automations list would show two rows with the same name and no way to tell them apart.
+ */
+export const SYSTEM_WORKFLOW_NAME_PREFIX = 'notification:';
+
 /** A brand-new workflow, in `draft`, with no live definition and no pinned version yet: it can never run until
  *  `publishDraft` is called. `version` starts at 0 (not the column default 1) so the first publish becomes
  *  version 1, the same numbering a republish produces for version 2 and onward. */
@@ -73,6 +81,9 @@ export async function createDraft(
   input: { name: string; triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
 ): Promise<{ id: string }> {
   await deps.access.require('workflows.manage');
+  // Refused where the name is chosen, which is where it can still be changed (see SYSTEM_WORKFLOW_NAME_PREFIX)
+  if (input.name.trim().toLowerCase().startsWith(SYSTEM_WORKFLOW_NAME_PREFIX))
+    throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'name_reserved' }] });
   // Validated at draft time too, not only at publish (isolation-auditor, 2026-11-28): a draft is still
   // tenant data under RLS, but 000008's rule — step parameters are catalogue codes, never free text or
   // personal data — must hold for every definition this table stores, draft or published.
