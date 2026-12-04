@@ -35,6 +35,7 @@ import { treatedContactIds } from '../../platform/relationship/index.ts';
 import { activeHold, ledgerEntry, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { indexContact } from './search-index.ts';
+import { carriesNotTag, carriesTag } from './tag-filter.ts';
 
 /** Who is acting (the audit row's actor and correlation id). */
 export type Actor = Pick<AuditInput, 'actorType' | 'actorId' | 'correlationId'>;
@@ -735,6 +736,10 @@ export async function listContacts(
     limit: number;
     locations: 'all' | string[];
     treating?: { membershipId: string; now: Date } | null;
+    /** only Contacts that carry this tag (PADR-086 point 8: a saved view filtered by a tag IS a "list") */
+    tag?: string;
+    /** only Contacts that do NOT carry this tag */
+    withoutTag?: string;
   },
 ): Promise<ContactRecord[]> {
   const locations = q.locations;
@@ -748,6 +753,9 @@ export async function listContacts(
     .orderBy('id')
     .limit(q.limit);
   if (q.after) query = query.where('id', '>', q.after);
+  // the tag tests go into this statement, next to the reach, so a page is never thinned out after it was counted
+  if (q.tag) query = query.where(carriesTag(q.tag, 'contact.contact.id'));
+  if (q.withoutTag) query = query.where(carriesNotTag(q.withoutTag, 'contact.contact.id'));
   if (locations !== 'all') {
     query = query.where((eb) =>
       eb.or([

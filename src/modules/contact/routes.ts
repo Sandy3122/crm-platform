@@ -327,7 +327,7 @@ export function registerContactRoutes(
   const erasedProblem = (p: PipelineContext, rec: ContactRecord): Promise<ProblemError> =>
     sharedErasedProblem(p.tx, clock, rec.id);
 
-  app.get<{ Querystring: { limit?: number; cursor?: string } }>(
+  app.get<{ Querystring: { limit?: number; cursor?: string; tag?: string; without_tag?: string } }>(
     '/v1/contacts',
     {
       schema: {
@@ -337,6 +337,10 @@ export function registerContactRoutes(
           properties: {
             limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
             cursor: { type: 'string', minLength: 1, maxLength: 200 },
+            // the tag filter (PADR-086 point 8): the id only, never a label, so no tenant text goes in a URL. A tag
+            // this tenant does not have answers like an empty list, the same as an id that does not exist.
+            tag: { type: 'string', format: 'uuid' },
+            without_tag: { type: 'string', format: 'uuid' },
           },
         },
         response: {
@@ -366,6 +370,8 @@ export function registerContactRoutes(
           limit: limit + 1,
           locations: scope === 'all' ? 'all' : scope === 'none' ? [] : scope.locationIds,
           treating,
+          ...(req.query.tag ? { tag: req.query.tag } : {}),
+          ...(req.query.without_tag ? { withoutTag: req.query.without_tag } : {}),
         });
         const page = rows.slice(0, limit);
         const defs = await listFieldDefinitions(p.tx, 'contact');
