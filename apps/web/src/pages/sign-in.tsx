@@ -249,6 +249,15 @@ export function Component() {
                 {t('signIn.code.otherAddress', 'Use another address')}
               </Button>
             </div>
+            {/* The same hint for everyone, whether or not the address is a staff account: it must not tell a
+                stranger which addresses exist (PADR-071). It gives a person whose code never arrives — spam
+                folder, or a sender that failed — somewhere to go. */}
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t(
+                'signIn.code.help',
+                'Did not get a code? Check your spam folder, or ask your administrator whether your address is set up here.',
+              )}
+            </p>
           </form>
         )}
 
