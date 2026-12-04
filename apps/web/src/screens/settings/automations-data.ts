@@ -102,6 +102,21 @@ export function useCatalogue(enabled = true) {
   });
 }
 
+/**
+ * The tenant's own tag list (PADR-086), read for the tag steps and the tag conditions. Retired tags are included,
+ * because a step that REMOVES a retired tag is still allowed; the editor marks them.
+ */
+export function useContactTagList() {
+  return useQuery({
+    queryKey: ['contact-tags', 'all'],
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () =>
+      (await unwrap(await api().GET('/v1/contact-tags', { params: { query: { include_retired: true } } })))
+        .data,
+  });
+}
+
 /* ---- writes ---- */
 
 /** The words of a refusal the shared ones do not cover; null means the shared words are right. */
@@ -135,11 +150,35 @@ export function refusalWords(error: ApiError): string | null {
 
 type ApiResult<W> = { data?: W; error?: unknown; response: Response };
 
-/** One write of these screens. `also` names other query keys to read again after it (the list, the versions). */
+/** A refusal of a definition: the field the server named and its code (RFC 9457 `errors`). */
+export interface RefusedField {
+  readonly field: string;
+  readonly code: string;
+}
+
+/** The `errors` of a problem body, as the pairs the editor words. Nothing else of the body is read. */
+export function refusedFields(body: unknown): RefusedField[] {
+  const errors = (body as { errors?: unknown } | null)?.errors;
+  if (!Array.isArray(errors)) return [];
+  const out: RefusedField[] = [];
+  for (const e of errors) {
+    const field = (e as { field?: unknown })?.field;
+    const code = (e as { code?: unknown })?.code;
+    if (typeof field === 'string' && typeof code === 'string') out.push({ field, code });
+  }
+  return out;
+}
+
+/**
+ * One write of these screens. `also` names other query keys to read again after it (the list, the versions).
+ * `onRefused` receives the field-and-code pairs of a refused definition, so the editor can say each one in its own
+ * words next to the steps instead of showing one flat sentence.
+ */
 export function useAutomationWrite<B extends object, W>(opts: {
   call: (body: B, headers: WriteHeaders) => Promise<ApiResult<W>>;
   also?: readonly (readonly unknown[])[];
   place?: (field: string) => string | null;
+  onRefused?: (errors: RefusedField[]) => void;
 }) {
   return useWrite<B, W>({
     resource: ROOT,
@@ -147,7 +186,11 @@ export function useAutomationWrite<B extends object, W>(opts: {
     ...(opts.also ? { also: opts.also } : {}),
     place: opts.place ?? (() => null),
     messageFor: refusalWords,
-    send: opts.call,
+    send: async (body, headers) => {
+      const result = await opts.call(body, headers);
+      opts.onRefused?.(result.response.ok ? [] : refusedFields(result.error));
+      return result;
+    },
   });
 }
 

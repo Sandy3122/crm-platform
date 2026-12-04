@@ -1,0 +1,482 @@
+// The step rules of the automation editor (M6-17): reading a definition into a list the editor can hold, writing it
+// back, moving steps, and saying in plain words what each step will do and when. Pure functions only - no React, no
+// network - so the wording and the ordering are tested on their own (automations-steps.test.ts).
+//
+// Two rules the whole editor rests on:
+//   * A definition carries CODES, numbers and ids, never free text and never personal data (PADR-051 `05d`; the
+//     server refuses anything else). So every control here picks from a list or takes a number.
+//   * A step this version of the screen does not understand is KEPT AS IT IS (`raw`), shown as such and written back
+//     unchanged. A newer automation is never silently emptied by an older screen.
+import { t } from '@/records/t';
+
+export const HOUR_MS = 3_600_000;
+export const DAY_MS = 24 * HOUR_MS;
+/** The anchor the engine offers (src/platform/automation/engine.ts ANCHORS): the start of the visit. */
+export const ANCHOR = 'booking.starts_at';
+/** A step id: lower case, digits and underscores (the engine's CODE pattern). */
+const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
+
+/**
+ * The option lists of an action's parameters. They mirror the server (src/app/workflow-messaging.ts,
+ * src/app/workflow-tags.ts, src/modules/task/automation.ts): keep them in step when one of those changes. The server
+ * is still the authority - a value it does not accept comes back as a refusal in words, never as a silent save.
+ */
+export const MESSAGE_CATEGORIES = ['transactional', 'marketing'] as const;
+export const RECIPIENT_SETS = ['active', 'cancelled', 'attended'] as const;
+export const APPROVED_VARIABLE_FIELDS = [
+  'first_name',
+  'appointment_date',
+  'appointment_time',
+  'location_name',
+] as const;
+export const TAG_OPERATIONS = ['add', 'remove'] as const;
+/** The code of a task type or of a staff notice: a code, not a sentence (the contract's own pattern). */
+export const TYPE_CODE = /^[a-z][a-z0-9_.:-]{0,63}$/;
+export const MAX_DUE_HOURS = 24 * 90;
+
+/* ---- the step model ---- */
+
+export interface WaitStep {
+  id: string;
+  type: 'wait_anchor';
+  anchor: string;
+  offsetMs: number;
+}
+export interface ActionStep {
+  id: string;
+  type: 'action';
+  action: string;
+  guards: string[];
+  params: Record<string, string>;
+  dropAfterMs?: number;
+}
+export type ConditionStep =
+  | { id: string; type: 'condition'; kind: 'business_hours'; when: 'open' | 'closed' }
+  | { id: string; type: 'condition'; kind: 'contact_tag'; tag: string; has: boolean }
+  | {
+      id: string;
+      type: 'condition';
+      kind: 'field';
+      field: string;
+      op: string;
+      value?: string | number | boolean;
+    };
+/** A step made by a newer version of the product: kept exactly as it came and written back unchanged. */
+export interface RawStep {
+  id: string;
+  type: 'raw';
+  raw: Record<string, unknown>;
+}
+export type EditorStep = WaitStep | ActionStep | ConditionStep | RawStep;
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** One step of a stored definition, as the editor holds it. Anything unexpected becomes a `raw` step. */
+export function readStep(raw: Record<string, unknown>, index: number): EditorStep {
+  const id = str(raw.id) ?? `step_${index + 1}`;
+  if (raw.type === 'wait_anchor' && typeof raw.offsetMs === 'number') {
+    return { id, type: 'wait_anchor', anchor: str(raw.anchor) ?? ANCHOR, offsetMs: raw.offsetMs };
+  }
+  if (raw.type === 'action' && str(raw.action) !== undefined) {
+    const params: Record<string, string> = {};
+    for (const [k, v] of Object.entries((raw.params ?? {}) as Record<string, unknown>)) {
+      if (typeof v === 'string') params[k] = v;
+    }
+    const guards = Array.isArray(raw.guards)
+      ? raw.guards.filter((g): g is string => typeof g === 'string')
+      : [];
+    return {
+      id,
+      type: 'action',
+      action: str(raw.action) ?? '',
+      guards,
+      params,
+      ...(typeof raw.dropAfterMs === 'number' ? { dropAfterMs: raw.dropAfterMs } : {}),
+    };
+  }
+  if (raw.type === 'condition') {
+    if (raw.kind === 'business_hours' && (raw.when === 'open' || raw.when === 'closed')) {
+      return { id, type: 'condition', kind: 'business_hours', when: raw.when };
+    }
+    if (raw.kind === 'contact_tag' && str(raw.tag) !== undefined) {
+      return { id, type: 'condition', kind: 'contact_tag', tag: str(raw.tag) ?? '', has: raw.has !== false };
+    }
+    if (raw.kind === 'field' && str(raw.field) !== undefined && str(raw.op) !== undefined) {
+      const value = raw.value;
+      return {
+        id,
+        type: 'condition',
+        kind: 'field',
+        field: str(raw.field) ?? '',
+        op: str(raw.op) ?? '',
+        ...(typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+          ? { value }
+          : {}),
+      };
+    }
+  }
+  return { id, type: 'raw', raw };
+}
+
+export function readSteps(definition: { steps: Record<string, unknown>[] } | null | undefined): EditorStep[] {
+  return (definition?.steps ?? []).map((s, i) => readStep(s, i));
+}
+
+/** Back to what the API stores. A `raw` step goes back byte for byte; nothing is added to any step. */
+export function writeStep(step: EditorStep): Record<string, unknown> {
+  if (step.type === 'raw') return step.raw;
+  if (step.type === 'wait_anchor') {
+    return { id: step.id, type: 'wait_anchor', anchor: step.anchor, offsetMs: step.offsetMs };
+  }
+  if (step.type === 'action') {
+    return {
+      id: step.id,
+      type: 'action',
+      action: step.action,
+      ...(step.guards.length > 0 ? { guards: step.guards } : {}),
+      ...(Object.keys(step.params).length > 0 ? { params: step.params } : {}),
+      ...(step.dropAfterMs !== undefined ? { dropAfterMs: step.dropAfterMs } : {}),
+    };
+  }
+  if (step.kind === 'business_hours') {
+    return { id: step.id, type: 'condition', kind: 'business_hours', when: step.when };
+  }
+  if (step.kind === 'contact_tag') {
+    return { id: step.id, type: 'condition', kind: 'contact_tag', tag: step.tag, has: step.has };
+  }
+  return {
+    id: step.id,
+    type: 'condition',
+    kind: 'field',
+    field: step.field,
+    op: step.op,
+    ...(step.value !== undefined ? { value: step.value } : {}),
+  };
+}
+
+export const writeSteps = (steps: readonly EditorStep[]): Record<string, unknown>[] => steps.map(writeStep);
+
+/* ---- adding, moving, removing ---- */
+
+/** A new step id that is not in use: `wait_2`, `send_3`. Ids are codes and never say anything about a person. */
+export function freeId(prefix: string, steps: readonly EditorStep[]): string {
+  const used = new Set(steps.map((s) => s.id));
+  if (CODE.test(prefix) && !used.has(prefix)) return prefix;
+  for (let n = 2; n < 1000; n += 1) {
+    const id = `${prefix}_${n}`;
+    if (!used.has(id)) return id;
+  }
+  return `${prefix}_${Date.now()}`;
+}
+
+export type NewStepKind = 'wait' | 'action' | 'business_hours' | 'contact_tag';
+
+/** A step with the safest defaults: nothing is set that the person has not chosen. */
+export function newStep(kind: NewStepKind, steps: readonly EditorStep[], firstAction: string): EditorStep {
+  switch (kind) {
+    case 'wait':
+      return { id: freeId('wait', steps), type: 'wait_anchor', anchor: ANCHOR, offsetMs: -DAY_MS };
+    case 'action':
+      return { id: freeId('step', steps), type: 'action', action: firstAction, guards: [], params: {} };
+    case 'business_hours':
+      return { id: freeId('open_hours', steps), type: 'condition', kind: 'business_hours', when: 'open' };
+    case 'contact_tag':
+      return { id: freeId('has_tag', steps), type: 'condition', kind: 'contact_tag', tag: '', has: true };
+  }
+}
+
+/** The list with one step moved by `delta` (-1 up, +1 down). Out of range: the same list, unchanged. */
+export function moveStep(steps: readonly EditorStep[], index: number, delta: number): EditorStep[] {
+  const to = index + delta;
+  if (index < 0 || index >= steps.length || to < 0 || to >= steps.length) return [...steps];
+  const out = [...steps];
+  const [moved] = out.splice(index, 1);
+  if (!moved) return [...steps];
+  out.splice(to, 0, moved);
+  return out;
+}
+
+export const removeStep = (steps: readonly EditorStep[], index: number): EditorStep[] =>
+  steps.filter((_, i) => i !== index);
+
+export const replaceStep = (steps: readonly EditorStep[], index: number, step: EditorStep): EditorStep[] =>
+  steps.map((s, i) => (i === index ? step : s));
+
+/* ---- plain words ---- */
+
+/** A length of time in whole units: "2 hours", "7 days", "30 minutes". */
+export function durationWords(ms: number): string {
+  const abs = Math.abs(ms);
+  if (abs === 0) return t('automations.wait.none', 'no time');
+  if (abs % DAY_MS === 0) {
+    const days = abs / DAY_MS;
+    return days === 1
+      ? t('automations.wait.day', '1 day')
+      : t('automations.wait.days', '{count} days', { count: days });
+  }
+  if (abs % HOUR_MS === 0) {
+    const hours = abs / HOUR_MS;
+    return hours === 1
+      ? t('automations.wait.hour', '1 hour')
+      : t('automations.wait.hours', '{count} hours', { count: hours });
+  }
+  const minutes = Math.round(abs / 60_000);
+  return minutes === 1
+    ? t('automations.wait.minute', '1 minute')
+    : t('automations.wait.minutes', '{count} minutes', { count: minutes });
+}
+
+/** The wait, said as a clinic would say it: "2 hours before the visit starts". */
+export function waitWords(step: WaitStep): string {
+  if (step.offsetMs === 0) return t('automations.wait.atStart', 'When the visit starts');
+  return step.offsetMs < 0
+    ? t('automations.wait.before', 'Wait until {time} before the visit starts', {
+        time: durationWords(step.offsetMs),
+      })
+    : t('automations.wait.after', 'Wait until {time} after the visit starts', {
+        time: durationWords(step.offsetMs),
+      });
+}
+
+/** The guards the engine and the modules register, said as the check they make. */
+const GUARDS: Record<string, () => string> = {
+  booking_active: () => t('automations.guard.booking_active', 'only while the visit is still on'),
+  not_rebooked: () => t('automations.guard.not_rebooked', 'only if the visit has not been moved'),
+  record_state: () => t('automations.guard.record_state', 'only while the record is still open'),
+  contact_not_merging: () =>
+    t('automations.guard.contact_not_merging', 'not while the person is being merged'),
+  contact_not_held: () => t('automations.guard.contact_not_held', 'not while the person is held for staff'),
+  contact_marketing_allowed: () =>
+    t('automations.guard.contact_marketing_allowed', 'only if the person allows marketing messages'),
+};
+
+export function guardWords(code: string): string {
+  const known = GUARDS[code];
+  return known ? known() : code.replace(/_/g, ' ');
+}
+
+/* ---- the parameters, in words ---- */
+
+const CATEGORY_WORDS: Record<string, () => string> = {
+  transactional: () => t('automations.category.transactional', 'about a visit'),
+  marketing: () => t('automations.category.marketing', 'marketing'),
+};
+const RECIPIENT_WORDS: Record<string, () => string> = {
+  active: () => t('automations.recipients.active', 'the people still booked'),
+  cancelled: () => t('automations.recipients.cancelled', 'the people who cancelled'),
+  attended: () => t('automations.recipients.attended', 'the people who attended'),
+};
+const VARIABLE_WORDS: Record<string, () => string> = {
+  first_name: () => t('automations.variable.first_name', 'first name'),
+  appointment_date: () => t('automations.variable.appointment_date', 'date of the visit'),
+  appointment_time: () => t('automations.variable.appointment_time', 'time of the visit'),
+  location_name: () => t('automations.variable.location_name', 'name of the Location'),
+};
+
+export const categoryWords = (code: string): string => CATEGORY_WORDS[code]?.() ?? code;
+export const recipientWords = (code: string): string => RECIPIENT_WORDS[code]?.() ?? code;
+export const variableWords = (code: string): string => VARIABLE_WORDS[code]?.() ?? code;
+
+/* ---- what the refusals mean ---- */
+
+/**
+ * The server refuses a definition with a field and a code (RFC 9457, `validateDefinition` and the publish check).
+ * This turns the pair into a sentence. An unknown pair still says which part was refused, so nothing is swallowed.
+ */
+export function definitionErrorWords(field: string, code: string): string {
+  const pairs: Record<string, () => string> = {
+    'steps:required': () =>
+      t('automations.invalid.stepsRequired', 'An automation needs at least one step before it can be saved.'),
+    'steps:too_many': () =>
+      t('automations.invalid.stepsTooMany', 'There are more steps than one automation is allowed.'),
+    'steps.id:invalid': () =>
+      t('automations.invalid.stepId', 'Two steps have the same name, or a step name is not allowed.'),
+    'steps.type:unknown': () => t('automations.invalid.stepType', 'One step is of a kind nobody knows.'),
+    'steps.anchor:unknown': () =>
+      t('automations.invalid.anchor', 'The wait is measured from something this automation cannot use.'),
+    'steps.offset_ms:invalid': () =>
+      t('automations.invalid.offset', 'A wait can be at most a year before or after the visit.'),
+    'steps.action:unknown': () =>
+      t('automations.invalid.actionUnknown', 'One step does something nobody knows.'),
+    'steps.action:not_registered': () =>
+      t('automations.invalid.actionNotRegistered', 'One step does something this system cannot do yet.'),
+    'steps.action:not_for_this_record': () =>
+      t(
+        'automations.invalid.actionWrongRecord',
+        'One step cannot be used with what starts this automation: it only works on another kind of record.',
+      ),
+    'steps.guards:unknown': () => t('automations.invalid.guards', 'One step names a check nobody knows.'),
+    'steps.drop_after_ms:invalid': () =>
+      t('automations.invalid.dropAfter', '"Give up after" must be at least a minute and at most a year.'),
+    'steps.params:invalid': () =>
+      t('automations.invalid.params', 'One step has a setting that is not allowed here.'),
+    'steps.params:template_required': () =>
+      t('automations.invalid.templateRequired', 'A message step needs a template.'),
+    'steps.params:language_required': () =>
+      t('automations.invalid.languageRequired', 'A message step needs a language.'),
+    'steps.params:category_invalid': () =>
+      t(
+        'automations.invalid.categoryInvalid',
+        'A message step must say whether it is about a visit or marketing.',
+      ),
+    'steps.params:recipients_invalid': () =>
+      t('automations.invalid.recipientsInvalid', 'A message step names people it cannot reach.'),
+    'steps.params:reply_buttons_invalid': () =>
+      t(
+        'automations.invalid.replyButtons',
+        'Confirm buttons can only be put on a message about a visit, never on a marketing message.',
+      ),
+    'steps.params:field_not_approved': () =>
+      t(
+        'automations.invalid.fieldNotApproved',
+        'A message can only be filled from the few fields the platform approves.',
+      ),
+    'steps.params:param_unknown': () =>
+      t('automations.invalid.paramUnknown', 'One step has a setting that does not belong to it.'),
+    'steps.params:tag_required': () => t('automations.invalid.tagRequired', 'A tag step needs a tag.'),
+    'steps.params:tag_unknown': () =>
+      t('automations.invalid.tagUnknown', 'A tag step names a tag that is not in your list any more.'),
+    'steps.params:tag_retired': () =>
+      t('automations.invalid.tagRetired', 'A tag step adds a tag that was retired. Pick another one.'),
+    'steps.params:op_invalid': () =>
+      t('automations.invalid.opInvalid', 'A tag step must say whether it adds or removes the tag.'),
+    'steps.params:role_required': () =>
+      t('automations.invalid.roleRequired', 'An "give it to" step needs a role.'),
+    'steps.params:notice_required': () =>
+      t('automations.invalid.noticeRequired', 'A "tell the staff" step needs a notice code.'),
+    'steps.params:type_code_invalid': () =>
+      t(
+        'automations.invalid.typeCode',
+        'The task type code is not allowed: lower case letters, digits, - . : and _.',
+      ),
+    'steps.params:due_in_conflict': () =>
+      t(
+        'automations.invalid.dueConflict',
+        'A task can have a due time in hours or in working days, not both.',
+      ),
+    'steps.params:due_in_hours_invalid': () =>
+      t('automations.invalid.dueHours', 'The hours until the task is due are outside what is allowed.'),
+    'steps.params:due_in_working_days_invalid': () =>
+      t('automations.invalid.dueDays', 'The working days until the task is due are outside what is allowed.'),
+    'steps.condition:field_unknown': () =>
+      t('automations.invalid.conditionField', 'A condition names a field that cannot be used.'),
+    'trigger_event:unknown': () =>
+      t('automations.invalid.trigger', 'What starts this automation is not something the system knows.'),
+  };
+  const known = pairs[`${field}:${code}`];
+  if (known) return known();
+  return t('automations.invalid.other', 'This was refused: {field} ({code}).', {
+    field: field.replace(/_/g, ' '),
+    code: code.replace(/_/g, ' '),
+  });
+}
+
+/* ---- "what will happen and when" ---- */
+
+/** The names the summary needs from elsewhere: a tag's label, a role's name. Missing: said as "one that is gone". */
+export interface SummaryNames {
+  tagLabel: (id: string) => string | undefined;
+  roleName: (id: string) => string | undefined;
+}
+
+/** One step as a sentence. Codes become words; nothing here can show a name of a person or any message text. */
+export function stepSummary(step: EditorStep, names: SummaryNames): string {
+  if (step.type === 'raw') {
+    return t(
+      'automations.summary.raw',
+      'A step this screen cannot show yet. It is kept exactly as it is and still runs.',
+    );
+  }
+  if (step.type === 'wait_anchor') return waitWords(step);
+  if (step.type === 'condition') {
+    if (step.kind === 'business_hours') {
+      return step.when === 'open'
+        ? t('automations.summary.hoursOpen', 'Carry on only while the Location is open')
+        : t('automations.summary.hoursClosed', 'Carry on only while the Location is closed');
+    }
+    if (step.kind === 'contact_tag') {
+      const label = names.tagLabel(step.tag) ?? t('automations.summary.tagGone', 'a tag that is gone');
+      return step.has
+        ? t('automations.summary.hasTag', 'Carry on only if the person has the tag "{tag}"', { tag: label })
+        : t('automations.summary.hasNotTag', 'Carry on only if the person does not have the tag "{tag}"', {
+            tag: label,
+          });
+    }
+    return t(
+      'automations.summary.fieldCondition',
+      'Carry on only while a field of the record passes a check',
+    );
+  }
+  return actionSummary(step, names);
+}
+
+function actionSummary(step: ActionStep, names: SummaryNames): string {
+  const p = step.params;
+  switch (step.action) {
+    case 'send_message': {
+      const who = recipientWords(p.recipients ?? 'active');
+      const kind = categoryWords(p.category ?? 'transactional');
+      const base = t('automations.summary.sendMessage', 'Send the "{template}" message ({kind}) to {who}', {
+        template: p.template ?? '',
+        kind,
+        who,
+      });
+      return p.reply_buttons === 'yes'
+        ? t('automations.summary.sendMessageReply', '{base}, with buttons to confirm or ask to change', {
+            base,
+          })
+        : base;
+    }
+    case 'create_task': {
+      const type = p.type_code ?? 'follow_up';
+      if (p.due_in_hours !== undefined) {
+        return t('automations.summary.createTaskHours', 'Open a "{type}" task, due in {count} hours', {
+          type,
+          count: p.due_in_hours,
+        });
+      }
+      if (p.due_in_working_days !== undefined) {
+        return t('automations.summary.createTaskDays', 'Open a "{type}" task, due in {count} working days', {
+          type,
+          count: p.due_in_working_days,
+        });
+      }
+      return t('automations.summary.createTask', 'Open a "{type}" task for staff', { type });
+    }
+    case 'notify_staff':
+      return t('automations.summary.notifyStaff', 'Tell the staff: "{notice}"', { notice: p.notice ?? '' });
+    case 'assign': {
+      const role =
+        names.roleName(p.role_id ?? '') ?? t('automations.summary.roleGone', 'a role that is gone');
+      return t('automations.summary.assign', 'Give the record to someone with the role "{role}"', { role });
+    }
+    case 'tag_or_list': {
+      const label = names.tagLabel(p.tag_id ?? '') ?? t('automations.summary.tagGone', 'a tag that is gone');
+      return p.op === 'remove'
+        ? t('automations.summary.tagRemove', 'Take the tag "{tag}" off the person', { tag: label })
+        : t('automations.summary.tagAdd', 'Put the tag "{tag}" on the person', { tag: label });
+    }
+    case 'exit':
+      return t('automations.summary.exit', 'Stop here and do nothing more');
+    default:
+      return step.action.replace(/_/g, ' ');
+  }
+}
+
+/** The whole step in one line: what it does, the checks before it, and when it gives up. */
+export function stepLine(step: EditorStep, names: SummaryNames): string {
+  const base = stepSummary(step, names);
+  if (step.type !== 'action') return base;
+  const parts: string[] = [];
+  if (step.guards.length > 0) parts.push(step.guards.map(guardWords).join(', '));
+  if (step.dropAfterMs !== undefined) {
+    parts.push(
+      t('automations.summary.dropAfter', 'give up if it is more than {time} late', {
+        time: durationWords(step.dropAfterMs),
+      }),
+    );
+  }
+  return parts.length === 0
+    ? base
+    : t('automations.summary.withChecks', '{base} - {parts}', { base, parts: parts.join('; ') });
+}
