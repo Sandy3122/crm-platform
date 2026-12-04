@@ -4,6 +4,214 @@
  */
 
 export interface paths {
+    "/v1/notification-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The five notification types and their state
+         * @description Needs `workflows.view`. Every type, in the platform's order, with its switch, its wording, its timing and its bounds, whether the backfill has run, and how many "the patient got this twice" flags staff have raised.
+         */
+        get: operations["listNotificationTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One notification type
+         * @description Needs `workflows.view`. A code that is not one of the five answers 404.
+         */
+        get: operations["getNotificationType"];
+        /**
+         * Set the wording, the timing and the Locations
+         * @description Needs `workflows.manage`. Only these three things are a tenant's to set. `offset_minutes` is minutes from the visit's start, negative for before it, and must be inside the type's own bounds (400 `out_of_bounds`). An empty or absent `location_ids` means every Location. A type that is already on keeps sending and picks the new wording up on its next message.
+         */
+        put: operations["setNotificationType"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/old-sender-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the old sender of this type is off
+         * @description Needs `workflows.publish`. Records who said so and when. Exactly one sender per type: without this the switch refuses to turn on, so nobody can start sending reminders while Unite or the front desk is still sending them.
+         */
+        post: operations["confirmOldSenderOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What switching this type on would mean
+         * @description Needs `workflows.view`. How many messages fall due in the next 7 days from T and how many people they reach, plus the visits within a day of T - the ones most likely to double up with the old sender. Pass `start_at` to ask about a T the tenant is considering.
+         */
+        get: operations["getNotificationImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/switch-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch the type on from a start time
+         * @description Needs `workflows.publish`. Refused (400) unless the wording is set, the old sender was confirmed off, and the template exists, is classified and is transactional - a reminder sent under a marketing template is how a number gets blocked. Nothing is sent before T, not even for a booking made after the switch.
+         */
+        post: operations["switchNotificationOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/switch-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch the type off (rollback)
+         * @description Needs `workflows.publish`. The type stops sending at once, including runs already waiting, and its system workflow is paused, never archived, so it can be switched on again. A type that is already off answers 404.
+         */
+        post: operations["switchNotificationOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the backfill would arm
+         * @description Needs `workflows.view`. The future bookings that already exist and whose message has not fallen due yet. Only a type that waits for the visit (a reminder) has anything to arm; a notice is about something that already happened. `armed_at` is set once the backfill has run.
+         */
+        get: operations["previewNotificationBackfill"];
+        put?: never;
+        /**
+         * Arm the backfill, once
+         * @description Needs `workflows.publish`. Arms the type for the future bookings the preview listed. It runs once: a second call arms nothing and answers the time the first one ran, so a retry is safe.
+         */
+        post: operations["armNotificationBackfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/send-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sends per day (the duplicate watch)
+         * @description Needs `workflows.view`. One line per day for the last 14 days, counted from what was actually sent, so a retry counts once here as it was one message to the patient.
+         */
+        get: operations["getNotificationSendReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/rollback-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bookings whose message fell due while the type was off
+         * @description Needs `workflows.view`. Everything between the switch-off and now, minus what went out anyway. Bookings, not people: staff use it to decide what to say by hand.
+         */
+        get: operations["getNotificationRollbackList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-types/{code}/duplicate-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say the patient got this one twice
+         * @description Needs `conversations.manage`. One flag per type per thread: a second tap is the same report. Ids and a time only - never the message and never what the patient said.
+         */
+        post: operations["flagNotificationDuplicate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflow-catalogue": {
         parameters: {
             query?: never;
@@ -6056,6 +6264,67 @@ export interface components {
             afternoon?: components["schemas"]["WhatsAppWindowRange"];
             evening?: components["schemas"]["WhatsAppWindowRange"];
         };
+        NotificationType: {
+            /** @enum {string} */
+            code: "booking_confirmation" | "reminder" | "same_day_reminder" | "reschedule_notice" | "cancellation_notice";
+            /** @description Off by default: a new tenant sends nothing until an admin switches it on. */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description T. Nothing is sent before it.
+             */
+            start_at: string | null;
+            /** Format: date-time */
+            old_sender_off_at: string | null;
+            /** @description The Membership id; never a name. */
+            old_sender_off_by?: string | null;
+            template_name: string | null;
+            template_language: string | null;
+            /** @description Minutes from the visit start; negative = before it. */
+            offset_minutes: number;
+            offset_bounds: {
+                min: number;
+                max: number;
+            };
+            /** @description Whether the send waits for the visit start. */
+            anchored: boolean;
+            /** @description Platform-set; a tenant never changes it. */
+            trigger_event: string;
+            /** @description Empty = every Location. */
+            location_ids: string[];
+            /** Format: uuid */
+            workflow_id?: string | null;
+            /** Format: date-time */
+            backfill_armed_at: string | null;
+            backfill_armed_runs: number | null;
+            /** Format: date-time */
+            switched_off_at: string | null;
+            /** @description "Got this twice" flags staff have raised for this type. */
+            duplicate_flags?: number;
+        };
+        NotificationTypeSet: {
+            template_name?: string;
+            template_language?: string;
+            offset_minutes?: number;
+            location_ids?: string[];
+        };
+        NotificationImpact: {
+            code: string;
+            due_bookings: number;
+            due_recipients: number;
+            bookings_near_start: number;
+            /** Format: date-time */
+            start_at: string | null;
+        };
+        NotificationBackfill: {
+            code: string;
+            bookings: number;
+            recipients: number;
+            /** Format: date-time */
+            armed_at: string | null;
+            /** @description How many runs this call armed; 0 when it had already run. */
+            armed?: number;
+        };
         /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No free text and no personal data ever enters a definition. */
         WorkflowDefinition: {
             steps: {
@@ -6080,6 +6349,8 @@ export interface components {
             has_draft: boolean;
             /** Format: date-time */
             draft_updated_at: string | null;
+            /** @description Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
+            system_type: string | null;
         };
         Workflow: components["schemas"]["WorkflowSummary"] & {
             definition: components["schemas"]["WorkflowDefinition"] | null;
@@ -6405,6 +6676,7 @@ export interface components {
         };
     };
     parameters: {
+        NotificationTypeCode: "booking_confirmation" | "reminder" | "same_day_reminder" | "reschedule_notice" | "cancellation_notice";
         /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
         CsrfToken: string;
         /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
@@ -6416,6 +6688,407 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listNotificationTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The types */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotificationType"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getNotificationType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationType"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setNotificationType: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationTypeSet"];
+            };
+        };
+        responses: {
+            /** @description The type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationType"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    confirmOldSenderOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationType"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getNotificationImpact: {
+        parameters: {
+            query?: {
+                start_at?: string;
+            };
+            header?: never;
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The impact */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationImpact"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    switchNotificationOn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    start_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationType"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    switchNotificationOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationType"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    previewNotificationBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationBackfill"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    armNotificationBackfill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was armed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationBackfill"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getNotificationSendReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @description YYYY-MM-DD in UTC. */
+                            day: string;
+                            sends: number;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getNotificationRollbackList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            booking_id: string;
+                            /** Format: uuid */
+                            location_id: string;
+                            /** Format: date-time */
+                            starts_at: string;
+                            /** Format: date-time */
+                            due_at: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    flagNotificationDuplicate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                code: components["parameters"]["NotificationTypeCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    conversation_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Flagged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     getWorkflowCatalogue: {
         parameters: {
             query?: never;
