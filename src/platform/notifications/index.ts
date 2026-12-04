@@ -19,8 +19,7 @@
 //  7. Rollback = switch off. The list then says which bookings had a message fall due while the type was off.
 
 import { audit } from '../audit/index.ts';
-import { WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
-import { SYSTEM_WORKFLOW_NAME_PREFIX } from '../automation/lifecycle.ts';
+import { SYSTEM_WORKFLOW_NAME_PREFIX, WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
@@ -368,7 +367,11 @@ async function insertSystemWorkflow(
       .executeTakeFirstOrThrow();
     return r.id;
   } catch (e) {
-    if ((e as { code?: string })?.code === '23505')
+    // the NAME constraint only. `platform.workflow` also has a partial unique index on (tenant_id, system_type), and
+    // answering "a workflow of that name exists" for that one would send the clinic looking for a workflow it cannot
+    // see; anything else is a real fault and must not be dressed up as an answer.
+    const err = e as { code?: string; constraint?: string };
+    if (err?.code === '23505' && err.constraint === 'workflow_tenant_id_name_key')
       throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'name_in_use' }] });
     throw e;
   }
@@ -430,6 +433,13 @@ export async function switchNotificationOn(
   await c.access.require('workflows.publish');
   const def = typeDef(code);
   if (!def) throw new ProblemError('not_found');
+  // The type's own row is locked first (isolation audit, 2026-12-04). Two switch-ons of the same type at the same
+  // moment - a double click, or two administrators - would both read `workflowId = null` and both insert the system
+  // workflow; the second would then be refused by the unique index with an answer about a name the clinic cannot see.
+  // The lock makes the second call wait and find the workflow the first one made.
+  await sql`select 1 from platform.notification_type where type_code = ${def.code} for update`.execute(
+    c.tx.db,
+  );
   const state = await getNotificationType(c.tx, def.code);
   if (!state) throw new ProblemError('not_found');
   if (!state.templateName || !state.templateLanguage) bad('template_name', 'required');
@@ -687,15 +697,20 @@ export async function backfillPreview(tx: TenantTx, code: string, now: Date): Pr
   // engine allows one waiting run per workflow and record: the backfill cannot arm that booking a second time. Counting
   // it here would make the preview promise more than the backfill delivers, and this screen is the one place the
   // criterion asks to be exact ("the preview equals what is armed"). Waiting runs only: that is what the index refuses.
-  const armedAlready = state.workflowId
-    ? new Set(
-        (
-          await sql<{ entity_id: string }>`
-            select entity_id from platform.workflow_run
-             where workflow_id = ${state.workflowId} and state = 'waiting'`.execute(tx.db)
-        ).rows.map((r) => r.entity_id),
-      )
-    : new Set<string>();
+  const ids = rows.map((b) => b.bookingId);
+  const armedAlready = new Set(
+    state.workflowId && ids.length > 0
+      ? (
+          await tx.db
+            .selectFrom('platform.workflow_run')
+            .select('entity_id')
+            .where('workflow_id', '=', state.workflowId)
+            .where('state', '=', 'waiting')
+            .where('entity_id', 'in', ids)
+            .execute()
+        ).map((r) => r.entity_id)
+      : [],
+  );
   const toArm = rows.filter((b) => !armedAlready.has(b.bookingId));
   return {
     code: def.code,
