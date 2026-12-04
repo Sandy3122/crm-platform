@@ -42,12 +42,20 @@ const config = (): Config =>
   loadConfig({ ...process.env, CRM_HTTP_PORT: '0', NODE_ENV: 'test' } as NodeJS.ProcessEnv);
 const catalogue = buildPermissionCatalogue();
 
-/** the four triggers of the task, with the policy the task file and PADR-083 give each */
-const FOUR = [
+/**
+ * EVERY trigger production registers, with the policy the task file and PADR-083 give each. It held four of the
+ * eight until the independent review of 2026-12-04 (finding M4) pointed out that `PROOFS.md` claimed "one test per
+ * trigger" on the strength of them: the enquiry trigger and the three attendance moves had no production test at all.
+ */
+const ALL = [
   { name: 'booking_created', event: 'booking.created', entity: 'booking', late: 'start' },
   { name: 'booking_rescheduled', event: 'booking.rescheduled', entity: 'booking', late: 'skip' },
   { name: 'booking_cancelled', event: 'booking.cancelled', entity: 'booking', late: 'skip' },
   { name: 'contact_created', event: 'contact.created', entity: 'contact', late: 'start' },
+  { name: 'inquiry_created', event: 'inquiry.created', entity: 'inquiry', late: 'start' },
+  { name: 'attendee_attended', event: 'attendance.attended', entity: 'booking', late: 'skip' },
+  { name: 'attendee_no_show', event: 'attendance.no_show', entity: 'booking', late: 'skip' },
+  { name: 'attendee_seat_cancelled', event: 'attendance.seat_cancelled', entity: 'booking', late: 'skip' },
 ] as const;
 const ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -172,12 +180,12 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => t?.dispose());
 
-describe('M6-22 criterion 1: a workflow published in the production composition starts on each of the four events', () => {
+describe('M6-22 criterion 1: a workflow published in the production composition starts on each of the eight events', () => {
   for (const root of ['composeRuntime (the API)', 'composeWorkerRuntime (the worker)'] as const) {
-    it(`${root} registers the four triggers, each with its event type, entity type and late-event policy`, () => {
+    it(`${root} registers all eight triggers, each with its event type, entity type and late-event policy`, () => {
       const automation = root.startsWith('composeRuntime') ? api.automation : worker.automation;
       const triggers = automation.triggers();
-      for (const f of FOUR) {
+      for (const f of ALL) {
         const trig = triggers.find((x) => x.name === f.name);
         expect(trig, `${f.name} in ${root}`).toBeDefined();
         expect(trig).toMatchObject({ eventType: f.event, entityType: f.entity, onLateEvent: f.late });
@@ -196,7 +204,7 @@ describe('M6-22 criterion 1: a workflow published in the production composition 
     expect(key(worker)).toEqual(key(api));
   });
 
-  for (const f of FOUR) {
+  for (const f of ALL) {
     it(`${f.event}: a published workflow gets a run for the record, on the version it was published as`, async () => {
       const wf = await publish(A, adminA, f.event);
       const entityId = uuidv7();
@@ -298,7 +306,7 @@ describe('M6-22 criterion 2: a late event follows its trigger policy', () => {
    * "Late" is what the engine defines: another event for the same record already reports a higher record version.
    * The newer event is a different type, so it starts nothing itself; only the lateness is under test.
    */
-  async function lateOf(tenant: Tenant, actor: Actor, f: (typeof FOUR)[number]) {
+  async function lateOf(tenant: Tenant, actor: Actor, f: (typeof ALL)[number]) {
     const wf = await publish(tenant, actor, f.event);
     // control: the current event of this trigger (nothing newer exists for its record) always starts a run
     const control = uuidv7();
@@ -318,7 +326,7 @@ describe('M6-22 criterion 2: a late event follows its trigger policy', () => {
     return runsOf(tenant, wf, lateEvent);
   }
 
-  for (const f of FOUR) {
+  for (const f of ALL) {
     it(`${f.name} (${f.late === 'start' ? 'a creator' : 'a transition'}): a late ${f.event} ${f.late === 'start' ? 'STARTS a run' : 'is SKIPPED'}`, async () => {
       const runs = await lateOf(A, adminA, f);
       expect(runs).toHaveLength(f.late === 'start' ? 1 : 0);
@@ -364,7 +372,7 @@ describe('M6-22 criterion 3: a restore, a migration, an import and a parameter_c
       const runsBefore = (await runsOf(A, wfContact)).length + (await runsOf(A, wfBooking)).length;
 
       // 1. the bus: no business event with this origin, for any of the four event types
-      for (const f of FOUR) {
+      for (const f of ALL) {
         const entityId = uuidv7();
         await expect(
           t.db.withTenant(A.tenantId, (tx) =>
@@ -470,7 +478,7 @@ describe('M6-22 criterion 3: a restore, a migration, an import and a parameter_c
 });
 
 describe('M6-22 isolation: an event of tenant A starts no run in tenant B', () => {
-  for (const f of FOUR) {
+  for (const f of ALL) {
     it(`${f.event}: A's event starts A's run and none of B's, though B has a published workflow on the same trigger`, async () => {
       const wfA = await publish(A, adminA, f.event);
       const wfB = await publish(B, adminB, f.event);
