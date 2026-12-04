@@ -70,12 +70,24 @@ export function boundsWords(bounds: { min: number; max: number }): string {
       'The timing of this one is fixed: it goes out as soon as it happens.',
     );
   }
-  const asWords = (minutes: number) =>
-    Math.abs(minutes) % (24 * 60) === 0
-      ? t('notifications.bounds.days', '{count} days', { count: Math.abs(minutes) / (24 * 60) })
-      : Math.abs(minutes) % 60 === 0
-        ? t('notifications.bounds.hours', '{count} hours', { count: Math.abs(minutes) / 60 })
-        : t('notifications.bounds.minutes', '{count} minutes', { count: Math.abs(minutes) });
+  const asWords = (minutes: number) => {
+    const abs = Math.abs(minutes);
+    if (abs % (24 * 60) === 0) {
+      const days = abs / (24 * 60);
+      return days === 1
+        ? t('notifications.bounds.day', '1 day')
+        : t('notifications.bounds.days', '{count} days', { count: days });
+    }
+    if (abs % 60 === 0) {
+      const hours = abs / 60;
+      return hours === 1
+        ? t('notifications.bounds.hour', '1 hour')
+        : t('notifications.bounds.hours', '{count} hours', { count: hours });
+    }
+    return abs === 1
+      ? t('notifications.bounds.minute', '1 minute')
+      : t('notifications.bounds.minutes', '{count} minutes', { count: abs });
+  };
   return t('notifications.bounds.range', 'Choose between {earliest} and {latest} before the visit starts.', {
     earliest: asWords(bounds.min),
     latest: asWords(bounds.max),

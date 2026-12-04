@@ -39,7 +39,15 @@ export default function SentTwiceDialog({ id, onClose }: { id: string; onClose: 
     }
   };
   return (
-    <DialogContent>
+    // controlled, like the other overlays of the thread: the parent mounts it only while it is open
+    <DialogContent
+      isOpen
+      isDismissable={false}
+      isKeyboardDismissDisabled={write.pending}
+      onOpenChange={(open) => {
+        if (!open && !write.pending) onClose();
+      }}
+    >
       <DialogHeader>
         <DialogTitle>{t('inbox.sentTwice.title', 'Which message was sent twice?')}</DialogTitle>
         <DialogDescription>
