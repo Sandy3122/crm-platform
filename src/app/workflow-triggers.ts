@@ -65,6 +65,8 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
     entityType: 'booking',
     // `booking_active` is deliberately NOT a guard here: this trigger is about a visit that is no longer active
     guards: ['not_rebooked'],
+    // the cancellation notice is about the seat being gone, so a seat put back in the visit stops it
+    seatStates: ['cancelled'],
     // a cancellation follow-up is worth a fortnight, not three months
     expiry: { dropAfterMs: 14 * DAY },
     idempotencyKey: 'run_step_anchor',
@@ -97,10 +99,10 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
   // The three attendance moves, as events about the VISIT (src/platform/booking/commands.ts): what follows a visit
   // (a check-in, a review request, a recall) needs the visit's Location, time and attendees, which a seat row has
   // not got. All three are transitions: the seat has moved on, so a late event acts on nothing.
-  for (const [name, eventType] of [
-    ['attendee_attended', 'attendance.attended'],
-    ['attendee_no_show', 'attendance.no_show'],
-    ['attendee_seat_cancelled', 'attendance.seat_cancelled'],
+  for (const [name, eventType, seat] of [
+    ['attendee_attended', 'attendance.attended', 'attended'],
+    ['attendee_no_show', 'attendance.no_show', 'no_show'],
+    ['attendee_seat_cancelled', 'attendance.seat_cancelled', 'cancelled'],
   ] as const) {
     automation.registerTrigger({
       name,
@@ -109,6 +111,8 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
       entityType: 'booking',
       // NOT `booking_active`: all three are about a visit that is over or a seat that is gone
       guards: ['not_rebooked'],
+      // the message is about THIS move, so the seat must still be in the state the move left behind
+      seatStates: [seat],
       expiry: { dropAfterMs: AFTER_VISIT_DROP_MS },
       idempotencyKey: 'run_step_anchor',
       onLateEvent: 'skip',

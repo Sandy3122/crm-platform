@@ -157,15 +157,17 @@ automation.registerTrigger({
 });
 // the two visit-scoped triggers the seat-state tests need: a review request starts when a seat attended, a
 // cancellation notice when the visit is called off
-for (const [name, eventType] of [
-  ['attendance.attended', 'attendance.attended'],
-  ['booking.cancelled', 'booking.cancelled'],
+for (const [name, eventType, seat] of [
+  ['attendance.attended', 'attendance.attended', 'attended'],
+  ['booking.cancelled', 'booking.cancelled', 'cancelled'],
 ] as const)
   automation.registerTrigger({
     name,
     module: 'scheduling',
     eventType,
     guards: ['record_state'],
+    // the message is about this move: the seat must still be in the state it left behind
+    seatStates: [seat],
     expiry: { dropAfterMs: 30 * DAY },
     idempotencyKey: 'run_step_anchor',
     entityType: 'booking',

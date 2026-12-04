@@ -229,18 +229,13 @@ interface EventRow {
 
 const ISO = (d: Date) => d.toISOString();
 /**
- * The seat states a handed-off message is still right for, by what started the run (A4 (i) neighbourhood). The
- * default is a seat that is still coming; a run started BY a seat moving is about that move, so the seat must still
- * be in it: an attendance corrected afterwards (attended, then no_show) must not get the review request, and a
- * cancelled seat that was booked again must not get the cancellation notice.
+ * The seat states a handed-off message is still right for when the trigger does not say (A4 (i) neighbourhood): a
+ * seat that is still coming, which is what a reminder or a confirmation needs. A trigger about a seat MOVING says
+ * so itself, in its own `seatStates` (`TriggerDef`), because the message is then about that move: an attendance
+ * corrected afterwards (attended, then no_show) must not get the review request, and a cancelled seat that was
+ * booked again must not get the cancellation notice.
  */
 const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
-const SEAT_STATES_FOR: Record<string, readonly string[]> = {
-  'attendance.attended': ['attended'],
-  'attendance.no_show': ['no_show'],
-  'attendance.seat_cancelled': ['cancelled'],
-  'booking.cancelled': ['cancelled'],
-};
 /** The day a notice belongs to, so a notice raised once a day has one key a day (UTC: the platform clock). */
 const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -1270,7 +1265,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // a review request is only ever right for a seat that attended, and a cancellation notice only for one that
       // was cancelled. A single list of "booked, confirmed" refused exactly the messages a patient is owed after
       // the visit, and the cancellation notice itself (found twice over by the M6-12 and M6-20 tests, 2026-12-04).
-      const wanted = SEAT_STATES_FOR[(vr.rows[0] ?? live)?.trigger_event ?? ''] ?? SEAT_STATES_BOOKED;
+      const trigger = (vr.rows[0] ?? live)?.trigger_event;
+      const wanted =
+        automation.triggers().find((t) => t.eventType === trigger)?.seatStates ?? SEAT_STATES_BOOKED;
       const at = await sql<{ status: string }>`
         select status from platform.booking_attendee
          where id = ${attendeeId} and booking_id = ${run.entity_id}`.execute(tx.db);

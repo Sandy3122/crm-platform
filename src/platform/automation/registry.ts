@@ -40,6 +40,16 @@ export interface TriggerDef {
   entityType: string;
   /** conditions checked again when the step runs (consent, status, time window ...) */
   guards: string[];
+  /**
+   * For a trigger about a BOOKING: which seat states a message handed off by one of its runs is still right for,
+   * checked again just before the provider is called. Left out means the default - a seat that is still coming
+   * (`booked`, `confirmed`) - which is what a reminder or a confirmation needs. A trigger about a seat MOVING
+   * declares the state its own move left behind, because the message is about that move: a review request is only
+   * ever right for a seat that attended, and a cancellation notice only for one that was cancelled. The engine used
+   * to hold this as a map of event types, which put the decision in the engine instead of with the trigger's author
+   * (independent review of M6, 2026-12-04, finding L6).
+   */
+  seatStates?: readonly string[];
   expiry: Expiry;
   /** how the step key is built; the engine passes (run, step, anchor) as the idempotency key */
   idempotencyKey: 'run_step_anchor';
