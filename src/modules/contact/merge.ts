@@ -38,8 +38,8 @@ import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { type ContactCtx, type ContactRecord, getContact, logWrite } from './commands.ts';
 import { moveExternalRefs } from './external-ref.ts';
-import { moveContactTags } from './tags.ts';
 import { indexContact } from './search-index.ts';
+import { moveContactTags } from './tags.ts';
 
 export type MergeStatus = 'proposed' | 'confirmed' | 'cancelled' | 'superseded';
 

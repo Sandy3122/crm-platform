@@ -39,8 +39,8 @@ import { deleteSearchRows, nameSweepReview, viewerFor } from '../../platform/sea
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
-import { deleteContactTags } from './tags.ts';
 import { indexContact } from './search-index.ts';
+import { deleteContactTags } from './tags.ts';
 
 export const CONTACT_ERASURE_KIND = 'contact.erasure';
 /** what an erased Contact's name becomes (the row stays as the tombstone the 410 answers from) */
