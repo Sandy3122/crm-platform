@@ -114,7 +114,9 @@ import { registerWorkflowTriggers } from './workflow-triggers.ts';
 // list of codes -- never free text (PADR-053:300). Contact, Company, Task, Deal and Conversation have no
 // built-in list filters yet, only the `field_id` custom-field path every entity type gets.
 const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
-  contact: { viewPermission: 'contacts.view', keys: {} },
+  // the tag filter (PADR-086 point 8): a "list" of people IS a saved view filtered by a tag, so these two keys are
+  // what makes a list. Ids only, as every built-in key here: a label never goes in a saved filter or a URL.
+  contact: { viewPermission: 'contacts.view', keys: { tag: 'id', without_tag: 'id' } },
   company: { viewPermission: 'companies.view', keys: {} },
   inquiry: {
     viewPermission: 'inquiries.view',
