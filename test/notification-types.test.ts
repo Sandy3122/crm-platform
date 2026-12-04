@@ -23,7 +23,11 @@ import { registerWorkflowMessaging } from '../src/app/workflow-messaging.ts';
 import { registerWorkflowTriggers } from '../src/app/workflow-triggers.ts';
 import { addContactPoint, type ContactCtx, createContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
-import { createWorkflowEngine, type WorkflowDefinition } from '../src/platform/automation/engine.ts';
+import {
+  createWorkflowEngine,
+  publishWorkflow,
+  type WorkflowDefinition,
+} from '../src/platform/automation/engine.ts';
 import {
   archiveWorkflow,
   createDraft,
@@ -1678,5 +1682,68 @@ describe("M6-12 a switch-on is not blocked by a tenant's own workflow named like
     // the standard message still switches on
     await switchOn(w, 'reminder', visitAt(1));
     expect((await typeOf(w, 'reminder'))?.enabled).toBe(true);
+  });
+
+  // The door that takes a name is not only `createDraft`: `publishWorkflow` takes one too, and it had no check
+  // (isolation audit L3, 2026-12-04). Both now call the one `assertNameAllowed`.
+  it('publishing a workflow straight away is refused the same name', async () => {
+    const w = await world('name-clash-publish');
+    await expect(
+      t.db.withTenant(w.tenantId, (tx) =>
+        publishWorkflow(
+          tx,
+          {
+            clock,
+            access: createAccess({ tx, catalogue, actor: w.admin, clock }),
+            automation,
+            actor: w.admin,
+            correlationId: uuidv7(),
+          },
+          {
+            name: 'notification:reminder',
+            triggerEvent: 'booking.created',
+            definition: {
+              steps: [
+                {
+                  id: 'send',
+                  type: 'action',
+                  action: 'send_message',
+                  params: { template: UTILITY, language: 'en', category: 'transactional' },
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      code: 'bad_request',
+      extra: { errors: [{ field: 'name', code: 'name_reserved' }] },
+    });
+  });
+
+  // A workflow made BEFORE the namespace was reserved still holds the name. The switch-on then cannot insert its
+  // system workflow, and the clinic must be told which field to change - not handed a database error.
+  it('a clash left over from before the rule answers with the field, not a 500', async () => {
+    const w = await world('name-clash-legacy');
+    // written straight to the table, which is the only way to get the name now: the doors refuse it
+    await t.db.withTenant(w.tenantId, (tx) =>
+      sql`insert into platform.workflow
+            (name, trigger_event, definition, allow_chained, status, version, created_at)
+          values ('notification:reminder', 'booking.created', '{"steps":[]}'::jsonb, false, 'draft', 0, ${clock.now()})`.execute(
+        tx.db,
+      ),
+    );
+    await asAdmin(w, async (c) => {
+      await setNotificationConfig(c, 'reminder', { templateName: UTILITY, templateLanguage: 'en' });
+      await confirmOldSenderOff(c, 'reminder');
+    });
+    await expect(
+      asAdmin(w, (c) => switchNotificationOn(c, 'reminder', { startAt: visitAt(1) })),
+    ).rejects.toMatchObject({
+      code: 'bad_request',
+      extra: { errors: [{ field: 'name', code: 'name_in_use' }] },
+    });
+    // and the type is still off: nothing half-done
+    expect((await typeOf(w, 'reminder'))?.enabled).toBe(false);
   });
 });
