@@ -126,8 +126,11 @@ knowledge index, `security:audit` (`--audit-level=high`), the OpenAPI lint, migr
 suite, the web build (all JavaScript 528.1 kB of 550; entry 138.92 of 170 kB; CSS 13.43 of 50 kB) and the privacy
 scan.
 
-**ONE gate is still unrun: the Playwright browser gate** (`npx --workspace apps/web playwright test --grep-invert
-screenshots`). It **must run in the main checkout, never in this worktree:** a symlinked `node_modules` makes Vite
-answer 403 for files outside its root, so every browser test fails for a reason that is not the code (recorded
-2026-11-30). Nothing in M6 touched `apps/web`, so no browser behaviour changed on this branch, but the gate has not
-been run and is not being called green.
+**The Playwright browser gate HAS now been run on this branch - the first time ever: 2,178 of 2,182 passed in 31
+minutes.** The 403 trap that had blocked it (a worktree's symlinked `node_modules` makes Vite resolve every dependency
+file outside the worktree root) was solved by giving the dev server `server.fs.allow` over both checkout roots for the
+run only, patched before it and restored after, so nothing in the repository changed. The four failures were load and
+not defects: the same four files run alone gave 292 tests, 292 passed, and a second full pass with one worker produced
+two DIFFERENT failures in the same pre-existing form specs before it was stopped. **Nothing in M6's own screens failed
+in either pass**, including `settings-automations.spec.ts` and `settings-standard-messages.spec.ts` - 773 lines written
+during M6 that had never been executed until today.

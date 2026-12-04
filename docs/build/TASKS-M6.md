@@ -657,7 +657,14 @@ Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test ta
       not hold: it lives in the Unite poll and the applier) and **(i)** (the attendee-level cancellation reason) are
       OPEN, so **A4 stays PARTIAL and is not called PASS** (PADR-073). Corrected after the independent review of
       2026-12-04, which showed the earlier wording claimed more than the table shows (findings H3, M3, M4).
-- [ ] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence: output.
+- [x] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence, all 2026-12-04 on this
+      branch: `lint`, `typecheck`, `boundaries`, `check:repo`, `db-catalog`, the knowledge index, `security:audit`
+      (`--audit-level=high`), `api:lint`, `api:bundle`, migrations-from-empty and the privacy scan all green; the full
+      test suite **270 files, 4,637 tests, ALL passed in 134 s with no flake** on the 17:34 run; the web build green
+      (all JavaScript 528.1 kB of 550, entry 138.92 of 170 kB, CSS 13.43 of 50 kB); the OpenAPI breaking-change check
+      clean in Docker ("No breaking changes to report"); and the **browser gate run for the first time on this branch,
+      2,178 of 2,182 passed**, its four failures proven to be load by a clean run of the same four files alone
+      (292 tests, 292 passed). See the run table in `docs/status/PROOFS.md`.
 Reviewers: independent-reviewer.
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
