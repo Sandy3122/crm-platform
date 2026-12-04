@@ -87,6 +87,7 @@ import {
   moveContactTimePreference,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { registerNotificationRoutes } from '../platform/notifications/routes.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -373,6 +374,8 @@ export function composeApi(deps: {
   registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
   // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
   registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
+  // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
+  registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
   // server's one rate limiter (60 searches a minute per user) and share one search telemetry (no search text)
   const searchMetrics = searchTelemetry(metrics, clock);
