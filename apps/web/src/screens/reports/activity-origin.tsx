@@ -5,8 +5,9 @@ import { useMemo } from 'react';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
 import { LoadingState } from '@/components/patterns/states';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { entityLabel } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { type ReportData, useActivityByOriginReport } from './data';
 import { Note, NothingComputed, PendingMark, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
@@ -27,13 +28,18 @@ export function ActivityOriginSection({ range }: { range: MonthRange }) {
       title={t('reports.origin.title', 'Changes by who started them')}
       subtitle={t(
         'reports.origin.subtitle',
-        'Stage changes, referrer changes and tasks created, by who started them.',
+        'Stage changes, referrer changes and {tasks} created, by who started them.',
+        { tasks: lower(entityLabel('task', 'many')) },
       )}
       isRefreshing={query.isFetching && query.status === 'success'}
       {...(data?.dataAsOf ? { dataAsOf: data.dataAsOf } : {})}
     >
       <Note kind="tasks-late">
-        {t('reports.origin.tasksNote', 'Tasks created can be about a day behind. Messages are not counted.')}
+        {t(
+          'reports.origin.tasksNote',
+          '{Tasks} created can be about a day behind. Messages are not counted.',
+          { Tasks: entityLabel('task', 'many') },
+        )}
       </Note>
       <ReportBody query={query} isEmpty={data?.rows.length === 0}>
         {data ? <OriginTable rows={data.rows} /> : null}
@@ -48,7 +54,9 @@ function OriginTable({ rows }: { rows: OriginRowView[] }) {
   const groups = useMemo(() => groupByLocation(rows, locations.nameOf), [rows, locations.nameOf]);
   // wait for the Location names: a name that has not arrived yet must not read as a Location that is not listed
   if (locations.isLoading) return <LoadingState variant="table" rows={3} />;
-  const caption = t('reports.origin.caption', 'Changes and tasks by Location, month and who started them');
+  const caption = t('reports.origin.caption', 'Changes and {tasks} by Location, month and who started them', {
+    tasks: lower(entityLabel('task', 'many')),
+  });
   return (
     <TableRegion label={caption}>
       <TableCaption className="mt-0 mb-2 text-start">{caption}</TableCaption>
@@ -63,7 +71,7 @@ function OriginTable({ rows }: { rows: OriginRowView[] }) {
             {t('reports.origin.col.referrer', 'Referrer changes')}
           </TableHead>
           <TableHead scope="col" className="text-end">
-            {t('reports.origin.col.tasks', 'Tasks created')}
+            {t('reports.origin.col.tasks', '{Tasks} created', { Tasks: entityLabel('task', 'many') })}
           </TableHead>
         </TableRow>
       </TableHeader>

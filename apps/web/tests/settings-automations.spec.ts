@@ -101,7 +101,7 @@ test.describe('one automation', () => {
     await mockApi(page, detailMocks(oneApi()));
     await page.goto(ONE);
     await expect(page.getByText('Wait until 1 day before the visit starts')).toBeVisible();
-    await expect(page.getByText('Open a "follow_up" task, due in 24 hours')).toBeVisible();
+    await expect(page.getByText('Open a "follow_up" activity, due in 24 hours')).toBeVisible();
     await expect(page.getByText('Stopped early: a condition was not true')).toBeVisible();
     await expect(
       page.getByText('Stuck: the person this is about could not be worked out'),
@@ -176,7 +176,7 @@ test.describe('the step editor', () => {
     await page.keyboard.press('Enter');
     await expect(said(page)).toContainText('Step moved to 2 of 2');
     // the task step is now first, and focus is still on a button of the step that moved
-    await expect(page.locator('[data-step]').first()).toContainText('Open a "follow_up" task');
+    await expect(page.locator('[data-step]').first()).toContainText('Open a "follow_up" activity');
     await expect(page.getByRole('button', { name: 'Move step 2 up' })).toBeFocused();
   });
 

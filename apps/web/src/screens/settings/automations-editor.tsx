@@ -248,10 +248,12 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField
           name={`${step.id}.type_code`}
-          label={t('automations.edit.task.type', 'Task type code')}
+          label={t('automations.edit.task.type', '{task} type code', {
+            task: entityLabel('task', 'one'),
+          })}
           description={t(
             'automations.edit.task.typeHelp',
-            'A short code, not a sentence: lower case letters, digits, - . : and _. It names the kind of task, for example follow_up.',
+            'A short code, not a sentence: lower case letters, digits, - . : and _. It names the kind, for example follow_up.',
           )}
           value={step.params.type_code ?? ''}
           onChange={(v) => setParam('type_code', v)}
@@ -262,7 +264,7 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
         <FormField
           name={`${step.id}.due_in_hours`}
           label={t('automations.edit.task.due', 'Due in hours')}
-          description={t('automations.edit.task.dueHelp', 'Leave it empty for a task with no due time.')}
+          description={t('automations.edit.task.dueHelp', 'Leave it empty when there is no due time.')}
           value={step.params.due_in_hours ?? ''}
           onChange={(v) => setParam('due_in_hours', v)}
           inputMode="numeric"

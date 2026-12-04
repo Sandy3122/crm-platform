@@ -89,7 +89,7 @@ function WorkflowList() {
       title={t('automations.title', 'Automations')}
       description={t(
         'automations.description',
-        'What the system does by itself when something happens: a message, a task, a tag. Each one is built from the parts the platform offers, so no automation can send a message you did not set up.',
+        'What the system does by itself when something happens: it sends a message, opens work for staff, or puts a tag on someone. Each one is built from the parts the platform offers, so no automation can send a message you did not set up.',
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: list.rows.length } : {})}
     >

@@ -84,17 +84,23 @@ const TRIGGERS: Record<string, () => string> = {
   'booking.created': () => t('automations.trigger.bookingCreated', 'When a visit is booked'),
   'booking.rescheduled': () => t('automations.trigger.bookingRescheduled', 'When a visit is moved'),
   'booking.cancelled': () => t('automations.trigger.bookingCancelled', 'When a visit is cancelled'),
-  'booking.rebooked': () =>
-    t('automations.trigger.bookingRebooked', 'When a visit is replaced by a new one'),
+  'booking.rebooked': () => t('automations.trigger.bookingRebooked', 'When a visit is replaced by a new one'),
   'contact.created': () =>
     t('automations.trigger.contactCreated', 'When a new {contact} is added', {
       contact: lower(entityLabel('contact', 'one')),
     }),
-  'inquiry.created': () => t('automations.trigger.inquiryCreated', 'When a new enquiry arrives'),
+  'inquiry.created': () =>
+    t('automations.trigger.inquiryCreated', 'When a new {inquiry} arrives', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
   'inquiry.linked': () =>
-    t('automations.trigger.inquiryLinked', 'When an enquiry is linked to someone'),
+    t('automations.trigger.inquiryLinked', 'When an {inquiry} is linked to someone', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
   'inquiry.stage_changed': () =>
-    t('automations.trigger.inquiryStageChanged', 'When an enquiry moves to another stage'),
+    t('automations.trigger.inquiryStageChanged', 'When an {inquiry} moves to another stage', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
   'attendance.changed': () =>
     t('automations.trigger.attendanceChanged', 'When someone attends or misses their visit'),
   'message.received': () => t('automations.trigger.messageReceived', 'When a message arrives'),
@@ -112,7 +118,10 @@ export function triggerWord(eventType: string): string {
 /* ---- actions ---- */
 
 const ACTIONS: Record<string, () => string> = {
-  create_task: () => t('automations.action.create_task', 'Open a task for staff'),
+  create_task: () =>
+    t('automations.action.create_task', 'Open a staff {task}', {
+      task: lower(entityLabel('task', 'one')),
+    }),
   assign: () => t('automations.action.assign', 'Give it to someone'),
   change_stage: () => t('automations.action.change_stage', 'Move it to another stage'),
   change_field: () => t('automations.action.change_field', 'Set a field'),

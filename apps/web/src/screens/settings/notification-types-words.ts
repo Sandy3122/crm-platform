@@ -3,6 +3,7 @@
 //
 // The five types are the platform's own (src/platform/notifications/index.ts). A code this file does not know is
 // still shown readably, so a sixth type could be added without the screen going blank.
+import { entityLabel } from '@/nav/labels';
 import { t } from '@/records/t';
 
 export type TypeCode =
@@ -13,7 +14,10 @@ export type TypeCode =
   | 'cancellation_notice';
 
 const NAMES: Record<string, () => string> = {
-  booking_confirmation: () => t('notifications.name.booking_confirmation', 'Booking confirmation'),
+  booking_confirmation: () =>
+    t('notifications.name.booking_confirmation', '{booking} confirmation', {
+      booking: entityLabel('booking', 'one'),
+    }),
   reminder: () => t('notifications.name.reminder', 'Reminder before the visit'),
   same_day_reminder: () => t('notifications.name.same_day_reminder', 'Reminder on the day'),
   reschedule_notice: () => t('notifications.name.reschedule_notice', 'Notice that the visit moved'),

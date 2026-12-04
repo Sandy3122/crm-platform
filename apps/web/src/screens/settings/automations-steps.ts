@@ -7,7 +7,8 @@
 //     server refuses anything else). So every control here picks from a list or takes a number.
 //   * A step this version of the screen does not understand is KEPT AS IT IS (`raw`), shown as such and written back
 //     unchanged. A newer automation is never silently emptied by an older screen.
-import { t } from '@/records/t';
+import { entityLabel } from '@/nav/labels';
+import { lower, t } from '@/records/t';
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -347,17 +348,17 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.params:type_code_invalid': () =>
       t(
         'automations.invalid.typeCode',
-        'The task type code is not allowed: lower case letters, digits, - . : and _.',
+        'The type code is not allowed: lower case letters, digits, - . : and _.',
       ),
     'steps.params:due_in_conflict': () =>
       t(
         'automations.invalid.dueConflict',
-        'A task can have a due time in hours or in working days, not both.',
+        'A due time is set in hours or in working days, never both.',
       ),
     'steps.params:due_in_hours_invalid': () =>
-      t('automations.invalid.dueHours', 'The hours until the task is due are outside what is allowed.'),
+      t('automations.invalid.dueHours', 'The hours until it is due are outside what is allowed.'),
     'steps.params:due_in_working_days_invalid': () =>
-      t('automations.invalid.dueDays', 'The working days until the task is due are outside what is allowed.'),
+      t('automations.invalid.dueDays', 'The working days until it is due are outside what is allowed.'),
     'steps.condition:field_unknown': () =>
       t('automations.invalid.conditionField', 'A condition names a field that cannot be used.'),
     'trigger_event:unknown': () =>
@@ -430,18 +431,27 @@ function actionSummary(step: ActionStep, names: SummaryNames): string {
     case 'create_task': {
       const type = p.type_code ?? 'follow_up';
       if (p.due_in_hours !== undefined) {
-        return t('automations.summary.createTaskHours', 'Open a "{type}" task, due in {count} hours', {
+        return t('automations.summary.createTaskHours', 'Open a "{type}" {task}, due in {count} hours', {
           type,
+          task: lower(entityLabel('task', 'one')),
           count: p.due_in_hours,
         });
       }
       if (p.due_in_working_days !== undefined) {
-        return t('automations.summary.createTaskDays', 'Open a "{type}" task, due in {count} working days', {
-          type,
-          count: p.due_in_working_days,
-        });
+        return t(
+          'automations.summary.createTaskDays',
+          'Open a "{type}" {task}, due in {count} working days',
+          {
+            type,
+            task: lower(entityLabel('task', 'one')),
+            count: p.due_in_working_days,
+          },
+        );
       }
-      return t('automations.summary.createTask', 'Open a "{type}" task for staff', { type });
+      return t('automations.summary.createTask', 'Open a "{type}" {task} for staff', {
+        type,
+        task: lower(entityLabel('task', 'one')),
+      });
     }
     case 'notify_staff':
       return t('automations.summary.notifyStaff', 'Tell the staff: "{notice}"', { notice: p.notice ?? '' });
