@@ -107,6 +107,7 @@ import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
+import { registerWorkflowTriggers } from './workflow-triggers.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -215,7 +216,7 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock });
+  runtime.inbound.port = createInboundIdentity({ clock, bus });
   // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
@@ -256,7 +257,7 @@ export function composeRuntime(
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)
     defaultLocation: pageDefaultLocation,
     resolve: notConnectedResolver,
-    intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
+    intake: createLeadIntake({ clock, bus, permissions: buildPermissionCatalogue() }),
   };
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
@@ -265,6 +266,8 @@ export function composeRuntime(
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
   registerContactGuards(automation);
+  // M6-22: the first real triggers, so a published workflow can run on a deployed copy, not only in tests
+  registerWorkflowTriggers(automation);
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
@@ -359,6 +362,7 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    bus,
     breakGlassAlert: breakGlass,
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
@@ -474,7 +478,7 @@ export function composeApi(deps: {
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)
     defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
-    intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
+    intake: createLeadIntake({ clock, bus, permissions, ...(keys ? { keys } : {}) }),
   };
   registerErasureRoutes(server.app, server.pipeline, {
     clock,

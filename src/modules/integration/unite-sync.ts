@@ -416,7 +416,11 @@ class Applier {
       clock: this.#deps.clock,
       registry: this.#deps.registry,
       actor: { actorType: 'system', actorId: null, correlationId: this.#correlationId },
+      // A Contact's own origin can only be one that emits (`ContactCtx.origin` is `Origin`, which has no `import`),
+      // so the first load is kept apart HERE instead: M6-22 publishes `contact.created` on a later sync only, so a
+      // welcome workflow never fires for the whole back catalogue the first load brings in.
       origin: 'sync',
+      ...(this.#origin === 'sync' ? { events: { bus: this.#deps.bus } } : {}),
     };
     const contactId = await this.#contactFor(a, cctx);
     const state: ExternalBookingState = {
