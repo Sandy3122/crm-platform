@@ -573,7 +573,14 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
           timeZone: c.timeZone,
           clinicId,
           window: c.window.kind,
-          firstLoad: !c.window.firstLoadDone,
+          // A first load is the FIRST SIGHT of a Location's appointments, not the first run of each window
+          // (independent review, 2026-12-04). Every window has its own `first_load_completed_at`, so the sweep -
+          // which runs half a day after the bind, and only once the nightly window's first load is done - used to
+          // treat its own first snapshot as a first load too: origin `import`, no business events. Every
+          // appointment made in Unite in those twelve hours was then taken in silently, and the patient got no
+          // confirmation and no reminder. The nightly window covers the widest range (-30 to +365 days), so once
+          // its first load is done, nothing else is a first load.
+          firstLoad: !c.window.firstLoadDone && !c.nightlyFirstLoadDone,
           now: at,
           change,
         });
