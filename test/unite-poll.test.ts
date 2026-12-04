@@ -701,7 +701,10 @@ describe('holds, the pacer and who is polled', () => {
       const a = applied.find((x) => x.window === kind);
       expect(a, `${kind} ran`).toBeDefined();
       expect(a?.firstLoad, `${kind} is not a first load`).toBe(false);
-      expect((await windowRow(kind))?.first_load_completed_at, `${kind} still records its snapshot`).not.toBeNull();
+      expect(
+        (await windowRow(kind))?.first_load_completed_at,
+        `${kind} still records its snapshot`,
+      ).not.toBeNull();
     }
   });
 
