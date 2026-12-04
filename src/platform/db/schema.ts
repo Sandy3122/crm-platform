@@ -368,6 +368,42 @@ export interface WorkItemTable {
 export type Origin = 'user' | 'integration' | 'automation' | 'assistant' | 'sync' | 'system';
 export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change';
 
+export interface NotificationTypeTable {
+  tenant_id: TenantId;
+  type_code: string;
+  enabled: Generated<boolean>;
+  /** T: the moment the type starts sending; nothing goes out before it */
+  start_at: Timestamp | null;
+  /** the admin's recorded confirmation that the old sender of this type is off (PADR-062) */
+  old_sender_off_at: Timestamp | null;
+  old_sender_off_by: string | null;
+  template_name: string | null;
+  template_language: string | null;
+  offset_minutes: Generated<number>;
+  workflow_id: string | null;
+  backfill_armed_at: Timestamp | null;
+  backfill_armed_runs: number | null;
+  switched_off_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface NotificationTypeLocationTable {
+  tenant_id: TenantId;
+  type_code: string;
+  location_id: string;
+}
+
+export interface NotificationDuplicateFlagTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  type_code: string;
+  conversation_id: string;
+  flagged_by: string | null;
+  flagged_at: Timestamp;
+}
+
 export interface BusinessEventTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -766,6 +802,8 @@ export interface WorkflowTable {
   draft_trigger_event: string | null;
   draft_allow_chained: boolean | null;
   draft_updated_at: Timestamp | null;
+  /** which notification type this workflow IS (M6-12); null for every ordinary tenant workflow */
+  system_type: string | null;
 }
 
 export interface WorkflowVersionTable {
@@ -1803,6 +1841,9 @@ export interface DB {
   'platform.workflow_run_step': WorkflowRunStepTable;
   'platform.usage_counter': UsageCounterTable;
   'platform.workflow_action_log': WorkflowActionLogTable;
+  'platform.notification_type': NotificationTypeTable;
+  'platform.notification_type_location': NotificationTypeLocationTable;
+  'platform.notification_duplicate_flag': NotificationDuplicateFlagTable;
   'platform.rv_workflow_run_fact': WorkflowRunFactView;
   'platform.referrer': ReferrerTable;
   'platform.inquiry': InquiryTable;
