@@ -10,11 +10,14 @@ import {
   guardWords,
   moveStep,
   newStep,
+  noticeWords,
+  permissionsWords,
   readSteps,
   removeStep,
   replaceStep,
   type SummaryNames,
   stepLine,
+  taskTypeWords,
   waitWords,
   writeSteps,
 } from './automations-steps';
@@ -95,24 +98,26 @@ describe('the order', () => {
 describe('words for the people who read the screen', () => {
   it('says a length of time in whole units', () => {
     expect(durationWords(86_400_000)).toBe('1 day');
+    expect(durationWords(7_200_000)).toBe('2 hours');
     expect(durationWords(-172_800_000)).toBe('2 days');
     expect(durationWords(3_600_000)).toBe('1 hour');
     expect(durationWords(1_800_000)).toBe('30 minutes');
   });
 
   it('says the wait as a clinic would say it', () => {
-    expect(waitWords({ offsetMs: -86_400_000 } as never)).toContain('1 day before the visit starts');
-    expect(waitWords({ offsetMs: 7_200_000 } as never)).toContain('2 hours after the visit starts');
-    expect(waitWords({ offsetMs: 0 } as never)).toBe('When the visit starts');
+    expect(waitWords({ offsetMs: -86_400_000 } as never)).toContain('1 day before the booking starts');
+    expect(waitWords({ offsetMs: 7_200_000 } as never)).toContain('2 hours after the booking starts');
+    expect(waitWords({ offsetMs: 0 } as never)).toBe('When the booking starts');
   });
 
   it('says a step with its checks in one line, and names no code', () => {
     const [wait, task] = readSteps(definition([WAIT, TASK]));
-    expect(stepLine(wait as never, NAMES)).toBe('Wait until 1 day before the visit starts');
+    expect(stepLine(wait as never, NAMES)).toBe('Wait until 1 day before the booking starts');
     const line = stepLine(task as never, NAMES);
-    expect(line).toContain('due in 24 hours');
-    expect(line).toContain('only while the visit is still on');
+    expect(line).toBe('Open a "Follow up" activity, due in 24 hours. Only while the booking is still on.');
     expect(line).not.toContain('booking_active');
+    expect(line).not.toContain('follow_up');
+    expect(line).not.toContain(' - ');
   });
 
   it('names the tag and the role it was given, and says so when one is gone', () => {
@@ -135,8 +140,8 @@ describe('words for the people who read the screen', () => {
   });
 
   it('turns a guard code into the check it makes', () => {
-    expect(guardWords('not_rebooked')).toBe('only if the visit has not been moved');
-    expect(guardWords('something_new')).toBe('something new'); // a code nobody knows is still readable
+    expect(guardWords('not_rebooked')).toBe('Only if the booking has not been moved');
+    expect(guardWords('something_new')).toBe('Something new'); // a code nobody knows is still readable
   });
 
   it('says a refused definition in words, and falls back readably', () => {
@@ -148,10 +153,36 @@ describe('words for the people who read the screen', () => {
   });
 });
 
+describe('a step that has nothing chosen yet', () => {
+  it('says the kind is not chosen instead of describing one nobody picked', () => {
+    const [step] = readSteps(
+      definition([{ id: 's', type: 'action', action: 'create_task', guards: [], params: {} }]),
+    );
+    expect(stepLine(step as never, NAMES)).toBe('Open a staff activity (kind not chosen yet)');
+    const [notice] = readSteps(
+      definition([{ id: 's', type: 'action', action: 'notify_staff', guards: [], params: {} }]),
+    );
+    expect(stepLine(notice as never, NAMES)).toBe('Tell the staff (notice not chosen yet)');
+  });
+
+  it('says the kinds and notices in words, and keeps a code it does not know readable', () => {
+    expect(taskTypeWords('recall_call')).toBe('Call to invite back');
+    expect(taskTypeWords('check_in_by_phone')).toBe('Check in by phone');
+    expect(noticeWords('new_enquiry')).toBe('A new lead came in');
+  });
+
+  it('says the permissions a publish needs as what the person may do, never as a code', () => {
+    expect(permissionsWords(['conversations.manage', 'tasks.manage'])).toBe(
+      'manage conversations and manage activities',
+    );
+    expect(permissionsWords(['tasks.manage'])).not.toContain('tasks.manage');
+  });
+});
+
 describe('the words for a workflow and its runs', () => {
   it('says what starts it from the event type, not the raw code', () => {
-    expect(triggerWord('booking.created')).toBe('When a visit is booked');
-    expect(triggerWord('booking.cancelled')).toBe('When a visit is cancelled');
+    expect(triggerWord('booking.created')).toBe('When a booking is made');
+    expect(triggerWord('booking.cancelled')).toBe('When a booking is cancelled');
     expect(triggerWord('made.up')).toBe('When this happens: made up');
   });
 
@@ -173,8 +204,9 @@ describe('the words for a workflow and its runs', () => {
   });
 
   it('says a step outcome in words', () => {
-    expect(outcomeWord('held_breaker')).toBe('held back by the safety limit');
-    expect(outcomeWord('a_new_outcome')).toBe('a new outcome');
+    expect(outcomeWord('held_breaker')).toBe('Held back by the safety limit');
+    expect(outcomeWord('wait_over')).toBe('The wait ended');
+    expect(outcomeWord('a_new_outcome')).toBe('A new outcome');
     expect(readable('held_attention')).toBe('held attention');
   });
 });

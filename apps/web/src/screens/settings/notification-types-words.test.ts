@@ -4,17 +4,20 @@ import { describe, expect, it } from 'vitest';
 import {
   blockers,
   boundsWords,
+  duplicateWords,
+  languageWords,
   refusalWords,
   stateTone,
   stateWord,
   timingWords,
   typeName,
   typePurpose,
+  whenLine,
 } from './notification-types-words';
 
 describe('naming the five messages', () => {
   it('names each one and says what it is for', () => {
-    expect(typeName('reminder')).toBe('Reminder before the visit');
+    expect(typeName('reminder')).toBe('Reminder before the booking');
     expect(typePurpose('cancellation_notice')).toContain('cancelled');
   });
   it('a code nobody knows is still readable', () => {
@@ -28,10 +31,29 @@ describe('the timing', () => {
     expect(timingWords({ anchored: false, offset_minutes: 0 })).toBe('As soon as it happens');
   });
   it('says a wait in whole units, singular and plural', () => {
-    expect(timingWords({ anchored: true, offset_minutes: -1440 })).toBe('1 day before the visit starts');
-    expect(timingWords({ anchored: true, offset_minutes: -2880 })).toBe('2 days before the visit starts');
-    expect(timingWords({ anchored: true, offset_minutes: -180 })).toBe('3 hours before the visit starts');
-    expect(timingWords({ anchored: true, offset_minutes: -30 })).toBe('30 minutes before the visit starts');
+    expect(timingWords({ anchored: true, offset_minutes: -1440 })).toBe('1 day before the booking starts');
+    expect(timingWords({ anchored: true, offset_minutes: -2880 })).toBe('2 days before the booking starts');
+    expect(timingWords({ anchored: true, offset_minutes: -180 })).toBe('3 hours before the booking starts');
+    expect(timingWords({ anchored: true, offset_minutes: -30 })).toBe('30 minutes before the booking starts');
+  });
+});
+
+describe('lines that do not repeat each other', () => {
+  it('prints the timing line only for a message that waits', () => {
+    expect(whenLine({ anchored: true, offset_minutes: -1440 })).toBe('1 day before the booking starts');
+    // the purpose of a notice already says "as soon as", so there is no second line for it
+    expect(whenLine({ anchored: false, offset_minutes: 0 })).toBeNull();
+    expect(typePurpose('reschedule_notice')).toContain('as soon as');
+    expect(typePurpose('reminder')).not.toMatch(/before|as soon as/i);
+  });
+  it('says a count of people in the right plural', () => {
+    expect(duplicateWords(1)).toBe('Staff reported 1 person who got this message twice.');
+    expect(duplicateWords(2)).toBe('Staff reported 2 people who got this message twice.');
+  });
+  it('says a language by its name, and keeps a code it does not know', () => {
+    expect(languageWords('en')).toBe('English');
+    expect(languageWords('en_US')).toBe('American English');
+    expect(languageWords('')).toBe('');
   });
 });
 
@@ -41,10 +63,10 @@ describe('the bounds', () => {
   });
   it('says the range in whole units, never "1 hours"', () => {
     expect(boundsWords({ min: -10_080, max: -60 })).toBe(
-      'Choose between 7 days and 1 hour before the visit starts.',
+      'Choose between 7 days and 1 hour before the booking starts.',
     );
     expect(boundsWords({ min: -720, max: -30 })).toBe(
-      'Choose between 12 hours and 30 minutes before the visit starts.',
+      'Choose between 12 hours and 30 minutes before the booking starts.',
     );
   });
 });
@@ -60,9 +82,12 @@ describe('the state and what is missing', () => {
 
   it('lists every blocker, and nothing once the two are done', () => {
     expect(blockers({ template_name: null, old_sender_off_at: null })).toHaveLength(2);
-    expect(blockers({ template_name: 'test_visit_reminder', old_sender_off_at: null })[0]).toContain(
-      'Confirm that whatever sent this message before',
-    );
+    expect(blockers({ template_name: 'test_visit_reminder', old_sender_off_at: null })).toEqual([
+      'Old sender not confirmed',
+    ]);
+    expect(blockers({ template_name: null, old_sender_off_at: '2026-12-01T00:00:00Z' })).toEqual([
+      'Template missing',
+    ]);
     expect(
       blockers({ template_name: 'test_visit_reminder', old_sender_off_at: '2026-12-01T00:00:00Z' }),
     ).toEqual([]);

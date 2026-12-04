@@ -10,6 +10,7 @@ import {
   detail,
   run,
   VERSIONS,
+  whatsappReads,
   wid,
   workflow,
 } from './support/automations';
@@ -50,7 +51,8 @@ const detailMocks = (api: ReturnType<typeof oneApi>) => ({
 });
 
 /** The one line the editor says out loud after a reorder or a removal. */
-const said = (page: import('@playwright/test').Page) => page.locator('p[role="status"]');
+// (the search box in the top bar has a status line of its own, which appears when it has loaded: only the editor's is meant)
+const said = (page: import('@playwright/test').Page) => page.locator('p[role="status"][aria-live="polite"]');
 
 test.describe('the list', () => {
   test('says what starts each automation, its state and its version', async ({ page }) => {
@@ -59,10 +61,12 @@ test.describe('the list', () => {
     await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
     const items = page.getByRole('list', { name: 'Automations' }).getByRole('listitem');
     await expect(items).toHaveCount(2);
-    await expect(items.nth(0)).toContainText('When a visit is booked');
+    await expect(items.nth(0)).toContainText('When a booking is made');
     await expect(items.nth(0)).toContainText('Running on version 2');
     await expect(items.nth(1)).toContainText('Never published, so it cannot run yet');
-    await expect(items.nth(1)).toContainText('Unpublished changes are waiting');
+    // a draft that was never published has no version and no "waiting" line: the line above already says it
+    await expect(items.nth(1)).not.toContainText('Unpublished changes are waiting');
+    await expect(items.nth(1)).not.toContainText('Version');
   });
 
   test('the safety limit that paused an automation is said at the top', async ({ page }) => {
@@ -100,16 +104,21 @@ test.describe('one automation', () => {
   test('shows the steps in plain words, the versions and the run history', async ({ page }) => {
     await mockApi(page, detailMocks(oneApi()));
     await page.goto(ONE);
-    await expect(page.getByText('Wait until 1 day before the visit starts')).toBeVisible();
-    await expect(page.getByText('Open a "follow_up" activity, due in 24 hours')).toBeVisible();
+    await expect(page.getByText('Wait until 1 day before the booking starts')).toBeVisible();
+    await expect(page.getByText('Open a "Follow up" activity, due in 24 hours')).toBeVisible();
     await expect(page.getByText('Stopped early: a condition was not true')).toBeVisible();
     await expect(
       page.getByText('Stuck: the person this is about could not be worked out'),
     ).toBeVisible();
+    // a run is about a booking: it says so in the catalogue's word and offers the way in, not an id
+    await expect(page.getByText('About one booking').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Open in calendar/ }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Show versions' }).click();
     await expect(page.getByText('Version 1')).toBeVisible();
+    // every version has the trigger the automation has now: it is said once, in the facts, not on every row
+    await expect(page.getByText('When a booking is made')).toHaveCount(1);
     await page.getByRole('button', { name: 'Show what happened in this run' }).first().click();
-    await expect(page.getByText('the wait ended')).toBeVisible();
+    await expect(page.getByText('The wait ended')).toBeVisible();
   });
 
   test('pause sends one POST with an Idempotency-Key and no body', async ({ page }) => {
@@ -176,7 +185,7 @@ test.describe('the step editor', () => {
     await page.keyboard.press('Enter');
     await expect(said(page)).toContainText('Step moved to 2 of 2');
     // the task step is now first, and focus is still on a button of the step that moved
-    await expect(page.locator('[data-step]').first()).toContainText('Open a "follow_up" activity');
+    await expect(page.locator('[data-step]').first()).toContainText('Open a "Follow up" activity');
     await expect(page.getByRole('button', { name: 'Move step 2 up' })).toBeFocused();
   });
 
@@ -197,10 +206,83 @@ test.describe('the step editor', () => {
     await page.getByRole('button', { name: 'Change what it does' }).click();
     await page.getByRole('button', { name: 'Remove step 2' }).click();
     await expect(said(page)).toContainText('Step removed');
+    // the last step is gone: focus goes to the remove button of the one before it, never to the page
+    await expect(page.getByRole('button', { name: 'Remove step 1' })).toBeFocused();
     await page.getByRole('button', { name: 'Save draft' }).click();
     await expect(page.getByRole('alert')).toContainText('A message step needs a template');
     // the draft is still in the editor: nothing was thrown away by the refusal
     await expect(page.getByRole('button', { name: 'Save draft' })).toBeVisible();
+  });
+});
+
+test.describe('what the editor shows people', () => {
+  test('a new activity step says the kind is not chosen, and the kind is picked from words', async ({
+    page,
+  }) => {
+    await mockApi(page, detailMocks(oneApi()));
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Change what it does' }).click();
+    await page.getByRole('button', { name: 'Add step' }).click();
+    await expect(page.locator('[data-step]').last()).toContainText(
+      'Open a staff activity (kind not chosen yet)',
+    );
+    await expect(page.getByText('Activity type code')).toHaveCount(0);
+    await page
+      .locator('[data-step]')
+      .last()
+      .getByRole('button', { name: /Kind of activity/ })
+      .click();
+    await page.getByRole('option', { name: 'Call to rebook' }).click();
+    await expect(page.locator('[data-step]').last()).toContainText('Open a "Call to rebook" activity');
+  });
+
+  test('removing a middle step moves focus to the next step, and the last one to Add step', async ({
+    page,
+  }) => {
+    await mockApi(page, detailMocks(oneApi()));
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Change what it does' }).click();
+    await page.getByRole('button', { name: 'Remove step 1' }).focus();
+    await page.keyboard.press('Enter');
+    // the task step is first now and holds the focus
+    await expect(page.getByRole('button', { name: 'Remove step 1' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Add step' })).toBeFocused();
+  });
+
+  test('stopping with unsaved changes says the changes are discarded', async ({ page }) => {
+    await mockApi(page, detailMocks(oneApi()));
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Change what it does' }).click();
+    await expect(page.getByRole('button', { name: 'Stop editing' })).toBeVisible();
+    await page.getByRole('button', { name: 'Add step' }).click();
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page.getByText('Changes discarded')).toBeVisible();
+  });
+
+  test('a message step picks its template from the approved ones', async ({ page }) => {
+    const api = oneApi({
+      definition: {
+        steps: [
+          {
+            id: 'send',
+            type: 'action',
+            action: 'send_message',
+            params: { template: 'test_visit_reminder', language: 'en', category: 'transactional' },
+          },
+        ],
+      },
+    });
+    await mockApi(page, { ...detailMocks(api), ...whatsappReads() });
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Change what it does' }).click();
+    await page
+      .locator('[data-step]')
+      .first()
+      .getByRole('button', { name: /Template/ })
+      .click();
+    await expect(page.getByRole('option', { name: 'test_visit_reminder (Arabic)' })).toBeVisible();
+    await expect(page.getByRole('option', { name: /test_offer_news/ })).toHaveCount(0);
   });
 });
 
@@ -211,7 +293,8 @@ test.describe('publishing', () => {
     await page.goto(ONE);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('You must hold: tasks.manage');
+    await expect(dialog).toContainText('Publishing needs permission to manage activities.');
+    await expect(dialog).not.toContainText('tasks.manage');
     await expect(dialog).toContainText('No condition reads a field of a record');
     await expect(dialog).toContainText('Every tag a step names must still be in your list');
     await expect(dialog).toContainText(

@@ -234,3 +234,60 @@ export const notificationsApi = (
     } as Record<string, Answer>,
   };
 };
+
+/**
+ * One WhatsApp number with its templates, as the Standard messages picker and the message step read them: two that
+ * the platform may send about a booking, one marketing template and one that is not approved (the last two must not
+ * be offered for a message about a booking). Invented names, no real template.
+ */
+export const connectionId = '01900000-0000-7000-8000-a50000000001';
+export const whatsappReads = (): Record<string, Answer> => ({
+  '/v1/integrations/whatsapp/connections': list([
+    {
+      id: connectionId,
+      provider: 'gallabox',
+      status: 'active',
+      display_phone: '+000 00000 0000',
+      account_id: 'acct-test',
+      channel_id: 'chan-test',
+      last_event_at: null,
+      created_at: '2026-11-01T08:00:00.000Z',
+      health: { state: 'healthy' },
+      location_ids: [],
+      checklist_confirmed: 3,
+      checklist_total: 3,
+      checklist_complete: true,
+    },
+  ]),
+  '/v1/integrations/whatsapp/connections/:id/templates': list(
+    [
+      ['test_visit_reminder', 'en', 'transactional', true],
+      ['test_visit_reminder', 'ar', 'transactional', true],
+      ['test_offer_news', 'en', 'marketing', true],
+      ['test_draft_template', 'en', 'transactional', false],
+    ].map(([name, language, category, sendable], n) => ({
+      id: `01900000-0000-7000-8000-a6${String(n).padStart(10, '0')}`,
+      connection_id: connectionId,
+      name,
+      language,
+      platform_category: category,
+      provider_category: category === 'marketing' ? 'MARKETING' : 'UTILITY',
+      effective_category: category,
+      status: sendable ? 'APPROVED' : 'PENDING',
+      awaiting_platform_category: false,
+      sendable,
+      blocked_reason: sendable ? null : 'not_approved',
+      open_sends: 0,
+      affected_bookings: 0,
+      last_synced_at: '2026-12-01T08:00:00.000Z',
+      updated_at: '2026-12-01T08:00:00.000Z',
+    })),
+  ),
+});
+
+/** The booking a call-list row opens: only its Location and its start matter to the Calendar. */
+export const BOOKING = {
+  id: ROLLBACK_LIST[0]?.booking_id,
+  location_id: ROLLBACK_LIST[0]?.location_id,
+  starts_at: ROLLBACK_LIST[0]?.starts_at,
+};
