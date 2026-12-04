@@ -6,7 +6,7 @@ import { createWorkflowEngine, type Engine, type EngineNotify } from '../automat
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
@@ -66,8 +66,19 @@ export interface Runtime {
    * admin-alert sink. Unset (a test, a process without the Task module), a breaker trip or warning is still
    * audited and logged — a notice is never the only record.
    */
-  notices: { notify?: EngineNotify };
+  notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice };
 }
+
+/**
+ * M6-08: called inside the transaction that removes a Membership. The automations that person published keep
+ * running - the engine acts as the system, not as them - so the tenant's administrators are told instead, because
+ * the publish escalation rule is checked again at every resume. The composition root sets it
+ * (`src/app/publisher-removed.ts`); the member route takes it from here.
+ */
+export type MembershipRemovedNotice = (
+  tx: TenantTx,
+  a: { membershipId: string; correlationId: string },
+) => Promise<void>;
 
 /** What `inbound.bookingReply` holds: the parts of the reply rule that come from outside the platform. */
 export type BookingReplyWiring = Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'>;
@@ -101,7 +112,7 @@ export function buildRuntime(clock: Clock): Runtime {
   // The engine is built before the modules register anything, so its notice sink is late-bound: the composition
   // root (API and worker alike) puts the Task module's admin-alert sink in here. Unset, a notice is still audited
   // and logged; it just reaches nobody, which is what M6-08 and M6-09 recorded as their open half.
-  const notices: { notify?: EngineNotify } = {};
+  const notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice } = {};
   const workflow = createWorkflowEngine({
     clock,
     registry,

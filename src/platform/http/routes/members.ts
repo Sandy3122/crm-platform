@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import type { TenantTx } from '../../db/index.ts';
+import type { MembershipRemovedNotice } from '../../runtime/index.ts';
 import { joinTenant, removeMembership } from '../../identity/index.ts';
 import type { InviteService } from '../../identity/invite.ts';
 import { isUuid } from '../../ids.ts';
@@ -209,6 +210,12 @@ export function registerMemberRoutes(
     permissions?: PermissionCatalogue;
     /** reads the sign-in e-mail; without it every member's e-mail is null */
     invites?: InviteService;
+    /**
+     * M6-08: told when a Membership is removed, so the automations that person published - which keep running -
+     * reach the tenant's administrators. Injected, because the platform may not import the Task module; unwired
+     * (a test, a build without automations), the removal itself is unchanged.
+     */
+      publisherRemoved?: MembershipRemovedNotice;
   },
 ): void {
   const { pipeline, clock, invites } = deps;
@@ -427,6 +434,8 @@ export function registerMemberRoutes(
               entityId: cur.id,
               correlationId,
             });
+            // in the same transaction: either the person is removed AND the administrators are told, or neither
+            await deps.publisherRemoved?.(tx, { membershipId: cur.id, correlationId });
             status = 'removed';
           } else if (b.status === 'active' && cur.status !== 'active') {
             // PADR-039: a removed Membership comes back with no roles (joinTenant drops any leftover assignment)
