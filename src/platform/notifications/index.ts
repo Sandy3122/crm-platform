@@ -20,6 +20,7 @@
 
 import { audit } from '../audit/index.ts';
 import { WORKFLOW_TIMER_KIND } from '../automation/engine.ts';
+import { SYSTEM_WORKFLOW_NAME_PREFIX } from '../automation/lifecycle.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
@@ -336,6 +337,43 @@ export function definitionOf(
 }
 
 /** Writes (or rewrites) the protected system workflow and its immutable version row. */
+/**
+ * The row behind one standard message. The name is in the platform's reserved namespace, so no tenant can take it
+ * from here on; a workflow created BEFORE the namespace was reserved still can, and then the unique index refuses
+ * this insert. That answer names the field, so the clinic is told to rename their own workflow - a bare 23505 would
+ * reach them as a server error and leave the standard message off with no reason given.
+ */
+async function insertSystemWorkflow(
+  c: NotificationCtx,
+  def: NotificationTypeDef,
+  definition: string,
+  version: number,
+  now: Date,
+): Promise<string> {
+  try {
+    const r = await c.tx.db
+      .insertInto('platform.workflow')
+      .values({
+        // the name is the type's code: a system workflow is never named by a person, so no tenant text goes in
+        name: `${SYSTEM_WORKFLOW_NAME_PREFIX}${def.code}`,
+        trigger_event: def.triggerEvent,
+        definition,
+        allow_chained: false,
+        status: 'active',
+        version,
+        system_type: def.code,
+        created_at: now,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return r.id;
+  } catch (e) {
+    if ((e as { code?: string })?.code === '23505')
+      throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'name_in_use' }] });
+    throw e;
+  }
+}
+
 async function writeSystemWorkflow(
   c: NotificationCtx,
   def: NotificationTypeDef,
@@ -351,25 +389,7 @@ async function writeSystemWorkflow(
         .executeTakeFirst()
     : undefined;
   const version = (existing?.version ?? 0) + 1;
-  const workflowId =
-    existing?.id ??
-    (
-      await c.tx.db
-        .insertInto('platform.workflow')
-        .values({
-          // the name is the type's code: a system workflow is never named by a person, so no tenant text goes in
-          name: `notification:${def.code}`,
-          trigger_event: def.triggerEvent,
-          definition,
-          allow_chained: false,
-          status: 'active',
-          version,
-          system_type: def.code,
-          created_at: now,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow()
-    ).id;
+  const workflowId = existing?.id ?? (await insertSystemWorkflow(c, def, definition, version, now));
   if (existing)
     await c.tx.db
       .updateTable('platform.workflow')
@@ -663,10 +683,24 @@ export async function backfillPreview(tx: TenantTx, code: string, now: Date): Pr
     from > now ? from : now,
     new Date(now.getTime() + 365 * DAY),
   );
+  // A booking made AFTER the switch already has its own waiting run, started by its `booking.created` event, and the
+  // engine allows one waiting run per workflow and record: the backfill cannot arm that booking a second time. Counting
+  // it here would make the preview promise more than the backfill delivers, and this screen is the one place the
+  // criterion asks to be exact ("the preview equals what is armed"). Waiting runs only: that is what the index refuses.
+  const armedAlready = state.workflowId
+    ? new Set(
+        (
+          await sql<{ entity_id: string }>`
+            select entity_id from platform.workflow_run
+             where workflow_id = ${state.workflowId} and state = 'waiting'`.execute(tx.db)
+        ).rows.map((r) => r.entity_id),
+      )
+    : new Set<string>();
+  const toArm = rows.filter((b) => !armedAlready.has(b.bookingId));
   return {
     code: def.code,
-    bookings: rows.length,
-    recipients: rows.reduce((n, b) => n + b.attendees, 0),
+    bookings: toArm.length,
+    recipients: toArm.reduce((n, b) => n + b.attendees, 0),
     armedAt: state.backfillArmedAt,
   };
 }
