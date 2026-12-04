@@ -20,6 +20,21 @@ import { bookingHoldsSchedulingSlot } from './location-source.ts';
 export type ExternalAttendeeStatus = 'booked' | 'confirmed' | 'attended' | 'no_show' | 'cancelled';
 export type ExternalBookingStatus = 'booked' | 'cancelled';
 
+/**
+ * The visit-scoped event an external attendance move publishes as well (M6-14), the same map `commands.ts` uses for
+ * the CRM path. Without it the starter automations (came, did not come, seat given up) never start for a Unite
+ * booking, which is the first customer's whole setup: `attendance.changed` says a seat moved, not WHICH move it was,
+ * and no workflow can trigger on it. `booked` and `confirmed` have none: nothing in the starters follows from the
+ * external system repeating what is already arranged.
+ */
+const ATTENDANCE_EVENT: Partial<
+  Record<ExternalAttendeeStatus, 'attendance.attended' | 'attendance.no_show' | 'attendance.seat_cancelled'>
+> = {
+  attended: 'attendance.attended',
+  no_show: 'attendance.no_show',
+  cancelled: 'attendance.seat_cancelled',
+};
+
 /** The reason stored on a booking the external system cancelled (no reason travels with CVI, PADR-027). */
 export const EXTERNAL_CANCEL_REASON = 'cancelled_in_external_system';
 
@@ -39,7 +54,14 @@ type Deps = { clock: Clock; events?: BookingEvents | undefined };
 async function emit(
   tx: TenantTx,
   events: BookingEvents | undefined,
-  type: 'booking.created' | 'booking.rescheduled' | 'booking.cancelled' | 'attendance.changed',
+  type:
+    | 'booking.created'
+    | 'booking.rescheduled'
+    | 'booking.cancelled'
+    | 'attendance.changed'
+    | 'attendance.attended'
+    | 'attendance.no_show'
+    | 'attendance.seat_cancelled',
   entityType: 'booking' | 'booking_attendee',
   entityId: string,
   version: number,
@@ -208,5 +230,12 @@ export async function updateExternalBooking(
   else if (timeChanged) await emit(tx, deps.events, 'booking.rescheduled', 'booking', bookingId, version);
   if (attendeeChanged && cur.attendee_id && want.attendeeStatus !== 'cancelled')
     await emit(tx, deps.events, 'attendance.changed', 'booking_attendee', cur.attendee_id, 1);
+  // and the same move said as an event ABOUT THE VISIT, on the record a workflow's actions understand.
+  // A seat cancelled on a booking the external system also cancelled is NOT a seat given up: the whole visit is
+  // gone, `booking.cancelled` above already said so, and the CRM path does the same (cancelling a booking emits
+  // `booking.cancelled` alone; only taking one person out of a live booking emits `attendance.seat_cancelled`).
+  const said = attendeeChanged && cur.attendee_id ? ATTENDANCE_EVENT[want.attendeeStatus] : undefined;
+  if (said && !(said === 'attendance.seat_cancelled' && want.bookingStatus === 'cancelled'))
+    await emit(tx, deps.events, said, 'booking', bookingId, version);
   return { changed: true, version, flags };
 }
