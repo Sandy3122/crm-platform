@@ -265,6 +265,17 @@ export interface SendPath {
     tx: TenantTx,
     a: { connectionId: string; providerMessageId: string; recipientDigits: string | undefined },
   ): Promise<string | undefined>;
+  /**
+   * Did WE message THIS number about THIS visit on THIS connection? (M6-13, confirm-by-reply.) A quick-reply tap
+   * carries a code of ours, and a code alone is not proof: it could be forwarded, or replayed from another phone. So
+   * the reply only acts when an attempt of this connection for this booking was addressed to the number that is
+   * replying, compared in constant time on the keyed hash. Read under RLS, so another tenant's attempt never matches.
+   * The number is compared only, never stored or logged. Answers the newest matching attempt's id, or undefined.
+   */
+  matchesReminder(
+    tx: TenantTx,
+    a: { connectionId: string; bookingId: string; recipientDigits: string | undefined },
+  ): Promise<string | undefined>;
 }
 
 const HOUR = 3_600_000;
@@ -276,6 +287,11 @@ const DEFERRABLE_DROP_MS = 72 * HOUR;
 export const SEND_SWEEP_INTERVAL_MS = HOUR;
 /** a queued attempt whose work item is gone is expired this long after its drop time */
 const SWEEP_GRACE_MS = HOUR;
+/**
+ * How many of a booking's own attempts a reply is compared with (newest first). A visit has a handful of messages;
+ * the cap keeps one booking's history from turning a reply into a long scan.
+ */
+const ATTEMPT_MATCH_LIMIT = 50;
 /** attempts expired per sweep run; a full batch runs again a minute later */
 const SWEEP_BATCH = 200;
 
@@ -726,6 +742,28 @@ export function createSendPath(deps: SendDeps): SendPath {
       const got = Buffer.from(row.recipient_hash, 'hex');
       return got.length === want.length && timingSafeEqual(got, want) ? row.id : undefined;
     },
+    async matchesReminder(tx, a) {
+      if (a.recipientDigits === undefined || !isUuid(a.bookingId)) return undefined;
+      const want = Buffer.from(
+        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps)),
+        'hex',
+      );
+      const rows = await tx.db
+        .selectFrom('inbound.message_attempt')
+        .select(['id', 'recipient_hash'])
+        .where('connection_id', '=', a.connectionId)
+        .where('booking_id', '=', a.bookingId)
+        // only a message that left us: a queued or failed attempt never reached a phone, so it proves nothing
+        .where('status', 'in', ['sent', 'delivered', 'read'])
+        .orderBy('created_at', 'desc')
+        .limit(ATTEMPT_MATCH_LIMIT)
+        .execute();
+      for (const row of rows) {
+        const got = Buffer.from(row.recipient_hash, 'hex');
+        if (got.length === want.length && timingSafeEqual(got, want)) return row.id;
+      }
+      return undefined;
+    },
     async applyDeliveryStatus(tx, ev) {
       if (typeof ev.providerMessageId !== 'string' || ev.providerMessageId.length === 0)
         return { changed: false };
@@ -1031,7 +1069,15 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
   let receipt: SendReceipt | undefined;
   let error: unknown;
   try {
-    receipt = await prepared.channel.send({ attemptId, to: prepared.to, content: prepared.content });
+    // An adapter that cannot carry a quick-reply payload gets none: the shape is never guessed at, so the message
+    // still goes out (with whatever the template's own buttons say) and confirm-by-reply is simply off there (M6-13).
+    const content =
+      prepared.content.kind === 'template' &&
+      prepared.content.buttonPayloads !== undefined &&
+      prepared.channel.capabilities.quickReplyPayloads !== true
+        ? { ...prepared.content, buttonPayloads: undefined }
+        : prepared.content;
+    receipt = await prepared.channel.send({ attemptId, to: prepared.to, content });
   } catch (e) {
     error = e;
   }
