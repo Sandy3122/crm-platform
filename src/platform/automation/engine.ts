@@ -228,6 +228,19 @@ interface EventRow {
 }
 
 const ISO = (d: Date) => d.toISOString();
+/**
+ * The seat states a handed-off message is still right for, by what started the run (A4 (i) neighbourhood). The
+ * default is a seat that is still coming; a run started BY a seat moving is about that move, so the seat must still
+ * be in it: an attendance corrected afterwards (attended, then no_show) must not get the review request, and a
+ * cancelled seat that was booked again must not get the cancellation notice.
+ */
+const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
+const SEAT_STATES_FOR: Record<string, readonly string[]> = {
+  'attendance.attended': ['attended'],
+  'attendance.no_show': ['no_show'],
+  'attendance.seat_cancelled': ['cancelled'],
+  'booking.cancelled': ['cancelled'],
+};
 /** The day a notice belongs to, so a notice raised once a day has one key a day (UTC: the platform clock). */
 const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -1220,14 +1233,16 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     ).rows[0];
     if (!wf || wf.status === 'archived') return false;
     if (wf.status === 'paused') return 'held';
-    const vr = await sql<{ definition: WorkflowDefinition }>`
-      select definition from platform.workflow_version
+    const vr = await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+      select definition, trigger_event from platform.workflow_version
        where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
     const live = vr.rows[0]
       ? undefined
       : (
-          await sql<{ definition: WorkflowDefinition }>`
-            select definition from platform.workflow where id = ${run.workflow_id}`.execute(tx.db)
+          await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+            select definition, trigger_event from platform.workflow where id = ${run.workflow_id}`.execute(
+            tx.db,
+          )
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
     if (!step || step.type !== 'action') return false;
@@ -1235,13 +1250,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
       return false;
     if (run.entity_type === 'booking' && attendeeId) {
-      // one send per attendee: a person who left the visit, or whose visit was cancelled for them, is not messaged
-      const at = await sql`
-        select 1 from platform.booking_attendee
-         where id = ${attendeeId} and booking_id = ${run.entity_id} and status in ('booked', 'confirmed')`.execute(
-        tx.db,
-      );
-      if (at.rows.length === 0) return false;
+      // One send per attendee, and only while the seat is still in the state THIS RUN IS ABOUT. The states a
+      // message is still right for depend on what started the run: a reminder is wrong once the seat is gone, but
+      // a review request is only ever right for a seat that attended, and a cancellation notice only for one that
+      // was cancelled. A single list of "booked, confirmed" refused exactly the messages a patient is owed after
+      // the visit, and the cancellation notice itself (found twice over by the M6-12 and M6-20 tests, 2026-12-04).
+      const wanted = SEAT_STATES_FOR[(vr.rows[0] ?? live)?.trigger_event ?? ''] ?? SEAT_STATES_BOOKED;
+      const at = await sql<{ status: string }>`
+        select status from platform.booking_attendee
+         where id = ${attendeeId} and booking_id = ${run.entity_id}`.execute(tx.db);
+      const seat = at.rows[0]?.status;
+      if (seat === undefined || !wanted.includes(seat)) return false;
     }
     if (run.entity_type === 'booking') {
       // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is
