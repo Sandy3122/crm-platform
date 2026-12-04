@@ -1,0 +1,197 @@
+// Plain words for the Automations screens (M6-16, M6-17). The API answers in CODES only - a status, a trigger name,
+// a run state, a reason, a step outcome - because a code is the one thing that carries no tenant text and no personal
+// data. This module is the single place that turns a code into a sentence a clinic administrator understands, so the
+// screens never show a raw code and never invent their own wording.
+//
+// Rules this file keeps:
+//   * Every string goes through `t()` with its own id, so a catalogue can translate it.
+//   * A code nobody here knows is still shown readably (`readable()`: underscores become spaces), never as "unknown":
+//     the platform can register a new action or a new reason without this screen going blank.
+//   * Nothing here reads a name, a number or any message text: codes and whole numbers only.
+import { entityLabel } from '@/nav/labels';
+import { lower, t } from '@/records/t';
+
+/** A code shown as words when nothing else knows it: `held_attention` -> "held attention". */
+export function readable(code: string): string {
+  return code.replace(/_/g, ' ');
+}
+
+/* ---- the workflow itself ---- */
+
+export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
+
+export function statusWord(status: WorkflowStatus): string {
+  switch (status) {
+    case 'draft':
+      return t('automations.status.draft', 'Draft');
+    case 'active':
+      return t('automations.status.active', 'On');
+    case 'paused':
+      return t('automations.status.paused', 'Paused');
+    case 'archived':
+      return t('automations.status.archived', 'Archived');
+  }
+}
+
+/** What the state means, in one sentence: what it does right now, not what it is called. */
+export function statusLine(w: {
+  status: WorkflowStatus;
+  pause_reason: 'manual' | 'circuit_breaker' | null;
+  version: number;
+}): string {
+  switch (w.status) {
+    case 'draft':
+      return t('automations.statusLine.draft', 'Never published, so it cannot run yet.');
+    case 'active':
+      return t('automations.statusLine.active', 'Running on version {version}.', { version: w.version });
+    case 'paused':
+      return w.pause_reason === 'circuit_breaker'
+        ? t(
+            'automations.statusLine.pausedBreaker',
+            'Paused by the safety limit: it tried to act far more often than usual. Check it before you turn it back on.',
+          )
+        : t(
+            'automations.statusLine.pausedManual',
+            'Paused by a person. No new run starts and waiting runs hold where they are.',
+          );
+    case 'archived':
+      return t('automations.statusLine.archived', 'Archived. This cannot be undone.');
+  }
+}
+
+/** The colour family for the status badge, so one rule decides it everywhere. */
+export function statusTone(status: WorkflowStatus): 'success' | 'outline' | 'warning' | 'secondary' {
+  switch (status) {
+    case 'active':
+      return 'success';
+    case 'draft':
+      return 'outline';
+    case 'paused':
+      return 'warning';
+    case 'archived':
+      return 'secondary';
+  }
+}
+
+/* ---- triggers ---- */
+
+/** The trigger names the platform registers (src/app/workflow-triggers.ts), said as "when ...". */
+const TRIGGERS: Record<string, () => string> = {
+  booking_created: () => t('automations.trigger.booking_created', 'When a visit is booked'),
+  booking_rescheduled: () => t('automations.trigger.booking_rescheduled', 'When a visit is moved'),
+  booking_cancelled: () => t('automations.trigger.booking_cancelled', 'When a visit is cancelled'),
+  contact_created: () => t('automations.trigger.contact_created', 'When a new person is added'),
+  inquiry_created: () => t('automations.trigger.inquiry_created', 'When a new enquiry arrives'),
+  attendee_attended: () => t('automations.trigger.attendee_attended', 'When someone attends their visit'),
+  attendee_no_show: () => t('automations.trigger.attendee_no_show', 'When someone misses their visit'),
+  attendee_seat_cancelled: () =>
+    t('automations.trigger.attendee_seat_cancelled', 'When someone cancels their place at a visit'),
+};
+
+export function triggerWord(name: string): string {
+  const known = TRIGGERS[name];
+  return known
+    ? known()
+    : t('automations.trigger.other', 'When this happens: {code}', { code: readable(name) });
+}
+
+/* ---- actions ---- */
+
+const ACTIONS: Record<string, () => string> = {
+  create_task: () => t('automations.action.create_task', 'Open a task for staff'),
+  assign: () => t('automations.action.assign', 'Give it to someone'),
+  change_stage: () => t('automations.action.change_stage', 'Move it to another stage'),
+  change_field: () => t('automations.action.change_field', 'Set a field'),
+  send_message: () =>
+    t('automations.action.send_message', 'Send a message to the {contact}', {
+      contact: lower(entityLabel('contact', 'one')),
+    }),
+  notify_staff: () => t('automations.action.notify_staff', 'Tell the staff'),
+  tag_or_list: () => t('automations.action.tag_or_list', 'Add a tag'),
+  exit: () => t('automations.action.exit', 'Stop here'),
+};
+
+export function actionWord(kind: string): string {
+  const known = ACTIONS[kind];
+  return known ? known() : readable(kind);
+}
+
+/* ---- runs ---- */
+
+export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
+
+export function runStateWord(state: RunState): string {
+  switch (state) {
+    case 'waiting':
+      return t('automations.run.waiting', 'Waiting');
+    case 'completed':
+      return t('automations.run.completed', 'Finished');
+    case 'exited':
+      return t('automations.run.exited', 'Stopped early');
+    case 'dropped':
+      return t('automations.run.dropped', 'Too late, dropped');
+    case 'blocked':
+      return t('automations.run.blocked', 'Stuck');
+  }
+}
+
+/** Reason codes a run ends or blocks with (src/platform/automation/engine.ts, conditions.ts). */
+const REASONS: Record<string, () => string> = {
+  workflow_archived: () => t('automations.reason.workflow_archived', 'the automation was archived'),
+  rebooked: () => t('automations.reason.rebooked', 'the visit was moved, so this run no longer applied'),
+  condition_false: () => t('automations.reason.condition_false', 'a condition was not true'),
+  expired: () => t('automations.reason.expired', 'it became due too late to be worth doing'),
+  guard_failed: () => t('automations.reason.guard_failed', 'a check before the step said no'),
+  chain_depth_exceeded: () =>
+    t('automations.reason.chain_depth_exceeded', 'too many automations started one another'),
+  blocked_no_contact: () =>
+    t('automations.reason.blocked_no_contact', 'the person this is about could not be worked out'),
+  blocked_no_location: () => t('automations.reason.blocked_no_location', 'the record has no Location'),
+  blocked_record_gone: () => t('automations.reason.blocked_record_gone', 'the record is no longer there'),
+  blocked_unknown_field: () =>
+    t('automations.reason.blocked_unknown_field', 'a field a condition uses is gone or cannot be read'),
+  blocked_unknown_operator: () =>
+    t(
+      'automations.reason.blocked_unknown_operator',
+      'a condition uses a comparison that does not fit the field',
+    ),
+  blocked_unknown_tag: () => t('automations.reason.blocked_unknown_tag', 'a tag a condition uses is gone'),
+  blocked_wrong_entity: () =>
+    t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
+};
+
+/** One line for a run: its state, and why when the run says why. */
+export function runLine(run: { state: RunState; reason: string | null }): string {
+  const state = runStateWord(run.state);
+  if (!run.reason) return state;
+  const known = REASONS[run.reason];
+  return t('automations.run.withReason', '{state}: {why}', {
+    state,
+    why: known ? known() : readable(run.reason),
+  });
+}
+
+/* ---- step history ---- */
+
+const OUTCOMES: Record<string, () => string> = {
+  wait_over: () => t('automations.outcome.wait_over', 'the wait ended'),
+  condition_true: () => t('automations.outcome.condition_true', 'the condition was true, so it carried on'),
+  condition_false: () =>
+    t('automations.outcome.condition_false', 'the condition was not true, so it stopped'),
+  expired: () => t('automations.outcome.expired', 'it was too late to do this'),
+  held_attention: () =>
+    t('automations.outcome.held_attention', 'held back: the visit needs a person to look at it first'),
+  held_breaker: () => t('automations.outcome.held_breaker', 'held back by the safety limit'),
+  held_allowance: () =>
+    t('automations.outcome.held_allowance', 'held back: the allowance for this month is used up'),
+  handed_off: () => t('automations.outcome.handed_off', 'queued to be sent'),
+  done: () => t('automations.outcome.done', 'done'),
+  already_done: () => t('automations.outcome.already_done', 'already done, so nothing was repeated'),
+  rebooked: () => t('automations.outcome.rebooked', 'the visit was moved, so this step was skipped'),
+  guard_failed: () => t('automations.outcome.guard_failed', 'a check before the step said no'),
+};
+
+export function outcomeWord(code: string): string {
+  const known = OUTCOMES[code];
+  return known ? known() : readable(code);
+}
