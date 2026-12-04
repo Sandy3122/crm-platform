@@ -18,7 +18,7 @@ Nothing here is called done for more than its tests prove.
 | M6-05 | Pause holds waiting runs, resume re-evaluates each one, archive exits them, re-publish keeps runs on their own version; a late event follows the trigger's declared policy (PADR-083) | done |
 | M6-06 | Every action declares its pool; a pool-a step is handed off with its execution key and deadline; a step has its own `drop_after`; a handed-off send is judged again right before the provider call | BUILT |
 | M6-07 | Loop protection: the publish-time cycle check no longer trusts the declared `emits`; the breaker warns once an hour at 0.8 of the cap and reaches a person; the `05e` §12.1 per-conversation caps live in the one send path (PADR-088) | BUILT, migration committed as `000045` |
-| M6-08 | Publish permissions and the escalation rule: the publisher must hold every permission the actions declare and be able to read every field a condition names, at publish and at resume; publish, pause, resume and breaker trips are audited | PARTIAL — the admin notice when a publisher is removed is not wired |
+| M6-08 | Publish permissions and the escalation rule: the publisher must hold every permission the actions declare and be able to read every field a condition names, at publish and at resume; publish, pause, resume and breaker trips are audited; removing a Membership that published live automations tells the administrators, in the same transaction | done (the admin notice was wired 2026-12-04) |
 | M6-09 | The automation allowance through the one plan-limit check: a monthly counter, warnings at 80, 95 and 100 per cent, a 7-day grace, then non-transactional steps held under `drop_after`; transactional steps never stop | BUILT |
 | M6-10 | The real actions: `send_message` through the one send path, `notify_staff`, `assign`, `create_task` with due dates in working days, and `tag_or_list` on Contact tags (PADR-086) | BUILT, migration in `current.sql` |
 | M6-11 | Run history and the two retention passes (step lines at 90 days, finished runs and their action log at 13 months, PADR-084) | BUILT |
@@ -30,8 +30,8 @@ Nothing here is called done for more than its tests prove.
 | M6-17 | Builder UI 2: the step-list editor, keyboard reordering and the publish dialog | done |
 | M6-18 | The Standard messages screen, the cutover controls in words, and "This was sent twice" from the patient's own thread | done |
 | M6-22 | The first triggers in production: booking created, rescheduled and cancelled, Contact created, enquiry created and the three attendance moves, wired in both composition roots | BUILT |
-| M6-19 | A4 and A2 re-run on product code, with a criterion-to-test table | in progress |
-| M6-20 | The exit demo: the notification types and T1, T2, T5 to T9 end to end on the simulators and the controllable clock | in progress |
+| M6-19 | A4 and A2 re-run on product code, with a criterion-to-test table | in progress — the table and the re-runs are in `PROOFS.md`; the full `npm run ci` and the independent review are left. **A4 stays PARTIAL, not PASS** (gap (i) is open) |
+| M6-20 | The exit demo: the notification types and T1, T2, T5 to T9 end to end on the simulators and the controllable clock | done — `test/m6-simulated-day.test.ts`, 22 tests, 22 green runs in a row; the four defects it found are fixed with regression tests |
 | M6-21 | This note, the milestone check and the status files | in progress |
 
 ## 2. Reviews
@@ -43,17 +43,14 @@ Pending. To be filled in from `node tools/orchestrate/run.ts reviewers`, the `is
 ## 3. Gaps, critical first
 
 **Critical — `main` is not deployable until the owner commits the migration.** `SUPPORTED_SCHEMA` reads
-`{ min: 47, latest: 47 }` (`src/platform/db/schema-version.ts`) while the newest committed migration is `000045`.
+`{ min: 46, latest: 46 }` (`src/platform/db/schema-version.ts`) while the newest committed migration is `000045`.
+Both blocks in `current.sql` are ONE migration to graphile-migrate, so they share the one number, 46.
 The two uncommitted blocks in `migrations/current.sql` are M6-10's Contact tags (`contact.tag_definition`,
 `contact.contact_tag`) and M6-12's notification types (`platform.notification_type`,
 `platform.notification_type_location`, `platform.notification_duplicate_flag`). A build from `main` fails its
 readiness check until they are applied. See owner item 1.
 
 **Important.**
-- The engine does not yet tell a person when a run is BLOCKED (M6-04). The notice port exists (M6-07's
-  `EngineDeps.notify`, routed to an `admin_alert` Task); nothing calls it for a blocked run.
-- No admin notice when a publisher's Membership is removed (M6-08). The workflows keep running, which is the
-  important half, but nobody is told.
 - The delivery fence's permission half (M6-02, PADR-074 Decision 3) is not built, and no real product work kind
   uses the fence yet: only test kinds do.
 - A condition on a custom field whose `filterable` flag was switched on after values already existed can read a
@@ -80,11 +77,13 @@ readiness check until they are applied. See owner item 1.
 | 2 | The attempt before the provider call: at-most-once or at-least-once for a vendor that does not dedupe on our key (M6-06 left this open) | At-most-once: a message sent twice is a patient-trust problem, and the visit's staff Task already catches an unknown outcome |
 | 3 | The live cutover, per message type, with the clinic: switch Unite's own sender off, then switch ours on | Owner's action with the clinic; the CRM cannot see Unite's sender |
 | 4 | A per-notification-type setting for the confirm buttons needs a migration slot | Give it the next slot after the M6 commit |
-| 5 | `biome.json` line 28 uses the deprecated `recommended` key instead of `preset`, which keeps `npm run lint` at exit 1. It is gate configuration, so it needs your approval | Change it: the red hides real lint findings |
+| 5 | `biome.json` uses the deprecated `recommended` key instead of `preset`. It prints one informational line and the lint gate is GREEN (exit 0, checked 2026-12-04); it will stop working in a later Biome. It is gate configuration, so it needs your approval | Change it when Biome is next updated; nothing is hidden today |
+| 5b | Which actions ask "are you sure?" in the new screens. Archive automation, Publish, and Switch off now confirm, although they are not on the `docs/ui/DESIGN_SYSTEM.md` §4 list, while **"Switch on from this time" and "Cover these visits too" send real messages to patients without asking first** | Add a confirmation to those two (they are the ones that reach a patient), and either add the three to the §4 list or take their dialogs away, so the rule and the screens agree |
 | 6 | GitHub Actions is disabled on the repository, so no pull request gets a CI run and the `oasdiff` breaking-change gate never runs | Re-enable it before the release |
 | 7 | All JavaScript is 522.52 kB of the 550 kB budget (about 27 kB left) | Raise the budget or split a route before the next UI milestone |
 | 8 | Branch retention is over `main` plus five, locally and on GitHub | `npm run branches:check`, then `npm run branches:retire -- <branch>` for the oldest |
-| 9 | The release of `main` to `prod`. `prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner lists in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled first | After items 1 and 9; deploying to AWS stays your action |
+| 9 | The release of `main` to `prod`. `prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner lists in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled first | After item 1; deploying to AWS stays your action |
+| 10 | `AGENTS.md` still says "Next number: **PADR-086**", but 086, 087 and 088 are all accepted. The next free number is **PADR-089** | Let the agent correct that line (it is a one-line docs fix, but `AGENTS.md` is a rule file) |
 
 ## 5. Final run
 
