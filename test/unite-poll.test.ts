@@ -678,6 +678,40 @@ describe('holds, the pacer and who is polled', () => {
     expect(applied.map((a) => a.window)).toContain('sweep');
   });
 
+  // Independent review of M6, 2026-12-04 (finding H1). A first load is the first sight of a Location's diary, and
+  // the applier then writes change entries only: no business events, so no confirmation and no reminder. The
+  // nightly window covers the widest range (-30 to +365 days), so once its first load is done every appointment
+  // another window sees for the first time is news, not history. The sweep used to call its own first snapshot a
+  // first load, which silently swallowed twelve hours of real bookings.
+  it('once the nightly window has had its first load, no other window calls its own first snapshot a first load', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await enqueueNow('nightly');
+    await runDue();
+    expect(applied.map((a) => [a.window, a.firstLoad])).toEqual([['nightly', true]]);
+
+    // a patient books while the sweep is still waiting out its half-day delay
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00'), appt('A-2', '2026-06-04 09:00')]);
+    clock.advance(61 * 60_000);
+    for (const kind of ['sweep', 'near', 'recent', 'far'] as const) {
+      applied = [];
+      clock.advance(2 * 60_000); // the connection's pacer allows one call at a time
+      await setWindowDue(kind, clock.now());
+      await enqueueNow(kind);
+      await runDue();
+      const a = applied.find((x) => x.window === kind);
+      expect(a, `${kind} ran`).toBeDefined();
+      expect(a?.firstLoad, `${kind} is not a first load`).toBe(false);
+      expect((await windowRow(kind))?.first_load_completed_at, `${kind} still records its snapshot`).not.toBeNull();
+    }
+  });
+
+  it('the first window to see a Location is still a first load, whichever one it is', async () => {
+    sim.seed('C-1', [appt('A-1', '2026-06-02 15:00')]);
+    await enqueueNow('near');
+    await runDue();
+    expect(applied.map((a) => [a.window, a.firstLoad])).toEqual([['near', true]]);
+  });
+
   it('one enqueue per window: a second enqueue while one is ready does nothing', async () => {
     await enqueueNow('near');
     await enqueueNow('near');

@@ -487,10 +487,14 @@ async function at(when: Date): Promise<void> {
 }
 /**
  * Walk the clock a minute at a time until something is seen, or fail. A poll's moment depends on a per-Location
- * jitter, and a poll that fails is tried again with a backoff of up to five minutes (`src/platform/unite/poll.ts`),
- * so the wait has to be longer than one window interval (five minutes for the near window). The cap was 12 minutes
- * and this file then failed about one run in eight on step 6c; simulated minutes cost nothing, and the assertion
- * still has to come true, so the wait is patient instead.
+ * jitter (`src/platform/unite/windows.ts`), so a wait has to be longer than one window interval - five minutes for
+ * the near window. The cap is well over that because a window that fails backs off `base * 2^failures`, which for
+ * the near window is 10, 20, 40 then 60 minutes: the number is there so a single slow or failed poll cannot turn a
+ * real pass into a red run. Simulated minutes cost nothing and the assertion still has to come true.
+ *
+ * It is NOT the reason this file used to flake at a 12-minute cap. That was the sweep window calling its own first
+ * snapshot a first load and swallowing the business events the demo waits for (independent review 2026-12-04,
+ * finding H1; fixed in `src/platform/unite/poll.ts`). Every wait that passed took six minutes or less.
  */
 /** How many simulated minutes a wait on a Unite poll is given. See `until`. */
 const POLL_WAIT = 45;
@@ -527,9 +531,9 @@ async function syncState(): Promise<string> {
     A,
     async (tx) =>
       (
-        await sql<{ kind: string; state: string; attempts: number; not_before: Date; n: string }>`
-        select kind, state, attempts, not_before, count(*)::text n from platform.work_item
-         where kind like 'unite%' group by kind, state, attempts, not_before
+        await sql<{ kind: string; state: string; attempt: number; not_before: Date; n: string }>`
+        select kind, state, attempt, not_before, count(*)::text n from platform.work_item
+         where kind like 'unite%' group by kind, state, attempt, not_before
          order by kind, state`.execute(tx.db)
       ).rows,
   );
@@ -542,7 +546,7 @@ async function syncState(): Promise<string> {
           `${w.window_kind}[due ${w.next_due_at.toISOString()} done ${w.last_complete_at?.toISOString() ?? '-'} rows ${w.last_row_count ?? '-'} fails ${w.consecutive_failures}]`,
       )
       .join(' ')}`,
-    `items=${items.map((i) => `${i.kind}/${i.state} n${i.n} try${i.attempts} at ${i.not_before.toISOString()}`).join(' ') || 'none'}`,
+    `items=${items.map((i) => `${i.kind}/${i.state} n${i.n} try${i.attempt} at ${i.not_before.toISOString()}`).join(' ') || 'none'}`,
   ].join(' | ');
 }
 
