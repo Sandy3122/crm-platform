@@ -11,6 +11,7 @@ import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { BookingReplyDeps } from '../inbound/booking-reply.ts';
 import type { InboxDeadLetterAlert } from '../inbound/lead-attention.ts';
 import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
@@ -47,6 +48,11 @@ export interface Runtime {
     leads?: LeadWiring | undefined;
     /** said when an inbox entry ends in the dead letters; the worker sets it with its logger */
     deadLetter?: InboxDeadLetterAlert | undefined;
+    /**
+     * Confirm by reply (M6-13): the send path's recipient match and the Task port, set by the composition root
+     * (src/app/booking-reply.ts). Unset, a quick-reply tap is only a message on the staff thread.
+     */
+    bookingReply?: BookingReplyWiring | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
@@ -63,6 +69,9 @@ export interface Runtime {
   notices: { notify?: EngineNotify };
 }
 
+/** What `inbound.bookingReply` holds: the parts of the reply rule that come from outside the platform. */
+export type BookingReplyWiring = Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'>;
+
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
 export function buildRuntime(clock: Clock): Runtime {
   const registry = new WorkRegistry();
@@ -78,6 +87,7 @@ export function buildRuntime(clock: Clock): Runtime {
       leads: () => inbound.leads,
       registry: () => registry,
       deadLetter: () => inbound.deadLetter,
+      bookingReply: () => inbound.bookingReply,
     }),
   );
   const reporting = createReporting({
