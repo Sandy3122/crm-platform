@@ -61,6 +61,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contact-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's Contact tags
+         * @description Needs `contacts.view` anywhere in the tenant. The tenant's own closed list of tags, by code. Retired tags are left out unless `include_retired` is true.
+         */
+        get: operations["listContactTags"];
+        put?: never;
+        /**
+         * Add a tag to the tenant's list
+         * @description Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the list is 400, and the plan's cap on tags is 429 `plan_limit_reached`.
+         */
+        post: operations["createContactTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contact-tags/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename or retire a tag
+         * @description Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing deletes a tag, because a deleted one would quietly change what every saved view and published workflow means. A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+         */
+        put: operations["updateContactTag"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts": {
         parameters: {
             query?: never;
@@ -3638,6 +3682,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tags on a Contact
+         * @description Needs `contacts.view` that reaches the Contact. Each tag with when it was attached and the origin that did it (a person, an import, a workflow) - never who. A merged Contact answers 301 to the survivor's tags.
+         */
+        get: operations["listTagsOfContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a tag on a Contact
+         * @description Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 429 `plan_limit_reached`.
+         */
+        put: operations["addTagToContact"];
+        post?: never;
+        /**
+         * Take a tag off a Contact
+         * @description Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact does not carry changes nothing and still answers 200. A retired tag can be removed, which is how a tenant clears a retired label.
+         */
+        delete: operations["removeTagFromContact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/lead-ads/pages": {
         parameters: {
             query?: never;
@@ -5724,6 +5812,40 @@ export interface components {
             afternoon?: components["schemas"]["WhatsAppWindowRange"];
             evening?: components["schemas"]["WhatsAppWindowRange"];
         };
+        ContactTagDefinition: {
+            /** Format: uuid */
+            id: string;
+            /** @description Permanent, lower case, digits and underscores. */
+            code: string;
+            label: string;
+            /** @description Retired: cannot be added any more; stays on the people who carry it. */
+            retired: boolean;
+        };
+        ContactTagDefinitionList: {
+            data: components["schemas"]["ContactTagDefinition"][];
+        };
+        ContactTagDefinitionCreate: {
+            code: string;
+            label: string;
+        };
+        ContactTagDefinitionUpdate: {
+            label?: string;
+            retired?: boolean;
+        };
+        ContactTag: {
+            /** Format: uuid */
+            tag_id: string;
+            code: string;
+            label: string;
+            retired: boolean;
+            /** Format: date-time */
+            added_at: string;
+            /** @description What attached it (`user`, `import`, `automation`, ...) - never who. */
+            added_by_origin: string;
+        };
+        ContactTagList: {
+            data: components["schemas"]["ContactTag"][];
+        };
         ContactTimePreference: {
             /** Format: uuid */
             contact_id: string;
@@ -6016,12 +6138,118 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    listContactTags: {
+        parameters: {
+            query?: {
+                include_retired?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's tags */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagDefinitionList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactTagDefinitionCreate"];
+            };
+        };
+        responses: {
+            /** @description The new tag */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagDefinition"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactTagDefinitionUpdate"];
+            };
+        };
+        responses: {
+            /** @description The tag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagDefinition"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listContacts: {
         parameters: {
             query?: {
                 limit?: number;
                 /** @description Opaque cursor from a previous page. */
                 cursor?: string;
+                /** @description Only Contacts that carry this tag. The tag's id, never its label: a label can say something about the person. A tag this tenant does not have answers an empty page, like an id that does not exist. */
+                tag?: string;
+                /** @description Only Contacts that do NOT carry this tag. */
+                without_tag?: string;
             };
             header?: never;
             path?: never;
@@ -13895,6 +14123,119 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTagsOfContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Contact's tags, by code */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagList"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the survivor's tags. */
+            301: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    addTagToContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Contact's tags after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeTagFromContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                tag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Contact's tags after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactTagList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];

@@ -187,6 +187,93 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags:
+    get:
+      operationId: listContactTags
+      tags: [Contacts]
+      summary: The tenant's Contact tags
+      description: >
+        Needs `contacts.view` anywhere in the tenant. The tenant's own closed list of tags, by code. Retired tags are
+        left out unless `include_retired` is true.
+      parameters:
+        - name: include_retired
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The tenant's tags
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinitionList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createContactTag
+      tags: [Contacts]
+      summary: Add a tag to the tenant's list
+      description: >
+        Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is
+        permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the
+        list is 400, and the plan's cap on tags is 429 `plan_limit_reached`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactTagDefinitionCreate' }
+      responses:
+        '201':
+          description: The new tag
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags/{id}:
+    put:
+      operationId: updateContactTag
+      tags: [Contacts]
+      summary: Rename or retire a tag
+      description: >
+        Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing
+        deletes a tag, because a deleted one would quietly change what every saved view and published workflow means.
+        A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactTagDefinitionUpdate' }
+      responses:
+        '200':
+          description: The tag
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts:
     get:
       operationId: listContacts
@@ -201,6 +288,16 @@ paths:
           in: query
           description: Opaque cursor from a previous page.
           schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: tag
+          in: query
+          description: >
+            Only Contacts that carry this tag. The tag's id, never its label: a label can say something about the
+            person. A tag this tenant does not have answers an empty page, like an id that does not exist.
+          schema: { type: string, format: uuid }
+        - name: without_tag
+          in: query
+          description: Only Contacts that do NOT carry this tag.
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: A page of Contacts
@@ -7610,6 +7707,107 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/tags:
+    get:
+      operationId: listTagsOfContact
+      tags: [Contacts]
+      summary: The tags on a Contact
+      description: >
+        Needs `contacts.view` that reaches the Contact. Each tag with when it was attached and the origin that did it
+        (a person, an import, a workflow) - never who. A merged Contact answers 301 to the survivor's tags.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Contact's tags, by code
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's tags.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/tags/{tag_id}:
+    put:
+      operationId: addTagToContact
+      tags: [Contacts]
+      summary: Put a tag on a Contact
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes
+        nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 429
+        `plan_limit_reached`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The Contact's tags after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeTagFromContact
+      tags: [Contacts]
+      summary: Take a tag off a Contact
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact does not carry changes
+        nothing and still answers 200. A retired tag can be removed, which is how a tenant clears a retired label.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The Contact's tags after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/lead-ads/pages:
     get:
       operationId: listMetaPages
@@ -10480,6 +10678,53 @@ components:
         morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    ContactTagDefinition:
+      type: object
+      required: [id, code, label, retired]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, description: 'Permanent, lower case, digits and underscores.' }
+        label: { type: string, maxLength: 60 }
+        retired: { type: boolean, description: 'Retired: cannot be added any more; stays on the people who carry it.' }
+    ContactTagDefinitionList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ContactTagDefinition' } }
+    ContactTagDefinitionCreate:
+      type: object
+      required: [code, label]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 2, maxLength: 63, pattern: '^[a-z][a-z0-9_]{1,62}$' }
+        label: { type: string, minLength: 1, maxLength: 60 }
+    ContactTagDefinitionUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+        retired: { type: boolean }
+    ContactTag:
+      type: object
+      required: [tag_id, code, label, retired, added_at, added_by_origin]
+      additionalProperties: false
+      properties:
+        tag_id: { type: string, format: uuid }
+        code: { type: string }
+        label: { type: string }
+        retired: { type: boolean }
+        added_at: { type: string, format: date-time }
+        added_by_origin:
+          type: string
+          description: What attached it (`user`, `import`, `automation`, ...) - never who.
+    ContactTagList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ContactTag' } }
     ContactTimePreference:
       type: object
       required: [contact_id, preference, effective, updated_at]
