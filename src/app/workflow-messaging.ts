@@ -50,15 +50,27 @@ const FIELD = new Set<string>(APPROVED_FIELDS);
 const VAR_PREFIX = 'var_';
 const CATEGORIES = new Set(['transactional', 'marketing']);
 
+/**
+ * Which attendees a send reaches. `active` (the default) is the people a reminder or a confirmation is for.
+ * `cancelled` is the one case where the news IS the cancellation (M6-12 row 5). `attended` is for what comes AFTER
+ * the visit - a check-in, a review request, a recall (M6-14, T7 to T10): by then nobody is booked any more, so a
+ * send looking for active attendees would find nobody and make a Task instead of writing to the patient.
+ */
+export const RECIPIENT_SETS = ['active', 'cancelled', 'attended'] as const;
+export type RecipientSet = (typeof RECIPIENT_SETS)[number];
+const RECIPIENT_STATUSES: Record<RecipientSet, string[]> = {
+  active: ['booked', 'confirmed'],
+  cancelled: ['cancelled'],
+  attended: ['attended'],
+};
+
 /** The params of a `send_message` step, checked at publish. */
 export function checkSendMessageParams(p: Readonly<Record<string, string>>): string | null {
   if (!p.template) return 'template_required';
   if (!p.language) return 'language_required';
   if (!p.category || !CATEGORIES.has(p.category)) return 'category_invalid';
-  // Which attendees the send reaches. `active` (the default) is booked and confirmed: the people a reminder or a
-  // confirmation is for. `cancelled` is the one case where the news IS the cancellation (M6-12 row 5): the attendees
-  // were cancelled before the notice goes out, so a send looking for active ones would find nobody.
-  if (p.recipients !== undefined && p.recipients !== 'active' && p.recipients !== 'cancelled')
+  // Which attendees the send reaches (see RECIPIENT_SETS).
+  if (p.recipients !== undefined && !(RECIPIENT_SETS as readonly string[]).includes(p.recipients))
     return 'recipients_invalid';
   // Confirm by reply (M6-13): `yes` puts a payload on the template's two quick-reply buttons ("Confirm" first,
   // "Need to change" second), so a tap comes back as a code this platform acts on. Off unless asked for, and only
@@ -122,9 +134,9 @@ interface Recipient {
 async function recipientsOf(
   tx: TenantTx,
   bookingId: string,
-  which: 'active' | 'cancelled' = 'active',
+  which: RecipientSet = 'active',
 ): Promise<{ recipients: Recipient[]; unreachable: number }> {
-  const statuses = which === 'cancelled' ? ['cancelled'] : ['booked', 'confirmed'];
+  const statuses = RECIPIENT_STATUSES[which];
   const rows = await sql<{ id: string; contact_id: string }>`
     select id, contact_id from platform.booking_attendee
      where booking_id = ${bookingId} and status = any (${statuses}) order by id`.execute(tx.db);
@@ -250,10 +262,11 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
     if (transactional !== (t.effectiveCategory === 'transactional'))
       return stop('template_category_mismatch');
 
+    const asked = req.params.recipients;
     const { recipients, unreachable } = await recipientsOf(
       tx,
       booking.id,
-      req.params.recipients === 'cancelled' ? 'cancelled' : 'active',
+      (RECIPIENT_SETS as readonly string[]).includes(asked ?? '') ? (asked as RecipientSet) : 'active',
     );
     if (recipients.length === 0) return stop('no_recipient');
 
