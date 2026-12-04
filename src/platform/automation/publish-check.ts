@@ -116,6 +116,17 @@ export async function assertConditionsPublishable(
       if (trigger?.entityType !== 'booking') bad('not_available'); // only a booking has a Location here
       continue;
     }
+    if (step.kind === 'contact_tag') {
+      // A tag condition is only offered where a contact can be reached from the trigger's record, and only while the
+      // tag is still in use. A tag retired or deleted since the draft was written refuses the publish here instead of
+      // going live and blocking every run (PADR-086 point 7). Unwired port: the condition cannot be published at all.
+      const port = automation.contactTags();
+      if (!port || !trigger || !port.entityTypes.includes(trigger.entityType)) bad('not_available');
+      // the same answer for a tag that is not there and one that is retired: it never says which
+      const tag = await port?.definition(tx, step.tag);
+      if (!tag || tag.retired) bad('unknown_tag');
+      continue;
+    }
     const ref = parseFieldRef(step.field);
     if (!ref || !trigger || ref.entityType !== trigger.entityType) return bad('wrong_entity');
     const def = await getFieldDefinition(tx, ref.definitionId);

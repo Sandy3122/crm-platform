@@ -885,6 +885,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 clock,
                 locationId: async () =>
                   run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
+                contactTags: automation.contactTags(),
               },
             );
             if (verdict === 'true') {
