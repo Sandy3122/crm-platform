@@ -118,7 +118,16 @@ export const STARTER_WORKFLOWS: readonly StarterWorkflow[] = [
   {
     template: 'T6',
     name: `${STARTER_PREFIX}put a cancelled visit back on the list`,
-    triggerEvent: 'attendance.seat_cancelled',
+    // `booking.cancelled`, not `attendance.seat_cancelled`. The plan calls the trigger "attendee cancelled,
+    // settled (grace hold applied)" (claude/14 §5.1 T6), and `booking.cancelled` is the event that carries that
+    // grace hold (`SYNC_CANCEL_GRACE_MS`), so a cancel-and-recreate that Unite sends as two moves is not read as a
+    // cancellation. It is also the only event a Unite cancellation can produce: Unite's one cancel status, CVI,
+    // cancels the attendee and the booking together, so the CRM emits `booking.cancelled` and deliberately does
+    // NOT also say a seat was given up. On T6's old trigger the first customer's cancellations started nothing.
+    // `attendance.seat_cancelled` keeps its meaning - one person taken out of a visit that still goes ahead - and
+    // has no starter automation; a multi-attendee booking is not in the first customer's setup (independent review
+    // of M6, 2026-12-04, finding H5).
+    triggerEvent: 'booking.cancelled',
     definition: {
       steps: [
         {

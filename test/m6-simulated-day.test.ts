@@ -101,7 +101,7 @@ import {
   engineNoticeTasks,
   registerTaskAutomation,
 } from '../src/modules/task/index.ts';
-import { createWorkflowEngine } from '../src/platform/automation/engine.ts';
+import { createWorkflowEngine, SYNC_CANCEL_GRACE_MS } from '../src/platform/automation/engine.ts';
 import {
   createDraft,
   editDraft,
@@ -111,7 +111,12 @@ import {
 } from '../src/platform/automation/lifecycle.ts';
 import { AutomationRegistry } from '../src/platform/automation/registry.ts';
 import { STARTER_WORKFLOWS, seedStarterWorkflows } from '../src/platform/automation/starters.ts';
-import { createBooking, recordAttendance, rescheduleBooking } from '../src/platform/booking/index.ts';
+import {
+  cancelBooking,
+  createBooking,
+  recordAttendance,
+  rescheduleBooking,
+} from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
@@ -1159,7 +1164,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     expect(inquiryId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('4b. T6 (a seat given up) makes one Task for the visit; T5 (no-show) waits two hours after the start and then makes one', async () => {
+  it('4b. T6 (a cancelled visit) makes one Task; a seat given up from a visit that goes ahead makes none; T5 (no-show) waits two hours after the start and then makes one', async () => {
     const { amal, bilal } = people as Record<'amal' | 'bilal', Patient>;
     people.jamal = await patient(A, 'Jamal Group');
     people.karima = await patient(A, 'Karima Group');
@@ -1170,15 +1175,33 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     const missedVisit = await book(A, [esra], D('02-13', '06:00'));
     await settle();
 
-    // T6: one attendee gives up the seat
+    // One attendee gives up a seat on a visit that still goes ahead. T6 is NOT about that: it starts on
+    // `booking.cancelled`, the whole visit being called off (independent review 2026-12-04, finding H5), which is
+    // also the only shape a Unite cancellation has. Nothing starts here, and the person still booked keeps the visit.
     await attend(A, groupVisit, karima, 'cancel');
     await settle();
+    expect(await tasks(A, 'to_rebook')).toHaveLength(0);
+    expect(await runs(A, starterName('T6'))).toHaveLength(0);
+
+    // T6: a visit is called off. The Task to put the patient back on the list is made once the cancellation has
+    // settled (the grace hold: a cancel-and-recreate that Unite sends as two moves is a move, not a cancellation).
+    const calledOff = await book(A, [esra], D('02-15', '06:00'));
+    await settle();
+    await tx$(A, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: { bus, origin: 'user', correlationId: uuidv7() } },
+        { bookingId: calledOff, reason: 'patient_cancelled' },
+      ),
+    );
+    await settle();
+    await at(new Date(clock.now().getTime() + SYNC_CANCEL_GRACE_MS + MIN)); // past the grace hold
     const toRebook = await tasks(A, 'to_rebook');
     expect(toRebook).toHaveLength(1);
-    expect(toRebook[0]?.booking_id).toBe(groupVisit);
-    expect((await runs(A, starterName('T6'))).map((r) => `${r.entity_id === groupVisit}:${r.state}`)).toEqual(
-      ['true:completed'],
-    );
+    expect(toRebook[0]?.booking_id).toBe(calledOff);
+    expect((await runs(A, starterName('T6'))).map((r) => `${r.entity_id === calledOff}:${r.state}`)).toEqual([
+      'true:completed',
+    ]);
     // the group visit is moved an hour later in Scheduling: ONE notice, to the person still booked, and the reminder follows
     expect(count(A, TPL.reschedule_notice, jamal)).toBe(0);
     await tx$(A, (tx) =>
@@ -1660,6 +1683,22 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
       POLL_WAIT,
     );
     expect(await asked(A, TPL.cancellation_notice, control)).toBe(1);
+    // T6 on a Unite cancellation (independent review 2026-12-04, finding H5). Unite's one cancel status, CVI,
+    // cancels the attendee and the booking together, so `booking.cancelled` is the only event it produces; T6 now
+    // starts there, and the visit that was recreated instead gets no Task - a move is not a cancellation.
+    await until(
+      'T6 makes the to-rebook Task for the cancellation that was not recreated',
+      async () => (await tasks(A, 'to_rebook')).some((t) => t.booking_id === control),
+      POLL_WAIT,
+    );
+    expect((await tasks(A, 'to_rebook')).filter((t) => t.booking_id === control)).toHaveLength(1);
+    expect((await tasks(A, 'to_rebook')).filter((t) => t.booking_id === old)).toHaveLength(0);
+    expect(
+      (await runs(A, starterName('T6')))
+        .filter((r) => r.entity_id === old || r.entity_id === control)
+        .map((r) => `${r.entity_id === control ? 'control' : 'rebooked'}:${r.state}:${r.reason ?? '-'}`)
+        .sort(),
+    ).toEqual(['control:completed:-', 'rebooked:exited:rebooked']);
     // the new booking is confirmed on its own (a second confirmation: one per booking) ...
     expect(count(A, TPL.booking_confirmation, vera)).toBe(2);
     // ... and reminded ONCE: the cancelled booking's reminder never goes, the new one's goes at its own time
