@@ -145,8 +145,10 @@ begin
 end
 $m612notify$;
 
--- The schema this migration leaves behind. The build's `SUPPORTED_SCHEMA` is raised to {min: 47, latest: 47}: this
--- build WRITES `contact.contact_tag` and `platform.notification_type`, which schema 46 and below do not have, so it
--- cannot run against them (the same reason 000041 and 000045 raised `min`, not only `latest`).
+-- The schema this migration leaves behind. Both blocks above are ONE migration (graphile-migrate commits the whole
+-- of current.sql as one file), so they share one number: the next one after the newest committed migration, 000045.
+-- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag` and
+-- `platform.notification_type`, which schema 45 and below do not have, so it cannot run against them (the same
+-- reason 000041 and 000045 raised `min`, not only `latest`).
 create or replace function platform.schema_version() returns integer
-  language sql stable parallel safe as 'select 47';
+  language sql stable parallel safe as 'select 46';
