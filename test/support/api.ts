@@ -13,6 +13,7 @@ import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { PermissionCatalogue } from '../../src/platform/policy/index.ts';
 import type { QueueSource } from '../../src/platform/reporting/index.ts';
+import type { MembershipRemovedNotice } from '../../src/platform/runtime/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
 import { recordLog } from './telemetry-capture.ts';
 
@@ -63,6 +64,8 @@ export interface StartOptions {
   reports?: { revenueVisible?: boolean; queueSources?: QueueSource[] };
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
+  /** M6-08: told when a Membership is removed, in the removal's own transaction */
+  publisherRemoved?: MembershipRemovedNotice;
 }
 
 export async function startApi(
@@ -109,6 +112,7 @@ export async function startApi(
     ...(opts.gallabox ? { gallabox: opts.gallabox } : {}),
     ...(opts.permissions ? { permissions: opts.permissions } : {}),
     ...(opts.reports ? { reports: opts.reports } : {}),
+    ...(opts.publisherRemoved ? { publisherRemoved: opts.publisherRemoved } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();

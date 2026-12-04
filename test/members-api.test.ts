@@ -182,6 +182,12 @@ const auditRows = (tenantId: string, where: ReturnType<typeof sql>) =>
       ).rows,
   );
 
+/**
+ * M6-08: what the route must call in the removal's own transaction, so the automations a removed publisher leaves
+ * running reach the tenant's administrators. The real sink is `src/app/publisher-removed.ts`; here it is recorded.
+ */
+const publisherRemovedCalls: { membershipId: string; correlationId: string }[] = [];
+
 beforeAll(async () => {
   t = await createTestDb();
   keys = testKeys();
@@ -190,6 +196,9 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
+    publisherRemoved: async (_tx, a) => {
+      publisherRemovedCalls.push(a);
+    },
     identity: createEmailCodeProvider({ db: t.db, clock, mailer: mail, keys }),
     invites: createInviteService({
       db: t.db,
@@ -678,6 +687,9 @@ describe('PATCH /v1/members/{id}: removal, reactivation and self-change', () => 
     expect(audits.length).toBeGreaterThan(0);
     expect(JSON.stringify(audits)).not.toContain(p.email);
     expect(JSON.stringify(audits)).not.toContain('leaver');
+    // M6-08: and the automations this person published are said to the administrators, with an id and nothing else
+    expect(publisherRemovedCalls.filter((c) => c.membershipId === p.id)).toHaveLength(1);
+    expect(Object.keys(publisherRemovedCalls[0] ?? {}).sort()).toEqual(['correlationId', 'membershipId']);
   });
 
   it('reactivating a removed member makes it active again with NO roles, even if an old assignment is still on file', async () => {
