@@ -617,16 +617,40 @@ restore, a migration, an import and a `parameter_change` start nothing.
 Isolation cases: an event of tenant A starts no run in tenant B. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M6-19 A4 and A2 on product code: the proof re-run
-Status: todo · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
+Status: in progress (Claude Code, 2026-12-04: the table and the re-runs are in `PROOFS.md`; the full `npm run ci` and the independent review are left) · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
 Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test table in PROOFS.md for every A4 criterion (`claude/14:46`) and every missing point (a) to (k); A1 re-run for the M6 tables; A3, A5, A11 re-run as regressions; `independent-reviewer` checks each claim against evidence. A4 relabels to "PARTIAL – criteria met except milestone-bound gaps" only if the review agrees; **it is not called PASS while a gap is open** (PADR-073).
-- [ ] Every A4 criterion and every point (a) to (k) has a passing test named in PROOFS.md. Evidence: the table; five green runs.
+- [x] Every A4 criterion and every point (a) to (k) has a passing test named in PROOFS.md. Evidence: the criterion-to-test
+      table and the run table in `docs/status/PROOFS.md` ("A4 - every criterion and every named gap", 2026-12-04):
+      `test/proofs/a4-workflow.test.ts` 63 tests, five green runs in a row; A1, A3 and A5 re-run together (108 tests);
+      the A11 scan over 339 tests of the M6 suites found nothing. Point (i) is still OPEN and named as open, so
+      **A4 stays PARTIAL and is not called PASS** (PADR-073).
 - [ ] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
-Status: todo · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
+Status: done (Claude Code, 2026-12-04) · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
 Steps: `test/m6-simulated-day.test.ts`: on the simulators (Unite, Gallabox) and the controllable clock, run the notification types and T1, T2, T5 to T9 end to end; then exhaust the allowance and show reminders still go (including a booking made after exhaustion) and follow-ups wait under `drop_after`; a Unite reschedule and a cancel-and-recreate; a pause and resume; a restore sending nothing. The defects the demo finds are fixed and listed in the task file, as the M5 demo did.
-- [ ] The exit sentence of `claude/14:144` holds in one test file, five green runs. Evidence: output.
+- [x] The exit sentence of `claude/14:144` holds in one test file, five green runs. Evidence:
+      `test/m6-simulated-day.test.ts`, 22 tests, 22 consecutive green runs on 2026-12-04 (`--maxWorkers=2`).
+
+**The four defects the demo found, all fixed the same day, each with its regression test:**
+
+| # | What was wrong | Where | Fixed by |
+|---|---|---|---|
+| D1 | A handed-off message was judged against a seat that had to be `booked` or `confirmed`, so T7, T8 and T9 - which all send to `recipients: 'attended'` - could never reach a patient | `src/platform/automation/engine.ts` `stepStillValid` | the seat is judged against the state the run's OWN trigger event is about (`SEAT_STATES_FOR`), so an attendance corrected afterwards still stops the send |
+| D1b | The same line stopped the cancellation notice: a cancelled seat was refused | same | same fix; `test/notification-types.test.ts` holds the regression test too |
+| D2 | A Unite attendance published `attendance.changed` only, so T5 to T9 never started on a Location bound to Unite - the first customer's whole setup | `src/platform/booking/external.ts` | the sync publishes the visit-scoped event beside it, with the same map the CRM path uses; a seat cancelled together with its booking is not a seat given up |
+| D3 | The backfill preview counted bookings that already had their own waiting run, so it promised more than the backfill armed | `src/platform/notifications/index.ts` `backfillPreview` | the preview leaves out a booking that already has a waiting run of that workflow |
+
+A fifth gap found on the way: a tenant could name its own workflow `notification:reminder`, and switching that standard
+message on then failed on the unique index. `notification:` is now the platform's own namespace
+(`SYSTEM_WORKFLOW_NAME_PREFIX`), refused where the name is chosen, and a clash left over from before answers with the
+field instead of a 500. And switch-on now refuses a template Meta has not approved, which the M6-12 criterion asked for.
+
+Stability: the waits on a Unite poll were capped at 12 simulated minutes and the file failed about one run in eight on a
+loaded machine. A poll that fails is tried again with a backoff of up to five minutes, so the cap was below one retry;
+it is 45 now, and a wait that gives up prints the clock, the alerts, every window's due time and failure count and the
+pending poll items, so the next failure says why.
 Reviewers: independent-reviewer.
 
 ## M6-21 Exit verification and `/stage-close M6`
