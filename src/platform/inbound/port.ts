@@ -95,6 +95,32 @@ export interface InboundIdentityPort {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Confirm by reply (M6-13): the staff side of a quick-reply tap. The rule itself is platform
+// (src/platform/inbound/booking-reply.ts); only the Task belongs to a module, so only the Task comes through here.
+// Called inside the processing transaction.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface BookingReplyTaskRequest extends InboundCall {
+  /**
+   * What the Task is about. `reply_change`: the patient tapped "Need to change". `reply_confirm_external`: they
+   * confirmed a visit whose Location is owned by an external system, so a person carries the confirmation over.
+   * `reply_stale`: they answered a reminder for a visit that has since changed, and `code` says how.
+   */
+  readonly reason: 'reply_change' | 'reply_confirm_external' | 'reply_stale';
+  /** For `reply_stale`: the fixed code of what changed. Never free text. */
+  readonly code?: string;
+  readonly bookingId: string;
+  readonly locationId: string;
+  readonly contactId: string;
+  /** Makes the Task idempotent: the same tap arriving twice (a provider retry) makes ONE Task. */
+  readonly executionKey: string;
+}
+
+export interface BookingReplyPort {
+  openTask(req: BookingReplyTaskRequest): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Leads (M5-06; PADR-014, 037, 052): a Meta lead or a website form becomes a Contact and an Inquiry through the owning
 // modules, joined at the composition root (src/app/lead-intake.ts). Called inside the processing transaction.
 // ---------------------------------------------------------------------------------------------------------------------
