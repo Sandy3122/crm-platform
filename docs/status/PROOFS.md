@@ -116,7 +116,7 @@ criterion of `claude/14:46` and every gap (a) to (k) recorded in this file's A4 
 | Gap in the A4 row | State today | Proved by |
 |---|---|---|
 | (a) a guard catalogue beyond `booking_active` and `not_rebooked` | PART — the `condition` step is real (custom fields, business hours across two DST packs), a condition that cannot be judged stops the run fail-closed AND now reaches a person (one notice a day per workflow and reason, 2026-12-04); the Contact guards are registered; `consent` and `template_usable` are enforced inside messaging, and the missing-appointment hold is inline in the engine, not a guard | `workflow-conditions` (28), `a4-workflow` A4.10, `task-automation`, `workflow-tag-action` (the `contact_tag` condition), `workflow-send-message` (consent, template) |
-| (b) version compare: a late event for a changed record | CLOSED for the policy — every trigger declares `onLateEvent`; a creator starts, a transition skips | `a4-workflow` A4.9 (the late-event tests, including 9 against 10 and across entity types); on PRODUCTION code `workflow-triggers-production` (one test per trigger, each with a control) |
+| (b) version compare: a late event for a changed record | CLOSED for the policy — every trigger declares `onLateEvent`; a creator starts, a transition skips | `a4-workflow` A4.9 (the late-event tests, including 9 against 10 and across entity types); on PRODUCTION code `workflow-triggers-production`, one test per trigger with a control for **all eight** triggers production registers (it covered four until 2026-12-04, when the independent review found this row claimed more than the file held - finding M4; the enquiry trigger and the three attendance moves were added) |
 | (c) held runs lost on pause; no resume, draft, archive, re-publish | CLOSED — pause HOLDS waiting runs, resume re-evaluates each, archive exits them, re-publish keeps runs on their own version | `a4-workflow` A4.9 pause/resume block (5), archive, re-publish, cancel-in-flight, and the breaker-trip resume; `workflow-lifecycle` (7) |
 | (d) `drop_after` per trigger only, not per step | CLOSED — a step has its own `dropAfterMs` that can only shorten the run's deadline; a late step is dropped, recorded `expired`, never sent late | `workflow-steps-as-work` |
 | (e) a run over the chain-depth limit was silent; the cycle check trusted the declared `emits` | CLOSED — the run is recorded and logged, and `emits` is required on every action, so a loop through two registered actions is refused even when the definition declares none | `a4-workflow` A4.5e, A4.5 "refuses a loop between registered actions" and "between TWO workflows" |
@@ -127,10 +127,14 @@ criterion of `claude/14:46` and every gap (a) to (k) recorded in this file's A4 
 | (j) no real messaging, task or field action | CLOSED — `send_message` through the one send path, `notify_staff`, `assign`, `create_task` with due dates in working days, and `tag_or_list` on Contact tags | `workflow-send-message` (29), `workflow-assign-notify-days` (20), `locale-working-days` (8), `workflow-tag-action` (33) |
 | (k) no retention job for runs and the action log | CLOSED — step lines at 90 days, finished runs and their action log at 13 months, per tenant, on the clock (PADR-084) | `workflow-history-usage` group R |
 
-**Still open after M6, named so it cannot be mistaken for done:** gap (i); related-record conditions; the guards
-`missing_in_external` and `contact_not_erased` as catalogue entries; anchors beyond `booking.starts_at`; waits
-"until an event with a timeout"; and the owner's at-most-once decision for a vendor that does not dedupe.
-Because gap (i) is open, **A4 stays PARTIAL and is not called PASS** (PADR-073).
+**Still open after M6, named so it cannot be mistaken for done:** gap **(a)** (PART, not closed: related-record
+conditions have no published read view to answer them, and `missing_in_external`, `contact_not_erased`, `consent` and
+`template_usable` are not catalogue guards - the first and last are enforced inside messaging, the hold for a missing
+appointment is inline in the engine) and gap **(i)** (the attendee-level cancellation reason, not modelled at all);
+anchors beyond `booking.starts_at`; waits "until an event with a timeout"; and the owner's at-most-once decision for
+a vendor that does not dedupe. Because gaps **(a) and (i)** are open, **A4 stays PARTIAL and is not called PASS**
+(PADR-073). Corrected 2026-12-04: the earlier wording named only (i), while the table above already showed (a) as
+PART (independent review, finding M3).
 
 **Runs (M6-19, 2026-12-04, PostgreSQL 18 on port 54318, `--maxWorkers=2`):**
 
@@ -140,13 +144,34 @@ Because gap (i) is open, **A4 stays PARTIAL and is not called PASS** (PADR-073).
 | A1 | `test/proofs/a1-tenant-isolation.test.ts`, `a1-m6-coverage.test.ts`, `a1-api.test.ts` | 108 tests with A3 and A5 in one run, all passed |
 | A3 | `test/proofs/a3-work-queue.test.ts` | in the same run, passed |
 | A5 | `test/proofs/a5-change-feed.test.ts` | in the same run, passed |
-| A11 | the twelve M6 suites plus `runtime`, `work-telemetry` and `a7-search` in ONE run with `TELEMETRY_CAPTURE_DIR`, then `npm run privacy:scan` | 339 tests passed; the scan read 185 app-log lines and 15 metric lines and found NO e-mail, phone, patient name, message text or search text. `traces`, `errors`, `postgres` and `keycloak` are still NOT COVERED in this environment, so A11's label does not change |
+| A11 | the twelve M6 suites plus `runtime`, `work-telemetry` and `a7-search` in ONE run with `TELEMETRY_CAPTURE_DIR`, then `npm run privacy:scan` | the scan read 185 app-log lines and 15 metric lines and found NO e-mail, phone, patient name, message text or search text. `traces`, `errors`, `postgres` and `keycloak` are still NOT COVERED in this environment, so A11's label does not change. (The test count first written in this row was wrong and is removed rather than guessed again: the suites it names have since gained tests from the review's own fixes, and the scan's finding is about the captured lines, not about how many tests produced them.) |
+| Full suite | `npx vitest run` on the branch, 2026-12-04 17:26 | 270 files, 4,637 tests: 4,616 passed, 20 skipped, 1 failed in 2 files. Both failures are the documented full-run load flakes (`a3-work-queue`'s bulkhead latency assertion, and `contact-merge`'s `beforeAll` hitting the local connection ceiling) and both files pass alone: 2 files, 35 tests, all passed, run immediately afterwards |
+| Exit demo (M6-20) | `test/m6-simulated-day.test.ts` five times in a row, AFTER the two product fixes the independent review found | 22 tests, 22 passed every run (9.1 to 9.7 s each). The 22 consecutive runs earlier the same day do not count: the sweep's first load was still wrong then |
 
-Four defects the M6-20 demo found were fixed the same day and now have regression tests (`test/m6-simulated-day.test.ts`,
-`test/notification-types.test.ts`): a handed-off message was judged against the wrong seat state, so T7, T8, T9 and the
-cancellation notice could never reach a patient; a Unite attendance published no visit-scoped event, so T5 to T9 never
-started on the first customer's own Location; the backfill preview promised more than the backfill armed; and a tenant
-workflow named `notification:<code>` broke the switch-on with a database error.
+**Defects found on the way to this label, all fixed 2026-12-04, each with its regression test.** Four came from the
+M6-20 demo: a handed-off message was judged against the wrong seat state, so T7, T8, T9 and the cancellation notice
+could never reach a patient (and the two cases that must still be REFUSED are now tested too); a Unite attendance
+published no visit-scoped event, so T5 to T9 never started on the first customer's own Location; the backfill preview
+promised more than the backfill armed; and a tenant workflow named `notification:<code>` broke the switch-on with a
+database error.
+
+Two more came from the independent review of the same day, which returned NOT CLOSED for M6-19, M6-20, M6-21 and the
+milestone with five high findings. Both were silent failures on the first customer's own setup, so they are named
+here and not only in the task file:
+
+- **the sweep's first load.** A first load was read as "the first run of each window". The sweep window starts half a
+  day after a Location is bound, so it called its own first snapshot a first load: origin `import`, no business
+  events. Every appointment the clinic made in Unite in those twelve hours was taken in silently - no confirmation,
+  no reminder. Fixed in `src/platform/unite/poll.ts`; `test/unite-poll.test.ts` holds the test. It was also the real
+  cause of this file's flake, which had been written down with a wrong cause.
+- **T6's trigger.** T6 ("put a cancelled visit back on the list") started on `attendance.seat_cancelled`, which Unite
+  can never produce: CVI cancels the attendee and the booking together. The first customer's cancellations started
+  nothing at all. T6 now starts on `booking.cancelled`; the demo's step 6c proves it from a Unite CVI.
+
+The review's other findings (the wrong flake cause, two overclaiming status boxes, the missing negative seat tests, a
+diagnostic that read a column that does not exist, a change to a live standard message that skipped the publish
+permission and every template check, and six lows) are listed with their fixes in `docs/build/TASKS-M6.md` under
+M6-20.
 
 ## M1-20 re-run and labels (2026-11-12, PADR-073 points 3 and 6)
 

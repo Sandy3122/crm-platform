@@ -4,8 +4,7 @@ M6 is the milestone that turns the workflow engine from a proof into a product: 
 the five standard messages a clinic sends, the first triggers in production, and three screens an administrator
 uses. It was built on the worktree branch `m6-10-tags`.
 
-**This note is a DRAFT.** Sections 2 and 5 are filled in when the reviews and the final `npm run ci` have run.
-Nothing here is called done for more than its tests prove.
+Section 5 is filled in from the final `npm run ci`. Nothing here is called done for more than its tests prove.
 
 ## 1. What was built
 
@@ -30,15 +29,24 @@ Nothing here is called done for more than its tests prove.
 | M6-17 | Builder UI 2: the step-list editor, keyboard reordering and the publish dialog | done |
 | M6-18 | The Standard messages screen, the cutover controls in words, and "This was sent twice" from the patient's own thread | done |
 | M6-22 | The first triggers in production: booking created, rescheduled and cancelled, Contact created, enquiry created and the three attendance moves, wired in both composition roots | BUILT |
-| M6-19 | A4 and A2 re-run on product code, with a criterion-to-test table | in progress — the table and the re-runs are in `PROOFS.md`; the full `npm run ci` and the independent review are left. **A4 stays PARTIAL, not PASS** (gap (i) is open) |
-| M6-20 | The exit demo: the notification types and T1, T2, T5 to T9 end to end on the simulators and the controllable clock | done — `test/m6-simulated-day.test.ts`, 22 tests, 22 green runs in a row; the four defects it found are fixed with regression tests |
-| M6-21 | This note, the milestone check and the status files | in progress |
+| M6-19 | A4 and A2 re-run on product code, with a criterion-to-test table | in progress — the table and the re-runs are in `PROOFS.md`; the full `npm run ci` is left. The independent review has run and its findings are closed. **A4 stays PARTIAL, not PASS**: gaps **(a)** and **(i)** are open |
+| M6-20 | The exit demo: the notification types and T1, T2, T5 to T9 end to end on the simulators and the controllable clock | done — `test/m6-simulated-day.test.ts`, 22 tests. Six defects are fixed with regression tests: four the demo found, two the independent review found (the sweep's first load, T6's trigger). The five green runs that count are the ones AFTER those two fixes; the review had set this task back to in progress |
+| M6-21 | This note, the milestone check and the status files | in progress — this note, the reviews and the corrected status files are done; the milestone check and the final `npm run ci` are left |
 
 ## 2. Reviews
 
-Pending. To be filled in from `node tools/orchestrate/run.ts reviewers`, the `isolation-auditor`, the
-`migration-reviewer` (before the owner's `db:commit`), the `ui-reviewer` for the three screens and the
-`independent-reviewer` for the milestone.
+Four reviewers ran on 2026-12-04. Every finding is closed; the fix of each is named in `docs/build/TASKS-M6.md`
+under M6-20.
+
+| Reviewer | Verdict as given | State now |
+|---|---|---|
+| `isolation-auditor` | Safe to merge, four LOW findings | all four closed: the template is looked up with its connection, the event dedupe is written down, the publisher-removed notice says which automation, and the A1 proof's delete list matches the grants |
+| `migration-reviewer` | Commit after three fixes | all three applied to `migrations/current.sql`: a `lock_timeout` in the file as well as in `.gmrc`, the `platform.workflow` change in its own re-runnable block, and no DELETE grant on `platform.notification_duplicate_flag` |
+| `ui-reviewer` | 14 findings on the three screens | all 14 fixed and committed; screenshots in light, dark and right-to-left, axe clean |
+| `independent-reviewer` | **NOT CLOSED** for M6-19, M6-20, M6-21 and the milestone, with five HIGH findings | all closed. Two were silent failures on the first customer's own setup (the Unite sweep's first load; T6's trigger), two were status boxes claiming more than their tests showed, one was a stability fix built on a wrong cause. Four MEDIUM and six LOW findings are closed as well |
+
+What the review changed about this note: the exit demo's five green runs are now the runs after the two product
+fixes, A4's PARTIAL names gap (a) as well as (i), and the test-count arithmetic in `STAGE17.md` is corrected.
 
 ## 3. Gaps, critical first
 
@@ -65,6 +73,11 @@ readiness check until they are applied. See owner item 1.
 - Anchors beyond `booking.starts_at`, waits "until an event with a timeout", and the trigger events no module
   publishes as business events today.
 - The attendee-level cancellation reason (A4 gap (i)).
+- A starter automation for `attendance.seat_cancelled` — one person taken out of a visit that still goes ahead. T6
+  moved to `booking.cancelled`, which is the only cancellation Unite can send; a visit with more than one attendee is
+  not in the first customer's setup.
+- A workflow column on `task.task`, so the publisher-removed Task can name the automation on the Task itself. The
+  workflow id is in the audit trail today. Needs a migration slot (owner item 4's queue).
 - A per-notification-type setting for the confirm buttons: it needs a migration slot.
 - The hot-record alert (owner item 9): an operations item, not a workflow one.
 - A free-form graph canvas, an HTTP action, a script action and an export action: PADR-051 excludes them.
@@ -80,11 +93,29 @@ readiness check until they are applied. See owner item 1.
 | 5 | `biome.json` uses the deprecated `recommended` key instead of `preset`. It prints one informational line and the lint gate is GREEN (exit 0, checked 2026-12-04); it will stop working in a later Biome. It is gate configuration, so it needs your approval | Change it when Biome is next updated; nothing is hidden today |
 | 5b | Which actions ask "are you sure?" in the new screens. Archive automation, Publish, and Switch off now confirm, although they are not on the `docs/ui/DESIGN_SYSTEM.md` §4 list, while **"Switch on from this time" and "Cover these visits too" send real messages to patients without asking first** | Add a confirmation to those two (they are the ones that reach a patient), and either add the three to the §4 list or take their dialogs away, so the rule and the screens agree |
 | 6 | GitHub Actions is disabled on the repository, so no pull request gets a CI run and the `oasdiff` breaking-change gate never runs | Re-enable it before the release |
-| 7 | All JavaScript is 522.52 kB of the 550 kB budget (about 27 kB left) | Raise the budget or split a route before the next UI milestone |
+| 7 | All JavaScript is 528.1 kB of the 550 kB budget (about 22 kB left) after the UI review's fixes | Raise the budget or split a route before the next UI milestone |
 | 8 | Branch retention is over `main` plus five, locally and on GitHub | `npm run branches:check`, then `npm run branches:retire -- <branch>` for the oldest |
 | 9 | The release of `main` to `prod`. `prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner lists in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled first | After item 1; deploying to AWS stays your action |
 | 10 | `AGENTS.md` still says "Next number: **PADR-086**", but 086, 087 and 088 are all accepted. The next free number is **PADR-089** | Let the agent correct that line (it is a one-line docs fix, but `AGENTS.md` is a rule file) |
+| 11 | This session's work is ONE branch of over 110 commits, not one pull request per task as you asked on 2026-12-04. The branch is local only; no pull request exists yet | Take it as one pull request for M6, or say the word and it is split; splitting now means rewriting history, which is worth it only if you want the per-task record |
 
 ## 5. Final run
 
-Pending: two full `npm run ci` runs on the branch, with the known reds named in `docs/status/STAGE17.md`.
+**Full backend suite on the branch, 2026-12-04 17:26, PostgreSQL 18 on port 54318: 270 files, 4,637 tests,
+4,616 passed, 20 skipped, 1 failed, 2 files failed.** Both failures are the documented full-run load flakes and both
+pass when the two files are run alone (checked straight afterwards: 2 files, 35 tests, all passed):
+
+| File | What failed | Why it is a flake |
+|---|---|---|
+| `test/proofs/a3-work-queue.test.ts` | the bulkhead latency assertion: 16 of 20 sends inside the 1.8 s window | a timing assertion under full-suite load; the same file is named as this flake in `STAGE17.md` for 2026-12-03 as well |
+| `test/contact-merge.test.ts` | `beforeAll` never finished, so the teardown had no handle | the local PostgreSQL has a connection ceiling a full run reaches; the file passes alone |
+
+**The exit demo, five runs in a row after the two product fixes of the independent review:**
+`npx vitest run test/m6-simulated-day.test.ts` x5, 22 tests, 22 passed every run (9.1 to 9.7 s each). These are the
+five runs the M6-20 criterion rests on; the 22 consecutive runs taken earlier the same day were taken while the
+sweep's first load was still wrong, so they do not count.
+
+Still to run before the milestone is closed: ONE full `npm run ci`, which adds the knowledge index, the dependency
+audit, migrations-from-empty, the web build, the size limit, the Playwright browser gate and the privacy scan. **The
+browser gate must run in the main checkout, never in this worktree:** a symlinked `node_modules` makes Vite answer
+403 for files outside its root, so every browser test fails for a reason that is not the code (recorded 2026-11-30).

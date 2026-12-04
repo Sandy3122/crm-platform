@@ -644,19 +644,24 @@ Isolation cases: an event of tenant A starts no run in tenant B. Reviewers: isol
 ## M6-19 A4 and A2 on product code: the proof re-run
 Status: in progress (Claude Code, 2026-12-04: the table and the re-runs are in `PROOFS.md`; the full `npm run ci` and the independent review are left) · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
 Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test table in PROOFS.md for every A4 criterion (`claude/14:46`) and every missing point (a) to (k); A1 re-run for the M6 tables; A3, A5, A11 re-run as regressions; `independent-reviewer` checks each claim against evidence. A4 relabels to "PARTIAL – criteria met except milestone-bound gaps" only if the review agrees; **it is not called PASS while a gap is open** (PADR-073).
-- [x] Every A4 criterion and every point (a) to (k) has a passing test named in PROOFS.md. Evidence: the criterion-to-test
-      table and the run table in `docs/status/PROOFS.md` ("A4 - every criterion and every named gap", 2026-12-04):
+- [x] Every A4 criterion and every point (a) to (k) is NAMED in PROOFS.md with the test that proves it, or named as
+      open. Not the same as "every one has a passing test": two are open. Evidence: the criterion-to-test table and
+      the run table in `docs/status/PROOFS.md` ("A4 - every criterion and every named gap", 2026-12-04):
       `test/proofs/a4-workflow.test.ts` 63 tests, five green runs in a row; A1, A3 and A5 re-run together (108 tests);
-      the A11 scan over 339 tests of the M6 suites found nothing. Point (i) is still OPEN and named as open, so
-      **A4 stays PARTIAL and is not called PASS** (PADR-073).
+      the A11 scan over the M6 suites found nothing. Points **(a)** (the first-load protection the engine itself does
+      not hold: it lives in the Unite poll and the applier) and **(i)** (the attendee-level cancellation reason) are
+      OPEN, so **A4 stays PARTIAL and is not called PASS** (PADR-073). Corrected after the independent review of
+      2026-12-04, which showed the earlier wording claimed more than the table shows (findings H3, M3, M4).
 - [ ] `npm run ci` is green apart from the known load flakes named in `STAGE17.md`. Evidence: output.
 Reviewers: independent-reviewer.
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
-Status: done (Claude Code, 2026-12-04) · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
+Status: done (Claude Code, 2026-12-04; set back to in progress by the independent review the same day, then closed again once H1, H2 and H5 were fixed and the five runs re-proven) · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
 Steps: `test/m6-simulated-day.test.ts`: on the simulators (Unite, Gallabox) and the controllable clock, run the notification types and T1, T2, T5 to T9 end to end; then exhaust the allowance and show reminders still go (including a booking made after exhaustion) and follow-ups wait under `drop_after`; a Unite reschedule and a cancel-and-recreate; a pause and resume; a restore sending nothing. The defects the demo finds are fixed and listed in the task file, as the M5 demo did.
 - [x] The exit sentence of `claude/14:144` holds in one test file, five green runs. Evidence:
-      `test/m6-simulated-day.test.ts`, 22 tests, 22 consecutive green runs on 2026-12-04 (`--maxWorkers=2`).
+      `test/m6-simulated-day.test.ts`, 22 tests. The first 22 consecutive green runs of 2026-12-04 were taken while
+      defect D4 was still in the code (the file had also failed 3 of 42 runs that day), so they do not count on their
+      own; the five that do are the runs AFTER D4 and D5 were fixed, named in `docs/status/PROOFS.md`.
 
 **The four defects the demo found, all fixed the same day, each with its regression test:**
 
@@ -666,16 +671,44 @@ Steps: `test/m6-simulated-day.test.ts`: on the simulators (Unite, Gallabox) and 
 | D1b | The same line stopped the cancellation notice: a cancelled seat was refused | same | same fix; `test/notification-types.test.ts` holds the regression test too |
 | D2 | A Unite attendance published `attendance.changed` only, so T5 to T9 never started on a Location bound to Unite - the first customer's whole setup | `src/platform/booking/external.ts` | the sync publishes the visit-scoped event beside it, with the same map the CRM path uses; a seat cancelled together with its booking is not a seat given up |
 | D3 | The backfill preview counted bookings that already had their own waiting run, so it promised more than the backfill armed | `src/platform/notifications/index.ts` `backfillPreview` | the preview leaves out a booking that already has a waiting run of that workflow |
+| D4 | A first load was read as "the first run of each window", so the sweep - which starts half a day after the bind - called its own first snapshot a first load. Every appointment a clinic made in Unite in those twelve hours was taken in SILENTLY: no confirmation, no reminder. It is also what made this file flake | `src/platform/unite/poll.ts` | a first load needs this window's own first load AND the nightly window's to be undone; the nightly window covers -30 to +365 days, so once its first load is done nothing else is a first sight. `test/unite-poll.test.ts` holds both tests |
+| D5 | T6 ("put a cancelled visit back on the list") started on `attendance.seat_cancelled`, which Unite can never produce: CVI cancels the attendee and the booking together, so the CRM says `booking.cancelled` and deliberately does not also say a seat was given up. The first customer's cancellations started nothing at all | `src/platform/automation/starters.ts` | T6 starts on `booking.cancelled`, which also carries the grace hold the plan asks for ("attendee cancelled, settled"). `attendance.seat_cancelled` keeps its own meaning and has no starter: a visit with more than one attendee is not in the first customer's setup (named gap) |
+
+**What the independent review of 2026-12-04 found, and how each was closed** (it returned NOT CLOSED for all four of
+M6-19, M6-20, M6-21 and the milestone, with five highs):
+
+| # | Finding | Closed by |
+|---|---|---|
+| H1 | The sweep's first load swallowed twelve hours of real bookings | D4 above, with two tests; five green demo runs re-proven after it |
+| H2 | The patience fix was built on a wrong cause | the Stability note above, corrected; the real cause named |
+| H3 | The M6-19 box claimed every point had a passing test | the box above, reworded; two points named open |
+| H4 | M6-20 was called done while H1 and H2 were open | both closed, five runs re-proven, then called done again |
+| H5 | T6 could never start from Unite | D5 above, with a Unite CVI test in the demo's step 6c |
+| M1 | The widened seat rule had no negative tests | `test/workflow-send-message.test.ts`: an attendance corrected attended to no_show stops the review request; a cancelled seat booked again stops the cancellation notice |
+| M2 | The demo's diagnostic read a column that does not exist | `attempts` to `attempt`; it prints now |
+| M3, M4, M6 | `PROOFS.md` overclaimed in three places | the A4 section, corrected |
+| M5 | A change to a standard message that is ON skipped the publish permission and every template check | `src/platform/notifications/index.ts`: the change needs `workflows.publish`, the row is locked, and the template check is one helper both paths call |
+| L1 (isolation) | The template was looked up without its connection, so a type could be switched on while sends on a second number were refused | the check resolves the connections of the Locations the type covers and requires a usable template on each |
+| L2 (isolation) | The event dedupe was not written down | both unique indexes named on the insert, with what each refuses |
+| L3 (isolation) | The publisher-removed Task did not say which automation | the workflow id goes in the audit trail; a `workflow_id` on `task.task` needs a migration slot (owner's decision) |
+| L4, L5 | The D3 test and the `name_in_use` path | already asserted (`armed.armed`, and "a clash left over from before the rule") |
+| L6 | The seat states lived in a map inside the engine | a field on the trigger (`TriggerDef.seatStates`), beside the guards it already declares |
+| L1 to L3 (migration review) | lock timeout, the workflow change in the wrong block, a DELETE grant the code never uses | all three applied to `migrations/current.sql` |
 
 A fifth gap found on the way: a tenant could name its own workflow `notification:reminder`, and switching that standard
 message on then failed on the unique index. `notification:` is now the platform's own namespace
 (`SYSTEM_WORKFLOW_NAME_PREFIX`), refused where the name is chosen, and a clash left over from before answers with the
 field instead of a 500. And switch-on now refuses a template Meta has not approved, which the M6-12 criterion asked for.
 
-Stability: the waits on a Unite poll were capped at 12 simulated minutes and the file failed about one run in eight on a
-loaded machine. A poll that fails is tried again with a backoff of up to five minutes, so the cap was below one retry;
-it is 45 now, and a wait that gives up prints the clock, the alerts, every window's due time and failure count and the
-pending poll items, so the next failure says why.
+Stability: the waits on a Unite poll were capped at 12 simulated minutes and the file failed about one run in eight.
+**The cause first written here was wrong** and is corrected: it was NOT the poll's retry backoff. The independent
+review of 2026-12-04 showed every wait that passed took six minutes or less, and that the file still failed at a
+45-minute cap (3 of 42 runs). The real cause was defect D4 below - the sweep window calling its own first snapshot a
+first load and swallowing the business events the demo waits for. The cap stays at 45 because a window that fails
+backs off `base * 2^failures` (10, 20, 40 then 60 minutes for the near window), so one slow poll cannot turn a real
+pass into a red run; and a wait that gives up now prints the clock, the alerts, every window's due time and failure
+count and the pending poll items. That diagnostic had never worked either: it selected `platform.work_item.attempts`,
+which is not a column (it is `attempt`), so it threw instead of printing. Both fixed 2026-12-04.
 Reviewers: independent-reviewer.
 
 ## M6-21 Exit verification and `/stage-close M6`
