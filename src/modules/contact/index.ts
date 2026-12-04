@@ -120,6 +120,7 @@ export {
   CONTACT_TAGS_CHANGED,
   type ContactTagRecord,
   contactHasTag,
+  contactReadableForTags,
   createTagDefinition,
   deleteContactTags,
   getTagDefinition,

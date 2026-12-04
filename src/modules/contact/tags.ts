@@ -199,6 +199,21 @@ export async function contactHasTag(tx: TenantTx, contactId: string, tagId: stri
 }
 
 /** The Contact a tag may be written to: active, not held. `undefined` means "no", whatever the reason. */
+/**
+ * Whether this Contact is one a READER may decide about: an active record. A merged or erased Contact answers false,
+ * so the `contact_tag` condition blocks instead of reading "carries no tags" for a person whose tags went with them.
+ * No row lock and no marketing-hold check: a hold stops writing to a person, not knowing which labels they carry.
+ */
+export async function contactReadableForTags(tx: TenantTx, contactId: string): Promise<boolean> {
+  if (!isUuid(contactId)) return false;
+  const r = await tx.db
+    .selectFrom('contact.contact')
+    .select('status')
+    .where('id', '=', contactId)
+    .executeTakeFirst();
+  return r?.status === 'active';
+}
+
 async function writableContact(
   tx: TenantTx,
   contactId: string,

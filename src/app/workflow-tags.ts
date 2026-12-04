@@ -14,7 +14,18 @@
 //    held Contact is not written to (`contact_unavailable`).
 //  * Publish needs `contacts.manage` (the escalation rule, `05d` 135) and the tag must exist and not be retired at
 //    publish time (`checkParamsLive`), so a workflow naming a deleted or retired tag cannot go live.
-import { addContactTag, getTagDefinition, removeContactTag, type TagCtx } from '../modules/contact/index.ts';
+//  * The `contact_tag` CONDITION (PADR-086 point 7) reads the same tables through the port below. It fails closed: no
+//    port, a missing or retired tag, no Contact behind the run's record, or attendees who disagree all BLOCK the run
+//    (`blocked_unknown_tag`, `blocked_no_contact`) instead of being read as "does not carry it".
+import {
+  addContactTag,
+  contactHasTag,
+  contactReadableForTags,
+  getTagDefinition,
+  removeContactTag,
+  type TagCtx,
+} from '../modules/contact/index.ts';
+import type { ContactTagPort } from '../platform/automation/conditions.ts';
 import type { ActionRequest } from '../platform/automation/engine.ts';
 import type { ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -50,7 +61,7 @@ export interface WorkflowTagsDeps {
 }
 
 /** The Contacts the step writes to, or null when the run's record type has none (fail loudly, PADR-019). */
-async function contactsOfRun(tx: TenantTx, run: ActionRequest['run']): Promise<string[]> {
+async function contactsOfRun(tx: TenantTx, run: { entityType: string; entityId: string }): Promise<string[]> {
   if (run.entityType === 'contact') return [run.entityId];
   if (run.entityType === 'inquiry') {
     const r = await tx.db
@@ -72,6 +83,34 @@ async function contactsOfRun(tx: TenantTx, run: ActionRequest['run']): Promise<s
   }
   throw new Error('tag_or_list_unsupported_record');
 }
+
+/**
+ * The Contact module's answer to the `contact_tag` condition. Read-only; it writes nothing and emits nothing.
+ * A booking with several attendees answers only when they ALL agree: a family where one person carries the label and
+ * another does not has no single answer, and the engine must not pick one for them.
+ */
+export const contactTagPort: ContactTagPort = {
+  entityTypes: ['contact', 'inquiry', 'booking'],
+  definition: async (tx, tagId) => {
+    const def = await getTagDefinition(tx, tagId);
+    return def ? { retired: def.retired } : undefined;
+  },
+  carriedBy: async (tx, run, tagId) => {
+    let contactIds: string[];
+    try {
+      contactIds = await contactsOfRun(tx, run);
+    } catch {
+      return undefined; // an unsupported record type, or an Inquiry that is no longer there
+    }
+    if (contactIds.length === 0) return undefined;
+    const answers = new Set<boolean>();
+    for (const contactId of contactIds) {
+      if (!(await contactReadableForTags(tx, contactId))) return undefined;
+      answers.add(await contactHasTag(tx, contactId, tagId));
+    }
+    return answers.size === 1 ? [...answers][0] : undefined;
+  },
+};
 
 export function tagOrListAction(deps: WorkflowTagsDeps) {
   return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
@@ -139,5 +178,6 @@ export function registerWorkflowTags(
     checkParamsLive: checkTagParamsLive,
   });
   automation.registerActionImpl('tag_or_list', tagOrListAction(deps));
+  automation.registerContactTags(contactTagPort);
   return automation;
 }
