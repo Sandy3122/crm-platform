@@ -33,6 +33,7 @@ import {
 import { createConversation, getConversation, recordInboundMessage } from '../modules/conversation/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
+import type { EventBus } from '../platform/events/index.ts';
 import type {
   InboundCall,
   InboundIdentityPort,
@@ -56,12 +57,14 @@ class InboundIdentityError extends Error {
   }
 }
 
-const ctxOf = (clock: Clock, call: InboundCall): ContactCtx => ({
+const ctxOf = (clock: Clock, call: InboundCall, bus?: EventBus): ContactCtx => ({
   tx: call.tx,
   clock,
   registry: call.registry,
   actor: { actorType: 'system', actorId: null, correlationId: call.correlationId },
   origin: 'integration',
+  // M6-22: a Contact made from an inbound message publishes `contact.created`, so a welcome workflow can start
+  ...(bus ? { events: { bus } } : {}),
 });
 
 /** The number as stored on a contact point (E.164), or undefined when it is not a valid phone. */
@@ -175,8 +178,8 @@ async function newContact(
   return created.id;
 }
 
-async function resolveThread(clock: Clock, req: ThreadRequest): Promise<ThreadAnswer> {
-  const c = ctxOf(clock, req);
+async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): Promise<ThreadAnswer> {
+  const c = ctxOf(clock, req, bus);
   let relink = false;
   if (req.conversationId !== null) {
     const existing = await getConversation(req.tx, req.conversationId);
@@ -236,9 +239,13 @@ async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<M
   return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }
 
-export function createInboundIdentity(deps: { clock: Clock }): InboundIdentityPort {
+export function createInboundIdentity(deps: {
+  clock: Clock;
+  /** where a Contact made for a new sender publishes `contact.created` (M6-22); without it, no event */
+  bus?: EventBus;
+}): InboundIdentityPort {
   return {
-    resolveThread: (req) => resolveThread(deps.clock, req),
+    resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
     recordMessage: (req) => recordMessage(deps.clock, req),
   };

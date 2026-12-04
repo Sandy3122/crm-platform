@@ -5,6 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import {
   catalogueFor,
   type FieldDefinition,
@@ -137,6 +138,8 @@ export interface ContactRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   permissions: PermissionCatalogue;
+  /** where a created Contact publishes `contact.created` (M6-22); without it, no event and no workflow run */
+  bus?: EventBus;
   /** told (after commit) when a Contact is read through a break-glass grant; the composition root passes the real one */
   breakGlassAlert?: BreakGlassAlert;
 }
@@ -158,6 +161,7 @@ export function registerContactRoutes(
       correlationId: req.id,
     },
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+    ...(deps.bus ? { events: { bus: deps.bus } } : {}),
   });
 
   /**

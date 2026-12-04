@@ -29,6 +29,7 @@ import {
 import { createInquiry } from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
+import type { EventBus } from '../platform/events/index.ts';
 import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/index.ts';
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
 import { isIdentified, leadIdentity } from '../platform/inbound/lead-identity.ts';
@@ -106,6 +107,8 @@ async function customValuesOf(
 
 export function createLeadIntake(deps: {
   clock: Clock;
+  /** where a Contact made for a new lead publishes `contact.created` (M6-22); without it, no event */
+  bus?: EventBus;
   keys?: FingerprintKeys;
   /** the one permission catalogue (custom values are checked through the field catalogue); absent: none are written */
   permissions?: PermissionCatalogue;
@@ -119,6 +122,8 @@ export function createLeadIntake(deps: {
         registry: req.registry,
         actor: { actorType: 'system', actorId: null, correlationId: req.correlationId },
         origin: 'integration',
+        // M6-22: a Contact made from a lead publishes `contact.created`, so a first-contact workflow can start
+        ...(deps.bus ? { events: { bus: deps.bus } } : {}),
       };
       // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
       const who = await leadIdentity(tx, intake);
