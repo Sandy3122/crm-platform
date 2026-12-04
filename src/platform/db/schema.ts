@@ -185,6 +185,26 @@ export interface ConsentTable {
   recorded_at: Timestamp;
 }
 
+/** Contact tags (PADR-086): the tenant's closed list of tag definitions. The label is tenant configuration. */
+export interface TagDefinitionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  code: string;
+  label: string;
+  retired: Generated<boolean>;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+/** A tag carried by a Contact (PADR-086): ids, a time and the origin code that attached it. No text. */
+export interface ContactTagTable {
+  tenant_id: TenantId;
+  contact_id: string;
+  tag_id: string;
+  added_at: Timestamp;
+  added_by_origin: string;
+}
+
 export interface RelationshipTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -1802,6 +1822,8 @@ export interface DB {
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
+  'contact.tag_definition': TagDefinitionTable;
+  'contact.contact_tag': ContactTagTable;
   'contact.relationship': RelationshipTable;
   'contact.merge_request': MergeRequestTable;
   'company.company': CompanyTable;
