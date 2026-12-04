@@ -20,7 +20,7 @@ import { ProblemError } from '../http/problems.ts';
 import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { WorkflowDefinition } from './engine.ts';
+import { MAX_STEPS, type WorkflowDefinition } from './engine.ts';
 import {
   archiveWorkflow,
   createDraft,
@@ -29,6 +29,7 @@ import {
   publishDraft,
   resumeWorkflow,
 } from './lifecycle.ts';
+import { AUTOMATION_CAPS } from './limits.ts';
 import {
   catalogueOf,
   getRun,
@@ -619,6 +620,7 @@ export function registerWorkflowRoutes(
               triggers: { type: 'array', items: { type: 'object', additionalProperties: true } },
               actions: { type: 'array', items: { type: 'object', additionalProperties: true } },
               guards: { type: 'array', items: { type: 'string' } },
+              caps: { type: 'object', additionalProperties: true },
             },
           },
         },
@@ -644,6 +646,14 @@ export function registerWorkflowRoutes(
             entity_types: a.entityTypes,
           })),
           guards: c.guards,
+          // the platform's safety limits, so a screen states them instead of keeping its own copy of the numbers
+          caps: {
+            max_steps: MAX_STEPS,
+            breaker_fixed_cap_per_hour: AUTOMATION_CAPS.breakerFixedCapPerHour,
+            new_workflow_days: AUTOMATION_CAPS.newWorkflowDays,
+            per_conversation_per_hour_per_workflow: AUTOMATION_CAPS.perConversationPerHourPerWorkflow,
+            per_conversation_per_day: AUTOMATION_CAPS.perConversationPerDay,
+          },
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

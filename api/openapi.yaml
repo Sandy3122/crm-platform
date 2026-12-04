@@ -11618,6 +11618,26 @@ components:
               permissions: { type: array, items: { type: string } }
               entity_types: { type: array, items: { type: string } }
         guards: { type: array, items: { type: string } }
+        caps:
+          type: object
+          description: >
+            The platform's own safety limits on an automation (PADR-051 `05d` 106-112, `05e` 12.1). Platform
+            operations only: no tenant can raise them. Read so a screen can say what they are before someone
+            publishes, instead of repeating numbers that only change on a deploy.
+          required: [max_steps, breaker_fixed_cap_per_hour, new_workflow_days, per_conversation_per_hour_per_workflow, per_conversation_per_day]
+          additionalProperties: false
+          properties:
+            max_steps: { type: integer, description: 'The most steps one automation may have.' }
+            breaker_fixed_cap_per_hour:
+              type: integer
+              description: 'The hourly cap on one automation''s actions while it is new, and the floor afterwards.'
+            new_workflow_days: { type: integer, description: 'How many days an automation counts as new.' }
+            per_conversation_per_hour_per_workflow:
+              type: integer
+              description: 'Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt, PADR-088).'
+            per_conversation_per_day:
+              type: integer
+              description: 'Automated messages one conversation may receive in a day, across every automation.'
     ContactTagDefinition:
       type: object
       required: [id, code, label, retired]

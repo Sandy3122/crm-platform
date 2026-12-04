@@ -234,7 +234,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
-const MAX_STEPS = 20;
+/** The most steps one definition may have. Read by the catalogue route, so a screen can say the limit. */
+export const MAX_STEPS = 20;
 
 /**
  * The definition is stored as jsonb, so every field is checked here: unknown keys and free text are refused. Params
