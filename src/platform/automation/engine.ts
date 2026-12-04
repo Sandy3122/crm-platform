@@ -736,6 +736,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
             )
           : 0;
+      // Two unique indexes decide whether this run is made, and `on conflict do nothing` leans on both (isolation
+      // audit of M6, 2026-12-04, finding L2):
+      //   workflow_run_tenant_id_workflow_id_workflow_version_trigger_key (tenant, workflow, version, event id)
+      //     - the same business event delivered twice starts one run, not two. This is the dedupe that makes the
+      //       consumer safe to retry: the work queue may hand the same event over again after a crash or a lease
+      //       that ran out, and nothing in here is idempotent by accident. It is keyed on the event's own id, so it
+      //       holds however late the second delivery is.
+      //   workflow_run_one_active (tenant, workflow, entity) where state = 'waiting'
+      //     - one live run of a workflow per record: a second event about the same booking does not start a second
+      //       chase while the first is still waiting.
+      // Both are per TENANT, so another tenant's event with a copied id is its own business. The version is part of
+      // the first key on purpose: a re-published workflow is a new version with its own runs, so an event delivered
+      // again after a re-publish would start a run on the new version - the second index then refuses it while the
+      // first run is still waiting, which is the behaviour M6-05 wants (runs stay on their own version).
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
           (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
@@ -747,7 +761,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         returning id`.execute(tx.db);
       const runId = ins.rows[0]?.id;
       if (runId) await armPrune(tx, ev.correlation_id, now);
-      if (!runId) continue; // same event twice, or this record already has a waiting run of this workflow
+      if (!runId) continue; // one of the two indexes above refused it: nothing more to do, and nothing lost
       await enqueue(tx, registry, clock, {
         kind: WORKFLOW_TIMER_KIND,
         correlationId: ev.correlation_id,
