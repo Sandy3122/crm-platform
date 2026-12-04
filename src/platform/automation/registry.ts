@@ -5,6 +5,7 @@
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { ContactTagPort } from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -105,10 +106,7 @@ export interface ActionDef {
    * sees the params alone. Called by the publish paths, which already run inside the publisher's transaction, so an
    * action can refuse a step naming a record the tenant does not have. Returns a short code, or null when it is fine.
    */
-  checkParamsLive?: (
-    tx: TenantTx,
-    params: Readonly<Record<string, string>>,
-  ) => Promise<string | null>;
+  checkParamsLive?: (tx: TenantTx, params: Readonly<Record<string, string>>) => Promise<string | null>;
   /**
    * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
    * with no declared place:
@@ -159,6 +157,22 @@ export class AutomationRegistry {
   readonly #guards = new Map<string, GuardDef>();
   readonly #impls = new Map<ActionKind, ActionImpl>();
   readonly #triggerListeners: ((def: TriggerDef) => void)[] = [];
+  #contactTags: ContactTagPort | undefined;
+
+  /**
+   * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
+   * Registered by the composition root, because the platform engine may not import a module. Left out (a worker
+   * without the Contact module, a test), every `contact_tag` condition blocks instead of being guessed.
+   */
+  registerContactTags(port: ContactTagPort): this {
+    if (this.#contactTags) throw new Error('the contact-tag port is already registered');
+    this.#contactTags = port;
+    return this;
+  }
+
+  contactTags(): ContactTagPort | undefined {
+    return this.#contactTags;
+  }
 
   /**
    * Called for every trigger registered from now on. The engine is built with the runtime, before the composition
