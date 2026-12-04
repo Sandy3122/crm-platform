@@ -296,7 +296,8 @@ export function validateDefinition(
             CODE.test(v) ||
             NUMBER.test(v) ||
             (k === 'language' && LANGUAGE.test(v)) ||
-            (k === 'role_id' && UUID.test(v))
+            (k === 'role_id' && UUID.test(v)) ||
+            (k === 'tag_id' && UUID.test(v))
           )
         )
           bad('steps.params', 'invalid');

@@ -55,6 +55,7 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowTags } from './workflow-tags.ts';
 
 /** What the worker process is built from; tests pass their own (a test clock, a test database, a dev secret store). */
 export interface WorkerDeps {
@@ -88,6 +89,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
+  // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
+  registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
   registerWorkflowMessaging(runtime.automation, {
     clock,
     registry: runtime.registry,

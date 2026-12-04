@@ -101,6 +101,15 @@ export interface ActionDef {
    */
   checkParams?: (params: Readonly<Record<string, string>>) => string | null;
   /**
+   * A publish check the database must answer (does this tag exist, is it retired): `checkParams` is synchronous and
+   * sees the params alone. Called by the publish paths, which already run inside the publisher's transaction, so an
+   * action can refuse a step naming a record the tenant does not have. Returns a short code, or null when it is fine.
+   */
+  checkParamsLive?: (
+    tx: TenantTx,
+    params: Readonly<Record<string, string>>,
+  ) => Promise<string | null>;
+  /**
    * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
    * with no declared place:
    * - `'a'`: an external effect (a message, a write to an outside system). The due timer does NOT call the provider: the

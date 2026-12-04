@@ -69,6 +69,26 @@ export async function assertPublisherMayPublish(
     if (!(await access.can(permission))) throw new ProblemError('forbidden');
   }
   await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
+  await assertActionParamsPublishable(tx, definition, automation);
+}
+
+/**
+ * The action params a step names must still be there at publish time (M6-10 slice 3): `checkParams` saw the shape,
+ * this asks the database. A tag that was retired or deleted since the draft was written refuses the publish instead
+ * of going live and stopping on every run. Checked again at every publish and resume, like the conditions.
+ */
+export async function assertActionParamsPublishable(
+  tx: TenantTx,
+  definition: { steps: readonly { type: string; action?: string; params?: Record<string, string> }[] },
+  automation: AutomationRegistry,
+): Promise<void> {
+  for (const step of definition.steps) {
+    if (step.type !== 'action' || step.action === undefined) continue;
+    for (const def of automation.actions().filter((a) => a.kind === step.action)) {
+      const why = await def.checkParamsLive?.(tx, step.params ?? {});
+      if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
+    }
+  }
 }
 
 /**

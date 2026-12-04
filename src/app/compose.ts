@@ -105,6 +105,7 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowTags } from './workflow-tags.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -273,6 +274,8 @@ export function composeRuntime(
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
   registerWorkflowAssign(automation, { clock, registry });
+  // the workflow tag_or_list action (M6-10 slice 3, PADR-086): a Contact tag from the tenant's closed list
+  registerWorkflowTags(automation, { clock, registry });
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
   assertActionPools(automation, registry);
   return runtime;
