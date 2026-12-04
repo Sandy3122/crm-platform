@@ -48,6 +48,21 @@ async function auditWorkflow(
   });
 }
 
+/**
+ * A protected system workflow (M6-12) is not editable through the ordinary workflow routes: it IS a notification
+ * type, and its wording, timing and Locations are changed on the notification-type routes, which keep the type's
+ * row and the workflow's definition in step. Refusing here is what makes "a tenant never edits the trigger" true.
+ */
+async function assertNotSystem(tx: TenantTx, workflowId: string): Promise<void> {
+  const r = await tx.db
+    .selectFrom('platform.workflow')
+    .select('system_type')
+    .where('id', '=', workflowId)
+    .executeTakeFirst();
+  if (r?.system_type)
+    throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'system_workflow' }] });
+}
+
 /** A brand-new workflow, in `draft`, with no live definition and no pinned version yet: it can never run until
  *  `publishDraft` is called. `version` starts at 0 (not the column default 1) so the first publish becomes
  *  version 1, the same numbering a republish produces for version 2 and onward. */
@@ -101,6 +116,7 @@ export async function editDraft(
   input: { triggerEvent: string; definition: WorkflowDefinition; allowChained?: boolean },
 ): Promise<void> {
   await deps.access.require('workflows.manage');
+  await assertNotSystem(tx, workflowId);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   const row = await tx.db
     .selectFrom('platform.workflow')
@@ -146,6 +162,7 @@ export async function publishDraft(
     .where('id', '=', workflowId)
     .executeTakeFirst();
   if (!row) throw new ProblemError('not_found');
+  await assertNotSystem(tx, workflowId);
   if (row.status === 'archived')
     throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'archived' }] });
   if (row.draft_definition === null || row.draft_trigger_event === null)
@@ -256,6 +273,7 @@ export async function pauseWorkflow(
 ): Promise<void> {
   await deps.access.require('workflows.publish');
   await assertNotOperator(tx, deps.actor);
+  await assertNotSystem(tx, workflowId);
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'paused', pause_reason: reason })
@@ -278,6 +296,7 @@ export async function resumeWorkflow(
 ): Promise<{ wokenRuns: number }> {
   await deps.access.require('workflows.publish');
   await assertNotOperator(tx, deps.actor);
+  await assertNotSystem(tx, workflowId);
   const live = await tx.db
     .selectFrom('platform.workflow')
     .select(['name', 'definition', 'trigger_event', 'allow_chained'])
@@ -353,6 +372,7 @@ export async function archiveWorkflow(
 ): Promise<void> {
   await deps.access.require('workflows.publish');
   await assertNotOperator(tx, deps.actor);
+  await assertNotSystem(tx, workflowId);
   const r = await tx.db
     .updateTable('platform.workflow')
     .set({ status: 'archived' })

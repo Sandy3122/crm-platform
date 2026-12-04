@@ -31,6 +31,7 @@ import { sql, type TenantTx } from '../platform/db/index.ts';
 import { canSendTemplate, getTemplate } from '../platform/inbound/index.ts';
 import { getLocationLocale, localDateTime } from '../platform/locale/index.ts';
 import { SEND_KIND, type SendPath } from '../platform/messaging/send.ts';
+import { notificationGate } from '../platform/notifications/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 
 const DAY = 86_400_000;
@@ -53,8 +54,13 @@ export function checkSendMessageParams(p: Readonly<Record<string, string>>): str
   if (!p.template) return 'template_required';
   if (!p.language) return 'language_required';
   if (!p.category || !CATEGORIES.has(p.category)) return 'category_invalid';
+  // Which attendees the send reaches. `active` (the default) is booked and confirmed: the people a reminder or a
+  // confirmation is for. `cancelled` is the one case where the news IS the cancellation (M6-12 row 5): the attendees
+  // were cancelled before the notice goes out, so a send looking for active ones would find nobody.
+  if (p.recipients !== undefined && p.recipients !== 'active' && p.recipients !== 'cancelled')
+    return 'recipients_invalid';
   for (const [k, v] of Object.entries(p)) {
-    if (['template', 'language', 'category'].includes(k)) continue;
+    if (['template', 'language', 'category', 'recipients'].includes(k)) continue;
     if (!k.startsWith(VAR_PREFIX) || k.length === VAR_PREFIX.length) return 'param_unknown';
     if (!FIELD.has(v)) return 'field_not_approved';
   }
@@ -110,10 +116,12 @@ interface Recipient {
 async function recipientsOf(
   tx: TenantTx,
   bookingId: string,
+  which: 'active' | 'cancelled' = 'active',
 ): Promise<{ recipients: Recipient[]; unreachable: number }> {
+  const statuses = which === 'cancelled' ? ['cancelled'] : ['booked', 'confirmed'];
   const rows = await sql<{ id: string; contact_id: string }>`
     select id, contact_id from platform.booking_attendee
-     where booking_id = ${bookingId} and status in ('booked', 'confirmed') order by id`.execute(tx.db);
+     where booking_id = ${bookingId} and status = any (${statuses}) order by id`.execute(tx.db);
   const out: Recipient[] = [];
   let unreachable = 0;
   for (const a of rows.rows) {
@@ -167,6 +175,18 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
       .where('id', '=', req.run.entityId)
       .executeTakeFirst();
     if (!booking) throw new Error('booking_not_found'); // PADR-019: a missing record is an error
+
+    // M6-12: a notification type's own three rules, checked when the step RUNS. The type is on, its start time T has
+    // passed, and the visit's Location is one the type sends for. `skipped`, never `stopped`: the tenant decided not
+    // to send this one, so nobody is owed a Task; the line on the run's history says which rule it was. An ordinary
+    // tenant workflow passes straight through.
+    const gate = await notificationGate(
+      tx,
+      req.run.workflowId,
+      { locationId: booking.location_id },
+      deps.clock.now(),
+    );
+    if ('skipped' in gate) return { skipped: gate.skipped };
 
     // A transactional message (a reminder, a confirmation, a notice) is about a visit that has not started: it never goes
     // after the start, so a held or retrying queue drops it instead of telling a patient about a visit already under way.
@@ -222,7 +242,11 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
     if (transactional !== (t.effectiveCategory === 'transactional'))
       return stop('template_category_mismatch');
 
-    const { recipients, unreachable } = await recipientsOf(tx, booking.id);
+    const { recipients, unreachable } = await recipientsOf(
+      tx,
+      booking.id,
+      req.params.recipients === 'cancelled' ? 'cancelled' : 'active',
+    );
     if (recipients.length === 0) return stop('no_recipient');
 
     // The visit's time is told in the Location's own zone. With no zone or no name there is no safe value to send:
