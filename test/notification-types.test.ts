@@ -719,6 +719,67 @@ describe('M6-12 the five types are protected system workflows, off by default', 
     expect((await typeOf(w, 'cancellation_notice'))?.templateName).toBe(UTILITY);
   });
 
+  // Isolation audit of M6, 2026-12-04 (finding L1). A template belongs to ONE connection, so the same name can be
+  // approved on one WhatsApp number and still pending on another. The switch-on used to accept any row with that
+  // name: the clinic would switch the type on and every send on the second number would be refused by the provider.
+  it('a type that covers two numbers is refused unless the template is usable on BOTH', async () => {
+    const w = await world('two-numbers');
+    // a second Location on its own WhatsApp number, where the same template name is still pending Meta's review
+    const second = await t.db.withTenant(w.tenantId, async (tx) => {
+      const l = await sql<{ id: string }>`
+        insert into platform.location (name, country_code, time_zone, phone_country)
+        select 'Second branch', country_code, time_zone, phone_country
+          from platform.location where id = ${w.locationId}
+        returning id`.execute(tx.db);
+      return l.rows[0]?.id as string;
+    });
+    const other = await t.db.withConnector(w.tenantId, async (tx) => {
+      const routeId = await connectRoute(tx, 'gallabox', `digest-m612-second-${++seq}`);
+      return createWhatsAppConnection(tx, {
+        routeId,
+        phoneNumberId: `pn_m612_second_${seq}`.slice(0, 60),
+        displayPhone: '+971500000001',
+        wabaId: `waba_m612_second_${seq}`.slice(0, 60),
+      });
+    });
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      await sql`insert into inbound.connection_location (connection_id, location_id)
+                values (${other}, ${second})`.execute(tx.db);
+      await registerTemplate(
+        tx,
+        {
+          connection_id: other,
+          meta_status: 'PENDING',
+          template_name: UTILITY,
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
+    });
+    await asAdmin(w, async (c) => {
+      await setNotificationConfig(c, 'reminder', {
+        templateName: UTILITY,
+        templateLanguage: 'en',
+        locationIds: [w.locationId, second],
+      });
+      await confirmOldSenderOff(c, 'reminder');
+    });
+    await refused(
+      asAdmin(w, (c) => switchNotificationOn(c, 'reminder', { startAt: visitAt(1) })),
+      'template_name',
+      'template_not_approved',
+    );
+    expect((await typeOf(w, 'reminder'))?.enabled).toBe(false);
+    // narrowed to the Location whose number does have it approved: accepted
+    await asAdmin(w, async (c) => {
+      await setNotificationConfig(c, 'reminder', { locationIds: [w.locationId] });
+      await switchNotificationOn(c, 'reminder', { startAt: visitAt(1) });
+    });
+    expect((await typeOf(w, 'reminder'))?.enabled).toBe(true);
+  });
+
   it('a change to a type that is ON is refused for a marketing or unapproved template, as the switch-on is', async () => {
     const w = await world('live-template');
     await switchOn(w, 'reminder', visitAt(1));

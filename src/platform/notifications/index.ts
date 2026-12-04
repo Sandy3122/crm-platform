@@ -270,7 +270,7 @@ export async function setNotificationConfig(
     // the new wording has to pass the same template checks as the switch-on, or a change could put a marketing or
     // unapproved template in front of patients without ever going near `switchNotificationOn`
     if (!state.templateName || !state.templateLanguage) bad('template_name', 'required');
-    await assertTemplateUsable(c, state.templateName, state.templateLanguage);
+    await assertTemplateUsable(c, state.templateName, state.templateLanguage, state.locationIds);
     await writeSystemWorkflow(c, def, state);
   }
   await audit(c.tx, {
@@ -443,22 +443,47 @@ async function writeSystemWorkflow(
  * that is already on, because that change rewrites the live definition (independent review of M6, 2026-12-04,
  * finding M5). One place, so the two paths cannot drift.
  */
-async function assertTemplateUsable(c: NotificationCtx, name: string, language: string): Promise<void> {
-  const template = await c.tx.db
+async function assertTemplateUsable(
+  c: NotificationCtx,
+  name: string,
+  language: string,
+  locationIds: readonly string[],
+): Promise<void> {
+  // A template belongs to ONE connection: `inbound.whatsapp_template` is unique per tenant, connection, name and
+  // language, so the same name can be approved on one WhatsApp number and refused on another. A type sends through
+  // the connection of each Location it covers, and the send path looks the template up BY that connection. A check
+  // against "some row with that name" could therefore pass on a connection the type never sends through, and the
+  // clinic would switch the type on while every send on the other number was refused (isolation audit of M6,
+  // 2026-12-04, finding L1). Every connection the type can reach has to hold a usable template.
+  let q = c.tx.db.selectFrom('inbound.connection_location').select('connection_id').distinct();
+  // an empty Location list means every Location of the tenant
+  if (locationIds.length > 0) q = q.where('location_id', 'in', [...locationIds]);
+  const connections = (await q.execute()).map((r) => r.connection_id);
+  const rows = await c.tx.db
     .selectFrom('inbound.whatsapp_template')
-    .select(['effective_category', 'meta_status', 'awaiting_platform_category'])
+    .select(['connection_id', 'effective_category', 'meta_status', 'awaiting_platform_category'])
     .where('template_name', '=', name)
     .where('language', '=', language)
-    .executeTakeFirst();
-  if (!template) bad('template_name', 'unknown_template');
-  // a marketing-classed template blocks the switch (PADR-062): a reminder sent as marketing is how a number gets
-  // blocked, and Meta's category wins when it is the stricter one (PADR-035/048)
-  if (template?.effective_category !== 'transactional') bad('template_name', 'template_is_marketing');
-  if (template?.awaiting_platform_category === true) bad('template_name', 'template_not_classified');
-  // and Meta must have APPROVED it (PADR-062, M6-12 criterion: "an approved, visit-category template"). A
-  // template still pending review cannot be sent: the provider refuses it, so the clinic would switch the type
-  // on, believe the patients are being told, and find out only from the 14-day report.
-  if (template?.meta_status !== 'APPROVED') bad('template_name', 'template_not_approved');
+    .execute();
+  // With no connection yet there is nothing to send through at all; the type's own steps then end with
+  // `no_connection` and staff get the visit's Task. The wording is still checked against the rows that exist, so an
+  // administrator cannot name a template nobody has.
+  const toCheck =
+    connections.length === 0
+      ? rows.slice(0, 1)
+      : connections.map((id) => rows.find((r) => r.connection_id === id));
+  if (toCheck.length === 0) bad('template_name', 'unknown_template');
+  for (const template of toCheck) {
+    if (!template) bad('template_name', 'unknown_template');
+    // a marketing-classed template blocks the switch (PADR-062): a reminder sent as marketing is how a number gets
+    // blocked, and Meta's category wins when it is the stricter one (PADR-035/048)
+    if (template?.effective_category !== 'transactional') bad('template_name', 'template_is_marketing');
+    if (template?.awaiting_platform_category === true) bad('template_name', 'template_not_classified');
+    // and Meta must have APPROVED it (PADR-062, M6-12 criterion: "an approved, visit-category template"). A
+    // template still pending review cannot be sent: the provider refuses it, so the clinic would switch the type
+    // on, believe the patients are being told, and find out only from the 14-day report.
+    if (template?.meta_status !== 'APPROVED') bad('template_name', 'template_not_approved');
+  }
 }
 
 /**
@@ -484,7 +509,7 @@ export async function switchNotificationOn(
   if (!state) throw new ProblemError('not_found');
   if (!state.templateName || !state.templateLanguage) bad('template_name', 'required');
   if (!state.oldSenderOffAt) bad('old_sender_off_at', 'required');
-  await assertTemplateUsable(c, state.templateName, state.templateLanguage);
+  await assertTemplateUsable(c, state.templateName, state.templateLanguage, state.locationIds);
   const now = c.clock.now();
   const workflowId = await writeSystemWorkflow(c, def, state);
   await c.tx.db
