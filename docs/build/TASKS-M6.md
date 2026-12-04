@@ -428,7 +428,7 @@ Reviewers: isolation-auditor, migration-reviewer.
 - Reading of "at 100 % a 7-day grace": the grace starts the first time the month's budget is reached (`over_since`); actions still go through it; after 7 days a non-transactional step is held until the next month, a bigger plan, or its own expiry.
 
 ## M6-10 The real actions: send message, notify staff, tag or list, assign, Tasks in working days
-Status: BUILT — slice 1 (the real `send_message`, merged, PR #126), slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30) and slice 3 (`tag_or_list` plus the `contact_tag` condition, the Contact tag tables and API, the saved-view tag filter; built 2026-12-04 on `m6-10-tags`, **tag tests not yet written**, batched as in M6-12) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`. PADR-086 was ACCEPTED by the owner 2026-12-03 and slice 3 follows it as written · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
+Status: BUILT — slice 1 (the real `send_message`, merged, PR #126), slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30) and slice 3 (`tag_or_list` plus the `contact_tag` condition, the Contact tag tables and API, the saved-view tag filter; built 2026-12-04 on `m6-10-tags`, **its tests written later the same day**: `test/contact-tags.test.ts` (29), `test/workflow-tag-action.test.ts` (33) and `test/contact-tags-api.test.ts` (19), batched as in M6-12) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`. PADR-086 was ACCEPTED by the owner 2026-12-03 and slice 3 follows it as written · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
 Steps: implement `send_message` **only through** `createSendPath` (category from the template's purpose; consent and contact-time applied by Messaging; the workflow chooses a template **id** from the approved list, never text); `notify_staff` (in-product notice); `tag_or_list`; `assign` with round-robin within a role and Location and a Location queue; Task due dates in working days (Location calendar, locale component). A step that has no executor still fails loudly into the dead letters (kept).
 - [x] A workflow `send_message` reaches the simulator through the one send path and nowhere else. Evidence: `test/workflow-send-message.test.ts` (31 tests: the real action, the real send path, the real Contact and Scheduling records, the simulator); `messaging-send-boundary.test.ts` stays green and fails when the action calls `channel.send` itself (mutation shown).
 - [x] A template not approved or whose effective category is marketing cannot be used by a transactional step; a transactional send blocked this way becomes a staff Task. Evidence: the PADR-048 cases in the same file (unknown, paused, re-classed by Meta, marketing template named by a transactional step, no connection, no Location locale): nothing sent, the run ends with the code, ONE `deadline` Task for the visit, no action-log row, no allowance count. Mutations: removing the category check fails 2 tests, removing the Task fails 6, writing an action-log row for a stopped step fails 4, ignoring the step's own category fails the allowance test, removing the params check fails the publish tests.
@@ -468,7 +468,7 @@ Isolation cases: run facts of B invisible to A. Evidence: `a1-m6-coverage.test.t
 **Built, with the readings it needed:** PADR-084 (`05f` §18, accepted 2026-11-29) records the ages; the action log goes with its run at 13 months, so `tools/checks/db-catalog.ts` moved it from `APPEND_ONLY` to a new `NO_UPDATE` list (owner-approved; mutation case in `a1-tenant-isolation.test.ts`). The run's state changes are the run row itself (state, reason, updated time); step lines are the per-step detail. The `blocked` state replaces `exited` + a `blocked_*` reason for conditions that cannot be judged and for a chain stopped at its depth (owner item 21 retires).
 
 ## M6-12 Notification types as protected system workflows (the cutover controls)
-Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (the owner's instruction of
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **its tests written later the same day**: `test/notification-types.test.ts` (43) and `test/notification-types-api.test.ts` (14), which found and closed five real defects (named under M6-20) (the owner's instruction of
 2026-12-04: build every implementation first, then write the tests in one batch). Built: the five platform types
 (`src/platform/notifications/index.ts`), their API (`routes.ts`), the per-type switch with its start time T, the
 recorded old-sender confirmation, the impact read, the previewed backfill armed once per booking, the duplicate
@@ -487,7 +487,7 @@ Steps: platform-defined types for §5.1 rows 1 to 5, each a protected system wor
 Isolation cases: types, switches, impact and backfill read the tenant only. Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M6-13 Confirm-by-reply (PADR-065)
-Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12). Built:
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **its tests written later the same day**: `test/booking-reply.test.ts` (34) (batched, see M6-12). Built:
 a payload per quick-reply button on a template send, the inbound reader that takes the payload and never the words,
 `SendPath.matchesReminder` (did we message this number about this visit, on this connection), the rule
 (`src/platform/inbound/booking-reply.ts`), its Task port and the wiring in both composition roots, and the
@@ -551,7 +551,7 @@ Isolation cases: seeding twice for one tenant makes no second copy; B's drafts i
   `.seat_cancelled`): same transaction, same origin, the booking's own version.
 
 ## M6-15 Workflow API (routes and contract)
-Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12).
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **its tests written later the same day**: `test/workflow-api.test.ts` (43), run against `api/openapi.yaml` with Ajv, which found four contract defects (named under M6-20) (batched, see M6-12).
 Built: the workflow reads (`src/platform/automation/reads.ts`), the routes (`routes.ts`: list, read, create draft,
 edit draft, publish, pause, resume, archive, versions, runs, run steps, the catalogue) and the notification-type
 routes of M6-12, all additive in `api/openapi.yaml` with existing Problem codes, types regenerated · Depends on: M6-03, M6-05, M6-08, M6-11 · Migration: no · Decisions: PADR-051, 040
@@ -596,7 +596,7 @@ Steps: one screen per type: state, start time, the "old sender is off" confirmat
 Reviewers: ui-reviewer.
 
 ## M6-22 The first triggers in production: booking and Contact business events
-Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12). Built:
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **its tests written later the same day**: `test/workflow-triggers-production.test.ts` (27), on the production registry (batched, see M6-12). Built:
 the event list was read from the code (recorded in the header of `src/app/workflow-triggers.ts`), `contact.created`
 added to `createContact` (the one event production did not publish), the four triggers registered with their
 `onLateEvent` policy, and both composition roots wiring them. A Unite first load publishes none of them (the sync
