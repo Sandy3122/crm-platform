@@ -45,7 +45,7 @@ export default function SentTwiceDialog({ id, onClose }: { id: string; onClose: 
         <DialogDescription>
           {t(
             'inbox.sentTwice.description',
-            'This tells your administrator that a standard message reached this patient more than once. Nothing from the conversation is sent with the report.',
+            'This tells your administrator that a standard message reached this person more than once. Nothing from the conversation is sent with the report.',
           )}
         </DialogDescription>
       </DialogHeader>

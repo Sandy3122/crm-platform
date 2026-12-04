@@ -236,7 +236,7 @@ function OldSenderSection({ type }: { type: NotificationType }) {
       title={t('notifications.oldSender.title', 'Is anything else already sending this?')}
       description={t(
         'notifications.oldSender.description',
-        'Exactly one sender per message. Until you confirm that the clinic system or the front desk has stopped sending it, this message cannot be switched on - that is what stops a patient getting it twice.',
+        'Exactly one sender per message. Until you confirm that the clinic system or the front desk has stopped sending it, this message cannot be switched on - that is what stops the same person getting it twice.',
       )}
     >
       {type.old_sender_off_at ? (
@@ -444,20 +444,20 @@ function ReportSection({ type }: { type: NotificationType }) {
       title={t('notifications.report.title', 'The first two weeks')}
       description={t(
         'notifications.report.description',
-        'How many of these messages went out each day, counted from what the patient actually received. Watch it after switching on: a day with far more sends than visits is the sign of a message going out twice.',
+        'How many of these messages went out each day, counted from what was actually received. Watch it after switching on: a day with far more sends than visits is the sign of a message going out twice.',
       )}
     >
       <p className={flags > 0 ? 'text-[length:var(--text-sm)] text-[var(--color-warning)]' : QUIET}>
         {flags === 0
           ? t('notifications.report.noFlags', 'Nobody has reported getting this message twice.')
-          : t('notifications.report.flags', 'Staff reported {count} patients who got this message twice.', {
+          : t('notifications.report.flags', 'Staff reported {count} people who got this message twice.', {
               count: num(flags),
             })}
       </p>
       <p className={QUIET}>
         {t(
           'notifications.report.howToFlag',
-          'Staff report it from the patient’s thread in the Inbox, on the message itself.',
+          'Staff report it from the person’s thread in the Inbox, on the message itself.',
         )}
       </p>
       {report.status === 'pending' ? (

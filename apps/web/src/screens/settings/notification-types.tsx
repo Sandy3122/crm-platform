@@ -70,7 +70,7 @@ function TypeCard({ type }: { type: NotificationType }) {
       )}
       {(type.duplicate_flags ?? 0) > 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
-          {t('notifications.card.duplicates', 'Staff reported {count} patients who got this message twice.', {
+          {t('notifications.card.duplicates', 'Staff reported {count} people who got this message twice.', {
             count: type.duplicate_flags ?? 0,
           })}
         </p>
