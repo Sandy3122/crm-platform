@@ -1,0 +1,197 @@
+// Synthetic workflows, runs, versions, the catalogue and the five standard messages, for the M6-16 to M6-18 specs.
+// Invented data only: no real patient, no real template, no real tag.
+import type { Answer } from './synthetic';
+import { id, json, list, page1 } from './synthetic';
+
+export const wid = (n: number): string => `01900000-0000-7000-8000-a1${String(n).padStart(10, '0')}`;
+export const rid = (n: number): string => `01900000-0000-7000-8000-a2${String(n).padStart(10, '0')}`;
+export const tagId = (n: number): string => `01900000-0000-7000-8000-a3${String(n).padStart(10, '0')}`;
+export const roleId = (n: number): string => `01900000-0000-7000-8000-a4${String(n).padStart(10, '0')}`;
+
+export const CATALOGUE = {
+  triggers: [
+    { name: 'booking_created', module: 'scheduling', event_type: 'booking.created', entity_type: 'booking' },
+    { name: 'inquiry_created', module: 'inquiries', event_type: 'inquiry.created', entity_type: 'inquiry' },
+  ],
+  actions: [
+    {
+      name: 'tasks.create_task',
+      module: 'tasks',
+      kind: 'create_task',
+      permissions: ['tasks.manage'],
+      entity_types: ['booking', 'contact', 'inquiry'],
+    },
+    {
+      name: 'messaging.send_message',
+      module: 'messaging',
+      kind: 'send_message',
+      permissions: ['conversations.manage'],
+      entity_types: ['booking'],
+    },
+    {
+      name: 'contacts.tag_or_list',
+      module: 'contacts',
+      kind: 'tag_or_list',
+      permissions: ['contacts.manage'],
+      entity_types: ['booking', 'contact', 'inquiry'],
+    },
+  ],
+  guards: ['booking_active', 'not_rebooked', 'record_state'],
+  caps: {
+    max_steps: 20,
+    breaker_fixed_cap_per_hour: 200,
+    new_workflow_days: 7,
+    per_conversation_per_hour_per_workflow: 1,
+    per_conversation_per_day: 10,
+  },
+};
+
+/** A workflow summary with sensible defaults; `over` changes what a test is about. */
+export const workflow = (n: number, over: Record<string, unknown> = {}) => ({
+  id: wid(n),
+  name: `Test automation ${n}`,
+  status: 'active',
+  version: 2,
+  trigger_event: 'booking.created',
+  allow_chained: false,
+  pause_reason: null,
+  created_at: '2026-11-01T08:00:00.000Z',
+  has_draft: false,
+  draft_updated_at: null,
+  system_type: null,
+  ...over,
+});
+
+export const DEFINITION = {
+  steps: [
+    { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -86_400_000 },
+    {
+      id: 'tell',
+      type: 'action',
+      action: 'create_task',
+      guards: ['booking_active'],
+      params: { type_code: 'follow_up', due_in_hours: '24' },
+    },
+  ],
+};
+
+export const detail = (n: number, over: Record<string, unknown> = {}) => ({
+  ...workflow(n),
+  definition: DEFINITION,
+  draft: null,
+  run_counts: { waiting: 1, completed: 4 },
+  ...over,
+});
+
+export const run = (n: number, over: Record<string, unknown> = {}) => ({
+  id: rid(n),
+  workflow_id: wid(1),
+  workflow_version: 2,
+  entity_type: 'booking',
+  entity_id: id('contact', 40 + n),
+  state: 'completed',
+  reason: null,
+  step_index: 1,
+  origin: 'user',
+  chain_depth: 0,
+  anchor_value: '2026-12-10T09:00:00.000Z',
+  deadline: null,
+  created_at: '2026-12-01T09:00:00.000Z',
+  updated_at: '2026-12-01T09:05:00.000Z',
+  ...over,
+});
+
+export const VERSIONS = [
+  {
+    version: 2,
+    trigger_event: 'booking.created',
+    allow_chained: false,
+    content_hash: 'a'.repeat(64),
+    published_at: '2026-11-20T10:00:00.000Z',
+    published_by: null,
+  },
+  {
+    version: 1,
+    trigger_event: 'booking.created',
+    allow_chained: false,
+    content_hash: 'b'.repeat(64),
+    published_at: '2026-11-05T10:00:00.000Z',
+    published_by: null,
+  },
+];
+
+export const TAGS = [
+  { id: tagId(1), code: 'needs_call', label: 'Needs a call', retired: false },
+  { id: tagId(2), code: 'old_offer', label: 'Old offer', retired: true },
+];
+
+export const ROLES = {
+  data: [{ id: roleId(1), name: 'Front desk', permissions: [], member_count: 2 }],
+  catalogue: [],
+};
+
+/** The five standard messages, off by default, as a fresh tenant has them. */
+export const notificationType = (code: string, over: Record<string, unknown> = {}) => ({
+  code,
+  enabled: false,
+  start_at: null,
+  old_sender_off_at: null,
+  old_sender_off_by: null,
+  template_name: null,
+  template_language: null,
+  offset_minutes: code === 'reminder' ? -1440 : code === 'same_day_reminder' ? -180 : 0,
+  offset_bounds:
+    code === 'reminder'
+      ? { min: -10_080, max: -60 }
+      : code === 'same_day_reminder'
+        ? { min: -720, max: -30 }
+        : { min: 0, max: 0 },
+  anchored: code === 'reminder' || code === 'same_day_reminder',
+  trigger_event: 'booking.created',
+  location_ids: [],
+  backfill_armed_at: null,
+  backfill_armed_runs: null,
+  switched_off_at: null,
+  duplicate_flags: 0,
+  ...over,
+});
+
+export const TYPE_CODES = [
+  'booking_confirmation',
+  'reminder',
+  'same_day_reminder',
+  'reschedule_notice',
+  'cancellation_notice',
+];
+
+export const types = (over: Record<string, Record<string, unknown>> = {}): Answer =>
+  list(TYPE_CODES.map((code) => notificationType(code, over[code] ?? {})));
+
+export const IMPACT = {
+  code: 'reminder',
+  due_bookings: 42,
+  due_recipients: 39,
+  bookings_near_start: 3,
+  start_at: '2026-12-10T00:00:00.000Z',
+};
+export const BACKFILL = { code: 'reminder', bookings: 17, recipients: 16, armed_at: null };
+export const SEND_REPORT = [
+  { day: '2026-12-03', sends: 12 },
+  { day: '2026-12-02', sends: 9 },
+];
+export const ROLLBACK_LIST = [
+  {
+    booking_id: id('contact', 61),
+    location_id: id('location', 1),
+    starts_at: '2026-12-05T09:00:00.000Z',
+    due_at: '2026-12-04T09:00:00.000Z',
+  },
+];
+
+/** The reads every automations screen makes, mocked at once. */
+export const automationsApi = () => ({
+  '/v1/workflows': page1([workflow(1), workflow(2, { status: 'draft', version: 0, has_draft: true })]),
+  '/v1/workflow-catalogue': json(CATALOGUE),
+  '/v1/contact-tags': list(TAGS),
+  '/v1/roles': json(ROLES),
+});
