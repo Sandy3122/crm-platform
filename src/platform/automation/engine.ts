@@ -27,7 +27,13 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
-import { ACTION_KINDS, type ActionKind, type ActionResult, type AutomationRegistry } from './registry.ts';
+import {
+  ACTION_KINDS,
+  type ActionKind,
+  type ActionResult,
+  type AutomationRegistry,
+  BUILT_IN_GUARDS,
+} from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
 import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
 
@@ -222,8 +228,18 @@ interface EventRow {
 }
 
 const ISO = (d: Date) => d.toISOString();
+/**
+ * The seat states a handed-off message is still right for when the trigger does not say (A4 (i) neighbourhood): a
+ * seat that is still coming, which is what a reminder or a confirmation needs. A trigger about a seat MOVING says
+ * so itself, in its own `seatStates` (`TriggerDef`), because the message is then about that move: an attendance
+ * corrected afterwards (attended, then no_show) must not get the review request, and a cancelled seat that was
+ * booked again must not get the cancellation notice.
+ */
+const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
+/** The day a notice belongs to, so a notice raised once a day has one key a day (UTC: the platform clock). */
+const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
-const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
+const GUARDS = BUILT_IN_GUARDS;
 const ANCHORS: readonly string[] = ['booking.starts_at'];
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
@@ -234,7 +250,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
-const MAX_STEPS = 20;
+/** The most steps one definition may have. Read by the catalogue route, so a screen can say the limit. */
+export const MAX_STEPS = 20;
 
 /**
  * The definition is stored as jsonb, so every field is checked here: unknown keys and free text are refused. Params
@@ -296,7 +313,8 @@ export function validateDefinition(
             CODE.test(v) ||
             NUMBER.test(v) ||
             (k === 'language' && LANGUAGE.test(v)) ||
-            (k === 'role_id' && UUID.test(v))
+            (k === 'role_id' && UUID.test(v)) ||
+            (k === 'tag_id' && UUID.test(v))
           )
         )
           bad('steps.params', 'invalid');
@@ -385,6 +403,20 @@ export function emittedEventsOf(
   return [...out];
 }
 
+/**
+ * The platform's own namespace for workflow names. The system workflow behind each standard message is named
+ * `notification:<code>` (M6-12), and a name is unique per tenant, so a tenant workflow in this namespace would make
+ * the switch-on of that standard message fail on the unique index - a database error, not an answer - and the
+ * automations list would show two rows with the same name and no way to tell them apart.
+ */
+export const SYSTEM_WORKFLOW_NAME_PREFIX = 'notification:';
+
+/** Refused where the name is chosen, which is where it can still be changed. Both doors that take a name call this. */
+export function assertNameAllowed(name: string): void {
+  if (name.trim().toLowerCase().startsWith(SYSTEM_WORKFLOW_NAME_PREFIX))
+    throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'name_reserved' }] });
+}
+
 export async function publishWorkflow(
   tx: TenantTx,
   deps: {
@@ -403,6 +435,7 @@ export async function publishWorkflow(
   await deps.access.require('workflows.publish');
   // a workflow that may start from another workflow's action needs its own permission (PADR-051 layer 1)
   if (chained) await deps.access.require('workflows.publish_chained');
+  assertNameAllowed(input.name);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   // the escalation rule (PADR-051 05d 135): the publisher holds every permission the actions need, tenant-wide
   await assertPublisherMayPublish(
@@ -682,6 +715,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             ref_id: wf.id,
             count: ev.chain_depth,
           });
+          await deps.notify?.(tx, {
+            code: 'automation.run_blocked',
+            workflowId: wf.id,
+            runId: blocked.rows[0].id,
+            correlationId: ev.correlation_id,
+            key: `wf_run_blocked:${wf.id}:chain_depth_exceeded:${DAY_KEY(now)}`,
+            data: { reason: 'chain_depth_exceeded', depth: ev.chain_depth },
+          });
         }
         continue;
       }
@@ -695,6 +736,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               ev.type === 'booking.cancelled' ? SYNC_CANCEL_GRACE_MS : 0,
             )
           : 0;
+      // Two unique indexes decide whether this run is made, and `on conflict do nothing` leans on both (isolation
+      // audit of M6, 2026-12-04, finding L2):
+      //   workflow_run_tenant_id_workflow_id_workflow_version_trigger_key (tenant, workflow, version, event id)
+      //     - the same business event delivered twice starts one run, not two. This is the dedupe that makes the
+      //       consumer safe to retry: the work queue may hand the same event over again after a crash or a lease
+      //       that ran out, and nothing in here is idempotent by accident. It is keyed on the event's own id, so it
+      //       holds however late the second delivery is.
+      //   workflow_run_one_active (tenant, workflow, entity) where state = 'waiting'
+      //     - one live run of a workflow per record: a second event about the same booking does not start a second
+      //       chase while the first is still waiting.
+      // Both are per TENANT, so another tenant's event with a copied id is its own business. The version is part of
+      // the first key on purpose: a re-published workflow is a new version with its own runs, so an event delivered
+      // again after a re-publish would start a run on the new version - the second index then refuses it while the
+      // first run is still waiting, which is the behaviour M6-05 wants (runs stay on their own version).
       const ins = await sql<{ id: string }>`
         insert into platform.workflow_run
           (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id, trigger_entity_version, origin,
@@ -706,7 +761,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         returning id`.execute(tx.db);
       const runId = ins.rows[0]?.id;
       if (runId) await armPrune(tx, ev.correlation_id, now);
-      if (!runId) continue; // same event twice, or this record already has a waiting run of this workflow
+      if (!runId) continue; // one of the two indexes above refused it: nothing more to do, and nothing lost
       await enqueue(tx, registry, clock, {
         kind: WORKFLOW_TIMER_KIND,
         correlationId: ev.correlation_id,
@@ -884,6 +939,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 clock,
                 locationId: async () =>
                   run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
+                contactTags: automation.contactTags(),
               },
             );
             if (verdict === 'true') {
@@ -910,6 +966,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               reason_code: verdict.blocked,
               ref_id: wf.id,
               count: i,
+            });
+            // M6-04's open half: a run that stopped because a condition could not be judged is a run that will
+            // never send what the clinic set it up to send, so a PERSON has to know. A blocked condition is a SETUP
+            // problem, the same for every run of that workflow, so the notice is raised once a DAY per workflow and
+            // reason, not once per run: a workflow that blocks on every visit must not bury the front desk in
+            // Tasks. The reason code only: a step id is a value a tenant typed.
+            await deps.notify?.(tx, {
+              code: 'automation.run_blocked',
+              workflowId: wf.id,
+              runId: run.id,
+              correlationId: run.correlation_id,
+              key: `wf_run_blocked:${wf.id}:${verdict.blocked}:${DAY_KEY(now)}`,
+              data: { reason: verdict.blocked },
             });
             return done();
           }
@@ -1188,14 +1257,16 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     ).rows[0];
     if (!wf || wf.status === 'archived') return false;
     if (wf.status === 'paused') return 'held';
-    const vr = await sql<{ definition: WorkflowDefinition }>`
-      select definition from platform.workflow_version
+    const vr = await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+      select definition, trigger_event from platform.workflow_version
        where workflow_id = ${run.workflow_id} and version = ${run.workflow_version}`.execute(tx.db);
     const live = vr.rows[0]
       ? undefined
       : (
-          await sql<{ definition: WorkflowDefinition }>`
-            select definition from platform.workflow where id = ${run.workflow_id}`.execute(tx.db)
+          await sql<{ definition: WorkflowDefinition; trigger_event: string }>`
+            select definition, trigger_event from platform.workflow where id = ${run.workflow_id}`.execute(
+            tx.db,
+          )
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
     if (!step || step.type !== 'action') return false;
@@ -1203,13 +1274,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
       return false;
     if (run.entity_type === 'booking' && attendeeId) {
-      // one send per attendee: a person who left the visit, or whose visit was cancelled for them, is not messaged
-      const at = await sql`
-        select 1 from platform.booking_attendee
-         where id = ${attendeeId} and booking_id = ${run.entity_id} and status in ('booked', 'confirmed')`.execute(
-        tx.db,
-      );
-      if (at.rows.length === 0) return false;
+      // One send per attendee, and only while the seat is still in the state THIS RUN IS ABOUT. The states a
+      // message is still right for depend on what started the run: a reminder is wrong once the seat is gone, but
+      // a review request is only ever right for a seat that attended, and a cancellation notice only for one that
+      // was cancelled. A single list of "booked, confirmed" refused exactly the messages a patient is owed after
+      // the visit, and the cancellation notice itself (found twice over by the M6-12 and M6-20 tests, 2026-12-04).
+      const trigger = (vr.rows[0] ?? live)?.trigger_event;
+      const wanted =
+        automation.triggers().find((t) => t.eventType === trigger)?.seatStates ?? SEAT_STATES_BOOKED;
+      const at = await sql<{ status: string }>`
+        select status from platform.booking_attendee
+         where id = ${attendeeId} and booking_id = ${run.entity_id}`.execute(tx.db);
+      const seat = at.rows[0]?.status;
+      if (seat === undefined || !wanted.includes(seat)) return false;
     }
     if (run.entity_type === 'booking') {
       // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is

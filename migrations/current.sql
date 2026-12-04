@@ -1,1 +1,171 @@
 -- Write the migration here. Expand/contract only (PADR-025).
+
+-- A timeout in the file as well as in `.gmrc`, so the same statements are bounded when the committed file is
+-- applied another way (psql during an incident), as 000042 and 000045 do.
+set local lock_timeout = '5s';
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-12 part 1: the two changes to `platform.workflow`, taken FIRST (migration review, 2026-12-04). They need
+-- ACCESS EXCLUSIVE on that table; the tag block below takes SHARE ROW EXCLUSIVE on `contact.contact` when it
+-- creates its foreign key, and holding that while waiting here would stall every write to Contacts for the whole
+-- lock timeout. `platform.workflow` holds configuration only, so the lock itself is cheap.
+-- ---------------------------------------------------------------------------------------------------------------
+do $m612workflow$
+begin
+  -- which notification type this workflow IS; null for every ordinary tenant workflow
+  alter table platform.workflow add column if not exists system_type text
+    check (system_type ~ '^[a-z][a-z0-9_]{2,40}$');
+  -- one protected workflow per type per tenant (a partial unique index: ordinary workflows are unaffected)
+  create unique index if not exists workflow_one_per_system_type
+    on platform.workflow (tenant_id, system_type) where system_type is not null;
+end
+$m612workflow$;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-10 slice 3: Contact tags (PADR-086, ACCEPTED by the owner 2026-12-03). Expand only: two new tables, no
+-- existing table is touched, so an older release keeps running unchanged while this is applied.
+--
+-- A tag is a label from a closed list the tenant keeps (point 1). Staff and workflows only ever attach or remove an
+-- existing tag ID, so no free text and no personal data can reach a Contact through a tag. The LABEL is tenant
+-- configuration (like a choice option's label) and never goes to the feed, an event, the audit data or a log line.
+-- ---------------------------------------------------------------------------------------------------------------
+do $m610tags$
+begin
+  -- re-runnable: graphile-migrate applies current.sql again on every watch, and the two tables are made in one step
+  if to_regclass('contact.contact_tag') is not null then
+    return;
+  end if;
+
+  create table contact.tag_definition (
+    tenant_id  uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id         uuid not null default uuidv7(),
+    -- the stable code automations and imports name; lower-case, never a label and never a person's words
+    code       text not null check (code ~ '^[a-z][a-z0-9_]{1,62}$'),
+    label      text not null check (length(label) between 1 and 60),
+    -- retired: it can no longer be added, but Contacts that carry it keep it (point 1: never deleted while in use)
+    retired    boolean not null default false,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    primary key (tenant_id, id),
+    unique (tenant_id, code)
+  );
+  call platform.protect_tenant_table('contact.tag_definition');
+  grant select, insert on contact.tag_definition to crm_app;
+  -- only the label and the retired flag may be rewritten: a code other systems already name never changes under them
+  grant update (label, retired, updated_at) on contact.tag_definition to crm_app;
+
+  create table contact.contact_tag (
+    tenant_id       uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    contact_id      uuid not null,
+    tag_id          uuid not null,
+    added_at        timestamptz not null,
+    -- the origin that attached it (`user`, `automation`, `import` ...): a code, so a tag's provenance is readable
+    added_by_origin text not null check (added_by_origin ~ '^[a-z][a-z_]{1,30}$'),
+    -- (tenant, contact, tag) as the primary key IS the uniqueness of point 1 and the (tenant, contact) index of
+    -- point 11 at the same time: reading a Contact's tags is a prefix scan of this key, so no second index is made.
+    primary key (tenant_id, contact_id, tag_id),
+    foreign key (tenant_id, contact_id) references contact.contact (tenant_id, id),
+    foreign key (tenant_id, tag_id) references contact.tag_definition (tenant_id, id)
+  );
+  -- the other direction (point 11): "who carries this tag", for the Contact-list filter and a saved view's audience
+  create index contact_tag_by_tag on contact.contact_tag (tenant_id, tag_id, contact_id);
+  call platform.protect_tenant_table('contact.contact_tag');
+  -- insert and delete, no update: a tag is attached or taken off, never rewritten in place. Erasure (PADR-086 point
+  -- 6) deletes the person's rows through this same grant, inside the erasure transaction.
+  grant select, insert, delete on contact.contact_tag to crm_app;
+end
+$m610tags$;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-12: notification types as protected system workflows (PADR-062, 046, 047). Expand only: one nullable column
+-- on `platform.workflow` and three new tables. An older release ignores the column and keeps running.
+--
+-- A notification type is PLATFORM-defined (confirmation, reminder, same-day reminder, reschedule notice,
+-- cancellation notice). A tenant edits the wording (an approved template), the timing within bounds and the
+-- Locations - never the trigger, which is why the workflow that runs it is marked `system_type` and the ordinary
+-- workflow edit and publish routes refuse it. Per type: one switch with a start time T, off by default; the
+-- admin's recorded confirmation that the old sender is off; one previewed backfill at T; and, after a switch-off,
+-- the time it went off, so the rollback list can say which messages fell due while it was off.
+-- ---------------------------------------------------------------------------------------------------------------
+do $m612notify$
+begin
+  if to_regclass('platform.notification_type') is not null then return; end if;
+  -- `platform.workflow`'s own two changes are at the top of this file, ahead of the tag block's locks
+
+  create table platform.notification_type (
+    tenant_id uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    type_code text not null check (type_code ~ '^[a-z][a-z0-9_]{2,40}$'),
+    -- off by default (PADR-062): a new tenant sends nothing until an admin switches a type on
+    enabled boolean not null default false,
+    -- T: the moment the type starts sending. Nothing is sent before it, not even for a booking made after the switch
+    start_at timestamptz,
+    -- the admin's recorded confirmation that the OLD sender of this type (Unite, the front desk) is off. Exactly one
+    -- sender per type (Q-016), and the confirmation is what makes that a decision somebody made, not an assumption
+    old_sender_off_at timestamptz,
+    old_sender_off_by uuid,
+    -- the wording: an approved template by name and language, never message text in this table
+    template_name text check (length(template_name) between 1 and 200),
+    template_language text check (template_language ~ '^[a-z]{2}(_[A-Z]{2})?$'),
+    -- the timing, within the bounds the platform sets per type (checked in code, which knows each type's bounds)
+    offset_minutes integer not null default 0 check (offset_minutes between -20160 and 20160),
+    -- the protected system workflow that runs this type, once it has been switched on
+    workflow_id uuid,
+    -- the one previewed backfill at T (PADR-062): set the first time it runs, so a second run arms nothing more
+    backfill_armed_at timestamptz,
+    backfill_armed_runs integer check (backfill_armed_runs >= 0),
+    -- when it was last switched off, for the rollback list ("which messages fell due while it was off")
+    switched_off_at timestamptz,
+    version integer not null default 1,
+    created_at timestamptz not null,
+    updated_at timestamptz not null,
+    primary key (tenant_id, type_code),
+    foreign key (tenant_id, workflow_id) references platform.workflow (tenant_id, id),
+    -- a type that is on must know its wording, its start time and that the old sender is off
+    constraint notification_type_on_is_complete check (
+      not enabled or (template_name is not null and template_language is not null
+                      and start_at is not null and old_sender_off_at is not null)
+    )
+  );
+  call platform.protect_tenant_table('platform.notification_type');
+  grant select, insert, update on platform.notification_type to crm_app;
+
+  -- the Locations a type sends for; no row for a type means every Location of the tenant
+  create table platform.notification_type_location (
+    tenant_id   uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    type_code   text not null,
+    location_id uuid not null,
+    primary key (tenant_id, type_code, location_id),
+    foreign key (tenant_id, type_code) references platform.notification_type (tenant_id, type_code),
+    foreign key (tenant_id, location_id) references platform.location (tenant_id, id)
+  );
+  call platform.protect_tenant_table('platform.notification_type_location');
+  grant select, insert, delete on platform.notification_type_location to crm_app;
+
+  -- the duplicate watch (PADR-062): staff mark a thread "the patient got this twice"; the admin sees the count per
+  -- type. Ids and a time only - never the message, never what the patient said
+  create table platform.notification_duplicate_flag (
+    tenant_id       uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    id              uuid not null default uuidv7(),
+    type_code       text not null check (type_code ~ '^[a-z][a-z0-9_]{2,40}$'),
+    conversation_id uuid not null,
+    -- the Membership that flagged it, or null when the platform did; never a name
+    flagged_by      uuid,
+    flagged_at      timestamptz not null,
+    primary key (tenant_id, id),
+    -- one flag per type per thread: a second tap is the same report, not a second patient
+    unique (tenant_id, type_code, conversation_id)
+  );
+  call platform.protect_tenant_table('platform.notification_duplicate_flag');
+  -- no DELETE: a flag is the duplicate watch's own record of a report, and nothing withdraws one. A grant the
+  -- code does not use can only let a bug lower the count the clinic is judged by (migration review, 2026-12-04).
+  grant select, insert on platform.notification_duplicate_flag to crm_app;
+end
+$m612notify$;
+
+-- The schema this migration leaves behind. Both blocks above are ONE migration (graphile-migrate commits the whole
+-- of current.sql as one file), so they share one number: the next one after the newest committed migration, 000045.
+-- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag` and
+-- `platform.notification_type`, which schema 45 and below do not have, so it cannot run against them (the same
+-- reason 000041 and 000045 raised `min`, not only `latest`).
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 46';

@@ -6,7 +6,7 @@
 // as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, Clock, Lock, Send, UserRoundSearch } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, Clock, Ellipsis, Lock, Send, UserRoundSearch } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
@@ -53,6 +53,7 @@ import {
 const TemplateDialog = lazy(() => import('./template-dialog'));
 const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
 const BookVisit = lazy(() => import('./book-visit'));
+const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
@@ -308,6 +309,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   // the name of the person just picked for a held thread, until a list that has it is read
   const [pickedName, setPickedName] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
+  // "Sent twice": the report that a standard message reached this patient more than once (M6-18)
+  const [sentTwice, setSentTwice] = useState(false);
   const sendLock = useRef(false);
   const actLock = useRef(false);
   const replyKeys = useRef(createKeyKeeper());
@@ -590,6 +593,27 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             <Icon icon={CalendarPlus} name="CalendarPlus" className="size-4" />
             {bookTitle()}
           </Button>
+          <DropdownMenu>
+            <Button
+              size="sm"
+              variant="outline"
+              data-action="more"
+              aria-label={t('inbox.more', 'More actions')}
+            >
+              <Icon icon={Ellipsis} name="Ellipsis" className="size-4" />
+            </Button>
+            <DropdownMenuContent
+              aria-label={t('inbox.more.menu', 'More actions')}
+              placement="bottom end"
+              onAction={(key) => {
+                if (key === 'sent-twice') setSentTwice(true);
+              }}
+            >
+              <DropdownMenuItem id="sent-twice" data-action="sent-twice">
+                {t('inbox.sentTwice.open', 'Report a message sent twice')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
@@ -703,6 +727,11 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             onPicked={(picked) => setPickedName(picked)}
             onClose={() => setPicking(false)}
           />
+        </Suspense>
+      ) : null}
+      {sentTwice ? (
+        <Suspense fallback={null}>
+          <SentTwiceDialog id={id} onClose={() => setSentTwice(false)} />
         </Suspense>
       ) : null}
       {booking && thread.contact_id ? (

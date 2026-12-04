@@ -11,6 +11,7 @@ import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { QueueSource } from '../reporting/index.ts';
+import type { MembershipRemovedNotice } from '../runtime/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
@@ -52,6 +53,12 @@ export function buildServer(deps: {
   identity?: IdentityProvider;
   /** staff invites; POST /v1/memberships/invites and /v1/auth/invite exist only when given */
   invites?: InviteService;
+  /**
+   * M6-08: called in the transaction that removes a Membership, so the automations that person published - which
+   * keep running - reach the tenant's administrators. The composition root wires it
+   * (`src/app/publisher-removed.ts`); without it a removal is unchanged.
+   */
+  publisherRemoved?: MembershipRemovedNotice;
   /** the permission catalogue: the platform's plus the modules' (default: the platform's) */
   permissions?: PermissionCatalogue;
   /** work kinds, so a stored Idempotency-Key schedules its own clean-up */
@@ -176,6 +183,7 @@ export function buildServer(deps: {
     clock,
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(deps.invites ? { invites: deps.invites } : {}),
+    ...(deps.publisherRemoved ? { publisherRemoved: deps.publisherRemoved } : {}),
   });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {

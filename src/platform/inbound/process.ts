@@ -20,6 +20,7 @@ import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
+import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
 import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
@@ -60,6 +61,11 @@ export interface InboundWiring {
   registry?: () => WorkRegistry;
   /** said when an entry is committed as dead (late-bound: the worker sets it with its logger) */
   deadLetter?: () => InboxDeadLetterAlert | undefined;
+  /**
+   * Confirm by reply (M6-13): the send path's recipient match and the staff-Task port. Unset (a registry that feeds
+   * no bookings, and the pipeline tests), a quick-reply tap is only a message on the staff thread, as before M6.
+   */
+  bookingReply?: () => Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'> | undefined;
 }
 
 interface Entry {
@@ -136,6 +142,7 @@ async function processGallabox(
   clock: Clock,
   port: InboundIdentityPort,
   bus: EventBus,
+  reply: InboundWiring['bookingReply'],
 ): Promise<Outcome | undefined> {
   const event = parseGallaboxInbound(s.entry.payload);
   // the route stores only accepted messages; anything else here is a stored entry we cannot read (fixed codes only)
@@ -189,6 +196,22 @@ async function processGallabox(
     providerMessageId: event.providerMessageId,
     sentAt,
   });
+
+  // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
+  // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
+  // not act on changes nothing; a real failure throws and the whole entry retries.
+  const replyDeps = reply?.();
+  if (replyDeps !== undefined && event.replyPayload !== undefined)
+    await applyBookingReply(
+      s.tx,
+      { ...replyDeps, clock, registry: bus.registry, bus },
+      {
+        connectionId,
+        senderDigits: sender.ref.kind === 'phone' ? sender.ref.digits : undefined,
+        replyPayload: event.replyPayload,
+        correlationId: s.correlationId,
+      },
+    );
 
   // the event says a message is on the thread, at the version that holds it; nothing recorded (a provider id already
   // stored), no event
@@ -266,6 +289,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             clock,
             port,
             wiring.bus(),
+            wiring.bookingReply,
           );
           if (stop) return stop;
         }

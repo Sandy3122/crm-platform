@@ -69,6 +69,26 @@ export async function assertPublisherMayPublish(
     if (!(await access.can(permission))) throw new ProblemError('forbidden');
   }
   await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
+  await assertActionParamsPublishable(tx, definition, automation);
+}
+
+/**
+ * The action params a step names must still be there at publish time (M6-10 slice 3): `checkParams` saw the shape,
+ * this asks the database. A tag that was retired or deleted since the draft was written refuses the publish instead
+ * of going live and stopping on every run. Checked again at every publish and resume, like the conditions.
+ */
+export async function assertActionParamsPublishable(
+  tx: TenantTx,
+  definition: { steps: readonly { type: string; action?: string; params?: Record<string, string> }[] },
+  automation: AutomationRegistry,
+): Promise<void> {
+  for (const step of definition.steps) {
+    if (step.type !== 'action' || step.action === undefined) continue;
+    for (const def of automation.actions().filter((a) => a.kind === step.action)) {
+      const why = await def.checkParamsLive?.(tx, step.params ?? {});
+      if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
+    }
+  }
 }
 
 /**
@@ -94,6 +114,17 @@ export async function assertConditionsPublishable(
     const step = raw as ConditionStep;
     if (step.kind === 'business_hours') {
       if (trigger?.entityType !== 'booking') bad('not_available'); // only a booking has a Location here
+      continue;
+    }
+    if (step.kind === 'contact_tag') {
+      // A tag condition is only offered where a contact can be reached from the trigger's record, and only while the
+      // tag is still in use. A tag retired or deleted since the draft was written refuses the publish here instead of
+      // going live and blocking every run (PADR-086 point 7). Unwired port: the condition cannot be published at all.
+      const port = automation.contactTags();
+      if (!port || !trigger || !port.entityTypes.includes(trigger.entityType)) bad('not_available');
+      // the same answer for a tag that is not there and one that is retired: it never says which
+      const tag = await port?.definition(tx, step.tag);
+      if (!tag || tag.retired) bad('unknown_tag');
       continue;
     }
     const ref = parseFieldRef(step.field);

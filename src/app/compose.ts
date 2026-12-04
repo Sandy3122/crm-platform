@@ -21,6 +21,7 @@ import {
   registerContactRoutes,
   registerContactSearchRoutes,
   registerContactSuggestRoutes,
+  registerContactTagRoutes,
   registerErasureRoutes,
   registerMergeRoutes,
   registerRetentionRoutes,
@@ -67,6 +68,7 @@ import {
   taskMergeMover,
 } from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
+import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -85,6 +87,7 @@ import {
   moveContactTimePreference,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { registerNotificationRoutes } from '../platform/notifications/routes.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -97,21 +100,27 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { createBookingReplyWiring } from './booking-reply.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowTags } from './workflow-tags.ts';
+import { registerWorkflowTriggers } from './workflow-triggers.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
 // list of codes -- never free text (PADR-053:300). Contact, Company, Task, Deal and Conversation have no
 // built-in list filters yet, only the `field_id` custom-field path every entity type gets.
 const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
-  contact: { viewPermission: 'contacts.view', keys: {} },
+  // the tag filter (PADR-086 point 8): a "list" of people IS a saved view filtered by a tag, so these two keys are
+  // what makes a list. Ids only, as every built-in key here: a label never goes in a saved filter or a URL.
+  contact: { viewPermission: 'contacts.view', keys: { tag: 'id', without_tag: 'id' } },
   company: { viewPermission: 'companies.view', keys: {} },
   inquiry: {
     viewPermission: 'inquiries.view',
@@ -213,7 +222,12 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock });
+  runtime.inbound.port = createInboundIdentity({ clock, bus });
+  // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
+  runtime.inbound.bookingReply = createBookingReplyWiring({
+    clock,
+    sendPath: () => runtime.messaging.send,
+  });
   // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
@@ -254,7 +268,7 @@ export function composeRuntime(
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)
     defaultLocation: pageDefaultLocation,
     resolve: notConnectedResolver,
-    intake: createLeadIntake({ clock, permissions: buildPermissionCatalogue() }),
+    intake: createLeadIntake({ clock, bus, permissions: buildPermissionCatalogue() }),
   };
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
@@ -263,16 +277,22 @@ export function composeRuntime(
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
   registerContactGuards(automation);
+  // M6-22: the first real triggers, so a published workflow can run on a deployed copy, not only in tests
+  registerWorkflowTriggers(automation);
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
   // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
   // runaway or throttled workflow is something a person is actually told about
   runtime.notices.notify = engineNoticeTasks({ clock, registry });
+  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running
+  runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
   registerWorkflowAssign(automation, { clock, registry });
+  // the workflow tag_or_list action (M6-10 slice 3, PADR-086): a Contact tag from the tenant's closed list
+  registerWorkflowTags(automation, { clock, registry });
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
   assertActionPools(automation, registry);
   return runtime;
@@ -312,7 +332,7 @@ export function composeApi(deps: {
       ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
     },
   );
-  const { registry, bus, reporting } = runtime;
+  const { registry, bus, reporting, automation } = runtime;
   // M5-04: the Page requests the routes below enqueue, and the resolver the sweep and lead processing use (the Graph
   // client over the stored Page token when the Meta app and a secret store are configured; else "not connected")
   const pages = registerLeadAdsPagePorts(registry, {
@@ -332,6 +352,9 @@ export function composeApi(deps: {
     permissions,
     // the queues the modules own (the platform's own are built in)
     reports: { queueSources: [unresolvedIdentityQueue] },
+    // M6-08: removing a Membership leaves the automations that person published running, and tells the tenant's
+    // administrators so, because the publish escalation rule is checked again at every resume
+    publisherRemoved: runtime.notices.publisherRemoved,
     ...(deps.identity ? { identity: deps.identity } : {}),
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
     ...(config.meta
@@ -355,9 +378,16 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    bus,
     breakGlassAlert: breakGlass,
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
+  // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
+  registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
+  // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
+  registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
+  // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
+  registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
   // server's one rate limiter (60 searches a minute per user) and share one search telemetry (no search text)
   const searchMetrics = searchTelemetry(metrics, clock);
@@ -468,7 +498,7 @@ export function composeApi(deps: {
     // the Page's default Location for its leads (M5-04; M5 exit demo D1)
     defaultLocation: pageDefaultLocation,
     resolve: pages.resolve,
-    intake: createLeadIntake({ clock, permissions, ...(keys ? { keys } : {}) }),
+    intake: createLeadIntake({ clock, bus, permissions, ...(keys ? { keys } : {}) }),
   };
   registerErasureRoutes(server.app, server.pipeline, {
     clock,

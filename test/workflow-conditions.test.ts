@@ -17,6 +17,7 @@ import {
 import {
   type ActionExecutor,
   createWorkflowEngine,
+  type EngineNotice,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
 import {
@@ -68,6 +69,12 @@ const log = createLogger({
     },
   } as never,
 }).with({ tenantId: 'platform', correlationId: 'm6c-engine' });
+
+/** The engine's notice port, as the composition roots wire it to the admin-alert Task (M6-07). */
+const notices: EngineNotice[] = [];
+const notify = async (_tx: TenantTx, n: EngineNotice) => {
+  notices.push(n);
+};
 
 automation.registerTrigger({
   name: 'm6c.inquiry_event',
@@ -216,7 +223,7 @@ const runOf = async (tenant: Tenant, entityId: string) =>
 
 beforeAll(async () => {
   t = await createTestDb();
-  createWorkflowEngine({ clock, registry, bus, automation, executor, log });
+  createWorkflowEngine({ clock, registry, bus, automation, executor, log, notify });
   bus.subscribe({ consumer: 'm6c', eventTypes: ['m6c.inquiry_event'], kind: 'workflow.event' });
   A = await makeTenant(t.db, 'M6-04 Tenant A');
   B = await makeTenant(t.db, 'M6-04 Tenant B');
@@ -651,6 +658,40 @@ describe('M6-04 criterion 2: a condition that is true lets the run act, false en
     await startRun(T, has);
     expect(acted).toContain(never);
     expect(acted).not.toContain(has);
+  });
+
+  it('a blocked run reaches a PERSON: one notice a day per workflow, the reason code alone', async () => {
+    const gone = await newField(T, { key: 'gone_notice' });
+    const workflowId = await publishedOn(gone, 'gte', 1);
+    const rec = uuidv7();
+    await setValue(T, gone, rec, 9);
+    await t.db.withTenant(T.tenantId, (tx) =>
+      archiveFieldDefinition(
+        tx,
+        clock,
+        { actorType: 'system', actorId: null, correlationId: uuidv7() },
+        gone.id,
+      ),
+    );
+    notices.length = 0;
+    await startRun(T, rec);
+    expect(await runOf(T, rec)).toEqual({ state: 'blocked', reason: 'blocked_unknown_field' });
+    const blockedNotices = notices.filter((n) => n.code === 'automation.run_blocked');
+    expect(blockedNotices).toHaveLength(1);
+    // codes and ids only: a step id is a value a tenant typed, so it stays out of the notice (PADR-053)
+    expect(blockedNotices[0]?.data).toEqual({ reason: 'blocked_unknown_field' });
+    // a blocked condition is a setup problem, so the key is the workflow, the reason and the day: a second run
+    // that blocks the same way the same day is the same notice, and the front desk gets one Task, not hundreds
+    expect(blockedNotices[0]?.key).toBe(
+      `wf_run_blocked:${workflowId}:blocked_unknown_field:${clock.now().toISOString().slice(0, 10)}`,
+    );
+    // another record, blocking the same way (the field is gone, so it needs no value of its own)
+    const second = uuidv7();
+    await startRun(T, second);
+    expect(await runOf(T, second)).toEqual({ state: 'blocked', reason: 'blocked_unknown_field' });
+    const both = notices.filter((n) => n.code === 'automation.run_blocked');
+    expect(both).toHaveLength(2); // the engine raises it for each run...
+    expect(new Set(both.map((n) => n.key)).size).toBe(1); // ...under ONE key, so one Task is made
   });
 
   it('a field archived after publish BLOCKS the run: nothing is sent, the reason is a code, it is audited and logged', async () => {

@@ -1,0 +1,212 @@
+// The pure rules behind the Automations editor (M6-16, M6-17): a definition read into editable steps and written
+// back, the order, and every code said in words. Plain node: no DOM, no network, no database.
+//
+// The point of these tests is the LOSSLESS round trip. A step shape this version of the screen does not understand
+// is kept exactly as it came, so an older screen can never empty a newer automation when somebody presses Save.
+import { describe, expect, it } from 'vitest';
+import {
+  definitionErrorWords,
+  durationWords,
+  guardWords,
+  moveStep,
+  newStep,
+  noticeWords,
+  permissionsWords,
+  readSteps,
+  removeStep,
+  replaceStep,
+  type SummaryNames,
+  stepLine,
+  taskTypeWords,
+  waitWords,
+  writeSteps,
+} from './automations-steps';
+import { outcomeWord, readable, runLine, statusLine, statusWord, triggerWord } from './automations-words';
+
+const NAMES: SummaryNames = {
+  tagLabel: (id: string) => (id === 'tag-1' ? 'Needs a call' : undefined),
+  roleName: (id: string) => (id === 'role-1' ? 'Front desk' : undefined),
+};
+
+/** A definition as the API answers it; the tests also pass shapes a broken server could send. */
+const definition = (steps: unknown) => ({ steps }) as { steps: Record<string, unknown>[] };
+
+const WAIT: Record<string, unknown> = {
+  id: 'wait',
+  type: 'wait_anchor',
+  anchor: 'booking.starts_at',
+  offsetMs: -86_400_000,
+};
+const TASK: Record<string, unknown> = {
+  id: 'task',
+  type: 'action',
+  action: 'create_task',
+  guards: ['booking_active'],
+  params: { type_code: 'follow_up', due_in_hours: '24' },
+};
+
+describe('reading and writing a definition', () => {
+  it('reads the steps it knows and writes them back unchanged', () => {
+    const steps = readSteps(definition([WAIT, TASK]));
+    expect(steps).toHaveLength(2);
+    expect(writeSteps(steps)).toEqual([WAIT, TASK]);
+  });
+
+  it('keeps a step it does not understand exactly as it came', () => {
+    const future = { id: 'new', type: 'branch', kind: 'nobody_knows', extra: { deep: [1, 2] } };
+    const steps = readSteps(definition([WAIT, future]));
+    expect(steps[1]?.type).toBe('raw');
+    expect(writeSteps(steps)[1]).toEqual(future);
+  });
+
+  it('an empty or broken definition reads as no steps, never as a crash', () => {
+    expect(readSteps(undefined)).toEqual([]);
+    expect(readSteps(definition(undefined))).toEqual([]);
+    expect(readSteps(definition('not a list'))).toEqual([]);
+  });
+});
+
+describe('the order', () => {
+  const steps = readSteps(definition([WAIT, TASK]));
+
+  it('moves a step and leaves the rest alone', () => {
+    const moved = moveStep(steps, 0, 1);
+    expect(moved.map((s) => s.id)).toEqual(['task', 'wait']);
+    expect(steps.map((s) => s.id)).toEqual(['wait', 'task']); // the original is untouched
+  });
+
+  it('refuses to move past either end', () => {
+    expect(moveStep(steps, 0, -1).map((s) => s.id)).toEqual(['wait', 'task']);
+    expect(moveStep(steps, 1, 1).map((s) => s.id)).toEqual(['wait', 'task']);
+  });
+
+  it('removes and replaces one step', () => {
+    expect(removeStep(steps, 0).map((s) => s.id)).toEqual(['task']);
+    const first = steps[0];
+    if (!first || first.type !== 'wait_anchor') throw new Error('the first step is the wait');
+    const changed = replaceStep(steps, 0, { ...first, offsetMs: 0 });
+    expect(writeSteps(changed)[0]).toMatchObject({ offsetMs: 0 });
+  });
+
+  it('a new step gets an id nothing else has', () => {
+    const added = newStep('action', steps, 'create_task');
+    expect(steps.some((s) => s.id === added.id)).toBe(false);
+    expect(newStep('wait', [...steps, added], 'create_task').id).not.toBe(added.id);
+  });
+});
+
+describe('words for the people who read the screen', () => {
+  it('says a length of time in whole units', () => {
+    expect(durationWords(86_400_000)).toBe('1 day');
+    expect(durationWords(7_200_000)).toBe('2 hours');
+    expect(durationWords(-172_800_000)).toBe('2 days');
+    expect(durationWords(3_600_000)).toBe('1 hour');
+    expect(durationWords(1_800_000)).toBe('30 minutes');
+  });
+
+  it('says the wait as a clinic would say it', () => {
+    expect(waitWords({ offsetMs: -86_400_000 } as never)).toContain('1 day before the booking starts');
+    expect(waitWords({ offsetMs: 7_200_000 } as never)).toContain('2 hours after the booking starts');
+    expect(waitWords({ offsetMs: 0 } as never)).toBe('When the booking starts');
+  });
+
+  it('says a step with its checks in one line, and names no code', () => {
+    const [wait, task] = readSteps(definition([WAIT, TASK]));
+    expect(stepLine(wait as never, NAMES)).toBe('Wait until 1 day before the booking starts');
+    const line = stepLine(task as never, NAMES);
+    expect(line).toBe('Open a "Follow up" activity, due in 24 hours. Only while the booking is still on.');
+    expect(line).not.toContain('booking_active');
+    expect(line).not.toContain('follow_up');
+    expect(line).not.toContain(' - ');
+  });
+
+  it('names the tag and the role it was given, and says so when one is gone', () => {
+    const tag = readSteps({
+      steps: [
+        {
+          id: 'a',
+          type: 'action',
+          action: 'tag_or_list',
+          guards: [],
+          params: { op: 'add', tag_id: 'tag-1' },
+        },
+      ],
+    })[0];
+    expect(stepLine(tag as never, NAMES)).toContain('"Needs a call"');
+    const gone = readSteps(
+      definition([{ id: 'a', type: 'action', action: 'assign', guards: [], params: { role_id: 'role-9' } }]),
+    )[0];
+    expect(stepLine(gone as never, NAMES)).toContain('a role that is gone');
+  });
+
+  it('turns a guard code into the check it makes', () => {
+    expect(guardWords('not_rebooked')).toBe('Only if the booking has not been moved');
+    expect(guardWords('something_new')).toBe('Something new'); // a code nobody knows is still readable
+  });
+
+  it('says a refused definition in words, and falls back readably', () => {
+    expect(definitionErrorWords('steps.params', 'template_required')).toBe(
+      'A message step needs a template.',
+    );
+    expect(definitionErrorWords('steps', 'required')).toContain('at least one step');
+    expect(definitionErrorWords('steps.mystery', 'brand_new')).toContain('brand new');
+  });
+});
+
+describe('a step that has nothing chosen yet', () => {
+  it('says the kind is not chosen instead of describing one nobody picked', () => {
+    const [step] = readSteps(
+      definition([{ id: 's', type: 'action', action: 'create_task', guards: [], params: {} }]),
+    );
+    expect(stepLine(step as never, NAMES)).toBe('Open a staff activity (kind not chosen yet)');
+    const [notice] = readSteps(
+      definition([{ id: 's', type: 'action', action: 'notify_staff', guards: [], params: {} }]),
+    );
+    expect(stepLine(notice as never, NAMES)).toBe('Tell the staff (notice not chosen yet)');
+  });
+
+  it('says the kinds and notices in words, and keeps a code it does not know readable', () => {
+    expect(taskTypeWords('recall_call')).toBe('Call to invite back');
+    expect(taskTypeWords('check_in_by_phone')).toBe('Check in by phone');
+    expect(noticeWords('new_enquiry')).toBe('A new lead came in');
+  });
+
+  it('says the permissions a publish needs as what the person may do, never as a code', () => {
+    expect(permissionsWords(['conversations.manage', 'tasks.manage'])).toBe(
+      'manage conversations and manage activities',
+    );
+    expect(permissionsWords(['tasks.manage'])).not.toContain('tasks.manage');
+  });
+});
+
+describe('the words for a workflow and its runs', () => {
+  it('says what starts it from the event type, not the raw code', () => {
+    expect(triggerWord('booking.created')).toBe('When a booking is made');
+    expect(triggerWord('booking.cancelled')).toBe('When a booking is cancelled');
+    expect(triggerWord('made.up')).toBe('When this happens: made up');
+  });
+
+  it('says the state and what it means', () => {
+    expect(statusWord('active')).toBe('On');
+    expect(statusLine({ status: 'active', pause_reason: null, version: 2 })).toBe('Running on version 2.');
+    expect(statusLine({ status: 'paused', pause_reason: 'circuit_breaker', version: 2 })).toContain(
+      'safety limit',
+    );
+    expect(statusLine({ status: 'paused', pause_reason: 'manual', version: 2 })).toContain('by a person');
+  });
+
+  it('says a run with its reason, and never shows a raw reason code', () => {
+    expect(runLine({ state: 'completed', reason: null })).toBe('Finished');
+    expect(runLine({ state: 'exited', reason: 'condition_false' })).toBe(
+      'Stopped early: a condition was not true',
+    );
+    expect(runLine({ state: 'blocked', reason: 'blocked_no_contact' })).not.toContain('blocked_no_contact');
+  });
+
+  it('says a step outcome in words', () => {
+    expect(outcomeWord('held_breaker')).toBe('Held back by the safety limit');
+    expect(outcomeWord('wait_over')).toBe('The wait ended');
+    expect(outcomeWord('a_new_outcome')).toBe('A new outcome');
+    expect(readable('held_attention')).toBe('held attention');
+  });
+});

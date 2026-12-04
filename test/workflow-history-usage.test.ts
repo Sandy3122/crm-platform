@@ -462,7 +462,13 @@ describe('R: retention (M6-11)', () => {
     for (const fx of [a, b]) {
       await publish(fx, TRIGGERS.short, 'send_message');
       runs[fx.tenantId] = (
-        await runOf(fx, await fire(fx, TRIGGERS.short).then(async (e) => (await drain(), e)))
+        await runOf(
+          fx,
+          await fire(fx, TRIGGERS.short).then(async (e) => {
+            await drain();
+            return e;
+          }),
+        )
       ).id;
       await t.db.withTenant(fx.tenantId, (tx) =>
         sql`update platform.workflow_run set updated_at = ${new Date(clock.now().getTime() - 500 * DAY)}`.execute(

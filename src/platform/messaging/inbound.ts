@@ -31,6 +31,13 @@ export type InboundEvent =
       /** The provider's own message type, for example `text`. Anything but text is handled by M4-05. */
       readonly messageType: string;
       readonly text: string | undefined;
+      /**
+       * The PAYLOAD a quick-reply or list tap returns (Meta's `button.payload`, `interactive.button_reply.id`,
+       * `interactive.list_reply.id`), when it looks like a code of ours. Not the label the person saw, and never the
+       * words they typed: confirm-by-reply acts on this and nothing else (M6-13, PADR-065). Undefined for a typed
+       * message, and for a tap whose payload is the provider's or the template's own.
+       */
+      readonly replyPayload: string | undefined;
       readonly at: Date | undefined;
     }
   | {

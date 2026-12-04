@@ -46,6 +46,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -55,6 +56,8 @@ import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
+import { registerWorkflowTags } from './workflow-tags.ts';
+import { registerWorkflowTriggers } from './workflow-triggers.ts';
 
 /** What the worker process is built from; tests pass their own (a test clock, a test database, a dev secret store). */
 export interface WorkerDeps {
@@ -79,15 +82,24 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const secrets = d.secrets;
   const runtime = buildRuntime(clock);
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
-  runtime.inbound.port = createInboundIdentity({ clock });
+  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus });
+  // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
+  runtime.inbound.bookingReply = createBookingReplyWiring({
+    clock,
+    sendPath: () => runtime.messaging.send,
+  });
   // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
   registerContactGuards(runtime.automation);
+  // M6-22: the same four triggers as the API process, so the engine subscribes to their events here too
+  registerWorkflowTriggers(runtime.automation);
   // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
   registerTaskAutomation(runtime.automation, { clock, registry: runtime.registry });
   // the same notice sink as the API process (M6-07): a trip seen by the worker tells the tenant admin too
   runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
+  // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
+  registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
   registerWorkflowMessaging(runtime.automation, {
     clock,
     registry: runtime.registry,
@@ -131,6 +143,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     resolve: pages.resolve,
     intake: createLeadIntake({
       clock,
+      bus: runtime.bus,
       permissions: buildPermissionCatalogue(),
       ...(config.retention.fingerprintRootKey
         ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }

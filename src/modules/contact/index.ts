@@ -115,6 +115,28 @@ export {
   type SearchRouteDeps,
 } from './search-routes.ts';
 export { MAX_SUGGESTIONS, registerContactSuggestRoutes } from './suggest-routes.ts';
+export { registerContactTagRoutes, type TagRouteDeps } from './tag-routes.ts';
+export {
+  addContactTag,
+  CONTACT_TAGS_CHANGED,
+  type ContactTagRecord,
+  contactHasTag,
+  contactReadableForTags,
+  createTagDefinition,
+  deleteContactTags,
+  getTagDefinition,
+  listTagDefinitions,
+  MAX_TAG_LABEL,
+  moveContactTags,
+  removeContactTag,
+  TAG_CODE,
+  type TagChange,
+  type TagCtx,
+  type TagDefinitionRecord,
+  type TagEmit,
+  tagsOfContact,
+  updateTagDefinition,
+} from './tags.ts';
 
 import type { Database } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';

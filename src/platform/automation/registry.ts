@@ -5,6 +5,7 @@
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import type { ContactTagPort } from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -39,6 +40,16 @@ export interface TriggerDef {
   entityType: string;
   /** conditions checked again when the step runs (consent, status, time window ...) */
   guards: string[];
+  /**
+   * For a trigger about a BOOKING: which seat states a message handed off by one of its runs is still right for,
+   * checked again just before the provider is called. Left out means the default - a seat that is still coming
+   * (`booked`, `confirmed`) - which is what a reminder or a confirmation needs. A trigger about a seat MOVING
+   * declares the state its own move left behind, because the message is about that move: a review request is only
+   * ever right for a seat that attended, and a cancellation notice only for one that was cancelled. The engine used
+   * to hold this as a map of event types, which put the decision in the engine instead of with the trigger's author
+   * (independent review of M6, 2026-12-04, finding L6).
+   */
+  seatStates?: readonly string[];
   expiry: Expiry;
   /** how the step key is built; the engine passes (run, step, anchor) as the idempotency key */
   idempotencyKey: 'run_step_anchor';
@@ -101,6 +112,12 @@ export interface ActionDef {
    */
   checkParams?: (params: Readonly<Record<string, string>>) => string | null;
   /**
+   * A publish check the database must answer (does this tag exist, is it retired): `checkParams` is synchronous and
+   * sees the params alone. Called by the publish paths, which already run inside the publisher's transaction, so an
+   * action can refuse a step naming a record the tenant does not have. Returns a short code, or null when it is fine.
+   */
+  checkParamsLive?: (tx: TenantTx, params: Readonly<Record<string, string>>) => Promise<string | null>;
+  /**
    * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
    * with no declared place:
    * - `'a'`: an external effect (a message, a write to an outside system). The due timer does NOT call the provider: the
@@ -115,6 +132,13 @@ export interface ActionDef {
   workKind?: string;
 }
 export type ActionPool = 'a' | 'b';
+
+/**
+ * The guards the ENGINE itself implements, which every step may name without a module registering anything. They
+ * live here, beside the registered ones, because two places that list guards drift apart: `validateDefinition`
+ * refused a guard the catalogue route offered, and the builder's guard picker showed guards no step could use.
+ */
+export const BUILT_IN_GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
 
 /**
  * A guard a module adds to the catalogue (A4 (a)): checked again just before a step's action runs, inside the run's
@@ -150,6 +174,22 @@ export class AutomationRegistry {
   readonly #guards = new Map<string, GuardDef>();
   readonly #impls = new Map<ActionKind, ActionImpl>();
   readonly #triggerListeners: ((def: TriggerDef) => void)[] = [];
+  #contactTags: ContactTagPort | undefined;
+
+  /**
+   * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
+   * Registered by the composition root, because the platform engine may not import a module. Left out (a worker
+   * without the Contact module, a test), every `contact_tag` condition blocks instead of being guessed.
+   */
+  registerContactTags(port: ContactTagPort): this {
+    if (this.#contactTags) throw new Error('the contact-tag port is already registered');
+    this.#contactTags = port;
+    return this;
+  }
+
+  contactTags(): ContactTagPort | undefined {
+    return this.#contactTags;
+  }
 
   /**
    * Called for every trigger registered from now on. The engine is built with the runtime, before the composition
@@ -183,6 +223,11 @@ export class AutomationRegistry {
 
   guard(name: string): GuardDef | undefined {
     return this.#guards.get(name);
+  }
+
+  /** Every guard a step may name: the engine's own, plus the ones modules registered. Sorted, for the catalogue. */
+  guardNames(): string[] {
+    return [...new Set([...BUILT_IN_GUARDS, ...this.#guards.keys()])].sort();
   }
 
   registerTrigger(def: TriggerDef): this {

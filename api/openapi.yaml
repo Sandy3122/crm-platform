@@ -109,7 +109,730 @@ tags:
       system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
       Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
       404.
+  - name: Workflows
+    description: >
+      Tenant automations (PADR-051): a draft is written and edited freely, a publish makes an immutable version the
+      runs follow, and pause, resume and archive control what may start. Reading needs `workflows.view` tenant-wide;
+      writing needs `workflows.manage`, publishing `workflows.publish` (and `workflows.publish_chained` for a workflow
+      that may start another). Publishing also needs every permission the workflow's own actions need, so nobody can
+      make an automation do what they may not do by hand. A run says which RECORD it is about by id and nothing about
+      the person. Another tenant's workflow, version or run answers the same 404 as an unknown id.
+  - name: Notification types
+    description: >
+      The five booking notifications - confirmation, reminder, same-day reminder, reschedule notice, cancellation
+      notice - are platform-defined and run as protected system workflows (PADR-062). A tenant sets the wording (an
+      approved template), the timing within the platform's bounds and the Locations, and switches each type on from a
+      start time T; it never changes the trigger and cannot add a sixth type. Switching on needs the admin's recorded
+      confirmation that the old sender of that type is off, and a template Meta classes as marketing is refused. At T
+      one previewed backfill arms the reminder for future bookings that already exist. Rollback is a switch-off, and
+      the rollback list then says which bookings had a message fall due while the type was off.
 paths:
+  /v1/notification-types:
+    get:
+      operationId: listNotificationTypes
+      tags: [Notification types]
+      summary: The five notification types and their state
+      description: >
+        Needs `workflows.view`. Every type, in the platform's order, with its switch, its wording, its timing and its
+        bounds, whether the backfill has run, and how many "the patient got this twice" flags staff have raised.
+      responses:
+        '200':
+          description: The types
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/NotificationType' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}:
+    get:
+      operationId: getNotificationType
+      tags: [Notification types]
+      summary: One notification type
+      description: Needs `workflows.view`. A code that is not one of the five answers 404.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+      responses:
+        '200':
+          description: The type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationType' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: setNotificationType
+      tags: [Notification types]
+      summary: Set the wording, the timing and the Locations
+      description: >
+        Needs `workflows.manage`. Only these three things are a tenant's to set. `offset_minutes` is minutes from the
+        visit's start, negative for before it, and must be inside the type's own bounds (400 `out_of_bounds`). An
+        empty or absent `location_ids` means every Location. A type that is already on keeps sending and picks the
+        new wording up on its next message.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationTypeSet' }
+      responses:
+        '200':
+          description: The type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationType' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/old-sender-off:
+    post:
+      operationId: confirmOldSenderOff
+      tags: [Notification types]
+      summary: Confirm the old sender of this type is off
+      description: >
+        Needs `workflows.publish`. Records who said so and when. Exactly one sender per type: without this the switch
+        refuses to turn on, so nobody can start sending reminders while Unite or the front desk is still sending them.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationType' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/impact:
+    get:
+      operationId: getNotificationImpact
+      tags: [Notification types]
+      summary: What switching this type on would mean
+      description: >
+        Needs `workflows.view`. How many messages fall due in the next 7 days from T and how many people they reach,
+        plus the visits within a day of T - the ones most likely to double up with the old sender. Pass `start_at` to
+        ask about a T the tenant is considering.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - name: start_at
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: The impact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationImpact' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/switch-on:
+    post:
+      operationId: switchNotificationOn
+      tags: [Notification types]
+      summary: Switch the type on from a start time
+      description: >
+        Needs `workflows.publish`. Refused (400) unless the wording is set, the old sender was confirmed off, and the
+        template exists, is classified and is transactional - a reminder sent under a marketing template is how a
+        number gets blocked. Nothing is sent before T, not even for a booking made after the switch.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start_at]
+              additionalProperties: false
+              properties:
+                start_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: The type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationType' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/switch-off:
+    post:
+      operationId: switchNotificationOff
+      tags: [Notification types]
+      summary: Switch the type off (rollback)
+      description: >
+        Needs `workflows.publish`. The type stops sending at once, including runs already waiting, and its system
+        workflow is paused, never archived, so it can be switched on again. A type that is already off answers 404.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationType' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/backfill:
+    get:
+      operationId: previewNotificationBackfill
+      tags: [Notification types]
+      summary: What the backfill would arm
+      description: >
+        Needs `workflows.view`. The future bookings that already exist and whose message has not fallen due yet. Only
+        a type that waits for the visit (a reminder) has anything to arm; a notice is about something that already
+        happened. `armed_at` is set once the backfill has run.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+      responses:
+        '200':
+          description: The preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationBackfill' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: armNotificationBackfill
+      tags: [Notification types]
+      summary: Arm the backfill, once
+      description: >
+        Needs `workflows.publish`. Arms the type for the future bookings the preview listed. It runs once: a second
+        call arms nothing and answers the time the first one ran, so a retry is safe.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: What was armed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationBackfill' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/send-report:
+    get:
+      operationId: getNotificationSendReport
+      tags: [Notification types]
+      summary: Sends per day (the duplicate watch)
+      description: >
+        Needs `workflows.view`. One line per day for the last 14 days, counted from what was actually sent, so a retry
+        counts once here as it was one message to the patient.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [day, sends]
+                      additionalProperties: false
+                      properties:
+                        day: { type: string, description: 'YYYY-MM-DD in UTC.' }
+                        sends: { type: integer }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/rollback-list:
+    get:
+      operationId: getNotificationRollbackList
+      tags: [Notification types]
+      summary: The bookings whose message fell due while the type was off
+      description: >
+        Needs `workflows.view`. Everything between the switch-off and now, minus what went out anyway. Bookings, not
+        people: staff use it to decide what to say by hand.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+      responses:
+        '200':
+          description: The list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [booking_id, location_id, starts_at, due_at]
+                      additionalProperties: false
+                      properties:
+                        booking_id: { type: string, format: uuid }
+                        location_id: { type: string, format: uuid }
+                        starts_at: { type: string, format: date-time }
+                        due_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notification-types/{code}/duplicate-flags:
+    post:
+      operationId: flagNotificationDuplicate
+      tags: [Notification types]
+      summary: Say the patient got this one twice
+      description: >
+        Needs `conversations.manage`. One flag per type per thread: a second tap is the same report. Ids and a time
+        only - never the message and never what the patient said.
+      parameters:
+        - $ref: '#/components/parameters/NotificationTypeCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id]
+              additionalProperties: false
+              properties:
+                conversation_id: { type: string, format: uuid }
+      responses:
+        '204': { description: Flagged. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-catalogue:
+    get:
+      operationId: getWorkflowCatalogue
+      tags: [Workflows]
+      summary: What a workflow may be built from
+      description: >
+        Needs `workflows.view`. The platform's catalogue - the triggers, actions and step guards a tenant may pick -
+        the same for every tenant. A tenant cannot add to it; nothing here is tenant data.
+      responses:
+        '200':
+          description: The catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowCatalogue' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows:
+    get:
+      operationId: listWorkflows
+      tags: [Workflows]
+      summary: List the tenant's workflows
+      description: Needs `workflows.view`. In creation order, oldest first; `status` narrows it.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous page.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, active, paused, archived] }
+      responses:
+        '200':
+          description: A page of workflows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createWorkflowDraft
+      tags: [Workflows]
+      summary: Create a workflow as a draft
+      description: >
+        Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it
+        is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never
+        free text and never personal data. A name already used in the tenant is 400 (`errors[].code` `duplicate`).
+        Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard
+        message is named - and are refused with 400 `errors[].code` `name_reserved`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraftCreate' }
+      responses:
+        '201':
+          description: The new workflow's id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}:
+    get:
+      operationId: getWorkflow
+      tags: [Workflows]
+      summary: One workflow, with its draft and its run counts
+      description: >
+        Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published;
+        `draft` is the version being written, or null. `run_counts` is how many runs are in each state.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The workflow
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workflow' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/draft:
+    put:
+      operationId: putWorkflowDraft
+      tags: [Workflows]
+      summary: Write the draft
+      description: >
+        Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. There is
+        no `If-Match`: the version number counts PUBLISHED versions and does not move when a draft changes, so an
+        ETag on it would promise a staleness check it cannot make. An archived workflow refuses the edit (400).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraft' }
+      responses:
+        '204': { description: Saved. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/publish:
+    post:
+      operationId: publishWorkflow
+      tags: [Workflows]
+      summary: Publish the draft as the next version
+      description: >
+        Needs `workflows.publish`, plus `workflows.publish_chained` when the draft may start other workflows, plus
+        every permission the draft's own actions need (the escalation rule). The publish is refused if the draft names
+        a field the publisher cannot read, a tag that was retired or deleted, or would close a loop of chained
+        workflows. `cancel_in_flight` ends the runs of the previous version instead of letting them finish.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                cancel_in_flight: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowPublished' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/pause:
+    post:
+      operationId: pauseWorkflow
+      tags: [Workflows]
+      summary: Pause a workflow
+      description: >
+        Needs `workflows.publish`. No new run starts and waiting runs hold at their next step. Only an active workflow
+        can be paused; anything else answers 404. A pause the circuit breaker made is not reachable from here.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Paused. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/resume:
+    post:
+      operationId: resumeWorkflow
+      tags: [Workflows]
+      summary: Resume a paused workflow
+      description: >
+        Needs `workflows.publish` and, again, every permission the workflow's actions need: resuming is publishing in
+        effect. The chain-cycle check runs again, because another chained workflow may have been published while this
+        one was paused. `woken_runs` is how many waiting runs were given a new due time.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Resumed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [woken_runs]
+                additionalProperties: false
+                properties:
+                  woken_runs: { type: integer }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/archive:
+    post:
+      operationId: archiveWorkflow
+      tags: [Workflows]
+      summary: Archive a workflow
+      description: >
+        Needs `workflows.publish`. Archiving is final - there is no way back - and it ends every waiting run of the
+        workflow at once. Only an active or paused workflow can be archived; anything else answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Archived. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/versions:
+    get:
+      operationId: listWorkflowVersions
+      tags: [Workflows]
+      summary: The published versions
+      description: >
+        Needs `workflows.view`. Newest first, without the definitions; read one version for its definition.
+        `published_by` is the Membership's id, or null for a system publish - never a name.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/WorkflowVersion' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/versions/{version}:
+    get:
+      operationId: getWorkflowVersion
+      tags: [Workflows]
+      summary: One published version, with its definition
+      description: Needs `workflows.view`. A version this workflow never had answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: version
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowVersion' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/runs:
+    get:
+      operationId: listWorkflowRuns
+      tags: [Workflows]
+      summary: The workflow's runs
+      description: >
+        Needs `workflows.view`. Newest first. A run carries the id of the record it is about and the codes of what
+        happened - never a name, a number or any message text.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: state
+          in: query
+          schema: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+      responses:
+        '200':
+          description: A page of runs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRunPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/runs/{run_id}:
+    get:
+      operationId: getWorkflowRun
+      tags: [Workflows]
+      summary: One run, with its step history
+      description: >
+        Needs `workflows.view`. `steps` is one line per step and outcome, oldest first, ids and codes only. A run of
+        another workflow answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowRun' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/locations:
     get:
       operationId: listLocations
@@ -187,6 +910,93 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags:
+    get:
+      operationId: listContactTags
+      tags: [Contacts]
+      summary: The tenant's Contact tags
+      description: >
+        Needs `contacts.view` anywhere in the tenant. The tenant's own closed list of tags, by code. Retired tags are
+        left out unless `include_retired` is true.
+      parameters:
+        - name: include_retired
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The tenant's tags
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinitionList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createContactTag
+      tags: [Contacts]
+      summary: Add a tag to the tenant's list
+      description: >
+        Needs `contacts.manage` for the whole tenant: a tag is configuration, not a Location's own. The code is
+        permanent (lower case, digits and underscores); only the label changes afterwards. A code already in the
+        list is 400, and the plan's cap on tags is 403 `plan_limit_reached`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactTagDefinitionCreate' }
+      responses:
+        '201':
+          description: The new tag
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags/{id}:
+    put:
+      operationId: updateContactTag
+      tags: [Contacts]
+      summary: Rename or retire a tag
+      description: >
+        Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing
+        deletes a tag, because a deleted one would quietly change what every saved view and published workflow means.
+        A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactTagDefinitionUpdate' }
+      responses:
+        '200':
+          description: The tag
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagDefinition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts:
     get:
       operationId: listContacts
@@ -201,6 +1011,16 @@ paths:
           in: query
           description: Opaque cursor from a previous page.
           schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: tag
+          in: query
+          description: >
+            Only Contacts that carry this tag. The tag's id, never its label: a label can say something about the
+            person. A tag this tenant does not have answers an empty page, like an id that does not exist.
+          schema: { type: string, format: uuid }
+        - name: without_tag
+          in: query
+          description: Only Contacts that do NOT carry this tag.
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: A page of Contacts
@@ -7610,6 +8430,107 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/tags:
+    get:
+      operationId: listTagsOfContact
+      tags: [Contacts]
+      summary: The tags on a Contact
+      description: >
+        Needs `contacts.view` that reaches the Contact. Each tag with when it was attached and the origin that did it
+        (a person, an import, a workflow) - never who. A merged Contact answers 301 to the survivor's tags.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The Contact's tags, by code
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's tags.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/tags/{tag_id}:
+    put:
+      operationId: addTagToContact
+      tags: [Contacts]
+      summary: Put a tag on a Contact
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact already carries changes
+        nothing and still answers 200. A retired tag is 400, and the plan's cap on tags per Contact is 403
+        `plan_limit_reached`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The Contact's tags after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeTagFromContact
+      tags: [Contacts]
+      summary: Take a tag off a Contact
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Idempotent: a tag the Contact does not carry changes
+        nothing and still answers 200. A retired tag can be removed, which is how a tenant clears a retired label.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The Contact's tags after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactTagList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/lead-ads/pages:
     get:
       operationId: listMetaPages
@@ -7899,6 +8820,11 @@ components:
       scheme: bearer
       description: Short-lived client-credentials token, bound to one tenant and one client. Header only.
   parameters:
+    NotificationTypeCode:
+      name: code
+      in: path
+      required: true
+      schema: { type: string, enum: [booking_confirmation, reminder, same_day_reminder, reschedule_notice, cancellation_notice] }
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -10480,6 +11406,304 @@ components:
         morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
         evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    NotificationType:
+      type: object
+      required: [code, enabled, start_at, old_sender_off_at, template_name, template_language, offset_minutes, offset_bounds, anchored, trigger_event, location_ids, backfill_armed_at, backfill_armed_runs, switched_off_at]
+      additionalProperties: false
+      properties:
+        code: { type: string, enum: [booking_confirmation, reminder, same_day_reminder, reschedule_notice, cancellation_notice] }
+        enabled: { type: boolean, description: 'Off by default: a new tenant sends nothing until an admin switches it on.' }
+        start_at: { type: [string, 'null'], format: date-time, description: 'T. Nothing is sent before it.' }
+        old_sender_off_at: { type: [string, 'null'], format: date-time }
+        old_sender_off_by: { type: [string, 'null'], description: 'The Membership id; never a name.' }
+        template_name: { type: [string, 'null'] }
+        template_language: { type: [string, 'null'] }
+        offset_minutes: { type: integer, description: 'Minutes from the visit start; negative = before it.' }
+        offset_bounds:
+          type: object
+          required: [min, max]
+          additionalProperties: false
+          properties:
+            min: { type: integer }
+            max: { type: integer }
+        anchored: { type: boolean, description: 'Whether the send waits for the visit start.' }
+        trigger_event: { type: string, description: 'Platform-set; a tenant never changes it.' }
+        location_ids: { type: array, items: { type: string, format: uuid }, description: 'Empty = every Location.' }
+        workflow_id: { type: [string, 'null'], format: uuid }
+        backfill_armed_at: { type: [string, 'null'], format: date-time }
+        backfill_armed_runs: { type: [integer, 'null'] }
+        switched_off_at: { type: [string, 'null'], format: date-time }
+        duplicate_flags: { type: integer, description: '"Got this twice" flags staff have raised for this type.' }
+    NotificationTypeSet:
+      type: object
+      additionalProperties: false
+      properties:
+        template_name: { type: string, minLength: 1, maxLength: 200 }
+        template_language: { type: string, minLength: 2, maxLength: 5 }
+        offset_minutes: { type: integer, minimum: -20160, maximum: 20160 }
+        location_ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+    NotificationImpact:
+      type: object
+      required: [code, due_bookings, due_recipients, bookings_near_start, start_at]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        due_bookings: { type: integer }
+        due_recipients: { type: integer }
+        bookings_near_start: { type: integer }
+        start_at: { type: [string, 'null'], format: date-time }
+    NotificationBackfill:
+      type: object
+      required: [code, bookings, recipients, armed_at]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        bookings: { type: integer }
+        recipients: { type: integer }
+        armed_at: { type: [string, 'null'], format: date-time }
+        armed: { type: integer, description: 'How many runs this call armed; 0 when it had already run.' }
+    WorkflowDefinition:
+      type: object
+      required: [steps]
+      additionalProperties: false
+      description: >
+        The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a
+        wait, a wait on an anchor, or a condition. No free text and no personal data ever enters a definition.
+      properties:
+        steps:
+          type: array
+          maxItems: 20
+          items: { type: object, additionalProperties: true }
+    WorkflowSummary:
+      type: object
+      required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at, system_type]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        status: { type: string, enum: [draft, active, paused, archived] }
+        version: { type: integer, description: 'The published version the runs follow; 0 = never published.' }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean, description: 'Whether a run may be started by another automation.' }
+        pause_reason: { type: [string, 'null'], enum: [manual, circuit_breaker, null] }
+        created_at: { type: string, format: date-time }
+        has_draft: { type: boolean }
+        draft_updated_at: { type: [string, 'null'], format: date-time }
+        system_type:
+          type: [string, 'null']
+          description: >
+            Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
+            workflow is read here but changed only on the notification-type routes.
+    # Spelled out, not `allOf` with WorkflowSummary: that schema is `additionalProperties: false`, and inside an
+    # allOf branch that keyword sees only its own branch's properties, so `definition`, `draft` and `run_counts`
+    # counted as extra fields and a strict validator refused every real answer of GET /v1/workflows/{id}.
+    Workflow:
+      type: object
+      required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at, system_type, definition, draft]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        status: { type: string, enum: [draft, active, paused, archived] }
+        version: { type: integer, description: 'The published version the runs follow; 0 = never published.' }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean, description: 'Whether a run may be started by another automation.' }
+        pause_reason: { type: [string, 'null'], enum: [manual, circuit_breaker, null] }
+        created_at: { type: string, format: date-time }
+        has_draft: { type: boolean }
+        draft_updated_at: { type: [string, 'null'], format: date-time }
+        system_type:
+          type: [string, 'null']
+          description: >
+            Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
+            workflow is read here but changed only on the notification-type routes.
+        definition:
+          oneOf:
+            - $ref: '#/components/schemas/WorkflowDefinition'
+            - type: 'null'
+        draft:
+          oneOf:
+            - $ref: '#/components/schemas/WorkflowDraft'
+            - type: 'null'
+        run_counts:
+          type: object
+          additionalProperties: { type: integer }
+    WorkflowPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkflowSummary' } }
+        next_cursor: { type: [string, 'null'] }
+    WorkflowDraft:
+      type: object
+      required: [trigger_event, definition]
+      additionalProperties: false
+      properties:
+        trigger_event: { type: string, minLength: 1, maxLength: 80 }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        allow_chained: { type: boolean, default: false }
+    WorkflowDraftCreate:
+      type: object
+      required: [name, trigger_event, definition]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        trigger_event: { type: string, minLength: 1, maxLength: 80 }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        allow_chained: { type: boolean, default: false }
+    WorkflowPublished:
+      type: object
+      required: [id, version, cancelled_runs]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        cancelled_runs: { type: integer, description: 'Runs of the previous version that were ended.' }
+    WorkflowVersion:
+      type: object
+      required: [version, trigger_event, allow_chained, content_hash, published_at, published_by]
+      additionalProperties: false
+      properties:
+        version: { type: integer }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean }
+        content_hash: { type: string, description: 'SHA-256 of the definition, so two versions can be compared.' }
+        published_at: { type: string, format: date-time }
+        published_by: { type: [string, 'null'], description: 'The Membership id, or null for a system publish.' }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+    WorkflowRun:
+      type: object
+      required: [id, workflow_id, workflow_version, entity_type, entity_id, state, reason, step_index, origin, chain_depth, anchor_value, deadline, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        workflow_id: { type: string, format: uuid }
+        workflow_version: { type: integer }
+        entity_type: { type: string }
+        entity_id: { type: string, format: uuid, description: 'The record the run is about. Its id only.' }
+        state: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+        reason: { type: [string, 'null'], description: 'Why it ended or blocked, as a code.' }
+        step_index: { type: integer }
+        origin: { type: string }
+        chain_depth: { type: integer }
+        anchor_value: { type: [string, 'null'], format: date-time }
+        deadline: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [step_id, outcome_code, created_at]
+            additionalProperties: false
+            properties:
+              step_id: { type: string }
+              outcome_code: { type: string }
+              created_at: { type: string, format: date-time }
+    WorkflowRunPage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WorkflowRun' } }
+        next_cursor: { type: [string, 'null'] }
+    WorkflowCatalogue:
+      type: object
+      required: [triggers, actions, guards]
+      additionalProperties: false
+      properties:
+        triggers:
+          type: array
+          items:
+            type: object
+            required: [name, module, event_type, entity_type]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              module: { type: string }
+              event_type: { type: string }
+              entity_type: { type: string }
+        actions:
+          type: array
+          items:
+            type: object
+            required: [name, module, kind, permissions, entity_types]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              module: { type: string }
+              kind: { type: string }
+              permissions: { type: array, items: { type: string } }
+              entity_types: { type: array, items: { type: string } }
+        guards: { type: array, items: { type: string } }
+        caps:
+          type: object
+          description: >
+            The platform's own safety limits on an automation (PADR-051 `05d` 106-112, `05e` 12.1). Platform
+            operations only: no tenant can raise them. Read so a screen can say what they are before someone
+            publishes, instead of repeating numbers that only change on a deploy.
+          required: [max_steps, breaker_fixed_cap_per_hour, new_workflow_days, per_conversation_per_hour_per_workflow, per_conversation_per_day]
+          additionalProperties: false
+          properties:
+            max_steps: { type: integer, description: 'The most steps one automation may have.' }
+            breaker_fixed_cap_per_hour:
+              type: integer
+              description: 'The hourly cap on one automation''s actions while it is new, and the floor afterwards.'
+            new_workflow_days: { type: integer, description: 'How many days an automation counts as new.' }
+            per_conversation_per_hour_per_workflow:
+              type: integer
+              description: 'Marketing messages one automation may send to one conversation in an hour (a transactional send is exempt, PADR-088).'
+            per_conversation_per_day:
+              type: integer
+              description: 'Automated messages one conversation may receive in a day, across every automation.'
+    ContactTagDefinition:
+      type: object
+      required: [id, code, label, retired]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, description: 'Permanent, lower case, digits and underscores.' }
+        label: { type: string, maxLength: 60 }
+        retired: { type: boolean, description: 'Retired: cannot be added any more; stays on the people who carry it.' }
+    ContactTagDefinitionList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ContactTagDefinition' } }
+    ContactTagDefinitionCreate:
+      type: object
+      required: [code, label]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 2, maxLength: 63, pattern: '^[a-z][a-z0-9_]{1,62}$' }
+        label: { type: string, minLength: 1, maxLength: 60 }
+    ContactTagDefinitionUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+        retired: { type: boolean }
+    ContactTag:
+      type: object
+      required: [tag_id, code, label, retired, added_at, added_by_origin]
+      additionalProperties: false
+      properties:
+        tag_id: { type: string, format: uuid }
+        code: { type: string }
+        label: { type: string }
+        retired: { type: boolean }
+        added_at: { type: string, format: date-time }
+        added_by_origin:
+          type: string
+          description: What attached it (`user`, `import`, `automation`, ...) - never who.
+    ContactTagList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ContactTag' } }
     ContactTimePreference:
       type: object
       required: [contact_id, preference, effective, updated_at]

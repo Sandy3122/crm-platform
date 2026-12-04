@@ -165,12 +165,19 @@ export interface RecordSectionProps extends Omit<HTMLAttributes<HTMLElement>, 't
   title: string;
   description?: string;
   action?: ReactNode;
+  /**
+   * Put a 16 px gap between the items inside the section. A section that holds one block (a table, a list, a
+   * definition list) leaves this off; a section that stacks a field, a note, a list and a button turns it on, so each
+   * item is spaced by the section and not by a margin it has to remember.
+   */
+  stacked?: boolean;
 }
 
 export function RecordSection({
   title,
   description,
   action,
+  stacked = false,
   className,
   children,
   ...props
@@ -184,15 +191,15 @@ export function RecordSection({
       {...props}
     >
       <div className="mb-4 flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">{title}</h2>
           {description ? (
             <p className="mt-0.5 text-[length:var(--text-xs)] text-[var(--color-muted)]">{description}</p>
           ) : null}
         </div>
-        {action}
+        {action ? <div className="shrink-0">{action}</div> : null}
       </div>
-      {children}
+      {stacked ? <div className="flex flex-col gap-4">{children}</div> : children}
     </section>
   );
 }

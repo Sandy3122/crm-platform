@@ -396,6 +396,16 @@ export async function linkRebooking(
 export const REBOOKED = 'rebooked';
 
 export type AttendanceAction = 'confirm' | 'attended' | 'no_show' | 'cancel';
+
+/**
+ * The visit-scoped event each attendance move publishes as well (M6-14). `confirm` has none: a confirmation is the
+ * patient agreeing to what is already arranged, and nothing in the starter automations follows from it.
+ */
+const ATTENDANCE_EVENT: Partial<Record<AttendanceAction, string>> = {
+  attended: 'attendance.attended',
+  no_show: 'attendance.no_show',
+  cancel: 'attendance.seat_cancelled',
+};
 const NEXT: Record<
   AttendanceAction,
   { to: 'confirmed' | 'attended' | 'no_show' | 'cancelled'; from: string[] }
@@ -472,6 +482,27 @@ export async function recordAttendance(
       correlationId: deps.events.correlationId,
       chainDepth: deps.events.chainDepth ?? 0,
     });
+  // M6-14: the same move again, said as an event ABOUT THE VISIT. `attendance.changed` is for a consumer that wants
+  // every move of every seat; these say WHICH move it was, on the record a workflow's actions understand (a visit has
+  // a Location, a start time and attendees to message; a seat has none of that by itself). That is what lets the
+  // starter automations exist at all: "the patient did not come", "the patient came", "a seat was given up".
+  const said = ATTENDANCE_EVENT[input.action];
+  if (deps.events && said) {
+    const v = await tx.db
+      .selectFrom('platform.booking')
+      .select('version')
+      .where('id', '=', b.id)
+      .executeTakeFirstOrThrow();
+    await deps.events.bus.emit(tx, {
+      type: said,
+      origin: deps.events.origin,
+      entityType: 'booking',
+      entityId: b.id,
+      entityVersion: v.version,
+      correlationId: deps.events.correlationId,
+      chainDepth: deps.events.chainDepth ?? 0,
+    });
+  }
 }
 
 /** A short hold: counted by the same constraint as a booking, freed by release or by the expiry work item. */

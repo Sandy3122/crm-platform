@@ -299,13 +299,13 @@ test.describe('what was done, and who started it', () => {
     await mockReports(page);
     await page.goto(RANGE);
     const s = origin(page);
-    const table = s.getByRole('table', { name: 'Changes and tasks by Location, month and who started them' });
+    const table = s.getByRole('table', { name: 'Changes and activities by Location, month and who started them' });
     await expect(table).toBeVisible();
-    for (const name of ['Month', 'Started by', 'Stage changes', 'Referrer changes', 'Tasks created']) {
+    for (const name of ['Month', 'Started by', 'Stage changes', 'Referrer changes', 'Activities created']) {
       await expect(table.getByRole('columnheader', { name, exact: true })).toHaveAttribute('scope', 'col');
     }
     await expect(table.locator('th[scope="rowgroup"]')).toHaveText(['Test Location Marina']);
-    await expect(s.locator('[data-note="tasks-late"]')).toContainText('Tasks created can be about a day behind.');
+    await expect(s.locator('[data-note="tasks-late"]')).toContainText('Activities created can be about a day behind.');
     const rows = await table.locator('tbody tr:not(:has(th[scope="rowgroup"]))').all();
     const all = await Promise.all(rows.map((r) => cells(r)));
     expect(all).toEqual([

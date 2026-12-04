@@ -6,11 +6,12 @@ import { createWorkflowEngine, type Engine, type EngineNotify } from '../automat
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
 import { idempotencyExpireKind } from '../http/idempotency.ts';
 import { uuidv7 } from '../ids.ts';
+import type { BookingReplyDeps } from '../inbound/booking-reply.ts';
 import type { InboxDeadLetterAlert } from '../inbound/lead-attention.ts';
 import type { LeadWiring } from '../inbound/lead-processing.ts';
 import type { InboundIdentityPort } from '../inbound/port.ts';
@@ -47,6 +48,11 @@ export interface Runtime {
     leads?: LeadWiring | undefined;
     /** said when an inbox entry ends in the dead letters; the worker sets it with its logger */
     deadLetter?: InboxDeadLetterAlert | undefined;
+    /**
+     * Confirm by reply (M6-13): the send path's recipient match and the Task port, set by the composition root
+     * (src/app/booking-reply.ts). Unset, a quick-reply tap is only a message on the staff thread.
+     */
+    bookingReply?: BookingReplyWiring | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
@@ -60,8 +66,22 @@ export interface Runtime {
    * admin-alert sink. Unset (a test, a process without the Task module), a breaker trip or warning is still
    * audited and logged — a notice is never the only record.
    */
-  notices: { notify?: EngineNotify };
+  notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice };
 }
+
+/**
+ * M6-08: called inside the transaction that removes a Membership. The automations that person published keep
+ * running - the engine acts as the system, not as them - so the tenant's administrators are told instead, because
+ * the publish escalation rule is checked again at every resume. The composition root sets it
+ * (`src/app/publisher-removed.ts`); the member route takes it from here.
+ */
+export type MembershipRemovedNotice = (
+  tx: TenantTx,
+  a: { membershipId: string; correlationId: string },
+) => Promise<void>;
+
+/** What `inbound.bookingReply` holds: the parts of the reply rule that come from outside the platform. */
+export type BookingReplyWiring = Omit<BookingReplyDeps, 'clock' | 'registry' | 'bus'>;
 
 /** Registers every platform work kind. Feature modules add theirs here when they arrive. */
 export function buildRuntime(clock: Clock): Runtime {
@@ -78,6 +98,7 @@ export function buildRuntime(clock: Clock): Runtime {
       leads: () => inbound.leads,
       registry: () => registry,
       deadLetter: () => inbound.deadLetter,
+      bookingReply: () => inbound.bookingReply,
     }),
   );
   const reporting = createReporting({
@@ -91,7 +112,7 @@ export function buildRuntime(clock: Clock): Runtime {
   // The engine is built before the modules register anything, so its notice sink is late-bound: the composition
   // root (API and worker alike) puts the Task module's admin-alert sink in here. Unset, a notice is still audited
   // and logged; it just reaches nobody, which is what M6-08 and M6-09 recorded as their open half.
-  const notices: { notify?: EngineNotify } = {};
+  const notices: { notify?: EngineNotify; publisherRemoved?: MembershipRemovedNotice } = {};
   const workflow = createWorkflowEngine({
     clock,
     registry,

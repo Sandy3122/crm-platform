@@ -7,6 +7,10 @@
 //   missing is never evaluated as empty: the run stops and says why (`blocked_*`, below).
 // - `business_hours`: whether "now" is inside the Location's business hours, in the Location's own time zone, with its
 //   holidays (the locale component). Only for a booking, which is the one record with a Location here.
+// - `contact_tag`: whether the person the run is about carries one of the tenant's own tags (PADR-086 point 7). The tag
+//   is named by its id, never by its label, so no tenant text enters the definition. It is read through an injected
+//   port, because the platform engine may not import the Contact module; without that port, or when the tag is missing
+//   or retired, or when no contact can be resolved from the run's record, the run is `blocked`, never "false".
 //
 // Free text never enters a definition (000008): a `text` field can only be asked whether it is set, because comparing
 // it to a typed-in word would put tenant text, possibly a person's name, into the definition.
@@ -29,7 +33,37 @@ export type ConditionStep =
       op: FieldOperator;
       value?: string | number | boolean;
     }
-  | { id: string; type: 'condition'; kind: 'business_hours'; when: 'open' | 'closed' };
+  | { id: string; type: 'condition'; kind: 'business_hours'; when: 'open' | 'closed' }
+  | {
+      id: string;
+      type: 'condition';
+      kind: 'contact_tag';
+      /** the tag definition's uuid (`contact.tag_definition.id`) */
+      tag: string;
+      /** true: the run goes on while the person CARRIES the tag; false: while they do not */
+      has: boolean;
+    };
+
+/**
+ * How the engine asks the Contact module about tags, without importing it (`.dependency-cruiser.cjs`
+ * platform-does-not-import-modules). The composition root wires it; a worker or test that leaves it out makes every
+ * `contact_tag` condition block instead of guessing.
+ */
+export interface ContactTagPort {
+  /** the record types a contact can be resolved from, for the publish check (`contact`, `inquiry`, `booking`) */
+  entityTypes: readonly string[];
+  /** the tag definition in this tenant, or undefined when it is not there (deleted, or another tenant's id) */
+  definition: (tx: TenantTx, tagId: string) => Promise<{ retired: boolean } | undefined>;
+  /**
+   * Whether the person this run is about carries the tag. `undefined` when no answer can be trusted: the record type
+   * has no contact, the contact is gone or erased, or more than one candidate disagrees.
+   */
+  carriedBy: (
+    tx: TenantTx,
+    run: { entityType: string; entityId: string },
+    tagId: string,
+  ) => Promise<boolean | undefined>;
+}
 
 /** The operators each field type offers (PADR-036's "type-aware operators"). `text` and `reference` only test presence. */
 export const OPERATORS_BY_TYPE: Record<FieldType, readonly FieldOperator[]> = {
@@ -66,6 +100,16 @@ export function referencedFields(definition: { steps: readonly { type: string }[
   return [...out].sort();
 }
 
+/** Every tag a definition's conditions name (for the publish check). */
+export function referencedTags(definition: { steps: readonly { type: string }[] }): string[] {
+  const out = new Set<string>();
+  for (const s of definition.steps) {
+    const c = s as Partial<ConditionStep> & { tag?: unknown };
+    if (c.type === 'condition' && c.kind === 'contact_tag' && typeof c.tag === 'string') out.add(c.tag);
+  }
+  return [...out].sort();
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -95,10 +139,17 @@ export function conditionShapeError(s: Record<string, unknown>): string | null {
       ? ['id', 'type', 'kind', 'field', 'op', 'value']
       : s.kind === 'business_hours'
         ? ['id', 'type', 'kind', 'when']
-        : null;
+        : s.kind === 'contact_tag'
+          ? ['id', 'type', 'kind', 'tag', 'has']
+          : null;
   if (!allowed) return 'unknown_kind';
   if (Object.keys(s).some((k) => !allowed.includes(k))) return 'unknown_key';
   if (s.kind === 'business_hours') return s.when === 'open' || s.when === 'closed' ? null : 'invalid';
+  if (s.kind === 'contact_tag') {
+    // the id only: a label would put tenant text, and a tag can be named after a person's state, into the definition
+    if (typeof s.tag !== 'string' || !UUID_RE.test(s.tag)) return 'invalid_tag';
+    return typeof s.has === 'boolean' ? null : 'invalid';
+  }
   if (typeof s.field !== 'string' || !parseFieldRef(s.field)) return 'invalid_field';
   if (typeof s.op !== 'string' || !ALL_OPERATORS.includes(s.op)) return 'unknown_operator';
   if (needsOperand(s.op)) {
@@ -196,6 +247,17 @@ function compare(type: FieldType, row: IndexRow | undefined, op: FieldOperator, 
   }
 }
 
+/** Whether the run's own record is in the erasure ledger (ids only): its values and its tags are gone. */
+async function isErased(tx: TenantTx, run: { entityType: string; entityId: string }): Promise<boolean> {
+  const gone = await tx.db
+    .selectFrom('platform.erasure_ledger')
+    .select('record_id')
+    .where('entity_type', '=', run.entityType)
+    .where('record_id', '=', run.entityId)
+    .executeTakeFirst();
+  return gone !== undefined;
+}
+
 /**
  * Runs a condition for one run, inside the run's tenant transaction (so only this tenant's definitions and values are
  * visible). Fails closed: a field that is missing, archived, purged, of another record type, not indexed, or asked
@@ -205,7 +267,7 @@ export async function evaluateCondition(
   tx: TenantTx,
   step: ConditionStep,
   run: { entityType: string; entityId: string },
-  ctx: { clock: Clock; locationId: () => Promise<string | null> },
+  ctx: { clock: Clock; locationId: () => Promise<string | null>; contactTags?: ContactTagPort },
 ): Promise<ConditionResult> {
   if (step.kind === 'business_hours') {
     const locationId = await ctx.locationId();
@@ -220,6 +282,18 @@ export async function evaluateCondition(
     );
     return open === (step.when === 'open') ? 'true' : 'false';
   }
+  if (step.kind === 'contact_tag') {
+    // No port wired (a worker without the Contact module, a test): block. Guessing "the person has no such tag" would
+    // let a workflow written to spare a held or opted-out person run for exactly that person.
+    if (!ctx.contactTags) return { blocked: 'blocked_unknown_tag' };
+    const def = await ctx.contactTags.definition(tx, step.tag);
+    // retired counts as missing here: the tenant took the label out of use, so no run decides on it any more
+    if (!def || def.retired) return { blocked: 'blocked_unknown_tag' };
+    if (await isErased(tx, run)) return { blocked: 'blocked_record_gone' };
+    const carried = await ctx.contactTags.carriedBy(tx, run, step.tag);
+    if (carried === undefined) return { blocked: 'blocked_no_contact' };
+    return carried === step.has ? 'true' : 'false';
+  }
   const ref = parseFieldRef(step.field);
   if (!ref || ref.entityType !== run.entityType) return { blocked: 'blocked_wrong_entity' };
   const def = await getFieldDefinition(tx, ref.definitionId);
@@ -230,13 +304,7 @@ export async function evaluateCondition(
   if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) return { blocked: 'blocked_unknown_operator' };
   // An erased record has no index rows left (erasure clears them), which would read as "empty": `is_empty` and `neq` would
   // come out true for the erased person. The erasure ledger (ids only) says so; stop instead of deciding on nothing.
-  const gone = await tx.db
-    .selectFrom('platform.erasure_ledger')
-    .select('record_id')
-    .where('entity_type', '=', run.entityType)
-    .where('record_id', '=', run.entityId)
-    .executeTakeFirst();
-  if (gone) return { blocked: 'blocked_record_gone' };
+  if (await isErased(tx, run)) return { blocked: 'blocked_record_gone' };
   const found = await tx.db
     .selectFrom('platform.field_value_index')
     .select([

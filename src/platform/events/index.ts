@@ -16,6 +16,15 @@ const EVENT_ORIGINS: ReadonlySet<string> = new Set<Origin>([
   'system',
 ]);
 
+/**
+ * Whether a write of this origin may publish a business event. `restore`, `migration`, `import` and
+ * `parameter_change` never do (PADR-016 Stage 08), so a module that writes for several origins asks here instead of
+ * repeating the list or letting `emit` throw.
+ */
+export function isEventOrigin(origin: string): boolean {
+  return EVENT_ORIGINS.has(origin);
+}
+
 export interface EventInput {
   type: string;
   origin: Origin;

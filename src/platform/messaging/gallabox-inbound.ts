@@ -143,6 +143,32 @@ function referral(v: unknown): Readonly<Record<string, string>> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/**
+ * The payload a tap returns, read as a code and nothing else (M6-13): at most 128 characters (WhatsApp's own limit)
+ * of letters, digits and `.:_-`. A payload with a space, an accent or anything else is not one of ours, so it is
+ * dropped here rather than carried further: nothing downstream has to decide whether a value is text or a code.
+ */
+const REPLY_PAYLOAD = /^[A-Za-z0-9._:-]{1,128}$/;
+function replyPayloadOf(messageType: string, wa: Obj): string | undefined {
+  const raw =
+    messageType === 'button'
+      ? isObj(wa.button)
+        ? str(wa.button.payload, 128)
+        : undefined
+      : messageType === 'interactive' && isObj(wa.interactive)
+        ? (() => {
+            const i = wa.interactive;
+            const reply = isObj(i.button_reply)
+              ? i.button_reply
+              : isObj(i.list_reply)
+                ? i.list_reply
+                : undefined;
+            return reply ? str(reply.id, 128) : undefined;
+          })()
+        : undefined;
+  return raw !== undefined && REPLY_PAYLOAD.test(raw) ? raw : undefined;
+}
+
 export function parseGallaboxInbound(body: unknown): InboundEvent {
   if (!isObj(body)) return { kind: 'unrecognised', reason: 'not_an_object' };
 
@@ -170,6 +196,7 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
       referral: referral(wa.referral),
       messageType,
       text,
+      replyPayload: replyPayloadOf(messageType, wa),
       at: parseGallaboxTime(wa.time),
     };
   }

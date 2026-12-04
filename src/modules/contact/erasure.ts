@@ -40,6 +40,7 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/i
 import { type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
 import { indexContact } from './search-index.ts';
+import { deleteContactTags } from './tags.ts';
 
 export const CONTACT_ERASURE_KIND = 'contact.erasure';
 /** what an erased Contact's name becomes (the row stays as the tombstone the 410 answers from) */
@@ -278,6 +279,8 @@ export async function eraseContact(
     });
   }
   await c.tx.db.deleteFrom('contact.contact_point_link').where('contact_id', 'in', ids).execute();
+  // the person's tags go with them (PADR-086 point 6); the tenant's tag DEFINITIONS stay, they are configuration
+  await deleteContactTags(c.tx, ids);
   for (const rel of relRows.filter((x) => x.revoked_at === null)) {
     const done = await c.tx.db
       .updateTable('contact.relationship')

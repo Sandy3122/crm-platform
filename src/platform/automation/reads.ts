@@ -1,0 +1,360 @@
+// Reading workflows, their versions and their runs (M6-15). Reads only: every write goes through `lifecycle.ts`, so
+// there is one place that checks the permissions, the escalation rule and the cycle check.
+//
+// What a read may carry (PADR-043, 044): ids, versions, codes, counts and times. Never a person's name, a phone, an
+// e-mail or message text - a run is about a record, and the record's id is all a run says about the person.
+// Row level security does the tenant filter: another tenant's id simply finds nothing, which the routes turn into the
+// same 404 as an id that never existed.
+import { sql, type TenantTx } from '../db/index.ts';
+import type { ActionDef, AutomationRegistry, TriggerDef } from './registry.ts';
+
+export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
+export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  status: WorkflowStatus;
+  /** the live version a run uses; 0 for a workflow that was never published */
+  version: number;
+  triggerEvent: string;
+  allowChained: boolean;
+  pauseReason: string | null;
+  createdAt: Date;
+  /** whether there is a draft waiting to be published, and when it was last touched */
+  hasDraft: boolean;
+  draftUpdatedAt: Date | null;
+  /**
+   * Which notification type this workflow IS (M6-12), or null for an ordinary tenant workflow. A protected system
+   * workflow is read like any other but can only be changed on the notification-type routes.
+   */
+  systemType: string | null;
+}
+
+export interface WorkflowDetail extends WorkflowSummary {
+  /** the live definition a run follows; null while the workflow has never been published */
+  definition: unknown;
+  draft: { definition: unknown; triggerEvent: string; allowChained: boolean } | null;
+}
+
+export interface WorkflowVersionSummary {
+  version: number;
+  triggerEvent: string;
+  allowChained: boolean;
+  contentHash: string;
+  publishedAt: Date;
+  /** the Membership that published it, or null for a system publish; never a name */
+  publishedBy: string | null;
+}
+
+export interface RunSummary {
+  id: string;
+  workflowId: string;
+  workflowVersion: number;
+  entityType: string;
+  entityId: string;
+  state: RunState;
+  reason: string | null;
+  stepIndex: number;
+  origin: string;
+  chainDepth: number;
+  anchorValue: Date | null;
+  deadline: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface RunStepLine {
+  stepId: string;
+  outcomeCode: string;
+  createdAt: Date;
+}
+
+const asDate = (v: Date | string): Date => (v instanceof Date ? v : new Date(v));
+
+const toSummary = (r: {
+  id: string;
+  name: string;
+  status: WorkflowStatus;
+  version: number;
+  trigger_event: string;
+  allow_chained: boolean;
+  pause_reason: string | null;
+  created_at: Date | string;
+  draft_trigger_event: string | null;
+  draft_updated_at: Date | string | null;
+  system_type: string | null;
+}): WorkflowSummary => ({
+  id: r.id,
+  name: r.name,
+  status: r.status,
+  version: r.version,
+  triggerEvent: r.trigger_event,
+  allowChained: r.allow_chained,
+  pauseReason: r.pause_reason,
+  createdAt: asDate(r.created_at),
+  hasDraft: r.draft_trigger_event !== null,
+  draftUpdatedAt: r.draft_updated_at === null ? null : asDate(r.draft_updated_at),
+  systemType: r.system_type,
+});
+
+const SUMMARY_COLUMNS = [
+  'id',
+  'name',
+  'status',
+  'version',
+  'trigger_event',
+  'allow_chained',
+  'pause_reason',
+  'created_at',
+  'draft_trigger_event',
+  'draft_updated_at',
+  'system_type',
+] as const;
+
+/** A page of this tenant's workflows in id order, newest id last (uuidv7, so id order is creation order). */
+export async function listWorkflows(
+  tx: TenantTx,
+  q: { after?: string; limit: number; status?: WorkflowStatus },
+): Promise<WorkflowSummary[]> {
+  let query = tx.db
+    .selectFrom('platform.workflow')
+    .select([...SUMMARY_COLUMNS])
+    .orderBy('id')
+    .limit(q.limit);
+  if (q.after) query = query.where('id', '>', q.after);
+  if (q.status) query = query.where('status', '=', q.status);
+  return (await query.execute()).map((r) => toSummary(r as Parameters<typeof toSummary>[0]));
+}
+
+export async function getWorkflow(tx: TenantTx, id: string): Promise<WorkflowDetail | undefined> {
+  const r = await tx.db
+    .selectFrom('platform.workflow')
+    .select([...SUMMARY_COLUMNS, 'definition', 'draft_definition', 'draft_allow_chained'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  const row = r as Parameters<typeof toSummary>[0] & {
+    definition: unknown;
+    draft_definition: unknown;
+    draft_allow_chained: boolean | null;
+  };
+  return {
+    ...toSummary(row),
+    // version 0 means nothing was ever published: the live columns hold the placeholder a draft was created with
+    definition: row.version === 0 ? null : row.definition,
+    draft:
+      row.draft_definition === null || r.draft_trigger_event === null
+        ? null
+        : {
+            definition: row.draft_definition,
+            triggerEvent: r.draft_trigger_event,
+            allowChained: row.draft_allow_chained === true,
+          },
+  };
+}
+
+/** Every published version of one workflow, newest first. The definitions are not here: read one version for that. */
+export async function listWorkflowVersions(
+  tx: TenantTx,
+  workflowId: string,
+): Promise<WorkflowVersionSummary[]> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow_version')
+    .select(['version', 'trigger_event', 'allow_chained', 'content_hash', 'published_at', 'published_by'])
+    .where('workflow_id', '=', workflowId)
+    .orderBy('version', 'desc')
+    .execute();
+  return rows.map((r) => ({
+    version: r.version,
+    triggerEvent: r.trigger_event,
+    allowChained: r.allow_chained,
+    contentHash: r.content_hash,
+    publishedAt: asDate(r.published_at as Date | string),
+    publishedBy: r.published_by,
+  }));
+}
+
+export async function getWorkflowVersion(
+  tx: TenantTx,
+  workflowId: string,
+  version: number,
+): Promise<(WorkflowVersionSummary & { definition: unknown }) | undefined> {
+  const r = await tx.db
+    .selectFrom('platform.workflow_version')
+    .select([
+      'version',
+      'trigger_event',
+      'allow_chained',
+      'content_hash',
+      'published_at',
+      'published_by',
+      'definition',
+    ])
+    .where('workflow_id', '=', workflowId)
+    .where('version', '=', version)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  return {
+    version: r.version,
+    triggerEvent: r.trigger_event,
+    allowChained: r.allow_chained,
+    contentHash: r.content_hash,
+    publishedAt: asDate(r.published_at as Date | string),
+    publishedBy: r.published_by,
+    definition: r.definition,
+  };
+}
+
+/**
+ * A page of runs, newest first (`created_at desc, id desc`), filtered by workflow, record or state. The cursor is the
+ * last row's id: ids are uuidv7, so id order is creation order and one column is enough to page on.
+ */
+type RunQuery = ReturnType<typeof runSelect>;
+
+const runSelect = (tx: TenantTx) =>
+  tx.db
+    .selectFrom('platform.workflow_run')
+    .select([
+      'id',
+      'workflow_id',
+      'workflow_version',
+      'entity_type',
+      'entity_id',
+      'state',
+      'reason',
+      'step_index',
+      'origin',
+      'chain_depth',
+      'anchor_value',
+      'deadline',
+      'created_at',
+      'updated_at',
+    ]);
+
+async function runsWhere(tx: TenantTx, shape: (q: RunQuery) => RunQuery): Promise<RunSummary[]> {
+  return (await shape(runSelect(tx)).execute()).map((r) => ({
+    id: r.id,
+    workflowId: r.workflow_id,
+    workflowVersion: r.workflow_version,
+    entityType: r.entity_type,
+    entityId: r.entity_id,
+    state: r.state,
+    reason: r.reason,
+    stepIndex: r.step_index,
+    origin: r.origin,
+    chainDepth: r.chain_depth,
+    anchorValue: r.anchor_value === null ? null : asDate(r.anchor_value as Date | string),
+    deadline: r.deadline === null ? null : asDate(r.deadline as Date | string),
+    createdAt: asDate(r.created_at as Date | string),
+    updatedAt: asDate(r.updated_at as Date | string),
+  }));
+}
+
+export async function listRuns(
+  tx: TenantTx,
+  q: {
+    after?: string;
+    limit: number;
+    workflowId?: string;
+    entityType?: string;
+    entityId?: string;
+    state?: RunState;
+  },
+): Promise<RunSummary[]> {
+  return runsWhere(tx, (base) => {
+    let query = base.orderBy('id', 'desc').limit(q.limit);
+    if (q.after) query = query.where('id', '<', q.after);
+    if (q.workflowId) query = query.where('workflow_id', '=', q.workflowId);
+    if (q.entityType) query = query.where('entity_type', '=', q.entityType);
+    if (q.entityId) query = query.where('entity_id', '=', q.entityId);
+    if (q.state) query = query.where('state', '=', q.state);
+    return query;
+  });
+}
+
+export async function getRun(tx: TenantTx, id: string): Promise<RunSummary | undefined> {
+  const [run] = await runsWhere(tx, (q) => q.where('id', '=', id).limit(1));
+  return run;
+}
+
+/** The run's history, oldest first: one line per (step, outcome), ids and codes only (`05d` 113-118). */
+export async function listRunSteps(tx: TenantTx, runId: string): Promise<RunStepLine[]> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow_run_step')
+    .select(['step_id', 'outcome_code', 'created_at'])
+    .where('run_id', '=', runId)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+  return rows.map((r) => ({
+    stepId: r.step_id,
+    outcomeCode: r.outcome_code,
+    createdAt: asDate(r.created_at as Date | string),
+  }));
+}
+
+/** How many runs of this workflow are in each state (the run-facts line of a workflow's page). */
+export async function runCountsOfWorkflow(
+  tx: TenantTx,
+  workflowId: string,
+): Promise<Record<RunState, number>> {
+  const rows = await sql<{ state: RunState; n: number }>`
+    select state, count(*)::int as n from platform.workflow_run where workflow_id = ${workflowId} group by state
+  `.execute(tx.db);
+  const out: Record<RunState, number> = {
+    waiting: 0,
+    completed: 0,
+    exited: 0,
+    dropped: 0,
+    blocked: 0,
+  };
+  for (const r of rows.rows) out[r.state] = r.n;
+  return out;
+}
+
+/** What a tenant may pick from (`05d` 81-83): the platform's catalogue, not tenant data, so it needs no transaction. */
+export interface Catalogue {
+  triggers: { name: string; module: string; eventType: string; entityType: string }[];
+  actions: { name: string; module: string; kind: string; permissions: string[]; entityTypes: string[] }[];
+  guards: string[];
+}
+
+export function catalogueOf(automation: AutomationRegistry): Catalogue {
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const triggers = automation.triggers().map((t: TriggerDef) => ({
+    name: t.name,
+    module: t.module,
+    eventType: t.eventType,
+    entityType: t.entityType,
+  }));
+  const actions = automation.actions().map((a: ActionDef) => ({
+    name: a.name,
+    module: a.module,
+    kind: a.kind,
+    permissions: [...a.permissions],
+    entityTypes: [...(a.entityTypes ?? [])],
+  }));
+  // the guards a STEP may name (the engine's own plus the registered ones), not the guards the actions declare
+  // for themselves: a step named `record_state` was refused at publish as unknown, and `booking_active`,
+  // `not_rebooked` and the Contact guards were missing from the list the builder's guard picker reads
+  const guards = automation.guardNames();
+  return { triggers: triggers.sort(byName), actions: actions.sort(byName), guards };
+}
+
+/**
+ * The live automations a Membership published (M6-08). When that person is removed their workflows keep running —
+ * the engine acts as the system, not as them — but the tenant's administrators have to know, because the publish
+ * escalation rule is checked again at every resume and a workflow nobody present published can no longer be
+ * resumed. Ids only: no name of the person, no name of the workflow.
+ */
+export async function liveWorkflowsPublishedBy(tx: TenantTx, membershipId: string): Promise<string[]> {
+  const r = await sql<{ id: string }>`
+    select distinct w.id
+      from platform.workflow w
+      join platform.workflow_version v on v.workflow_id = w.id and v.version = w.version
+     where v.published_by = ${membershipId}
+       and w.status in ('active', 'paused')
+     order by w.id`.execute(tx.db);
+  return r.rows.map((x) => x.id);
+}

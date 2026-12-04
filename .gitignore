@@ -27,3 +27,4 @@ docs/unite-conversations/
 
 # vitest / Playwright output at the repository root
 test-results/
+.vitest/
