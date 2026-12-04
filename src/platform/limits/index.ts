@@ -17,6 +17,10 @@ export const LIMITS = {
   ui_per_minute: { kind: 'rate' },
   /** searches (and autocomplete) per minute per user, inside the UI's share (M8-08; PROPOSED, owner row 4) */
   search_per_user_per_minute: { kind: 'rate' },
+  /** Contact tag definitions a tenant may keep (PADR-086 point 10) */
+  contact_tag_definitions: { kind: 'cap' },
+  /** tags one Contact may carry (PADR-086 point 10) */
+  tags_per_contact: { kind: 'cap' },
 } as const satisfies Record<string, { kind: LimitKind }>;
 export type LimitName = keyof typeof LIMITS;
 
@@ -32,6 +36,8 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     partner_api_per_minute: 60,
     ui_per_minute: 600,
     search_per_user_per_minute: 60,
+    contact_tag_definitions: 200,
+    tags_per_contact: 50,
   },
   plan2: {
     locations: 10,
@@ -42,6 +48,8 @@ export const PLANS: Record<'plan1' | 'plan2', PlanLimits> = {
     partner_api_per_minute: 300,
     ui_per_minute: 600,
     search_per_user_per_minute: 60,
+    contact_tag_definitions: 200,
+    tags_per_contact: 50,
   },
 };
 
