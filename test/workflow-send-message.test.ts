@@ -155,6 +155,22 @@ automation.registerTrigger({
   entityType: 'contact',
   onLateEvent: 'start',
 });
+// the two visit-scoped triggers the seat-state tests need: a review request starts when a seat attended, a
+// cancellation notice when the visit is called off
+for (const [name, eventType] of [
+  ['attendance.attended', 'attendance.attended'],
+  ['booking.cancelled', 'booking.cancelled'],
+] as const)
+  automation.registerTrigger({
+    name,
+    module: 'scheduling',
+    eventType,
+    guards: ['record_state'],
+    expiry: { dropAfterMs: 30 * DAY },
+    idempotencyKey: 'run_step_anchor',
+    entityType: 'booking',
+    onLateEvent: 'start',
+  });
 registerWorkflowMessaging(automation, { clock, registry, sendPath: () => send });
 
 interface World {
@@ -314,7 +330,7 @@ const visitTime = () => {
   d.setUTCMinutes(0, 0, 0);
   return d;
 };
-const publish = (w: World, name: string, definition: WorkflowDefinition) =>
+const publish = (w: World, name: string, definition: WorkflowDefinition, triggerEvent = 'booking.created') =>
   t.db.withTenant(w.tenantId, (tx) =>
     publishWorkflow(
       tx,
@@ -325,7 +341,7 @@ const publish = (w: World, name: string, definition: WorkflowDefinition) =>
         actor: w.admin,
         correlationId: uuidv7(),
       },
-      { name, triggerEvent: 'booking.created', definition, allowChained: false },
+      { name, triggerEvent, definition, allowChained: false },
     ),
   );
 const poolB = () => new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'm610-b', concurrency: 4 });
@@ -842,6 +858,109 @@ describe('M6-10 send_message (audit fixes): nobody is lost silently, a moved vis
     expect(names).toEqual(['appointment_reminder']);
     expect(await tasks(w)).toHaveLength(0);
     expect(await actionLog(w)).toBe(1); // only the reminder counted
+  });
+});
+
+// ====================================================================================================================
+// The other half of defect D1 (independent review of M6, 2026-12-04, finding M1). `stepStillValid` judges the seat
+// against the state the run's OWN trigger event is about: a review request only for a seat that attended, a
+// cancellation notice only for one that was cancelled. The positive side - that those messages are delivered at all -
+// is already proved. These two are the negatives: the check must still REFUSE when the seat has moved on, or the
+// widened rule would let a message go to a patient the facts no longer fit.
+describe('M6-10 independent review: the seat state the run is about must still hold at delivery', () => {
+  it('an attendance corrected from attended to no_show between hand-off and delivery stops the review request', async () => {
+    const w = await world('attended-corrected');
+    const a = await person(w, 'Tala Test');
+    await publish(
+      w,
+      `wf-${++seq}`,
+      {
+        steps: [
+          {
+            id: 'send',
+            type: 'action',
+            action: 'send_message',
+            guards: [],
+            params: { ...REMINDER, recipients: 'attended' },
+          },
+        ],
+      },
+      'attendance.attended',
+    );
+    const startsAt = visitTime();
+    const bookingId = await book(w, [a], startsAt);
+    const root = await t.raw('postgres');
+    // the visit happens: the seat attended, and the event about the visit starts the run
+    await root.query(
+      "update platform.booking_attendee set status = 'attended', attended_at = now() where booking_id = $1",
+      [bookingId],
+    );
+    await t.db.withTenant(w.tenantId, (tx) =>
+      bus.emit(tx, {
+        type: 'attendance.attended',
+        entityType: 'booking',
+        entityId: bookingId,
+        entityVersion: 1,
+        origin: 'user',
+        correlationId: uuidv7(),
+      }),
+    );
+    await drain(poolB); // handed off at once; pool a has not run
+    expect(w.sim.controls.messages).toHaveLength(0);
+    // the front desk corrects the record: the patient did not come after all
+    await root.query(
+      "update platform.booking_attendee set status = 'no_show', attended_at = null where booking_id = $1",
+      [bookingId],
+    );
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await attempts(w)).map((x) => x.status)).toEqual(['failed']);
+    // nothing is owed to anyone: a review request for a visit that did not happen is not a staff Task
+    expect(staffTaskCalls).toHaveLength(0);
+  });
+
+  it('a cancelled seat booked again between hand-off and delivery stops the cancellation notice', async () => {
+    const w = await world('cancel-rebooked-seat');
+    const a = await person(w, 'Usama Test');
+    await publish(
+      w,
+      `wf-${++seq}`,
+      {
+        steps: [
+          {
+            id: 'send',
+            type: 'action',
+            action: 'send_message',
+            guards: [],
+            params: { ...REMINDER, recipients: 'cancelled' },
+          },
+        ],
+      },
+      'booking.cancelled',
+    );
+    const bookingId = await book(w, [a], visitTime());
+    await drain(poolB);
+    await t.db.withTenant(w.tenantId, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: { bus, origin: 'user', correlationId: uuidv7() } },
+        { bookingId, reason: 'asked' },
+      ),
+    );
+    await drain(poolB); // the cancellation started the run and handed the send off
+    expect(w.sim.controls.messages).toHaveLength(0);
+    // the front desk puts the patient back in the same visit before the notice goes out
+    const root = await t.raw('postgres');
+    await root.query("update platform.booking set status = 'booked', cancel_reason = null where id = $1", [
+      bookingId,
+    ]);
+    await root.query("update platform.booking_attendee set status = 'booked' where booking_id = $1", [
+      bookingId,
+    ]);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect((await attempts(w)).map((x) => x.status)).toEqual(['failed']);
+    expect(staffTaskCalls).toHaveLength(0);
   });
 });
 
