@@ -1977,3 +1977,37 @@ describe('A6.12 — lost leads by reason and by workflow on the real commands', 
     expect((await rowsOf(other)).map((r) => r.values.lost)).toEqual([1]); // its own, untouched by the first tenant's rebuild
   });
 });
+
+describe('A6.13 — the served version moves only when a FULL rebuild completes (gap d)', () => {
+  const pointers = async (w: World) =>
+    inTenant(
+      w,
+      async ({ db }) =>
+        (
+          await sql<{
+            kind: string;
+            served_version: number;
+          }>`select kind, served_version from platform.rollup_served order by kind`.execute(db)
+        ).rows,
+    );
+
+  it('events and the nightly `recent` rebuild leave the pointer alone; a full rebuild records every kind', async () => {
+    const w = await world('served');
+    await journey(w, { createdIso: '2026-06-03', source: 'website' });
+    await drain();
+    expect(await pointers(w)).toEqual([]); // nothing old was there to protect
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'recent', uuidv7()));
+    await drain();
+    expect(await pointers(w)).toEqual([]); // three months only: it never says a version is complete
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    const after = await pointers(w);
+    expect(after.map((p) => p.kind)).toEqual(
+      rollups
+        .list()
+        .map((k) => k.name)
+        .sort(),
+    );
+    expect(after.every((p) => p.served_version === 1)).toBe(true);
+  });
+});

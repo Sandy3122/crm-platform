@@ -11,8 +11,10 @@
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { consumeOnce, type EventBus } from '../events/index.ts';
+import { uuidv7 } from '../ids.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import type { RollupKind, RollupRegistry } from './rollups.ts';
+import { ensureServed, markServed, rebuildDue } from './served.ts';
 
 export const REPORTING_EVENT_KIND = 'reporting.event';
 export const ROLLUP_RECOMPUTE_KIND = 'reporting.rollup_recompute';
@@ -107,6 +109,8 @@ export function createReporting(deps: ReportingDeps): Reporting {
 
   async function store(tx: TenantTx, impl: RollupImpl, key: RollupKey, now: Date): Promise<void> {
     const values = await impl.compute(tx, key);
+    // a higher version is being written: record what is served first, so the new rows are not served half built (A6 gap d)
+    if (await ensureServed(tx, impl.kind, now)) await enqueueRebuild(tx, 'all', uuidv7());
     await sql`
       insert into platform.rollup (kind, definition_version, period, location_id, dimension, "values", data_as_of)
       values (${impl.kind.name}, ${impl.kind.definitionVersion}, ${key.period}::date, ${key.locationId}, ${key.dimension},
@@ -307,6 +311,9 @@ export function createReporting(deps: ReportingDeps): Reporting {
                         where kind = ${impl.kind.name} and definition_version = ${impl.kind.definitionVersion}
                           and period = ${e.period}::date and location_id = ${e.location_id}
                           and dimension = ${e.dimension}`.execute(tx.db);
+          // a COMPLETE rebuild of the kind: from now on the tenant's reports read this version (the `recent` rebuild covers only
+          // the last months and never moves the pointer)
+          if (scope === 'all') await markServed(tx, impl.kind, now);
         }
         deps.probe?.({ type: 'rebuild', scope, statementTimeout });
         await ctx.completeIn(tx);
@@ -332,7 +339,13 @@ export function createReporting(deps: ReportingDeps): Reporting {
     timeoutMs: 30_000,
     deadLetterOwner: 'platform_operations',
     handler: async (ctx) => {
-      await ctx.inTenant((tx) => enqueueRebuild(tx, 'recent', ctx.item.id));
+      // a kind whose definition version was raised needs ONE full rebuild before its new rows are served (A6 gap d); every
+      // other night the last months are enough
+      await ctx.inTenant(async (tx) => {
+        let full = false;
+        for (const impl of impls.values()) if (await rebuildDue(tx, impl.kind)) full = true;
+        await enqueueRebuild(tx, full ? 'all' : 'recent', ctx.item.id);
+      });
       return { status: 'reschedule', notBefore: nextNightly(clock.now()) };
     },
   };

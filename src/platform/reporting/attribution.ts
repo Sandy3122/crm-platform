@@ -11,6 +11,7 @@ import type { Access } from '../policy/index.ts';
 import type { RollupImpl, RollupKey } from './engine.ts';
 import { inquiryMonths } from './funnel.ts';
 import type { RollupKind } from './rollups.ts';
+import { servedVersion } from './served.ts';
 import type { StepCounts } from './source.ts';
 
 // ---- ad-level attribution -------------------------------------------------------------------------------------------
@@ -119,7 +120,7 @@ export async function readAttribution(
     data_as_of: Date;
   }>`
     select period::text as period, location_id, dimension, "values", data_as_of from platform.rollup
-    where kind = ${INQUIRY_ATTRIBUTION.name} and definition_version = ${INQUIRY_ATTRIBUTION.definitionVersion}
+    where kind = ${INQUIRY_ATTRIBUTION.name} and definition_version = ${await servedVersion(tx, INQUIRY_ATTRIBUTION)}
       and period between ${q.from}::date and ${q.to}::date
     order by period, location_id, dimension`.execute(tx.db);
   const waiting = await sql<{ period: string; location_id: string; dimension: string }>`
@@ -233,7 +234,7 @@ export async function readActivityByOrigin(
     data_as_of: Date;
   }>`
     select period::text as period, location_id, dimension, "values", data_as_of from platform.rollup
-    where kind = ${ACTIVITY_ORIGIN.name} and definition_version = ${ACTIVITY_ORIGIN.definitionVersion}
+    where kind = ${ACTIVITY_ORIGIN.name} and definition_version = ${await servedVersion(tx, ACTIVITY_ORIGIN)}
       and period between ${q.from}::date and ${q.to}::date
     order by period, location_id, dimension`.execute(tx.db);
   const waiting = await sql<{ period: string; location_id: string; dimension: string }>`
