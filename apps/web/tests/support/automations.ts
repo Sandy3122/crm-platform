@@ -1,5 +1,6 @@
 // Synthetic workflows, runs, versions, the catalogue and the five standard messages, for the M6-16 to M6-18 specs.
 // Invented data only: no real patient, no real template, no real tag.
+import { byMethod, recordWrites } from '../fixtures';
 import type { Answer } from './synthetic';
 import { id, json, list, page1 } from './synthetic';
 
@@ -195,3 +196,41 @@ export const automationsApi = () => ({
   '/v1/contact-tags': list(TAGS),
   '/v1/roles': json(ROLES),
 });
+
+/**
+ * The reads of the Standard messages screen for ONE message code. The shared matcher only treats `:id` as a
+ * wildcard, so the code is spelled out; a test that needs another code calls this again with that code.
+ * `writes` answers every PUT and POST, and records them.
+ */
+export const notificationsApi = (
+  code: string,
+  opts: { over?: Record<string, Record<string, unknown>>; writes?: Answer; list?: Answer } = {},
+) => {
+  const writes = opts.writes ?? json({ code, enabled: true });
+  const typeWrites = recordWrites(byMethod({ GET: types(opts.over), PUT: writes }));
+  const backfill = recordWrites(byMethod({ GET: json(BACKFILL), POST: writes }));
+  const oldSender = recordWrites(writes);
+  const on = recordWrites(writes);
+  const off = recordWrites(writes);
+  const flag = recordWrites(writes);
+  return {
+    typeWrites,
+    backfill,
+    oldSender,
+    on,
+    off,
+    flag,
+    handlers: {
+      '/v1/notification-types': opts.list ?? types(opts.over),
+      [`/v1/notification-types/${code}`]: typeWrites,
+      [`/v1/notification-types/${code}/impact`]: json(IMPACT),
+      [`/v1/notification-types/${code}/backfill`]: backfill,
+      [`/v1/notification-types/${code}/send-report`]: list(SEND_REPORT),
+      [`/v1/notification-types/${code}/rollback-list`]: list(ROLLBACK_LIST),
+      [`/v1/notification-types/${code}/old-sender-off`]: oldSender,
+      [`/v1/notification-types/${code}/switch-on`]: on,
+      [`/v1/notification-types/${code}/switch-off`]: off,
+      [`/v1/notification-types/${code}/duplicate-flags`]: flag,
+    } as Record<string, Answer>,
+  };
+};
