@@ -75,24 +75,38 @@ export function statusTone(status: WorkflowStatus): 'success' | 'outline' | 'war
 
 /* ---- triggers ---- */
 
-/** The trigger names the platform registers (src/app/workflow-triggers.ts), said as "when ...". */
+/**
+ * What starts an automation, said as "when ...". The API gives the EVENT TYPE a workflow is subscribed to
+ * (`booking.created`), not the trigger's internal name, so this map is keyed by event type; the five the platform
+ * registers today are in `src/app/workflow-triggers.ts`, the rest are the events the modules already publish.
+ */
 const TRIGGERS: Record<string, () => string> = {
-  booking_created: () => t('automations.trigger.booking_created', 'When a visit is booked'),
-  booking_rescheduled: () => t('automations.trigger.booking_rescheduled', 'When a visit is moved'),
-  booking_cancelled: () => t('automations.trigger.booking_cancelled', 'When a visit is cancelled'),
-  contact_created: () => t('automations.trigger.contact_created', 'When a new person is added'),
-  inquiry_created: () => t('automations.trigger.inquiry_created', 'When a new enquiry arrives'),
-  attendee_attended: () => t('automations.trigger.attendee_attended', 'When someone attends their visit'),
-  attendee_no_show: () => t('automations.trigger.attendee_no_show', 'When someone misses their visit'),
-  attendee_seat_cancelled: () =>
-    t('automations.trigger.attendee_seat_cancelled', 'When someone cancels their place at a visit'),
+  'booking.created': () => t('automations.trigger.bookingCreated', 'When a visit is booked'),
+  'booking.rescheduled': () => t('automations.trigger.bookingRescheduled', 'When a visit is moved'),
+  'booking.cancelled': () => t('automations.trigger.bookingCancelled', 'When a visit is cancelled'),
+  'booking.rebooked': () =>
+    t('automations.trigger.bookingRebooked', 'When a visit is replaced by a new one'),
+  'contact.created': () =>
+    t('automations.trigger.contactCreated', 'When a new {contact} is added', {
+      contact: lower(entityLabel('contact', 'one')),
+    }),
+  'inquiry.created': () => t('automations.trigger.inquiryCreated', 'When a new enquiry arrives'),
+  'inquiry.linked': () =>
+    t('automations.trigger.inquiryLinked', 'When an enquiry is linked to someone'),
+  'inquiry.stage_changed': () =>
+    t('automations.trigger.inquiryStageChanged', 'When an enquiry moves to another stage'),
+  'attendance.changed': () =>
+    t('automations.trigger.attendanceChanged', 'When someone attends or misses their visit'),
+  'message.received': () => t('automations.trigger.messageReceived', 'When a message arrives'),
 };
 
-export function triggerWord(name: string): string {
-  const known = TRIGGERS[name];
+export function triggerWord(eventType: string): string {
+  const known = TRIGGERS[eventType];
   return known
     ? known()
-    : t('automations.trigger.other', 'When this happens: {code}', { code: readable(name) });
+    : t('automations.trigger.other', 'When this happens: {code}', {
+        code: readable(eventType).replace(/\./g, ' '),
+      });
 }
 
 /* ---- actions ---- */

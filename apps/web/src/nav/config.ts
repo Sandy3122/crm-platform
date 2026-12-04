@@ -266,7 +266,7 @@ export const NAV: NavItem[] = [
           page(
             'automations-workflows',
             'workflows',
-            m('nav.automationsWorkflows', 'Automations'),
+            m('nav.automationsWorkflows', 'All automations'),
             'workflows.view',
           ),
           page(
