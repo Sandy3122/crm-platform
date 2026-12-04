@@ -19,6 +19,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/automations/workflows': () => import('./automations.tsx'),
+  '/settings/automations/standard-messages': () => import('./notification-types.tsx'),
   '/settings/integrations/overview': () => import('./integrations.tsx'),
   '/settings/integrations/unite': () => import('./unite.tsx'),
   '/settings/integrations/whatsapp': () => import('./whatsapp.tsx'),
