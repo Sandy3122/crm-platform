@@ -4,12 +4,13 @@
 // The reads: the five types, and per type the impact of switching it on, what the backfill would arm, the last 14
 // days of sends, and the bookings whose message fell due while the type was off. The writes: the wording and timing,
 // the "old sender is off" confirmation, switch on, switch off, and arming the backfill.
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
 import type { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { useWrite, type WriteHeaders } from '@/records/write';
 import { refusalWords } from './notification-types-words';
+import { type Template, useConnections, ROOT as WHATSAPP_ROOT } from './whatsapp-data';
 
 type S = components['schemas'];
 export type NotificationType = S['NotificationType'];
@@ -96,6 +97,48 @@ export function useRollbackList(code: TypeCode | null, enabled = true) {
         )
       ).data,
   });
+}
+
+/**
+ * The approved templates a message can use, read from the WhatsApp numbers: only those the platform may send (approved
+ * and classified as a message about a booking). `unavailable` means the read was refused or failed (the person may
+ * manage messages without being allowed to see the WhatsApp settings): the screen then lets them type the name.
+ */
+export function useApprovedTemplates(category: 'transactional' | 'marketing' = 'transactional'): {
+  status: 'loading' | 'ready' | 'unavailable';
+  templates: Template[];
+} {
+  const connections = useConnections({ quiet: true });
+  const active = (connections.data ?? []).filter((c) => c.status === 'active');
+  const reads = useQueries({
+    queries: active.map((c) => ({
+      queryKey: [WHATSAPP_ROOT, 'templates', c.id],
+      retry: false,
+      queryFn: async () =>
+        (
+          await unwrap(
+            await api().GET('/v1/integrations/whatsapp/connections/{id}/templates', {
+              params: { path: { id: c.id } },
+            }),
+          )
+        ).data,
+    })),
+  });
+  if (connections.status === 'pending') return { status: 'loading', templates: [] };
+  if (connections.status === 'error' || active.length === 0) return { status: 'unavailable', templates: [] };
+  if (reads.some((r) => r.status === 'pending')) return { status: 'loading', templates: [] };
+  if (reads.some((r) => r.status === 'error')) return { status: 'unavailable', templates: [] };
+  const seen = new Set<string>();
+  const templates: Template[] = [];
+  for (const read of reads) {
+    for (const tpl of read.data ?? []) {
+      const key = `${tpl.name}|${tpl.language}`;
+      if (!tpl.sendable || tpl.effective_category !== category || seen.has(key)) continue;
+      seen.add(key);
+      templates.push(tpl);
+    }
+  }
+  return { status: 'ready', templates };
 }
 
 /* ---- writes ---- */

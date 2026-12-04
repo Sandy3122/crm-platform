@@ -14,10 +14,10 @@ import { MessageSquare } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Badge } from '@/components/ui/badge';
-import { Icon } from '@/components/ui/icon';
 import { EmptyPlace } from '@/records/display';
 import { RecordList } from '@/records/record-states';
 import { t } from '@/records/t';
+import { bookingWord } from './attention-words';
 import { SettingsPage } from './frame';
 import {
   isTypeCode,
@@ -28,55 +28,48 @@ import {
 import { NotificationTypeView } from './notification-types-detail';
 import {
   blockers,
+  duplicateWords,
   stateTone,
   stateWord,
-  timingWords,
   typeName,
   typePurpose,
+  whenLine,
 } from './notification-types-words';
 import { useFocusHeading } from './unite-detail';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 
-function TypeCard({ type }: { type: NotificationType }) {
+/** One message, one row: its name and when it goes out, where it stands, and what is still missing. */
+function TypeRow({ type }: { type: NotificationType }) {
   const missing = blockers(type);
+  const timing = whenLine(type);
+  const flags = type.duplicate_flags ?? 0;
   return (
     <li
       data-message={type.code}
       data-state={type.enabled ? 'on' : 'off'}
-      className="flex flex-col gap-3 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+      className="grid items-start gap-x-6 gap-y-2 border-b border-[var(--color-line)] px-4 py-4 last:border-b-0 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto]"
     >
-      <div className="flex items-start justify-between gap-x-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent)]">
-            <Icon icon={MessageSquare} name="MessageSquare" className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{typeName(type.code)}</h2>
-            <p className={QUIET}>{typePurpose(type.code)}</p>
-          </div>
-        </div>
-        <span className="shrink-0">
-          <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
-        </span>
+      <div className="min-w-0">
+        <h2 className="min-w-0 break-words font-medium text-[var(--color-ink)]">{typeName(type.code)}</h2>
+        <p className={QUIET}>{typePurpose(type.code)}</p>
+        {timing ? <p className={QUIET}>{timing}</p> : null}
       </div>
-      <p className={QUIET}>{timingWords(type)}</p>
-      {type.enabled ? null : missing.length === 0 ? (
-        <p className={QUIET}>{t('notifications.card.ready', 'Ready to switch on.')}</p>
-      ) : (
-        <ul className="flex list-disc flex-col gap-1 ps-5 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-          {missing.map((m) => (
-            <li key={m}>{m}</li>
-          ))}
-        </ul>
-      )}
-      {(type.duplicate_flags ?? 0) > 0 ? (
-        <p className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
-          {t('notifications.card.duplicates', 'Staff reported {count} people who got this message twice.', {
-            count: type.duplicate_flags ?? 0,
-          })}
-        </p>
-      ) : null}
+      <div className="flex min-w-0 flex-col items-start gap-1.5">
+        <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
+        {type.enabled ? null : missing.length === 0 ? (
+          <p className={QUIET}>{t('notifications.card.ready', 'Ready to switch on.')}</p>
+        ) : (
+          <ul className="flex flex-col gap-0.5 text-[length:var(--text-sm)] text-[var(--color-ink)]">
+            {missing.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+        )}
+        {flags > 0 ? (
+          <p className="text-[length:var(--text-sm)] text-[var(--color-warning)]">{duplicateWords(flags)}</p>
+        ) : null}
+      </div>
       <div>
         <Link
           to={`${LIST_PATH}?message=${type.code}`}
@@ -99,10 +92,18 @@ function TypeList() {
       title={t('notifications.title', 'Standard messages')}
       description={t(
         'notifications.description',
-        'The five messages the system can send about a visit. Each one is off until you switch it on, and nothing goes out before the start time you choose.',
+        'The five messages the system can send about a {booking}. Each one is off until you switch it on, and nothing goes out before the start time you choose.',
+        { booking: bookingWord() },
       )}
       {...(list.status === 'success' ? { count: rows.length } : {})}
     >
+      <p className="max-w-3xl text-[length:var(--text-sm)] text-[var(--color-ink)]">
+        <span className="font-medium">{t('notifications.rule.lead', 'One sender for each message.')}</span>{' '}
+        {t(
+          'notifications.rule.body',
+          'Before a message can be switched on, confirm that whatever sent it until now (the clinic system or the front desk) has stopped. That is what keeps anyone from getting it twice.',
+        )}
+      </p>
       <RecordList
         query={list}
         isEmpty={rows.length === 0}
@@ -121,10 +122,10 @@ function TypeList() {
       >
         <ul
           aria-label={t('notifications.title', 'Standard messages')}
-          className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3"
+          className="rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]"
         >
           {rows.map((type) => (
-            <TypeCard key={type.code} type={type} />
+            <TypeRow key={type.code} type={type} />
           ))}
         </ul>
       </RecordList>

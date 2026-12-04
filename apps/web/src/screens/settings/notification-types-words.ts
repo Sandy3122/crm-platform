@@ -3,8 +3,9 @@
 //
 // The five types are the platform's own (src/platform/notifications/index.ts). A code this file does not know is
 // still shown readably, so a sixth type could be added without the screen going blank.
+import { i18n } from '@lingui/core';
 import { entityLabel } from '@/nav/labels';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 
 export type TypeCode =
   | 'booking_confirmation'
@@ -13,58 +14,81 @@ export type TypeCode =
   | 'reschedule_notice'
   | 'cancellation_notice';
 
+/** The one word for a visit, from the label catalogue: a tenant that renames it renames it everywhere. */
+const booking = (): string => lower(entityLabel('booking', 'one'));
+
 const NAMES: Record<string, () => string> = {
   booking_confirmation: () =>
     t('notifications.name.booking_confirmation', '{booking} confirmation', {
       booking: entityLabel('booking', 'one'),
     }),
-  reminder: () => t('notifications.name.reminder', 'Reminder before the visit'),
+  reminder: () => t('notifications.name.reminder', 'Reminder before the {booking}', { booking: booking() }),
   same_day_reminder: () => t('notifications.name.same_day_reminder', 'Reminder on the day'),
-  reschedule_notice: () => t('notifications.name.reschedule_notice', 'Notice that the visit moved'),
+  reschedule_notice: () =>
+    t('notifications.name.reschedule_notice', 'Notice that the {booking} moved', { booking: booking() }),
   cancellation_notice: () =>
-    t('notifications.name.cancellation_notice', 'Notice that the visit was cancelled'),
+    t('notifications.name.cancellation_notice', 'Notice that the {booking} was cancelled', {
+      booking: booking(),
+    }),
 };
 
+/**
+ * What the message is for. For a message that waits for the {booking} the line does not say when it goes out (the
+ * timing line does); for one that goes out at once the line says so, and there is no timing line (`whenLine`).
+ */
 const PURPOSES: Record<string, () => string> = {
   booking_confirmation: () =>
-    t('notifications.purpose.booking_confirmation', 'Sent as soon as a visit is booked.'),
-  reminder: () =>
-    t(
-      'notifications.purpose.reminder',
-      'Sent before the visit, at the time you choose, to the people booked.',
-    ),
+    t('notifications.purpose.booking_confirmation', 'Sent as soon as a {booking} is made.', {
+      booking: booking(),
+    }),
+  reminder: () => t('notifications.purpose.reminder', 'Reminds the people who are booked.'),
   same_day_reminder: () =>
-    t('notifications.purpose.same_day_reminder', 'A second, shorter reminder on the day of the visit.'),
+    t('notifications.purpose.same_day_reminder', 'A shorter second reminder on the day itself.'),
   reschedule_notice: () =>
-    t('notifications.purpose.reschedule_notice', 'Sent as soon as a visit is moved to another time.'),
+    t('notifications.purpose.reschedule_notice', 'Sent as soon as a {booking} is moved to another time.', {
+      booking: booking(),
+    }),
   cancellation_notice: () =>
     t(
       'notifications.purpose.cancellation_notice',
-      'Sent as soon as a visit is cancelled, to the people who lost their place.',
+      'Sent as soon as a {booking} is cancelled, to the people who lost their place.',
+      { booking: booking() },
     ),
 };
 
 export const typeName = (code: string): string => NAMES[code]?.() ?? code.replace(/_/g, ' ');
 export const typePurpose = (code: string): string => PURPOSES[code]?.() ?? '';
 
-/** The timing, in words: "1 day before the visit starts", or "as soon as it happens" for a notice. */
+/** A length of time in whole units, in the plural the language needs: "1 day", "3 hours", "30 minutes". */
+export function lengthWords(minutes: number): string {
+  const abs = Math.abs(minutes);
+  if (abs > 0 && abs % (24 * 60) === 0) {
+    return t('notifications.length.days', '{count, plural, one {# day} other {# days}}', {
+      count: abs / (24 * 60),
+    });
+  }
+  if (abs > 0 && abs % 60 === 0) {
+    return t('notifications.length.hours', '{count, plural, one {# hour} other {# hours}}', {
+      count: abs / 60,
+    });
+  }
+  return t('notifications.length.minutes', '{count, plural, one {# minute} other {# minutes}}', {
+    count: abs,
+  });
+}
+
+/** The timing, in words: "1 day before the booking starts", or "As soon as it happens" for a notice. */
 export function timingWords(type: { anchored: boolean; offset_minutes: number }): string {
   if (!type.anchored) return t('notifications.timing.atOnce', 'As soon as it happens');
-  const minutes = Math.abs(type.offset_minutes);
-  const when =
-    minutes % (24 * 60) === 0
-      ? minutes / (24 * 60) === 1
-        ? t('notifications.timing.day', '1 day')
-        : t('notifications.timing.days', '{count} days', { count: minutes / (24 * 60) })
-      : minutes % 60 === 0
-        ? minutes / 60 === 1
-          ? t('notifications.timing.hour', '1 hour')
-          : t('notifications.timing.hours', '{count} hours', { count: minutes / 60 })
-        : t('notifications.timing.minutes', '{count} minutes', { count: minutes });
+  const when = lengthWords(type.offset_minutes);
   return type.offset_minutes <= 0
-    ? t('notifications.timing.before', '{when} before the visit starts', { when })
-    : t('notifications.timing.after', '{when} after the visit starts', { when });
+    ? t('notifications.timing.before', '{when} before the {booking} starts', { when, booking: booking() })
+    : t('notifications.timing.after', '{when} after the {booking} starts', { when, booking: booking() });
 }
+
+/** The timing line of a list row: only for a message that waits, because the others say "as soon as" in their purpose. */
+export const whenLine = (type: { anchored: boolean; offset_minutes: number }): string | null =>
+  type.anchored ? timingWords(type) : null;
 
 /** The bounds, so the person knows what they may choose before they try. */
 export function boundsWords(bounds: { min: number; max: number }): string {
@@ -74,28 +98,36 @@ export function boundsWords(bounds: { min: number; max: number }): string {
       'The timing of this one is fixed: it goes out as soon as it happens.',
     );
   }
-  const asWords = (minutes: number) => {
-    const abs = Math.abs(minutes);
-    if (abs % (24 * 60) === 0) {
-      const days = abs / (24 * 60);
-      return days === 1
-        ? t('notifications.bounds.day', '1 day')
-        : t('notifications.bounds.days', '{count} days', { count: days });
-    }
-    if (abs % 60 === 0) {
-      const hours = abs / 60;
-      return hours === 1
-        ? t('notifications.bounds.hour', '1 hour')
-        : t('notifications.bounds.hours', '{count} hours', { count: hours });
-    }
-    return abs === 1
-      ? t('notifications.bounds.minute', '1 minute')
-      : t('notifications.bounds.minutes', '{count} minutes', { count: abs });
-  };
-  return t('notifications.bounds.range', 'Choose between {earliest} and {latest} before the visit starts.', {
-    earliest: asWords(bounds.min),
-    latest: asWords(bounds.max),
-  });
+  return t(
+    'notifications.bounds.range',
+    'Choose between {earliest} and {latest} before the {booking} starts.',
+    {
+      earliest: lengthWords(bounds.min),
+      latest: lengthWords(bounds.max),
+      booking: booking(),
+    },
+  );
+}
+
+/** "Staff reported 1 person who got this message twice." in the plural the language needs. */
+export const duplicateWords = (count: number): string =>
+  t(
+    'notifications.report.flags',
+    'Staff reported {count, plural, one {# person who got} other {# people who got}} this message twice.',
+    { count },
+  );
+
+/** A template language code ("en", "ar", "en_US") as its name in the page's language; the code itself if unknown. */
+export function languageWords(code: string | null | undefined): string {
+  if (!code) return '';
+  try {
+    const name = new Intl.DisplayNames([i18n.locale || 'en'], { type: 'language' }).of(
+      code.replace(/_/g, '-'),
+    );
+    return name && name !== code ? name : code;
+  } catch {
+    return code;
+  }
 }
 
 /** The state of a type in one word, for the badge. */
@@ -114,19 +146,12 @@ export function stateTone(type: {
   return type.switched_off_at ? 'warning' : 'outline';
 }
 
-/** What still has to be done before the switch can be turned on. Empty: it is ready. */
+/** What still stands between the message and the switch, as short phrases a row can carry. Empty: it is ready. */
 export function blockers(type: { template_name: string | null; old_sender_off_at: string | null }): string[] {
   const out: string[] = [];
-  if (!type.template_name) {
-    out.push(t('notifications.blocker.template', 'Pick the approved template this message uses.'));
-  }
+  if (!type.template_name) out.push(t('notifications.blocker.template', 'Template missing'));
   if (!type.old_sender_off_at) {
-    out.push(
-      t(
-        'notifications.blocker.oldSender',
-        'Confirm that whatever sent this message before - the clinic system or the front desk - is switched off.',
-      ),
-    );
+    out.push(t('notifications.blocker.oldSender', 'Old sender not confirmed'));
   }
   return out;
 }
@@ -142,7 +167,8 @@ export function refusalWords(error: { status: number; code?: string | null }): s
   if (error.status === 400) {
     return t(
       'notifications.error.notReady',
-      'This cannot be switched on yet: the template must be set, approved and classified as a message about a visit, and the old sender must be confirmed off.',
+      'This cannot be switched on yet: the template must be set, approved and classified as a message about a {booking}, and the old sender must be confirmed off.',
+      { booking: booking() },
     );
   }
   if (error.status === 404) {

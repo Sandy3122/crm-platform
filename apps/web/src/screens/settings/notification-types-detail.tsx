@@ -10,11 +10,15 @@
 //      visits within a day of the start time - the ones most likely to double up with the old sender.
 //   5. Switch on from a start time, in the Location's own time zone.
 //   6. The backfill: the visits that already exist. It runs once.
-//   7. The first two weeks: sends per day, and how many patients staff said got it twice.
+//   7. The first two weeks: sends per day, and how many patients staff said got it twice. The send report carries the
+//      sends only (not the bookings that were due), so the page asks the reader to look for a day that stands out from
+//      the others, which is all the numbers can show.
 //   8. Stop it: switching off stops every waiting message at once and gives the call list of the messages that then
 //      never went out.
 //
-// Nothing on this page carries a patient's name, number or message text: counts, ids and times only (PADR-043, 059).
+// Nothing on this page carries a patient's name, number or message text: counts and times only (PADR-043, 059). The
+// list of people to call is a list of bookings, each with a button that opens it in the Calendar (the booking read
+// there checks the permission).
 import { ArrowLeft } from 'lucide-react';
 import { type Ref, useState } from 'react';
 import { Link } from 'react-router';
@@ -27,13 +31,22 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
-import { formatDateTime, instantToZonedInput, zonedInputToInstant, zoneLabel } from '@/lib/format';
+import {
+  formatDateOnly,
+  formatDateTime,
+  instantToZonedInput,
+  listWords,
+  zonedInputToInstant,
+  zoneLabel,
+} from '@/lib/format';
+import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { SelectField } from '@/records/form-fields';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import { num, t } from '@/records/t';
 import { useMembers } from '../conversation/data';
+import { bookingsWord, bookingWord } from './attention-words';
 import { SettingsPage } from './frame';
 import {
   armBackfill,
@@ -54,15 +67,21 @@ import {
 import {
   blockers,
   boundsWords,
+  duplicateWords,
+  languageWords,
   stateTone,
   stateWord,
   timingWords,
   typeName,
   typePurpose,
 } from './notification-types-words';
-import { Fact, IdText } from './unite-parts';
+import { OpenBooking } from './record-open';
+import { TemplateFields } from './template-fields';
+import { Fact } from './unite-parts';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+const INK = 'text-[length:var(--text-sm)] text-[var(--color-ink)]';
+const ALERT = 'text-[length:var(--text-sm)] text-[var(--color-danger)]';
 const ROW =
   'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-line)] py-2 last:border-b-0';
 
@@ -73,7 +92,7 @@ function BackToList() {
       className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
     >
       <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
-      {t('notifications.back', 'All standard messages')}
+      {t('notifications.back', 'Back to the list')}
     </Link>
   );
 }
@@ -104,47 +123,34 @@ function WordingSection({ type }: { type: NotificationType }) {
   const outOfBounds = anchored && (minutes < type.offset_bounds.min || minutes > type.offset_bounds.max);
   return (
     <RecordSection
+      stacked
       title={t('notifications.wording.title', 'The template, the timing and the Locations')}
       description={t(
         'notifications.wording.description',
-        'The only three things this message lets you set. The template name is in Settings > Integrations > WhatsApp; a message that is already on picks a change up on its next send.',
+        'The only three things this message lets you set. A message that is already on picks a change up on its next send.',
       )}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          name="template_name"
-          label={t('notifications.field.template', 'Template name')}
-          description={t(
-            'notifications.field.templateHelp',
-            'The approved template name, classified as a message about a visit.',
-          )}
-          value={template}
-          onChange={setTemplate}
-          validationBehavior="aria"
-        >
-          <Input />
-        </FormField>
-        <FormField
-          name="template_language"
-          label={t('notifications.field.language', 'Template language')}
-          description={t(
-            'notifications.field.languageHelp',
-            'As the provider writes it, for example en or ar.',
-          )}
-          value={language}
-          onChange={setLanguage}
-          validationBehavior="aria"
-        >
-          <Input />
-        </FormField>
-      </div>
+      <TemplateFields
+        category="transactional"
+        template={template}
+        language={language}
+        onChange={(next) => {
+          setTemplate(next.template);
+          setLanguage(next.language);
+        }}
+      />
       {anchored ? (
-        <div className="flex flex-col gap-2">
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-1 text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+            {t('notifications.field.when', 'When it goes out')}
+          </legend>
           <p className={QUIET}>{boundsWords(type.offset_bounds)}</p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid items-start gap-3 sm:grid-cols-2">
             <FormField
               name="offset_size"
-              label={t('notifications.field.howLongBefore', 'How long before the visit')}
+              label={t('notifications.field.howLongBefore', 'How long before the {booking}', {
+                booking: bookingWord(),
+              })}
               value={size}
               onChange={setSize}
               inputMode="numeric"
@@ -167,13 +173,12 @@ function WordingSection({ type }: { type: NotificationType }) {
               onChange={setUnit}
             />
           </div>
-          <p className={QUIET}>{timingWords({ anchored: true, offset_minutes: minutes })}</p>
-        </div>
+        </fieldset>
       ) : (
         <p className={QUIET}>{boundsWords(type.offset_bounds)}</p>
       )}
       <fieldset className="flex flex-col gap-2">
-        <legend className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+        <legend className="mb-1 text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
           {t('notifications.field.locations', 'Which Locations send it')}
         </legend>
         <p className={QUIET}>
@@ -194,7 +199,7 @@ function WordingSection({ type }: { type: NotificationType }) {
         ))}
       </fieldset>
       {write.message ? (
-        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+        <p role="alert" className={ALERT}>
           {write.message}
         </p>
       ) : null}
@@ -233,14 +238,15 @@ function OldSenderSection({ type }: { type: NotificationType }) {
     : undefined;
   return (
     <RecordSection
+      stacked
       title={t('notifications.oldSender.title', 'Is anything else already sending this?')}
       description={t(
         'notifications.oldSender.description',
-        'Exactly one sender per message. Until you confirm that the clinic system or the front desk has stopped sending it, this message cannot be switched on - that is what stops the same person getting it twice.',
+        'Until you confirm that the clinic system or the front desk has stopped sending it, this message cannot be switched on. That is what keeps the same person from getting it twice.',
       )}
     >
       {type.old_sender_off_at ? (
-        <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+        <p className={INK}>
           {who
             ? t('notifications.oldSender.confirmedBy', 'Confirmed by {who} on {when}.', {
                 who,
@@ -253,7 +259,7 @@ function OldSenderSection({ type }: { type: NotificationType }) {
       ) : (
         <>
           {write.message ? (
-            <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+            <p role="alert" className={ALERT}>
               {write.message}
             </p>
           ) : null}
@@ -288,24 +294,43 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
   const missing = blockers(type);
   return (
     <RecordSection
+      stacked
       title={t('notifications.switchOn.title', 'What switching it on would mean')}
       description={t(
         'notifications.switchOn.description',
-        'Nothing is ever sent for a visit before the start time you choose, not even for a visit booked after you switch it on.',
+        'Nothing is ever sent for a {booking} before the start time you choose, not even for a {booking} made after you switch it on.',
+        { booking: bookingWord() },
       )}
     >
-      <FormField
-        name="start_at"
-        label={t('notifications.switchOn.startAt', 'Start sending from')}
-        description={t('notifications.switchOn.startAtHelp', 'In the time of {zone}.', {
-          zone: zoneLabel(zone),
-        })}
-        value={local}
-        onChange={setLocal}
-        validationBehavior="aria"
-      >
-        <Input type="datetime-local" />
-      </FormField>
+      <div className="flex flex-col gap-1">
+        <FormField
+          name="start_at"
+          label={t('notifications.switchOn.startAt', 'Start sending from')}
+          description={t('notifications.switchOn.startAtHelp', 'Time zone: {zone}.', {
+            zone: zoneLabel(zone),
+          })}
+          value={local}
+          onChange={setLocal}
+          validationBehavior="aria"
+          {...(startAt === null
+            ? {
+                error: t(
+                  'notifications.switchOn.startAtInvalid',
+                  'Pick a date and a time that exist in this time zone.',
+                ),
+              }
+            : {})}
+        >
+          <Input type="datetime-local" />
+        </FormField>
+        {startAt ? (
+          <p className={INK} aria-live="polite">
+            {t('notifications.switchOn.startAtSays', 'Sending starts on {when}.', {
+              when: formatDateTime(startAt, place),
+            })}
+          </p>
+        ) : null}
+      </div>
       {impact.status === 'pending' ? (
         <LoadingState variant="list" rows={3} />
       ) : impact.status === 'error' ? (
@@ -318,7 +343,11 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
           <Fact label={t('notifications.impact.dueRecipients', 'People they would reach')}>
             {num(impact.data.due_recipients)}
           </Fact>
-          <Fact label={t('notifications.impact.nearStart', 'Visits within a day of the start time')}>
+          <Fact
+            label={t('notifications.impact.nearStart', '{bookings} within a day of the start time', {
+              bookings: entityLabel('booking', 'many'),
+            })}
+          >
             {num(impact.data.bookings_near_start)}
           </Fact>
         </dl>
@@ -327,19 +356,25 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
         <p className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
           {t(
             'notifications.impact.warning',
-            'These are the visits most likely to get the message twice, because the old sender may already have sent it. Consider a start time after them.',
+            'These are the {bookings} most likely to get the message twice, because the old sender may already have sent it. Consider a start time after them.',
+            { bookings: bookingsWord() },
           )}
         </p>
       ) : null}
       {missing.length > 0 ? (
-        <ul className="flex list-disc flex-col gap-1 ps-5 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-          {missing.map((m) => (
-            <li key={m}>{m}</li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-1">
+          <p className={INK}>
+            {t('notifications.switchOn.missing', 'Still to do before it can be switched on:')}
+          </p>
+          <ul className="flex list-disc flex-col gap-1 ps-5 text-[length:var(--text-sm)] text-[var(--color-muted)]">
+            {missing.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {write.message ? (
-        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+        <p role="alert" className={ALERT}>
           {write.message}
         </p>
       ) : null}
@@ -372,20 +407,30 @@ function BackfillSection({ type }: { type: NotificationType }) {
   const preview = useBackfillPreview(type.code);
   const place = useLocations().placeFor(null);
   const write = useNotificationWrite({ call: armBackfill(type.code) });
+  const words = { booking: bookingWord(), bookings: bookingsWord() };
   return (
     <RecordSection
-      title={t('notifications.backfill.title', 'The visits already in the diary')}
+      stacked
+      title={t('notifications.backfill.title', '{bookings} already in the diary', {
+        bookings: entityLabel('booking', 'many'),
+      })}
       description={t(
         'notifications.backfill.description',
-        'Switching on only covers visits booked from now on. This covers the future visits that are already booked. It runs once.',
+        'Switching on only covers {bookings} made from now on. This covers the future {bookings} that already exist. It runs once.',
+        words,
       )}
     >
       {type.backfill_armed_at ? (
-        <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-          {t('notifications.backfill.done', 'Run on {when} for {count} visits.', {
-            when: formatDateTime(type.backfill_armed_at, place),
-            count: num(type.backfill_armed_runs ?? 0),
-          })}
+        <p className={INK}>
+          {t(
+            'notifications.backfill.done',
+            'Run on {when} for {count, plural, one {# {booking}} other {# {bookings}}}.',
+            {
+              ...words,
+              when: formatDateTime(type.backfill_armed_at, place),
+              count: type.backfill_armed_runs ?? 0,
+            },
+          )}
         </p>
       ) : preview.status === 'pending' ? (
         <LoadingState variant="list" rows={2} />
@@ -395,23 +440,26 @@ function BackfillSection({ type }: { type: NotificationType }) {
         <p className={QUIET}>
           {t(
             'notifications.backfill.nothing',
-            'There is nothing to cover: either this message is about something that has already happened, or no future visit is waiting for it.',
+            'There is nothing to cover: either this message is about something that has already happened, or no future {booking} is waiting for it.',
+            words,
           )}
         </p>
       ) : (
         <>
-          <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+          <p className={INK}>
             {t(
               'notifications.backfill.preview',
-              'It would cover {bookings} visits and reach {people} people.',
+              'It would cover {bookings, plural, one {# {booking}} other {# {bookingsWord}}} and reach {people, plural, one {# person} other {# people}}.',
               {
-                bookings: num(preview.data.bookings),
-                people: num(preview.data.recipients),
+                booking: words.booking,
+                bookingsWord: words.bookings,
+                bookings: preview.data.bookings,
+                people: preview.data.recipients,
               },
             )}
           </p>
           {write.message ? (
-            <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+            <p role="alert" className={ALERT}>
               {write.message}
             </p>
           ) : null}
@@ -421,11 +469,15 @@ function BackfillSection({ type }: { type: NotificationType }) {
               isPending={write.pending}
               onPress={() =>
                 void write.submit({}).then((done) => {
-                  if (done) toast(t('notifications.backfill.armed', 'The visits already booked are covered'));
+                  if (done) {
+                    toast(
+                      t('notifications.backfill.armed', 'The {bookings} already made are covered', words),
+                    );
+                  }
                 })
               }
             >
-              {t('notifications.backfill.arm', 'Cover these visits too')}
+              {t('notifications.backfill.arm', 'Cover these {bookings} too', words)}
             </Button>
           </div>
         </>
@@ -441,25 +493,26 @@ function ReportSection({ type }: { type: NotificationType }) {
   const flags = type.duplicate_flags ?? 0;
   return (
     <RecordSection
+      stacked
       title={t('notifications.report.title', 'The first two weeks')}
       description={t(
         'notifications.report.description',
-        'How many of these messages went out each day, counted from what was actually received. Watch it after switching on: a day with far more sends than visits is the sign of a message going out twice.',
+        'How many of these messages went out each day, counted from what was actually received. Days are counted in UTC. Watch it after switching on: a day that stands far above the others can mean a message went out twice.',
       )}
     >
-      <p className={flags > 0 ? 'text-[length:var(--text-sm)] text-[var(--color-warning)]' : QUIET}>
-        {flags === 0
-          ? t('notifications.report.noFlags', 'Nobody has reported getting this message twice.')
-          : t('notifications.report.flags', 'Staff reported {count} people who got this message twice.', {
-              count: num(flags),
-            })}
-      </p>
-      <p className={QUIET}>
-        {t(
-          'notifications.report.howToFlag',
-          'Staff report it from the person’s thread in the Inbox, on the message itself.',
-        )}
-      </p>
+      <div className="flex flex-col gap-1">
+        <p className={flags > 0 ? 'text-[length:var(--text-sm)] text-[var(--color-warning)]' : QUIET}>
+          {flags === 0
+            ? t('notifications.report.noFlags', 'Nobody has reported getting this message twice.')
+            : duplicateWords(flags)}
+        </p>
+        <p className={QUIET}>
+          {t(
+            'notifications.report.howToFlag',
+            'Staff report it from the conversation in the Inbox: More actions, then “Report a message sent twice”.',
+          )}
+        </p>
+      </div>
       {report.status === 'pending' ? (
         <LoadingState variant="list" rows={4} />
       ) : report.status === 'error' ? (
@@ -472,10 +525,8 @@ function ReportSection({ type }: { type: NotificationType }) {
         <ul className="flex flex-col">
           {report.data.map((day) => (
             <li key={day.day} className={ROW}>
-              <span className="text-[length:var(--text-sm)] text-[var(--color-ink)]" dir="ltr">
-                {day.day}
-              </span>
-              <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              <span className={INK}>{formatDateOnly(day.day) || day.day}</span>
+              <span className={`${QUIET} tabular-nums`}>
                 {t('notifications.report.sends', '{count} sent', { count: num(day.sends) })}
               </span>
             </li>
@@ -488,19 +539,62 @@ function ReportSection({ type }: { type: NotificationType }) {
 
 /* ---- 8. stopping it, and the call list ---- */
 
+type MissedBooking = NonNullable<ReturnType<typeof useRollbackList>['data']>[number];
+
+/** One booking whose message never went out: when it is, where, and the way into the Calendar to call about it. */
+function MissedRow({ row }: { row: MissedBooking }) {
+  const locations = useLocations();
+  const when = formatDateTime(row.starts_at, locations.placeFor(row.location_id));
+  return (
+    <li className={ROW}>
+      <div className="flex min-w-0 flex-col">
+        <span className={INK}>
+          {t('notifications.stop.bookingAt', '{booking} on {when}', {
+            booking: entityLabel('booking', 'one'),
+            when,
+          })}
+        </span>
+        <span className={QUIET}>{locations.nameOf(row.location_id) ?? ''}</span>
+      </div>
+      <OpenBooking
+        bookingId={row.booking_id}
+        describe={t('notifications.stop.openWhat', 'the {booking} on {when}', {
+          booking: bookingWord(),
+          when,
+        })}
+      />
+    </li>
+  );
+}
+
 function StopSection({ type }: { type: NotificationType }) {
   const [asking, setAsking] = useState(false);
-  const locations = useLocations();
-  const place = locations.placeFor(null);
+  const place = useLocations().placeFor(null);
   const write = useNotificationWrite({ call: switchOff(type.code) });
-  const list = useRollbackList(type.code, !type.enabled && type.switched_off_at !== null);
+  const missed = !type.enabled && type.switched_off_at !== null;
+  const list = useRollbackList(type.code, missed);
+  // a message that was never switched on has nothing to stop and nobody to call
+  if (!type.enabled && !missed) return null;
   return (
     <RecordSection
-      title={t('notifications.stop.title', 'Stopping it again')}
-      description={t(
-        'notifications.stop.description',
-        'Switching off stops every message of this kind at once, including the ones already waiting to go out. It can be switched on again later.',
-      )}
+      stacked
+      title={
+        type.enabled
+          ? t('notifications.stop.title', 'Stopping it again')
+          : t('notifications.stop.titleOff', 'People who were not told')
+      }
+      description={
+        type.enabled
+          ? t(
+              'notifications.stop.description',
+              'Switching off stops every message of this kind at once, including the ones already waiting to go out. It can be switched on again later.',
+            )
+          : t(
+              'notifications.stop.callList',
+              'These {bookings} had a message fall due while it was off, so nobody was told. Call them, or send a message by hand.',
+              { bookings: bookingsWord() },
+            )
+      }
       action={
         type.enabled ? (
           <Button variant="outline" onPress={() => setAsking(true)}>
@@ -509,18 +603,12 @@ function StopSection({ type }: { type: NotificationType }) {
         ) : null
       }
     >
-      {type.switched_off_at ? (
+      {missed ? (
         <>
-          <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+          <p className={INK}>
             {t('notifications.stop.offSince', 'Switched off on {when}.', {
-              when: formatDateTime(type.switched_off_at, place),
+              when: formatDateTime(type.switched_off_at ?? '', place),
             })}
-          </p>
-          <p className={QUIET}>
-            {t(
-              'notifications.stop.callList',
-              'These visits had a message fall due while it was off, so nobody was told. Call them, or send a message by hand.',
-            )}
           </p>
           {list.status === 'pending' ? (
             <LoadingState variant="list" rows={3} />
@@ -531,17 +619,7 @@ function StopSection({ type }: { type: NotificationType }) {
           ) : (
             <ul className="flex flex-col">
               {list.data.map((row) => (
-                <li key={row.booking_id} className={ROW}>
-                  <span className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-                    {t('notifications.stop.visitAt', 'Visit on {when}', {
-                      when: formatDateTime(row.starts_at, locations.placeFor(row.location_id)),
-                    })}
-                  </span>
-                  <span className="flex flex-wrap items-center gap-2 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-                    {locations.nameOf(row.location_id) ?? ''}
-                    <IdText>{row.booking_id}</IdText>
-                  </span>
-                </li>
+                <MissedRow key={row.booking_id} row={row} />
               ))}
             </ul>
           )}
@@ -553,7 +631,8 @@ function StopSection({ type }: { type: NotificationType }) {
         title={t('notifications.stop.confirmTitle', 'Switch this message off?')}
         description={t(
           'notifications.stop.confirmDescription',
-          'Every message of this kind that is waiting to go out stops now. Afterwards this page lists the visits whose message never went out, so staff can call them.',
+          'Every message of this kind that is waiting to go out stops now. Afterwards this page lists the {bookings} whose message never went out, so staff can call them.',
+          { bookings: bookingsWord() },
         )}
         confirmLabel={t('notifications.stop.confirm', 'Switch off')}
         pendingLabel={t('notifications.stop.pending', 'Switching off')}
@@ -582,7 +661,8 @@ export function NotificationTypeView({
   headingRef: Ref<HTMLHeadingElement>;
 }) {
   const list = useNotificationTypes();
-  const place = useLocations().placeFor(null);
+  const locations = useLocations();
+  const place = locations.placeFor(null);
   if (list.status === 'pending') {
     return (
       <SettingsPage
@@ -617,13 +697,9 @@ export function NotificationTypeView({
       </SettingsPage>
     );
   }
+  const chosen = type.location_ids.map((id) => locations.nameOf(id)).filter((n): n is string => Boolean(n));
   return (
-    <SettingsPage
-      title={typeName(type.code)}
-      description={typePurpose(type.code)}
-      headingRef={headingRef}
-      actions={<Badge variant={stateTone(type)}>{stateWord(type)}</Badge>}
-    >
+    <SettingsPage title={typeName(type.code)} description={typePurpose(type.code)} headingRef={headingRef}>
       <BackToList />
       <RecordSection title={t('notifications.facts.title', 'Where it stands')}>
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
@@ -633,7 +709,12 @@ export function NotificationTypeView({
           <Fact label={t('notifications.facts.timing', 'When it goes out')}>{timingWords(type)}</Fact>
           <Fact label={t('notifications.facts.template', 'Template')}>
             {type.template_name
-              ? `${type.template_name} (${type.template_language ?? ''})`
+              ? type.template_language
+                ? t('notifications.facts.templateIn', '{name}, {language}', {
+                    name: type.template_name,
+                    language: languageWords(type.template_language),
+                  })
+                : type.template_name
               : t('notifications.facts.noTemplate', 'Not set yet')}
           </Fact>
           <Fact label={t('notifications.facts.startAt', 'Sending from')}>
@@ -644,7 +725,11 @@ export function NotificationTypeView({
           <Fact label={t('notifications.facts.locations', 'Locations')}>
             {type.location_ids.length === 0
               ? t('notifications.facts.everyLocation', 'Every Location')
-              : t('notifications.facts.someLocations', '{count} chosen', { count: type.location_ids.length })}
+              : chosen.length > 0
+                ? listWords(chosen)
+                : t('notifications.facts.someLocations', '{count} chosen', {
+                    count: type.location_ids.length,
+                  })}
           </Fact>
         </dl>
       </RecordSection>
