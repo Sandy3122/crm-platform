@@ -9,6 +9,7 @@
 // C3 uses the real staff invite link (M1-16).
 import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { SESSION_IDLE_MS, SESSION_OVERALL_MS } from '../../src/platform/http/auth.ts';
 import {
@@ -19,8 +20,9 @@ import {
 } from '../../src/platform/identity/index.ts';
 import { createInviteService, type InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
-import { type ApiHarness, startApi } from '../support/api.ts';
+import { createAccess } from '../../src/platform/policy/index.ts';
+import { enqueue, type PermissionAtFence, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
+import { type ApiHarness, grantPermissions, startApi } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { addStaffMember, cookieFrom, OutboxMailer, post, testKeys } from '../support/identity.ts';
 
@@ -57,6 +59,30 @@ beforeAll(async () => {
     deadLetterOwner: 'tenant_admin',
     // No Membership check here on purpose: the platform worker re-checks before any handler runs, and
     // deliverIn re-checks again at the completion and delivery fence (PADR-074) before the handoff.
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
+        return { status: 'done' } as const;
+      });
+    },
+  });
+  // PADR-074 Decision 3, the permission half: a kind whose result is handed to the person who started it and whose
+  // route checked a permission to start it declares that permission, and the fence asks for it again.
+  registry.register({
+    name: 'test.permissioned_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
     handler: async (ctx) => {
       const { refId } = await ctx.details();
       return ctx.inTenant(async (tx) => {
@@ -502,6 +528,135 @@ describe('A2 C2 a job started before removal delivers nothing', () => {
     slowProceed?.();
     await pool.stop();
     expect(outcomes).toEqual(['withheld']); // not 'done': the metrics must match the database state
+  });
+});
+
+describe('A2 C2 the fence re-checks the permission too, not only the Membership (PADR-074 Decision 3)', () => {
+  // The real enforcement point, bound to the real permission catalogue: these tests prove the wiring the worker
+  // uses (src/app/worker.ts), not a stand-in. The work queue never reads grants itself.
+  const catalogue = buildPermissionCatalogue();
+  const realCheck: PermissionAtFence = (tx, membershipId, permission) =>
+    createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(permission);
+
+  const arm = async (tenantId: string, membershipId: string, ref: string) => {
+    await t.db.withTenant(tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.permissioned_export',
+        correlationId: ref,
+        refId: ref,
+        membershipId,
+      }),
+    );
+  };
+  const run = async (ref: string, holdsPermission?: PermissionAtFence) => {
+    const claimed = await new WorkerPool(t.db, registry, clock, {
+      pool: 'd',
+      workerId: `perm-${ref.slice(-4)}`,
+      concurrency: 1,
+      ...(holdsPermission ? { holdsPermission } : {}),
+    }).runOnce();
+    return claimed;
+  };
+  const itemOf = (tenantId: string, ref: string) =>
+    t.db.withTenant(tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.work_item')
+        .select(['state', 'last_error_code'])
+        .where('ref_id', '=', ref)
+        .executeTakeFirstOrThrow(),
+    );
+
+  it('the person still holding the permission gets the result; the work runs and the item is done', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await arm(A.tenantId, m.membershipId, ref);
+    expect((await run(ref, realCheck)).map((c) => c.kind)).toContain('test.permissioned_export');
+    expect(delivered).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('the right taken away while the handler ran holds the result back: withheld, permission_removed, and the handler still ran', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await arm(A.tenantId, m.membershipId, ref);
+    // the role assignment goes before the item runs: the Membership stays ACTIVE, only the right is gone
+    await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.deleteFrom('iam.role_assignment').where('membership_id', '=', m.membershipId).execute(),
+    );
+    expect((await run(ref, realCheck)).map((c) => c.kind)).toContain('test.permissioned_export');
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+    // the Membership itself is untouched, so this withholding is about the permission and nothing else
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => isMembershipActive(tx, m.membershipId, clock.now())),
+    ).toBe(true);
+  });
+
+  it('a person who never held the permission is held back the same way (the fence is not only about a change)', async () => {
+    const m = await newMember(A.tenantId);
+    const ref = uuidv7();
+    await arm(A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  it('a deployment that wired no permission check withholds rather than delivers: the fence fails closed', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await arm(A.tenantId, m.membershipId, ref);
+    await run(ref); // no holdsPermission at all
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_check_missing',
+    });
+  });
+
+  it("the same permission granted in ANOTHER tenant counts for nothing: the fence reads the item's own tenant", async () => {
+    const m = await newMember(A.tenantId);
+    const other = await newMember(B.tenantId);
+    // B's member holds it; A's does not. The ids differ, and the grant is in B's rows.
+    await grantPermissions(t.db, B.tenantId, { kind: 'membership', id: other.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await arm(A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+    // and B's own item, armed for the member who does hold it, is delivered
+    const good = uuidv7();
+    await arm(B.tenantId, other.membershipId, good);
+    await run(good, realCheck);
+    expect(delivered).toContain(good);
+    expect(await itemOf(B.tenantId, good)).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('a kind that declares no permission is untouched by any of this, wired or not', async () => {
+    const m = await newMember(A.tenantId);
+    const ref = uuidv7();
+    await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: 'test.user_export',
+        correlationId: ref,
+        refId: ref,
+        membershipId: m.membershipId,
+      }),
+    );
+    await run(ref, realCheck); // the member holds nothing, and it still delivers
+    expect(delivered).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
   });
 });
 

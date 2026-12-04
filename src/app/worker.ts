@@ -39,6 +39,7 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { createAccess } from '../platform/policy/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
@@ -227,7 +228,21 @@ if (import.meta.main) {
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
   });
-  const workers = startWorkers(db, runtime, systemClock, { workerId: randomUUID(), log });
+  // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
+  // who started a work item still holds the permission its kind declares. Built here, at the composition root,
+  // because only here is this deployment's permission catalogue known; the work queue itself never reads grants.
+  const fencePermissions = buildPermissionCatalogue();
+  const workers = startWorkers(db, runtime, systemClock, {
+    workerId: randomUUID(),
+    log,
+    holdsPermission: (tx, membershipId, permission) =>
+      createAccess({
+        tx,
+        catalogue: fencePermissions,
+        actor: { kind: 'membership', id: membershipId },
+        clock: systemClock,
+      }).can(permission),
+  });
   log.info('worker.started');
 
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would

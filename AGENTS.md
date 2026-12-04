@@ -148,11 +148,52 @@ node tools/knowledge/build-index.ts  # regenerate PADR_LOCATOR and DOC_MAP after
 
 1. `npm run ci` passes. Nothing is marked done on a red gate.
 2. New tables, routes, work kinds, exports, rollups, search paths and feed consumers add isolation tests.
+   Everything else follows "What we test, and what we do not" below: test what can hurt, not every small thing.
 3. Migrations are expand/contract in `migrations/current.sql`; committed migrations are never edited.
 4. Proof results go to `docs/status/PROOFS.md` with evidence; a proof is PASS only when every criterion has a
    passing test. Development is never READY while a list (a) proof fails or a critical gap is open.
 5. The task file and `docs/status/STAGE17.md` are updated; the commit says what changed and why. No force-push,
    no skipped hooks. Changes to `tools/checks/`, CI or `infra/` need the owner's approval.
+
+## What we test, and what we do not (owner's standing instruction, 2026-12-04)
+
+The owner's words: test big and crucial functionality, not every small thing. This rule is binding on every agent
+and replaces any habit of writing a test per detail. It is about the tests we WRITE from now on; it never means
+weakening a release gate, skipping a hook, or deleting an existing test as part of an ordinary task.
+
+**The question is what the change DOES, not which file it is in** (owner, 2026-12-04). A small change gets no test
+even inside a crucial module: a button, a label, a style, a copy or wording change, a rename, a moved field, a config
+value, a screen that only draws what an answer already carries. A change is "small" when the worst case is that it
+looks or reads wrong. Write no test for those, and do not re-run a whole gate for them either.
+
+The other side holds just as firmly: when the change touches **security, permissions, tenant isolation, Unite or any
+external system, or a message that reaches a patient**, it gets its tests AND they must be green before the task is
+called done. No "known red", no "fix it next task", no proof marked PASS on a failing criterion.
+
+**Always test, no exceptions** (these are the things that hurt a real person or a real clinic):
+- tenant isolation and permissions on anything new that reads or writes tenant data;
+- anything that sends a message to a patient, or decides NOT to send one (the send path, the gates, the holds);
+- money, patient safety, data loss, silent failure, and anything an external system (Unite, WhatsApp, Meta) drives;
+- migrations, the work queue's fencing and completion, and the one-path-per-concern helpers;
+- the proofs A1-A11 and B1-B13: they are release gates and regression tests, and they stay.
+
+**Test once, and move on** — one test that it works, one that it refuses the wrong caller:
+- a new route, a new work kind, a new action, a new screen. Two tests, not twenty.
+
+**Do not write tests for** (if the only thing that can break is how it looks or reads, no test):
+- wording, labels, copy, placeholder text, "the button says Saving...";
+- light, dark and right-to-left repeated per screen: ONE sample screen proves the theme and the direction;
+- an accessibility re-check per state per theme per direction: one per screen, light and left-to-right, is enough;
+- loading spinners, empty-state prose, hover and focus styling, counts and orderings a reader can see at a glance.
+
+**Budgets, so this cannot creep back:** a UI screen gets at most 10 browser tests; a backend module's suite is sized
+to its risk, not to its surface. A task that wants more says why in one line in its task file.
+
+**Why the numbers mattered** (measured 2026-12-04 on M6's branch): the browser gate was 2,182 tests and 31 minutes,
+of which 783 were the same screens re-checked in light, dark and right-to-left, 365 were repeat accessibility checks
+and 487 checked wording. The backend suite was 4,637 tests in 134 seconds. The two defects that would have reached
+patients - the Unite sweep taking twelve hours of real bookings in silently, and the cancellation starter wired to an
+event Unite never sends - were caught by tests in the "always test" list above, not by any of the three groups cut.
 
 ## Working with other agents
 

@@ -216,6 +216,14 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
   return [];
 }
 
+/**
+ * PADR-074 Decision 3: the delivery fence asks this whether the person who started the item still holds the
+ * permission its kind declares. The composition root builds it from the ONE enforcement point
+ * (`createAccess(...).can`) bound to that deployment's permission catalogue, so the work queue never reads roles or
+ * grants itself. Not wired, a kind that declares `deliverPermission` withholds its result rather than delivering it.
+ */
+export type PermissionAtFence = (tx: TenantTx, membershipId: string, permission: string) => Promise<boolean>;
+
 export interface WorkerPoolOptions {
   pool: Pool;
   workerId: string;
@@ -229,14 +237,16 @@ export interface WorkerPoolOptions {
   onOutcome?: (item: ClaimedItem, outcome: Outcome | { status: 'fenced' }) => void;
   /** called for every claimed item (claim-latency metric) */
   onClaim?: (item: ClaimedItem) => void;
+  /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
+  holdsPermission?: PermissionAtFence;
 }
 
 export class WorkerPool {
   readonly #db: Database;
   readonly #registry: WorkRegistry;
   readonly #clock: Clock;
-  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome' | 'onClaim'>> &
-    Pick<WorkerPoolOptions, 'onOutcome' | 'onClaim'>;
+  readonly #o: Required<Omit<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>> &
+    Pick<WorkerPoolOptions, 'onOutcome' | 'onClaim' | 'holdsPermission'>;
   readonly #inFlight = new Set<Promise<void>>();
   #running = false;
   #abandoned = false;
@@ -375,9 +385,27 @@ export class WorkerPool {
         if (locked === undefined) throw new FencedOut(item.id, item.attempt);
         // Lock the Membership row too (if any), so a removal racing this delivery either already
         // committed (seen below) or is serialized to wait for this transaction (PADR-074).
-        const stillOk =
+        const membershipOk =
           locked.membership_id === null ||
           (await isMembershipActive(tx, locked.membership_id, now2, { lock: true }));
+        // PADR-074 Decision 3, the permission half: the right that let this person start the work must still be
+        // held when its result is handed over. A kind that hands nothing to a person declares no permission, and a
+        // system item (no Membership) has nobody to check. Asked through the one enforcement point, which the
+        // composition root wires in: unwired, a kind that declares one fails closed rather than delivering.
+        const permission = kind.deliverPermission;
+        let withheldBecause: 'membership_removed' | 'permission_removed' | 'permission_check_missing' =
+          'membership_removed';
+        let permissionOk = true;
+        if (membershipOk && permission !== undefined && locked.membership_id !== null) {
+          if (this.#o.holdsPermission === undefined) {
+            permissionOk = false;
+            withheldBecause = 'permission_check_missing';
+          } else if (!(await this.#o.holdsPermission(tx, locked.membership_id, permission))) {
+            permissionOk = false;
+            withheldBecause = 'permission_removed';
+          }
+        }
+        const stillOk = membershipOk && permissionOk;
         if (stillOk) {
           await deliver();
           const u = await tx.db
@@ -398,7 +426,7 @@ export class WorkerPool {
               state: 'withheld',
               finished_at: now2,
               lease_until: null,
-              last_error_code: 'membership_removed',
+              last_error_code: withheldBecause,
             })
             .where('id', '=', item.id)
             .where('attempt', '=', item.attempt)
