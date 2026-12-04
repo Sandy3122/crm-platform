@@ -408,6 +408,20 @@ export function emittedEventsOf(
   return [...out];
 }
 
+/**
+ * The platform's own namespace for workflow names. The system workflow behind each standard message is named
+ * `notification:<code>` (M6-12), and a name is unique per tenant, so a tenant workflow in this namespace would make
+ * the switch-on of that standard message fail on the unique index - a database error, not an answer - and the
+ * automations list would show two rows with the same name and no way to tell them apart.
+ */
+export const SYSTEM_WORKFLOW_NAME_PREFIX = 'notification:';
+
+/** Refused where the name is chosen, which is where it can still be changed. Both doors that take a name call this. */
+export function assertNameAllowed(name: string): void {
+  if (name.trim().toLowerCase().startsWith(SYSTEM_WORKFLOW_NAME_PREFIX))
+    throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'name_reserved' }] });
+}
+
 export async function publishWorkflow(
   tx: TenantTx,
   deps: {
@@ -426,6 +440,7 @@ export async function publishWorkflow(
   await deps.access.require('workflows.publish');
   // a workflow that may start from another workflow's action needs its own permission (PADR-051 layer 1)
   if (chained) await deps.access.require('workflows.publish_chained');
+  assertNameAllowed(input.name);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   // the escalation rule (PADR-051 05d 135): the publisher holds every permission the actions need, tenant-wide
   await assertPublisherMayPublish(
