@@ -160,6 +160,32 @@ describe('M6-08: a removed publisher is said to the administrators', () => {
     );
     // the other tenant was not touched
     expect(await titles(other.tenantId)).toHaveLength(0);
+    // WHICH automation, on the record an administrator can follow: the Task carries a fixed code and no name, so the
+    // workflow id is in the audit trail beside that workflow's own publish (isolation audit 2026-12-04, finding L3)
+    const trail = await t.db.withTenant(
+      tenant.tenantId,
+      async (tx) =>
+        (
+          await sql<{ entity_id: string; entity_type: string; data: Record<string, unknown> }>`
+          select entity_id, entity_type, data from platform.audit_log
+           where action = 'automation.publisher_removed' order by entity_id`.execute(tx.db)
+        ).rows,
+    );
+    expect(trail.map((r) => r.entity_id).sort()).toEqual([live, held].sort());
+    expect(trail.every((r) => r.entity_type === 'workflow')).toBe(true);
+    expect(trail.every((r) => r.data?.membership_id === gone)).toBe(true);
+    // the other tenant has none of it
+    expect(
+      await t.db.withTenant(
+        other.tenantId,
+        async (tx) =>
+          (
+            await sql<{ n: string }>`select count(*)::text n from platform.audit_log
+                                      where action = 'automation.publisher_removed'`.execute(tx.db)
+          ).rows[0]?.n,
+      ),
+    ).toBe('0');
+
     // the same removal applied again is the same notice: one Task per workflow, not two
     await t.db.withTenant(tenant.tenantId, (tx) =>
       notice(tx, { membershipId: gone, correlationId: uuidv7() }),

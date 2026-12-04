@@ -7,6 +7,7 @@
 // module's own read (`liveWorkflowsPublishedBy`) and the Task module's admin alert
 // (`.dependency-cruiser.cjs` platform-does-not-import-modules). The member route takes it as one optional port.
 import { createTask, type TaskCtx } from '../modules/task/index.ts';
+import { audit } from '../platform/audit/index.ts';
 import { liveWorkflowsPublishedBy } from '../platform/automation/reads.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { TenantTx } from '../platform/db/index.ts';
@@ -42,6 +43,22 @@ export function publisherRemovedNotices(deps: { clock: Clock; registry: WorkRegi
           executionKey: `wf_publisher_gone:${workflowId}:${a.membershipId}`,
         },
       );
+      // WHICH automation, on the record an administrator can follow. The Task itself carries a fixed code and no
+      // name (PADR-053), and `task.task` has no column for a workflow - only for a workflow RUN, and this notice is
+      // about the workflow, not a run of it. So the reference goes in the audit trail, where the publish, pause and
+      // resume of the same workflow already are: an administrator reading "the publisher of this automation is gone"
+      // can see it next to the publish it answers. A workflow id and a Membership id are ids, not personal data.
+      // Giving `task.task` its own workflow column needs a migration slot and is the owner's decision (isolation
+      // audit of M6, 2026-12-04, finding L3).
+      await audit(tx, {
+        actorType: 'system',
+        actorId: null,
+        action: 'automation.publisher_removed',
+        entityType: 'workflow',
+        entityId: workflowId,
+        correlationId: a.correlationId,
+        data: { membership_id: a.membershipId },
+      });
     }
   };
 }
