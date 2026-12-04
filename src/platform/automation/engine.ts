@@ -228,6 +228,8 @@ interface EventRow {
 }
 
 const ISO = (d: Date) => d.toISOString();
+/** The day a notice belongs to, so a notice raised once a day has one key a day (UTC: the platform clock). */
+const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
 const GUARDS = BUILT_IN_GUARDS;
 const ANCHORS: readonly string[] = ['booking.starts_at'];
@@ -690,6 +692,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             ref_id: wf.id,
             count: ev.chain_depth,
           });
+          await deps.notify?.(tx, {
+            code: 'automation.run_blocked',
+            workflowId: wf.id,
+            runId: blocked.rows[0].id,
+            correlationId: ev.correlation_id,
+            key: `wf_run_blocked:${wf.id}:chain_depth_exceeded:${DAY_KEY(now)}`,
+            data: { reason: 'chain_depth_exceeded', depth: ev.chain_depth },
+          });
         }
         continue;
       }
@@ -919,6 +929,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               reason_code: verdict.blocked,
               ref_id: wf.id,
               count: i,
+            });
+            // M6-04's open half: a run that stopped because a condition could not be judged is a run that will
+            // never send what the clinic set it up to send, so a PERSON has to know. A blocked condition is a SETUP
+            // problem, the same for every run of that workflow, so the notice is raised once a DAY per workflow and
+            // reason, not once per run: a workflow that blocks on every visit must not bury the front desk in
+            // Tasks. The reason code only: a step id is a value a tenant typed.
+            await deps.notify?.(tx, {
+              code: 'automation.run_blocked',
+              workflowId: wf.id,
+              runId: run.id,
+              correlationId: run.correlation_id,
+              key: `wf_run_blocked:${wf.id}:${verdict.blocked}:${DAY_KEY(now)}`,
+              data: { reason: verdict.blocked },
             });
             return done();
           }
