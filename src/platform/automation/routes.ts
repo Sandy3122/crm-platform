@@ -374,8 +374,10 @@ export function registerWorkflowRoutes(
     '/v1/workflows/:id/publish',
     {
       schema: {
+        // `'null'` as well as `'object'`: the contract says the body is optional (`required: false`), and a POST
+        // with no body at all reaches the validator as nothing, which a bare `type: 'object'` refuses with 400
         body: {
-          type: 'object',
+          type: ['object', 'null'],
           additionalProperties: false,
           properties: { cancel_in_flight: { type: 'boolean' } },
         },
@@ -526,7 +528,9 @@ export function registerWorkflowRoutes(
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
         const n = Number(req.params.version);
-        if (!Number.isInteger(n) || n < 1) throw new ProblemError('not_found');
+        // INT_MAX: anything larger is not a version this database could hold, so it is an unknown one, not a
+        // server error (the column is an int)
+        if (!Number.isInteger(n) || n < 1 || n > 2_147_483_647) throw new ProblemError('not_found');
         const v = await getWorkflowVersion(p.tx, w.id, n);
         if (!v) throw new ProblemError('not_found');
         return {
