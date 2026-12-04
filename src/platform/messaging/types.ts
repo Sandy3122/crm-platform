@@ -31,6 +31,14 @@ export type OutboundContent =
       readonly templateName: string;
       readonly language: string;
       readonly bodyValues: Readonly<Record<string, string>>;
+      /**
+       * The payload of each quick-reply button of the template, in the template's own button order (M6-13, PADR-065).
+       * Each one is a CODE OF OURS: the inbound path acts on the code a tap returns and never on what the person
+       * typed, so a reply can never be guessed at from free text. Absent (the normal case): the buttons, if the
+       * template has any, carry whatever the template itself set. An adapter without `quickReplyPayloads` sends none:
+       * the buttons still appear, and a tap on one then does nothing but land on the staff thread.
+       */
+      readonly buttonPayloads?: readonly string[];
     };
 
 export interface SendRequest {
@@ -138,6 +146,11 @@ export type RateLimitObserver = (snapshot: RateLimitSnapshot) => void;
 export interface ChannelCapabilities {
   /** A send, or a consent mirror, to a `provider_user` contact. Gallabox documents only phone numbers (facts file, sections 3 and 11). */
   readonly providerUserRecipients: boolean;
+  /**
+   * A template send can carry a payload per quick-reply button (M6-13). Absent is false: the send path then drops the
+   * payloads instead of guessing a wire shape, so confirm-by-reply is simply off on that adapter.
+   */
+  readonly quickReplyPayloads?: boolean;
 }
 
 export interface MessagingChannel {

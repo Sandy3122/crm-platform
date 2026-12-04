@@ -101,7 +101,7 @@ export function createSimulatedChannel(opts: {
     if (failAll === undefined) return;
     throw new MessagingError(failAll === 'outcome_unknown' && !isSend ? 'unavailable' : failAll);
   };
-  const capabilities: ChannelCapabilities = { providerUserRecipients: true };
+  const capabilities: ChannelCapabilities = { providerUserRecipients: true, quickReplyPayloads: true };
 
   const channel: MessagingChannel = {
     provider: 'simulator',

@@ -42,6 +42,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const DIGITS = /^[1-9][0-9]{6,14}$/;
 const MAX_ANSWER_BYTES = 1_048_576; // no documented answer is larger; a bigger one is refused
 const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
+/** WhatsApp's own limit for a quick-reply button payload. */
+const BUTTON_PAYLOAD_MAX = 128;
 
 export interface GallaboxCredentials {
   readonly apiKey: string;
@@ -129,7 +131,11 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     }
   };
 
-  const capabilities: ChannelCapabilities = { providerUserRecipients: false };
+  // `quickReplyPayloads`: the documented send takes "button values" on a template (facts file section 3), but the
+  // field name of a quick-reply payload is NOT in the documentation. The shape below is an ASSUMPTION to confirm on
+  // the first real call; it is sent only for a send that asks for confirm buttons (M6-13), which a tenant switches on
+  // deliberately, so an ordinary reminder can never be refused by it.
+  const capabilities: ChannelCapabilities = { providerUserRecipients: false, quickReplyPayloads: true };
 
   /** One HTTP call. Returns the parsed JSON (never kept by the caller) or throws a MessagingError. */
   async function call(method: string, path: string, o: CallOptions = {}): Promise<unknown> {
@@ -364,9 +370,19 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         const t = request.content;
         if (t.templateName.length === 0) throw new MessagingError('invalid_request');
         // Gallabox addresses a template by name alone; the language is checked against the registry by the send path
+        const buttons = t.buttonPayloads ?? [];
+        if (buttons.some((b) => b.length === 0 || b.length > BUTTON_PAYLOAD_MAX))
+          throw new MessagingError('invalid_request');
         whatsapp = {
           type: 'template',
-          template: { templateName: t.templateName, bodyValues: { ...t.bodyValues } },
+          template: {
+            templateName: t.templateName,
+            bodyValues: { ...t.bodyValues },
+            // one entry per quick-reply button, keyed by its 1-based position in the template
+            ...(buttons.length > 0
+              ? { buttonValues: Object.fromEntries(buttons.map((b, i) => [String(i + 1), b])) }
+              : {}),
+          },
         };
       }
       const answer = await call('POST', '/devapi/messages/whatsapp', {
