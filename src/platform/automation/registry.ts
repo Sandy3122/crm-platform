@@ -124,6 +124,13 @@ export interface ActionDef {
 export type ActionPool = 'a' | 'b';
 
 /**
+ * The guards the ENGINE itself implements, which every step may name without a module registering anything. They
+ * live here, beside the registered ones, because two places that list guards drift apart: `validateDefinition`
+ * refused a guard the catalogue route offered, and the builder's guard picker showed guards no step could use.
+ */
+export const BUILT_IN_GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
+
+/**
  * A guard a module adds to the catalogue (A4 (a)): checked again just before a step's action runs, inside the run's
  * transaction. `true` lets the step run; `false` exits the run with reason `guard_failed`. The engine passes the
  * run's own record (for example a booking); the guard reads what it needs through its module.
@@ -206,6 +213,11 @@ export class AutomationRegistry {
 
   guard(name: string): GuardDef | undefined {
     return this.#guards.get(name);
+  }
+
+  /** Every guard a step may name: the engine's own, plus the ones modules registered. Sorted, for the catalogue. */
+  guardNames(): string[] {
+    return [...new Set([...BUILT_IN_GUARDS, ...this.#guards.keys()])].sort();
   }
 
   registerTrigger(def: TriggerDef): this {

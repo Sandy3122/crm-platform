@@ -27,7 +27,13 @@ import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
-import { ACTION_KINDS, type ActionKind, type ActionResult, type AutomationRegistry } from './registry.ts';
+import {
+  ACTION_KINDS,
+  type ActionKind,
+  type ActionResult,
+  type AutomationRegistry,
+  BUILT_IN_GUARDS,
+} from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
 import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
 
@@ -223,7 +229,7 @@ interface EventRow {
 
 const ISO = (d: Date) => d.toISOString();
 
-const GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
+const GUARDS = BUILT_IN_GUARDS;
 const ANCHORS: readonly string[] = ['booking.starts_at'];
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;

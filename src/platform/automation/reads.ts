@@ -335,6 +335,9 @@ export function catalogueOf(automation: AutomationRegistry): Catalogue {
     permissions: [...a.permissions],
     entityTypes: [...(a.entityTypes ?? [])],
   }));
-  const guards = [...new Set(automation.actions().flatMap((a) => [...(a.guards ?? [])]))].sort();
+  // the guards a STEP may name (the engine's own plus the registered ones), not the guards the actions declare
+  // for themselves: a step named `record_state` was refused at publish as unknown, and `booking_active`,
+  // `not_rebooked` and the Contact guards were missing from the list the builder's guard picker reads
+  const guards = automation.guardNames();
   return { triggers: triggers.sort(byName), actions: actions.sort(byName), guards };
 }
