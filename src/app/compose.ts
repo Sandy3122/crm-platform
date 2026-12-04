@@ -105,6 +105,7 @@ import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
+import { publisherRemovedNotices } from './publisher-removed.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
 import { registerMessagingCheckPorts } from './template-ports.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
@@ -284,6 +285,8 @@ export function composeRuntime(
   // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
   // runaway or throttled workflow is something a person is actually told about
   runtime.notices.notify = engineNoticeTasks({ clock, registry });
+  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running
+  runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
@@ -349,6 +352,9 @@ export function composeApi(deps: {
     permissions,
     // the queues the modules own (the platform's own are built in)
     reports: { queueSources: [unresolvedIdentityQueue] },
+    // M6-08: removing a Membership leaves the automations that person published running, and tells the tenant's
+    // administrators so, because the publish escalation rule is checked again at every resume
+    publisherRemoved: runtime.notices.publisherRemoved,
     ...(deps.identity ? { identity: deps.identity } : {}),
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
     ...(config.meta
