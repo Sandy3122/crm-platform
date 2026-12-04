@@ -96,6 +96,58 @@ Meta proof waits for the platform's Meta app (TASKS-M5 item 3) and the WhatsApp 
 | M5 five runs and the privacy scan (M5-10, 2026-11-28) | PASS | `npx vitest run test/proofs/a10-*.test.ts test/proofs/a1-m5-*.test.ts test/privacy-scan.test.ts test/m5-simulated-day.test.ts test/m5-composition.test.ts test/leadads-page-health.test.ts test/hosted-answers-purge*.test.ts --maxWorkers=3` five times in a row: 18 files, 267 tests passed every time. The privacy scan of the full run (`node tools/checks/privacy-scan.ts`): OK for the app log, metrics, traces and errors; **postgres and keycloak were not covered** in this environment. The exit demo scans every table and every log line for the Page token, phones, e-mails and answer text (none found) |
 | A10 isolation: stored payloads cannot be rewritten by the app | PASS | `test/proofs/a10-inbound-pipeline.test.ts`; red for a few hours on this branch (block 13e granted a payload update), fixed by keeping website answers in `inbound.hosted_submission` |
 
+### A4 — every criterion and every named gap, with the test that proves it (M6-19, 2026-12-04)
+
+The engine now runs on product code: production registers eight triggers (`src/app/workflow-triggers.ts`), the
+actions are real, and the five notification types are protected system workflows. This table names, for every A4
+criterion of `claude/14:46` and every gap (a) to (k) recorded in this file's A4 row, the test that proves it.
+
+| A4 criterion | Proved by |
+|---|---|
+| (1) A reschedule moves the anchored reminder: later, earlier, by a CRM or a sync change, by the consumer or at wake-up, a reschedule while the timer is claimed, a cancelled visit and a visit already started send nothing, a follow-up after the visit is sent | `a4-workflow` A4.1 (6 tests), A4.1b ("adds a timer for the new slot"), A4.1c (2 tests) |
+| (2) Cancel-and-recreate: the grace hold, `linkRebooking`, the run exits `rebooked` and sends nothing; without a rebooking it fires once after the hold; a CRM cancel fires at once | `a4-workflow` A4.2 (5 tests), A4.2b (3 tests, the missing-appointment hold) |
+| (3) Restore, migration, import and `parameter_change` start nothing; a no-op write emits nothing; one event delivered twice starts one run; a replayed Idempotency-Key emits one event; the database refuses a second run per (version, event) and a second waiting run per record | `a4-workflow` A4.3 (4 tests); on PRODUCTION code `workflow-triggers-production` (one test per origin, each checking the bus, `createContact`, a raw insert and that no run starts) |
+| (4) Two workflows that feed each other: B never starts (the origin rule) | `a4-workflow` A4.4 |
+| (5) A chain of five opted-in workflows runs depths 0 to 3; a chained publish needs `workflows.publish_chained`; a loop is refused at publish | `a4-workflow` A4.5 (6 tests), A4.5e (the depth-limited run is a `blocked` run with its reason) |
+| (6) The breaker pauses a runaway workflow after the cap, starts nothing more, stores the state and reason; after 7 days the limit is 10x the busiest hour with the cap as a floor | `a4-workflow` A4.6 (2 tests); `workflow-loop-protection` (7 tests: the soft warning once an hour, the hard pause, one tenant's flood never touching another's) |
+| (7) A step that crashes after the vendor accepted it is retried with the same execution key: two attempts, one key, one delivery, one log row; a work item redelivered after commit sends nothing | `a4-workflow` A4.7 (2 tests); `workflow-steps-as-work` (the three crash points and the worker that died after the provider took the message) |
+| (8) Both work kinds declare every PADR-049 field; the registries refuse a missing guard, expiry or idempotency key and a restore trigger; publish refuses an unknown trigger, an action outside the catalogue and one no module registered; publish needs `workflows.publish`; definitions are validated field by field; another tenant's workflows, runs, log and booking links answer like unknown ones | `a4-workflow` A4.8 (3 tests), the publish test of A4.7, the two isolation blocks and the publish-audit test; `task-automation` (the registry sweep, each rule broken on purpose); on the API `workflow-api` (43 tests, the four permissions and byte-identical 404s) |
+
+| Gap in the A4 row | State today | Proved by |
+|---|---|---|
+| (a) a guard catalogue beyond `booking_active` and `not_rebooked` | PART — the `condition` step is real (custom fields, business hours across two DST packs), a condition that cannot be judged stops the run fail-closed AND now reaches a person (one notice a day per workflow and reason, 2026-12-04); the Contact guards are registered; `consent` and `template_usable` are enforced inside messaging, and the missing-appointment hold is inline in the engine, not a guard | `workflow-conditions` (28), `a4-workflow` A4.10, `task-automation`, `workflow-tag-action` (the `contact_tag` condition), `workflow-send-message` (consent, template) |
+| (b) version compare: a late event for a changed record | CLOSED for the policy — every trigger declares `onLateEvent`; a creator starts, a transition skips | `a4-workflow` A4.9 (the late-event tests, including 9 against 10 and across entity types); on PRODUCTION code `workflow-triggers-production` (one test per trigger, each with a control) |
+| (c) held runs lost on pause; no resume, draft, archive, re-publish | CLOSED — pause HOLDS waiting runs, resume re-evaluates each, archive exits them, re-publish keeps runs on their own version | `a4-workflow` A4.9 pause/resume block (5), archive, re-publish, cancel-in-flight, and the breaker-trip resume; `workflow-lifecycle` (7) |
+| (d) `drop_after` per trigger only, not per step | CLOSED — a step has its own `dropAfterMs` that can only shorten the run's deadline; a late step is dropped, recorded `expired`, never sent late | `workflow-steps-as-work` |
+| (e) a run over the chain-depth limit was silent; the cycle check trusted the declared `emits` | CLOSED — the run is recorded and logged, and `emits` is required on every action, so a loop through two registered actions is refused even when the definition declares none | `a4-workflow` A4.5e, A4.5 "refuses a loop between registered actions" and "between TWO workflows" |
+| (f) breaker trips not audited or alerted; the `05e` 12.1 per-conversation caps not built | CLOSED — the trip is audited once, a soft line warns once an hour, the notice reaches a person as one `admin_alert` Task, and the per-conversation caps live in the one send path (PADR-088) | `workflow-loop-protection` (7), `m6-notice-wiring` (6), the cap block of `workflow-send-message` (7) |
+| (g) actions ran inline, not in the action's own pool; the attempt was not recorded before the provider call | CLOSED — every action declares its pool, a pool-a step is handed off with its execution key and deadline, and the attempt before the call is the messaging module's own `inbound.message_attempt` | `workflow-steps-as-work` (25) |
+| (h) publish had no audit, escalation check or PADR-022 quota | CLOSED — publish, pause, resume and breaker trips are audited; the publisher must hold every permission the actions declare and be able to read every field a condition names, at publish AND at resume; the monthly allowance has its counter, warnings, grace and hold; and a removed publisher's live automations are said to the administrators (2026-12-04) | `workflow-publish-permissions` (13), `workflow-conditions` (the field-read half, at publish and at resume), `workflow-history-usage` (11), `a4-workflow` publish audit, `m6-notice-wiring` (the publisher-removed sink and its Tasks), `members-api` (the route calls it) |
+| (i) attendee-level cancellation reason | **OPEN** — not modelled; the booking carries `rebooked_booking_id` only. No test claims it | — |
+| (j) no real messaging, task or field action | CLOSED — `send_message` through the one send path, `notify_staff`, `assign`, `create_task` with due dates in working days, and `tag_or_list` on Contact tags | `workflow-send-message` (29), `workflow-assign-notify-days` (20), `locale-working-days` (8), `workflow-tag-action` (33) |
+| (k) no retention job for runs and the action log | CLOSED — step lines at 90 days, finished runs and their action log at 13 months, per tenant, on the clock (PADR-084) | `workflow-history-usage` group R |
+
+**Still open after M6, named so it cannot be mistaken for done:** gap (i); related-record conditions; the guards
+`missing_in_external` and `contact_not_erased` as catalogue entries; anchors beyond `booking.starts_at`; waits
+"until an event with a timeout"; and the owner's at-most-once decision for a vendor that does not dedupe.
+Because gap (i) is open, **A4 stays PARTIAL and is not called PASS** (PADR-073).
+
+**Runs (M6-19, 2026-12-04, PostgreSQL 18 on port 54318, `--maxWorkers=2`):**
+
+| Proof | Run | Result |
+|---|---|---|
+| A4 | `npx vitest run test/proofs/a4-workflow.test.ts` five times in a row | 63 tests, 63 passed, every run (3.4-5.3 s each, no flake) |
+| A1 | `test/proofs/a1-tenant-isolation.test.ts`, `a1-m6-coverage.test.ts`, `a1-api.test.ts` | 108 tests with A3 and A5 in one run, all passed |
+| A3 | `test/proofs/a3-work-queue.test.ts` | in the same run, passed |
+| A5 | `test/proofs/a5-change-feed.test.ts` | in the same run, passed |
+| A11 | the twelve M6 suites plus `runtime`, `work-telemetry` and `a7-search` in ONE run with `TELEMETRY_CAPTURE_DIR`, then `npm run privacy:scan` | 339 tests passed; the scan read 185 app-log lines and 15 metric lines and found NO e-mail, phone, patient name, message text or search text. `traces`, `errors`, `postgres` and `keycloak` are still NOT COVERED in this environment, so A11's label does not change |
+
+Four defects the M6-20 demo found were fixed the same day and now have regression tests (`test/m6-simulated-day.test.ts`,
+`test/notification-types.test.ts`): a handed-off message was judged against the wrong seat state, so T7, T8, T9 and the
+cancellation notice could never reach a patient; a Unite attendance published no visit-scoped event, so T5 to T9 never
+started on the first customer's own Location; the backfill preview promised more than the backfill armed; and a tenant
+workflow named `notification:<code>` broke the switch-on with a database error.
+
 ## M1-20 re-run and labels (2026-11-12, PADR-073 points 3 and 6)
 
 Run on `main` at `543b828` plus the M1 work, PostgreSQL 18, 4 workers: `npx vitest run --maxWorkers=4` 92 files, 1381 tests
