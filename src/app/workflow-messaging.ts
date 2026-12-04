@@ -28,6 +28,7 @@ import type { ActionRequest } from '../platform/automation/engine.ts';
 import type { ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { sql, type TenantTx } from '../platform/db/index.ts';
+import { changePayload, confirmPayload } from '../platform/inbound/booking-reply.ts';
 import { canSendTemplate, getTemplate } from '../platform/inbound/index.ts';
 import { getLocationLocale, localDateTime } from '../platform/locale/index.ts';
 import { SEND_KIND, type SendPath } from '../platform/messaging/send.ts';
@@ -59,8 +60,13 @@ export function checkSendMessageParams(p: Readonly<Record<string, string>>): str
   // were cancelled before the notice goes out, so a send looking for active ones would find nobody.
   if (p.recipients !== undefined && p.recipients !== 'active' && p.recipients !== 'cancelled')
     return 'recipients_invalid';
+  // Confirm by reply (M6-13): `yes` puts a payload on the template's two quick-reply buttons ("Confirm" first,
+  // "Need to change" second), so a tap comes back as a code this platform acts on. Off unless asked for, and only
+  // for a transactional send: a marketing message never asks a patient to confirm a visit.
+  if (p.reply_buttons !== undefined && p.reply_buttons !== 'yes') return 'reply_buttons_invalid';
+  if (p.reply_buttons === 'yes' && p.category !== 'transactional') return 'reply_buttons_invalid';
   for (const [k, v] of Object.entries(p)) {
-    if (['template', 'language', 'category', 'recipients'].includes(k)) continue;
+    if (['template', 'language', 'category', 'recipients', 'reply_buttons'].includes(k)) continue;
     if (!k.startsWith(VAR_PREFIX) || k.length === VAR_PREFIX.length) return 'param_unknown';
     if (!FIELD.has(v)) return 'field_not_approved';
   }
@@ -171,7 +177,9 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
 
     const booking = await tx.db
       .selectFrom('platform.booking')
-      .select(['id', 'location_id', 'starts_at'])
+      // the version travels on the confirm buttons, so a tap on a reminder for a visit that has since moved is
+      // recognised as stale instead of confirming a time nobody told the patient about (M6-13)
+      .select(['id', 'location_id', 'starts_at', 'version'])
       .where('id', '=', req.run.entityId)
       .executeTakeFirst();
     if (!booking) throw new Error('booking_not_found'); // PADR-019: a missing record is an error
@@ -263,6 +271,9 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
       timeZone: locale.settings.timeZone,
       locationName: locationRow.name,
     };
+    // only a transactional send carries them (`checkSendMessageParams`), and a cancellation notice never does: there
+    // is nothing left to confirm
+    const replyButtons = req.params.reply_buttons === 'yes' && transactional;
     const mapping = Object.entries(req.params)
       .filter(([k]) => k.startsWith(VAR_PREFIX))
       .map(([k, v]) => [k.slice(VAR_PREFIX.length), v as ApprovedField] as const);
@@ -281,7 +292,20 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
         contactPointId: r.pointId,
         senderKey: r.digits,
         to: { kind: 'phone', digits: r.digits },
-        content: { kind: 'template', templateName: template, language, bodyValues },
+        content: {
+          kind: 'template',
+          templateName: template,
+          language,
+          bodyValues,
+          ...(replyButtons
+            ? {
+                buttonPayloads: [
+                  confirmPayload(r.attendeeId, booking.version),
+                  changePayload(r.attendeeId, booking.version),
+                ],
+              }
+            : {}),
+        },
         // the visit's start travels in the key: a visit moved before pool a sends is caught even when the step had no
         // wait before it (and so no anchor in its key)
         idempotencyKey: `${req.key}|${r.attendeeId}@${new Date(booking.starts_at).toISOString()}`,
