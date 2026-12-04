@@ -21,12 +21,20 @@ import {
 import { outcomeWord, readable, runLine, statusLine, statusWord, triggerWord } from './automations-words';
 
 const NAMES: SummaryNames = {
-  tagLabel: (id: string) => (id === 'tag-1' ? 'Needs a call' : null),
-  roleName: (id: string) => (id === 'role-1' ? 'Front desk' : null),
+  tagLabel: (id: string) => (id === 'tag-1' ? 'Needs a call' : undefined),
+  roleName: (id: string) => (id === 'role-1' ? 'Front desk' : undefined),
 };
 
-const WAIT = { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -86_400_000 };
-const TASK = {
+/** A definition as the API answers it; the tests also pass shapes a broken server could send. */
+const definition = (steps: unknown) => ({ steps }) as { steps: Record<string, unknown>[] };
+
+const WAIT: Record<string, unknown> = {
+  id: 'wait',
+  type: 'wait_anchor',
+  anchor: 'booking.starts_at',
+  offsetMs: -86_400_000,
+};
+const TASK: Record<string, unknown> = {
   id: 'task',
   type: 'action',
   action: 'create_task',
@@ -36,27 +44,27 @@ const TASK = {
 
 describe('reading and writing a definition', () => {
   it('reads the steps it knows and writes them back unchanged', () => {
-    const steps = readSteps({ steps: [WAIT, TASK] });
+    const steps = readSteps(definition([WAIT, TASK]));
     expect(steps).toHaveLength(2);
     expect(writeSteps(steps)).toEqual([WAIT, TASK]);
   });
 
   it('keeps a step it does not understand exactly as it came', () => {
     const future = { id: 'new', type: 'branch', kind: 'nobody_knows', extra: { deep: [1, 2] } };
-    const steps = readSteps({ steps: [WAIT, future] });
+    const steps = readSteps(definition([WAIT, future]));
     expect(steps[1]?.type).toBe('raw');
     expect(writeSteps(steps)[1]).toEqual(future);
   });
 
   it('an empty or broken definition reads as no steps, never as a crash', () => {
     expect(readSteps(undefined)).toEqual([]);
-    expect(readSteps({})).toEqual([]);
-    expect(readSteps({ steps: 'not a list' })).toEqual([]);
+    expect(readSteps(definition(undefined))).toEqual([]);
+    expect(readSteps(definition('not a list'))).toEqual([]);
   });
 });
 
 describe('the order', () => {
-  const steps = readSteps({ steps: [WAIT, TASK] });
+  const steps = readSteps(definition([WAIT, TASK]));
 
   it('moves a step and leaves the rest alone', () => {
     const moved = moveStep(steps, 0, 1);
@@ -71,7 +79,9 @@ describe('the order', () => {
 
   it('removes and replaces one step', () => {
     expect(removeStep(steps, 0).map((s) => s.id)).toEqual(['task']);
-    const changed = replaceStep(steps, 0, { ...(steps[0] as never), offsetMs: 0 } as never);
+    const first = steps[0];
+    if (!first || first.type !== 'wait_anchor') throw new Error('the first step is the wait');
+    const changed = replaceStep(steps, 0, { ...first, offsetMs: 0 });
     expect(writeSteps(changed)[0]).toMatchObject({ offsetMs: 0 });
   });
 
@@ -97,7 +107,7 @@ describe('words for the people who read the screen', () => {
   });
 
   it('says a step with its checks in one line, and names no code', () => {
-    const [wait, task] = readSteps({ steps: [WAIT, TASK] });
+    const [wait, task] = readSteps(definition([WAIT, TASK]));
     expect(stepLine(wait as never, NAMES)).toBe('Wait until 1 day before the visit starts');
     const line = stepLine(task as never, NAMES);
     expect(line).toContain('due in 24 hours');
@@ -118,9 +128,9 @@ describe('words for the people who read the screen', () => {
       ],
     })[0];
     expect(stepLine(tag as never, NAMES)).toContain('"Needs a call"');
-    const gone = readSteps({
-      steps: [{ id: 'a', type: 'action', action: 'assign', guards: [], params: { role_id: 'role-9' } }],
-    })[0];
+    const gone = readSteps(
+      definition([{ id: 'a', type: 'action', action: 'assign', guards: [], params: { role_id: 'role-9' } }]),
+    )[0];
     expect(stepLine(gone as never, NAMES)).toContain('a role that is gone');
   });
 
