@@ -71,6 +71,7 @@ const summarySchema = {
     'created_at',
     'has_draft',
     'draft_updated_at',
+    'system_type',
   ],
   properties: {
     id: { type: 'string' },
@@ -83,6 +84,7 @@ const summarySchema = {
     created_at: { type: 'string' },
     has_draft: { type: 'boolean' },
     draft_updated_at: { type: ['string', 'null'] },
+    system_type: { type: ['string', 'null'] },
   },
 } as const;
 
@@ -190,6 +192,7 @@ const presentSummary = (w: Awaited<ReturnType<typeof listWorkflows>>[number]) =>
   created_at: w.createdAt.toISOString(),
   has_draft: w.hasDraft,
   draft_updated_at: w.draftUpdatedAt?.toISOString() ?? null,
+  system_type: w.systemType,
 });
 
 const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number]) => ({

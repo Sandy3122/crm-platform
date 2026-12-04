@@ -24,6 +24,11 @@ export interface WorkflowSummary {
   /** whether there is a draft waiting to be published, and when it was last touched */
   hasDraft: boolean;
   draftUpdatedAt: Date | null;
+  /**
+   * Which notification type this workflow IS (M6-12), or null for an ordinary tenant workflow. A protected system
+   * workflow is read like any other but can only be changed on the notification-type routes.
+   */
+  systemType: string | null;
 }
 
 export interface WorkflowDetail extends WorkflowSummary {
@@ -78,6 +83,7 @@ const toSummary = (r: {
   created_at: Date | string;
   draft_trigger_event: string | null;
   draft_updated_at: Date | string | null;
+  system_type: string | null;
 }): WorkflowSummary => ({
   id: r.id,
   name: r.name,
@@ -89,6 +95,7 @@ const toSummary = (r: {
   createdAt: asDate(r.created_at),
   hasDraft: r.draft_trigger_event !== null,
   draftUpdatedAt: r.draft_updated_at === null ? null : asDate(r.draft_updated_at),
+  systemType: r.system_type,
 });
 
 const SUMMARY_COLUMNS = [
@@ -102,6 +109,7 @@ const SUMMARY_COLUMNS = [
   'created_at',
   'draft_trigger_event',
   'draft_updated_at',
+  'system_type',
 ] as const;
 
 /** A page of this tenant's workflows in id order, newest id last (uuidv7, so id order is creation order). */
