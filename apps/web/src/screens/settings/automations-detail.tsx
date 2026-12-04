@@ -1,0 +1,391 @@
+// One automation (M6-16): what starts it, what state it is in, its published versions, and the history of its runs.
+// Opened from the list as `?workflow=<id>` (an id and nothing else in the address).
+//
+// What is NOT shown here, on purpose: nothing a run is about. A run carries the id of a record and the codes of what
+// happened, and that is all the page shows - no name, no number, no message text (PADR-043, 059). The record
+// behind a run is reached by its own screen, where the permission for it is checked.
+//
+// Designed states: loading, not found (404: the automation is gone or belongs to someone else), not permitted (403),
+// error with a retry, empty run history, and a banner when the safety limit paused it.
+import { ArrowLeft, Pause, Play, Trash2 } from 'lucide-react';
+import { type Ref, useState } from 'react';
+import { Link } from 'react-router';
+import { RecordSection } from '@/components/patterns/record-page';
+import { LoadingState } from '@/components/patterns/states';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Select, SelectItem } from '@/components/ui/select';
+import { toast } from '@/components/ui/toast';
+import { formatDateTime } from '@/lib/format';
+import { ConfirmDialog } from '@/records/confirm-dialog';
+import { LoadMoreFooter } from '@/records/load-more-table';
+import { useLocations } from '@/records/lookups';
+import { RecordList, RecordProblem } from '@/records/record-states';
+import { t } from '@/records/t';
+import {
+  alsoKeys,
+  archiveWorkflow,
+  LIST_PATH,
+  pauseWorkflow,
+  resumeWorkflow,
+  useAutomationWrite,
+  useRun,
+  useRuns,
+  useVersions,
+  useWorkflow,
+  type Workflow,
+  type WorkflowRun,
+} from './automations-data';
+import {
+  outcomeWord,
+  runLine,
+  runStateWord,
+  statusLine,
+  statusTone,
+  statusWord,
+  triggerWord,
+} from './automations-words';
+import { SettingsPage } from './frame';
+import { Fact, IdText } from './unite-parts';
+
+const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+const ROW =
+  'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-line)] py-3 last:border-b-0';
+
+/** Every state a run can be in, for the filter. `all` is not a state: it means no filter. */
+const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as const;
+
+/** The purpose line while the automation itself is still being read (the frame always carries one). */
+const LOADING_LINE = () => t('automations.loading', 'Reading this automation.');
+
+function BackToList() {
+  return (
+    <Link
+      to={LIST_PATH}
+      className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+    >
+      <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
+      {t('automations.back', 'All automations')}
+    </Link>
+  );
+}
+
+/* ---- turn on, pause, resume, archive ---- */
+
+function StateButtons({ workflow }: { workflow: Workflow }) {
+  const [archiving, setArchiving] = useState(false);
+  const also = alsoKeys(workflow.id);
+  const pause = useAutomationWrite({ call: pauseWorkflow(workflow.id), also });
+  const resume = useAutomationWrite({ call: resumeWorkflow(workflow.id), also });
+  const archive = useAutomationWrite({ call: archiveWorkflow(workflow.id), also });
+  const message = pause.message ?? resume.message;
+  // A standard message the platform owns (M6-12) is changed on its own page: no state button here can touch it.
+  const system = workflow.system_type !== null;
+  const canPause = !system && workflow.status === 'active';
+  const canResume = !system && workflow.status === 'paused' && workflow.pause_reason === 'manual';
+  const canArchive = !system && (workflow.status === 'active' || workflow.status === 'paused');
+  return (
+    <div className="flex flex-col items-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {canResume ? (
+          <Button
+            variant="outline"
+            isPending={resume.pending}
+            onPress={() =>
+              void resume.submit({}).then((done) => {
+                if (done) toast(t('automations.resume.done', 'Automation turned back on'));
+              })
+            }
+          >
+            <Icon icon={Play} name="Play" className="size-4" />
+            {t('automations.resume', 'Turn back on')}
+          </Button>
+        ) : null}
+        {canPause ? (
+          <Button
+            variant="outline"
+            isPending={pause.pending}
+            onPress={() =>
+              void pause.submit({}).then((done) => {
+                if (done) toast(t('automations.pause.done', 'Automation paused'));
+              })
+            }
+          >
+            <Icon icon={Pause} name="Pause" className="size-4" />
+            {t('automations.pause', 'Pause')}
+          </Button>
+        ) : null}
+        {canArchive ? (
+          <Button variant="outline" onPress={() => setArchiving(true)}>
+            <Icon icon={Trash2} name="Trash2" className="size-4" />
+            {t('automations.archive', 'Archive')}
+          </Button>
+        ) : null}
+      </div>
+      {message ? (
+        <p role="alert" className="max-w-80 text-end text-[length:var(--text-sm)] text-[var(--color-danger)]">
+          {message}
+        </p>
+      ) : null}
+      <ConfirmDialog
+        open={archiving}
+        onClose={() => setArchiving(false)}
+        title={t('automations.archive.title', 'Archive this automation?')}
+        description={t(
+          'automations.archive.description',
+          'It stops for good: no new run starts, every run still waiting ends now, and there is no way back. Pause it instead if you may want it again.',
+        )}
+        confirmLabel={t('automations.archive.confirm', 'Archive automation')}
+        pendingLabel={t('automations.archive.pending', 'Archiving')}
+        destructive
+        write={archive}
+        onConfirm={() =>
+          void archive.submit({}).then((done) => {
+            if (done) {
+              setArchiving(false);
+              toast(t('automations.archive.done', 'Automation archived'));
+            }
+          })
+        }
+      />
+    </div>
+  );
+}
+
+/* ---- the published versions ---- */
+
+function Versions({ id }: { id: string }) {
+  const [open, setOpen] = useState(false);
+  const versions = useVersions(id, open);
+  const place = useLocations().placeFor(null);
+  return (
+    <RecordSection
+      title={t('automations.versions.title', 'Published versions')}
+      description={t(
+        'automations.versions.description',
+        'Every version that was ever published, newest first. A run follows the version it started on.',
+      )}
+      action={
+        <Button variant="outline" onPress={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open
+            ? t('automations.versions.hide', 'Hide versions')
+            : t('automations.versions.show', 'Show versions')}
+        </Button>
+      }
+    >
+      {!open ? null : versions.status === 'pending' ? (
+        <LoadingState variant="list" rows={3} />
+      ) : versions.status === 'error' ? (
+        <RecordProblem error={versions.error} onRetry={() => void versions.refetch()} />
+      ) : versions.data.length === 0 ? (
+        <p className={QUIET}>{t('automations.versions.none', 'Nothing has been published yet.')}</p>
+      ) : (
+        <ul className="flex flex-col">
+          {versions.data.map((v) => (
+            <li key={v.version} className={ROW}>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="font-medium text-[var(--color-ink)]">
+                  {t('automations.version.published', 'Version {version}', { version: v.version })}
+                </span>
+                <span className={QUIET}>
+                  {t('automations.versions.publishedAt', 'Published {when}', {
+                    when: formatDateTime(v.published_at, place),
+                  })}
+                </span>
+              </div>
+              <span className={QUIET}>{triggerWord(v.trigger_event)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </RecordSection>
+  );
+}
+
+/* ---- the run history ---- */
+
+/** One run's step history, read only when the run is opened. Ids and codes only. */
+function RunSteps({ workflowId, runId }: { workflowId: string; runId: string }) {
+  const run = useRun(workflowId, runId);
+  const place = useLocations().placeFor(null);
+  if (run.status === 'pending') return <LoadingState variant="list" rows={2} />;
+  if (run.status === 'error') return <RecordProblem error={run.error} onRetry={() => void run.refetch()} />;
+  const steps = run.data.steps ?? [];
+  if (steps.length === 0) {
+    return <p className={QUIET}>{t('automations.runs.noSteps', 'This run has not reached a step yet.')}</p>;
+  }
+  return (
+    <ol className="flex flex-col gap-1 ps-4">
+      {steps.map((s) => (
+        <li key={`${s.step_id}-${s.outcome_code}-${s.created_at}`} className="text-[length:var(--text-sm)]">
+          <span className="text-[var(--color-ink)]">{outcomeWord(s.outcome_code)}</span>{' '}
+          <span className={QUIET}>{formatDateTime(s.created_at, place)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function RunRow({ workflowId, run }: { workflowId: string; run: WorkflowRun }) {
+  const [open, setOpen] = useState(false);
+  const place = useLocations().placeFor(null);
+  return (
+    <li className="border-b border-[var(--color-line)] py-3 last:border-b-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="font-medium text-[var(--color-ink)]">{runLine(run)}</span>
+          <span className={QUIET}>
+            {t('automations.runs.started', 'Started {when} - step {step} - version {version}', {
+              when: formatDateTime(run.created_at, place),
+              step: run.step_index + 1,
+              version: run.workflow_version,
+            })}
+          </span>
+          <span className={QUIET}>
+            {t('automations.runs.about', 'About one {kind}:', { kind: run.entity_type })}{' '}
+            <IdText>{run.entity_id}</IdText>
+          </span>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-label={
+            open
+              ? t('automations.runs.hideSteps', 'Hide what happened in this run')
+              : t('automations.runs.showSteps', 'Show what happened in this run')
+          }
+        >
+          {open ? t('automations.runs.hide', 'Hide steps') : t('automations.runs.show', 'Show steps')}
+        </Button>
+      </div>
+      {open ? (
+        <div className="mt-2">
+          <RunSteps workflowId={workflowId} runId={run.id} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function Runs({ id }: { id: string }) {
+  const [state, setState] = useState<'all' | WorkflowRun['state']>('all');
+  const list = useRuns(id, state === 'all' ? undefined : state);
+  return (
+    <RecordSection
+      title={t('automations.runs.title', 'What it has done')}
+      description={t(
+        'automations.runs.description',
+        'One line per run, newest first. A run says what happened as a code, never a name, a number or any message text.',
+      )}
+      action={
+        <div className="w-56">
+          <Select
+            aria-label={t('automations.runs.filter', 'Show runs in this state')}
+            selectedKey={state}
+            onSelectionChange={(k) => setState(k as 'all' | WorkflowRun['state'])}
+          >
+            <SelectItem id="all">{t('automations.runs.filter.all', 'Every state')}</SelectItem>
+            {RUN_STATES.map((s) => (
+              <SelectItem key={s} id={s}>
+                {runStateWord(s)}
+              </SelectItem>
+            ))}
+          </Select>
+        </div>
+      }
+    >
+      <RecordList
+        query={list}
+        isEmpty={list.rows.length === 0}
+        padded={false}
+        empty={
+          <p className={QUIET}>
+            {state === 'all'
+              ? t('automations.runs.empty', 'It has not run yet.')
+              : t('automations.runs.emptyFiltered', 'No run is in that state.')}
+          </p>
+        }
+      >
+        <ul className="flex flex-col">
+          {list.rows.map((r) => (
+            <RunRow key={r.id} workflowId={id} run={r} />
+          ))}
+        </ul>
+        <LoadMoreFooter list={list} />
+      </RecordList>
+    </RecordSection>
+  );
+}
+
+/* ---- the page ---- */
+
+export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
+  const workflow = useWorkflow(id);
+  const place = useLocations().placeFor(null);
+  if (workflow.status === 'pending') {
+    return (
+      <SettingsPage title={t('automations.title', 'Automations')} description={LOADING_LINE()}>
+        <BackToList />
+        <LoadingState variant="record" />
+      </SettingsPage>
+    );
+  }
+  if (workflow.status === 'error') {
+    return (
+      <SettingsPage title={t('automations.title', 'Automations')} description={LOADING_LINE()}>
+        <BackToList />
+        <RecordProblem error={workflow.error} onRetry={() => void workflow.refetch()} />
+      </SettingsPage>
+    );
+  }
+  const w = workflow.data;
+  return (
+    <SettingsPage
+      title={w.name}
+      description={statusLine(w)}
+      headingRef={headingRef}
+      actions={<StateButtons workflow={w} />}
+    >
+      <BackToList />
+      <RecordSection title={t('automations.facts.title', 'How it works')}>
+        <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
+          <Fact label={t('automations.facts.state', 'State')}>
+            <Badge variant={statusTone(w.status)}>{statusWord(w.status)}</Badge>
+          </Fact>
+          <Fact label={t('automations.facts.trigger', 'What starts it')}>{triggerWord(w.trigger_event)}</Fact>
+          <Fact label={t('automations.facts.version', 'Version the runs follow')}>
+            {w.version === 0 ? t('automations.version.none', 'Never published') : String(w.version)}
+          </Fact>
+          <Fact label={t('automations.facts.created', 'Added')}>{formatDateTime(w.created_at, place)}</Fact>
+          <Fact label={t('automations.facts.chained', 'Started by another automation')}>
+            {w.allow_chained
+              ? t('automations.facts.chained.yes', 'Allowed')
+              : t('automations.facts.chained.no', 'Not allowed')}
+          </Fact>
+          {w.has_draft ? (
+            <Fact label={t('automations.facts.draft', 'Unpublished changes')}>
+              {w.draft_updated_at
+                ? t('automations.facts.draft.saved', 'Saved {when}', {
+                    when: formatDateTime(w.draft_updated_at, place),
+                  })
+                : t('automations.facts.draft.yes', 'Yes')}
+            </Fact>
+          ) : null}
+        </dl>
+        {w.system_type !== null ? (
+          <p className={`mt-3 ${QUIET}`}>
+            {t(
+              'automations.facts.system',
+              'This is one of the standard messages the platform owns. Its steps and its state are changed on the Standard messages page, not here, so a reminder cannot be edited into something else by accident.',
+            )}
+          </p>
+        ) : null}
+      </RecordSection>
+      <Versions id={id} />
+      <Runs id={id} />
+    </SettingsPage>
+  );
+}
