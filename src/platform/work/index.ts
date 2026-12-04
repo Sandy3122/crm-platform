@@ -222,11 +222,7 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
  * (`createAccess(...).can`) bound to that deployment's permission catalogue, so the work queue never reads roles or
  * grants itself. Not wired, a kind that declares `deliverPermission` withholds its result rather than delivering it.
  */
-export type PermissionAtFence = (
-  tx: TenantTx,
-  membershipId: string,
-  permission: string,
-) => Promise<boolean>;
+export type PermissionAtFence = (tx: TenantTx, membershipId: string, permission: string) => Promise<boolean>;
 
 export interface WorkerPoolOptions {
   pool: Pool;

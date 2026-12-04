@@ -26,7 +26,7 @@ import {
   reportingImpls,
 } from '../reporting/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
-import { type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
+import { type PermissionAtFence, type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
 export interface Runtime {
   registry: WorkRegistry;
@@ -142,7 +142,18 @@ export function startWorkers(
   db: Database,
   runtime: Runtime,
   clock: Clock,
-  opts: { workerId: string; pollMs?: number; sampleMs?: number; log?: BoundLogger },
+  opts: {
+    workerId: string;
+    pollMs?: number;
+    sampleMs?: number;
+    log?: BoundLogger;
+    /**
+     * PADR-074 Decision 3: the delivery fence's permission re-check, built by the composition root from the one
+     * enforcement point. Left out, a kind that declares `deliverPermission` withholds its result (fails closed);
+     * every kind that declares none is unaffected.
+     */
+    holdsPermission?: PermissionAtFence;
+  },
 ): RunningWorkers {
   const metrics = new MetricsRegistry();
   const wm = workMetrics(metrics, runtime.registry, clock, opts.log);
@@ -155,6 +166,7 @@ export function startWorkers(
         ...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
         onOutcome: wm.onOutcome,
         onClaim: wm.onClaim,
+        ...(opts.holdsPermission ? { holdsPermission: opts.holdsPermission } : {}),
       }),
   );
   for (const p of pools) p.start();
