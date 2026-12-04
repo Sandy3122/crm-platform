@@ -46,6 +46,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
+import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -82,6 +83,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const runtime = buildRuntime(clock);
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
   runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus });
+  // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
+  runtime.inbound.bookingReply = createBookingReplyWiring({
+    clock,
+    sendPath: () => runtime.messaging.send,
+  });
   // module guards the workflow engine checks before an action (A4 (a)); the API registers the same set
   registerContactGuards(runtime.automation);
   // M6-22: the same four triggers as the API process, so the engine subscribes to their events here too

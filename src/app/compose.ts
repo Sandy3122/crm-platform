@@ -100,6 +100,7 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
+import { createBookingReplyWiring } from './booking-reply.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -221,6 +222,11 @@ export function composeRuntime(
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
   runtime.inbound.port = createInboundIdentity({ clock, bus });
+  // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
+  runtime.inbound.bookingReply = createBookingReplyWiring({
+    clock,
+    sendPath: () => runtime.messaging.send,
+  });
   // messaging kinds: the API only enqueues them (the worker runs them with a real alert), so the alert here is never called
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
