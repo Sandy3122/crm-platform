@@ -21,10 +21,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { SelectField } from '@/records/form-fields';
 import { useRoles } from '@/records/roles';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import {
   alsoKeys,
   type Catalogue,
@@ -713,7 +714,15 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
       }),
     );
     requestAnimationFrame(() => {
-      container.current?.querySelector<HTMLElement>(`[data-move="${side}-${step.id}"]`)?.focus();
+      const root = container.current;
+      if (!root) return;
+      // The step keeps the button that moved it. At the end of the list that button is disabled (it cannot move
+      // further), so focus goes to the other direction's button of the SAME step: it never falls back to the page.
+      const same = root.querySelector<HTMLButtonElement>(`[data-move="${side}-${step.id}"]`);
+      const other = root.querySelector<HTMLButtonElement>(
+        `[data-move="${side === 'up' ? 'down' : 'up'}-${step.id}"]`,
+      );
+      (same && !same.disabled ? same : other)?.focus();
     });
   };
 
@@ -724,7 +733,8 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
         editing
           ? t(
               'automations.steps.editing',
-              'Changes are saved as a draft first. Nothing changes for patients until you publish.',
+              'Changes are saved as a draft first. Nothing changes for {people} until you publish.',
+              { people: lower(entityLabel('contact', 'many')) },
             )
           : t(
               'automations.steps.reading',

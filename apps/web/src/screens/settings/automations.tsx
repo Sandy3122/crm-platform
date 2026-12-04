@@ -25,15 +25,16 @@ import { useFocusHeading } from './unite-detail';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 
-/** The version line: what runs now, and whether something unpublished is waiting. */
-export function versionLine(w: WorkflowSummary): string {
-  const base =
-    w.version === 0
-      ? t('automations.version.none', 'Never published')
-      : t('automations.version.published', 'Version {version}', { version: w.version });
-  return w.has_draft
-    ? t('automations.version.withDraft', '{base} - with unpublished changes', { base })
-    : base;
+/**
+ * The second line of a card: only what the state line does not already say. An automation that is on already says
+ * "Running on version 2", and one that was never published already says so, so a card repeats neither.
+ */
+export function versionLine(w: WorkflowSummary): string | null {
+  if (w.has_draft) {
+    return t('automations.version.withDraft', 'Unpublished changes are waiting to be published.');
+  }
+  if (w.status === 'active' || w.version === 0) return null;
+  return t('automations.version.published', 'Version {version}', { version: w.version });
 }
 
 function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
@@ -55,7 +56,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
         <Badge variant={statusTone(workflow.status)}>{statusWord(workflow.status)}</Badge>
       </div>
       <p className={QUIET}>{statusLine(workflow)}</p>
-      <p className={QUIET}>{versionLine(workflow)}</p>
+      {versionLine(workflow) ? <p className={QUIET}>{versionLine(workflow)}</p> : null}
       {workflow.system_type !== null ? (
         <p className={QUIET}>
           {t(
