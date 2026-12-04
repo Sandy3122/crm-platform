@@ -485,14 +485,65 @@ async function at(when: Date): Promise<void> {
   clock.set(when);
   await settle();
 }
-/** Walk the clock a minute at a time until something is seen, or fail: a poll's moment depends on a per-Location jitter. */
+/**
+ * Walk the clock a minute at a time until something is seen, or fail. A poll's moment depends on a per-Location
+ * jitter, and a poll that fails is tried again with a backoff of up to five minutes (`src/platform/unite/poll.ts`),
+ * so the wait has to be longer than one window interval (five minutes for the near window). The cap was 12 minutes
+ * and this file then failed about one run in eight on step 6c; simulated minutes cost nothing, and the assertion
+ * still has to come true, so the wait is patient instead.
+ */
+/** How many simulated minutes a wait on a Unite poll is given. See `until`. */
+const POLL_WAIT = 45;
 async function until(what: string, seen: () => Promise<boolean>, capMinutes: number): Promise<void> {
   for (let i = 0; i < capMinutes; i++) {
     if (await seen()) return;
     clock.advance(MIN);
     await settle();
   }
-  if (!(await seen())) throw new Error(`not seen within ${capMinutes} minutes: ${what}`);
+  if (!(await seen()))
+    throw new Error(`not seen within ${capMinutes} minutes: ${what}. ${await syncState()}`);
+}
+
+/**
+ * Why a wait on a Unite poll gave up, in codes and numbers only. A bare "not seen" says nothing about whether the
+ * poll was due, had failed, or had run and found nothing - and this file is the one place where all three are possible.
+ */
+async function syncState(): Promise<string> {
+  const windows = await tx$(
+    A,
+    async (tx) =>
+      (
+        await sql<{
+          window_kind: string;
+          next_due_at: Date;
+          last_complete_at: Date | null;
+          last_row_count: number | null;
+          consecutive_failures: number;
+        }>`select window_kind, next_due_at, last_complete_at, last_row_count, consecutive_failures
+           from platform.unite_window_state order by window_kind`.execute(tx.db)
+      ).rows,
+  );
+  const items = await tx$(
+    A,
+    async (tx) =>
+      (
+        await sql<{ kind: string; state: string; attempts: number; not_before: Date; n: string }>`
+        select kind, state, attempts, not_before, count(*)::text n from platform.work_item
+         where kind like 'unite%' group by kind, state, attempts, not_before
+         order by kind, state`.execute(tx.db)
+      ).rows,
+  );
+  return [
+    `clock=${clock.now().toISOString()}`,
+    `alerts=${uniteAlerts.map((a) => a.kind).join(',') || 'none'}`,
+    `windows=${windows
+      .map(
+        (w) =>
+          `${w.window_kind}[due ${w.next_due_at.toISOString()} done ${w.last_complete_at?.toISOString() ?? '-'} rows ${w.last_row_count ?? '-'} fails ${w.consecutive_failures}]`,
+      )
+      .join(' ')}`,
+    `items=${items.map((i) => `${i.kind}/${i.state} n${i.n} try${i.attempts} at ${i.not_before.toISOString()}`).join(' ') || 'none'}`,
+  ].join(' | ');
 }
 
 // ---- reading what happened --------------------------------------------------------------------------------------------
@@ -1468,7 +1519,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
       async () =>
         (await count$(A, 'platform.booking_external_link')) === 2 &&
         count(A, TPL.booking_confirmation, una) === 1,
-      12,
+      POLL_WAIT,
     );
     const u1 = await bookingOfAppointment('U1');
     expect(count(A, TPL.booking_confirmation, una)).toBe(1);
@@ -1479,7 +1530,11 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
 
     // the front desk moves it from 11:00 to 14:00 (07:00Z to 10:00Z): the reminder follows
     uniteSim.editAppointment('U1', { StartTime: '2026-09-16 14:00', EndTime: '2026-09-16 14:30' });
-    await until('the move is seen and told', async () => count(A, TPL.reschedule_notice, una) === 1, 12);
+    await until(
+      'the move is seen and told',
+      async () => count(A, TPL.reschedule_notice, una) === 1,
+      POLL_WAIT,
+    );
     expect(count(A, TPL.reschedule_notice, una)).toBe(1);
     expect(await businessEvents(A, 'booking.rescheduled')).toBeGreaterThanOrEqual(1);
     // the old time passes: no reminder; one minute before the new time: none; at the new time: exactly one
@@ -1522,7 +1577,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
       async () =>
         count(A, TPL.booking_confirmation, vera) === 1 &&
         count(A, TPL.booking_confirmation, { digits: '971500006103' } as Patient) === 1,
-      12,
+      POLL_WAIT,
     );
     const old = await bookingOfAppointment('U2');
     const control = await bookingOfAppointment('U3');
@@ -1551,7 +1606,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
       'both cancellations are seen and held',
       async () =>
         (await runs(A, 'notification:cancellation_notice')).filter((r) => r.state === 'waiting').length === 2,
-      12,
+      POLL_WAIT,
     );
     // the cancellation notice is HELD for the grace (a cancel-and-recreate looks like a cancellation first): waiting, nothing asked
     expect(
@@ -1573,7 +1628,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     await until(
       'the recreation is linked',
       async () => (await businessEvents(A, 'booking.rebooked')) === 1,
-      9,
+      POLL_WAIT,
     );
     const neu = await bookingOfAppointment('U2b');
     expect(await rebookedTo(old)).toBe(neu); // linkRebooking ran: the old booking points at the new one
@@ -1584,7 +1639,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
         (await runs(A, 'notification:cancellation_notice'))
           .filter((r) => r.entity_id === old)
           .every((r) => r.state !== 'waiting'),
-      12,
+      POLL_WAIT,
     );
     // the held run left with its reason; the patient was told nothing of a cancellation
     expect(
@@ -1598,7 +1653,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     await until(
       'the control cancellation is asked',
       async () => (await asked(A, TPL.cancellation_notice, control)) === 1,
-      12,
+      POLL_WAIT,
     );
     expect(await asked(A, TPL.cancellation_notice, control)).toBe(1);
     // the new booking is confirmed on its own (a second confirmation: one per booking) ...
@@ -1639,7 +1694,7 @@ describe('M6-20 section 6 templates and a simulated clinic day on a controllable
     await until(
       "Unite's attendance is seen",
       async () => (await businessEvents(A, 'attendance.changed')) > before.changed,
-      12,
+      POLL_WAIT,
     );
     await settle();
     const attendee = await tx$(A, async ({ db }) =>
