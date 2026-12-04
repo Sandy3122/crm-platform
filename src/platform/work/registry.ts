@@ -48,15 +48,18 @@ export interface WorkContext {
    */
   completeIn(tx: TenantTx): Promise<void>;
   /**
-   * The completion and delivery fence (PADR-074, PADR-082 point 5; the Membership half only — it
-   * does not yet re-check the kind's permission, see TASKS-M6.md M6-02). Call this, inside the
+   * The completion and delivery fence (PADR-074, PADR-082 point 5; both halves: the Membership AND, when the kind
+   * declares `deliverPermission`, that permission re-checked through the one enforcement point). Call this, inside the
    * item's tenant transaction, immediately before the side effect that hands a result to the person
    * who started the item — never after. The fence (a row lock on this attempt, then the Membership
    * check) is taken BEFORE `deliver()` runs, so a claim already lost never calls it:
    *   - the claim is lost: throws `FencedOut` before `deliver()` ever runs, same as `completeIn`;
    *   - claim held, Membership still active: runs `deliver()`, then completes the item as `done`;
    *   - claim held, Membership gone: skips `deliver()` entirely (nothing is handed over) and
-   *     completes the item as `withheld`, audited with `last_error_code: 'membership_removed'`.
+   *     completes the item as `withheld`, audited with `last_error_code: 'membership_removed'`;
+   *   - claim held, Membership active, but the kind declares `deliverPermission` and the person no longer holds it:
+   *     skips `deliver()` too and completes the item as `withheld`, with `last_error_code: 'permission_removed'`
+   *     (or `permission_check_missing` when the deployment wired no check at all — the fence fails closed).
    * `deliver()` runs inside this database transaction, so only its database effects roll back with
    * a lost claim. `deliver()` must therefore write to the database or enqueue further work — never
    * call an outside provider (e-mail, push, a vendor API) inline, since that call cannot be undone
@@ -94,6 +97,18 @@ export interface WorkKind {
   leaseMs: number;
   timeoutMs: number;
   deadLetterOwner: DeadLetterOwner;
+  /**
+   * PADR-074 Decision 3, the permission half: the permission the person who STARTED the item must still hold at the
+   * moment its result is handed over. Declare it on a kind whose work hands something to that person (a file, a
+   * download link, an export, an in-app answer) and whose route checked a permission to start it; the fence then
+   * asks the one enforcement point again, so a right taken away while the handler ran holds the result back exactly
+   * as a removed Membership does. Leave it unset for system work and for internal effects nobody is handed.
+   *
+   * It is checked ONLY in `deliverIn`, never at claim time: the point is the hand-over, and the work itself (a
+   * report built, a file written) is still recorded. A kind that declares one and runs in a deployment that wired no
+   * permission check withholds rather than delivers (`permission_check_missing`): the fence fails closed.
+   */
+  deliverPermission?: string;
   /**
    * Optional: called once an item of this kind is committed as dead (the handler said so, or its retries ran out),
    * never for a lost claim. For an alert to the dead-letter owner; ids and codes only. A throw is ignored.
