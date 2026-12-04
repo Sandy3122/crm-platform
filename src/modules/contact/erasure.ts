@@ -39,6 +39,7 @@ import { deleteSearchRows, nameSweepReview, viewerFor } from '../../platform/sea
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { type ContactCtx, getContact } from './commands.ts';
 import { deleteExternalRefs } from './external-ref.ts';
+import { deleteContactTags } from './tags.ts';
 import { indexContact } from './search-index.ts';
 
 export const CONTACT_ERASURE_KIND = 'contact.erasure';
@@ -278,6 +279,8 @@ export async function eraseContact(
     });
   }
   await c.tx.db.deleteFrom('contact.contact_point_link').where('contact_id', 'in', ids).execute();
+  // the person's tags go with them (PADR-086 point 6); the tenant's tag DEFINITIONS stay, they are configuration
+  await deleteContactTags(c.tx, ids);
   for (const rel of relRows.filter((x) => x.revoked_at === null)) {
     const done = await c.tx.db
       .updateTable('contact.relationship')

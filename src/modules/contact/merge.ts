@@ -38,6 +38,7 @@ import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { type ContactCtx, type ContactRecord, getContact, logWrite } from './commands.ts';
 import { moveExternalRefs } from './external-ref.ts';
+import { moveContactTags } from './tags.ts';
 import { indexContact } from './search-index.ts';
 
 export type MergeStatus = 'proposed' | 'confirmed' | 'cancelled' | 'superseded';
@@ -325,7 +326,11 @@ export async function confirmMerge(
   }
   moved.consents = consents;
 
-  // 3. relationships: re-created on the survivor (authorization and verification carried), the old ones revoked
+  // 3. tags: the loser's labels become the survivor's, as a union (PADR-086 point 6). Losing them is exactly what
+  //    the custom-field alternative was rejected for, so this runs in the merge transaction, not afterwards.
+  moved.tags = await moveContactTags(c, loser.id, survivor.id);
+
+  // 4. relationships: re-created on the survivor (authorization and verification carried), the old ones revoked
   const rels = await c.tx.db
     .selectFrom('contact.relationship')
     .selectAll()
@@ -388,17 +393,17 @@ export async function confirmMerge(
   }
   moved.relationships = relationships;
 
-  // 4. bookings (and the Inquiries linked through their attendees)
+  // 5. bookings (and the Inquiries linked through their attendees)
   const att = await reassignAttendees(c.tx, c.clock, loser.id, survivor.id);
   moved.booking_attendees = att.moved;
 
-  // 5. the other modules' parts
+  // 6. the other modules' parts
   for (const mover of opts.movers ?? []) {
     const counts = await mover(c, { loserId: loser.id, survivorId: survivor.id, mergeId: req.id });
     for (const [k, v] of Object.entries(counts)) moved[k] = (moved[k] ?? 0) + v;
   }
 
-  // 6. the loser leaves search and the typed index; it becomes a tombstone
+  // 7. the loser leaves search and the typed index; it becomes a tombstone
   await deleteSearchRows(c.tx, 'contact', loser.id);
   // the loser's External References (a Unite PIN) now name the survivor, before the survivor's search row is rebuilt
   moved.external_refs = await moveExternalRefs(c.tx, loser.id, survivor.id);
@@ -428,7 +433,7 @@ export async function confirmMerge(
     data: { version: loserVersion, merge_id: req.id },
   });
 
-  // 7. the survivor: its own field values stay (staff change them on purpose; a wrong merge must not move a
+  // 8. the survivor: its own field values stay (staff change them on purpose; a wrong merge must not move a
   //    date of birth or Location that changes who may see it or what a guardian opens)
   const survivorVersion = survivor.version + 1;
   await c.tx.db
@@ -441,7 +446,7 @@ export async function confirmMerge(
     .execute();
   await logWrite(c, 'contact.merge_survivor', 'contact', survivor.id, survivorVersion, 'updated');
 
-  // 8. the merge record, and every other open proposal that names the loser is closed
+  // 9. the merge record, and every other open proposal that names the loser is closed
   const version = req.version + 1;
   await c.tx.db
     .updateTable('contact.merge_request')
