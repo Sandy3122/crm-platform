@@ -1,5 +1,26 @@
 -- Write the migration here. Expand/contract only (PADR-025).
 
+-- A timeout in the file as well as in `.gmrc`, so the same statements are bounded when the committed file is
+-- applied another way (psql during an incident), as 000042 and 000045 do.
+set local lock_timeout = '5s';
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-12 part 1: the two changes to `platform.workflow`, taken FIRST (migration review, 2026-12-04). They need
+-- ACCESS EXCLUSIVE on that table; the tag block below takes SHARE ROW EXCLUSIVE on `contact.contact` when it
+-- creates its foreign key, and holding that while waiting here would stall every write to Contacts for the whole
+-- lock timeout. `platform.workflow` holds configuration only, so the lock itself is cheap.
+-- ---------------------------------------------------------------------------------------------------------------
+do $m612workflow$
+begin
+  -- which notification type this workflow IS; null for every ordinary tenant workflow
+  alter table platform.workflow add column if not exists system_type text
+    check (system_type ~ '^[a-z][a-z0-9_]{2,40}$');
+  -- one protected workflow per type per tenant (a partial unique index: ordinary workflows are unaffected)
+  create unique index if not exists workflow_one_per_system_type
+    on platform.workflow (tenant_id, system_type) where system_type is not null;
+end
+$m612workflow$;
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- M6-10 slice 3: Contact tags (PADR-086, ACCEPTED by the owner 2026-12-03). Expand only: two new tables, no
 -- existing table is touched, so an older release keeps running unchanged while this is applied.
@@ -69,13 +90,7 @@ $m610tags$;
 do $m612notify$
 begin
   if to_regclass('platform.notification_type') is not null then return; end if;
-
-  -- which notification type this workflow IS; null for every ordinary tenant workflow
-  alter table platform.workflow add column system_type text
-    check (system_type ~ '^[a-z][a-z0-9_]{2,40}$');
-  -- one protected workflow per type per tenant (a partial unique index: ordinary workflows are unaffected)
-  create unique index workflow_one_per_system_type
-    on platform.workflow (tenant_id, system_type) where system_type is not null;
+  -- `platform.workflow`'s own two changes are at the top of this file, ahead of the tag block's locks
 
   create table platform.notification_type (
     tenant_id uuid not null default platform.current_tenant_id() references platform.tenant (id),
@@ -141,7 +156,9 @@ begin
     unique (tenant_id, type_code, conversation_id)
   );
   call platform.protect_tenant_table('platform.notification_duplicate_flag');
-  grant select, insert, delete on platform.notification_duplicate_flag to crm_app;
+  -- no DELETE: a flag is the duplicate watch's own record of a report, and nothing withdraws one. A grant the
+  -- code does not use can only let a bug lower the count the clinic is judged by (migration review, 2026-12-04).
+  grant select, insert on platform.notification_duplicate_flag to crm_app;
 end
 $m612notify$;
 

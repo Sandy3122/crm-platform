@@ -18,14 +18,10 @@ const TABLES = [
   'platform.notification_duplicate_flag',
 ] as const;
 
-// The application deletes from these three: a tag taken off a person, a Location taken out of a type's list, and a
-// duplicate flag withdrawn. Isolation there is row security alone, so the test asserts B's delete reaches no row of
-// A's. On the other two the application has no DELETE privilege at all, which is the stronger proof.
-const DELETABLE: readonly string[] = [
-  'contact.contact_tag',
-  'platform.notification_type_location',
-  'platform.notification_duplicate_flag',
-];
+// The application deletes from these two: a tag taken off a person, and a Location taken out of a type's list.
+// Isolation there is row security alone, so the test asserts B's delete reaches no row of A's. On the other three
+// the application has no DELETE privilege at all, which is the stronger proof: a duplicate flag is never withdrawn.
+const DELETABLE: readonly string[] = ['contact.contact_tag', 'platform.notification_type_location'];
 
 type Side = { tenantId: string; locationId: string; contactId: string; tagId: string };
 
