@@ -8,8 +8,12 @@
 //   * A code nobody here knows is still shown readably (`readable()`: underscores become spaces), never as "unknown":
 //     the platform can register a new action or a new reason without this screen going blank.
 //   * Nothing here reads a name, a number or any message text: codes and whole numbers only.
+import { i18n } from '@lingui/core';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
+import { bookingWord } from './attention-words';
+
+const i18nLocale = (): string | undefined => i18n.locale || undefined;
 
 /** A code shown as words when nothing else knows it: `held_attention` -> "held attention". */
 export function readable(code: string): string {
@@ -81,10 +85,16 @@ export function statusTone(status: WorkflowStatus): 'success' | 'outline' | 'war
  * registers today are in `src/app/workflow-triggers.ts`, the rest are the events the modules already publish.
  */
 const TRIGGERS: Record<string, () => string> = {
-  'booking.created': () => t('automations.trigger.bookingCreated', 'When a visit is booked'),
-  'booking.rescheduled': () => t('automations.trigger.bookingRescheduled', 'When a visit is moved'),
-  'booking.cancelled': () => t('automations.trigger.bookingCancelled', 'When a visit is cancelled'),
-  'booking.rebooked': () => t('automations.trigger.bookingRebooked', 'When a visit is replaced by a new one'),
+  'booking.created': () =>
+    t('automations.trigger.bookingCreated', 'When a {booking} is made', { booking: bookingWord() }),
+  'booking.rescheduled': () =>
+    t('automations.trigger.bookingRescheduled', 'When a {booking} is moved', { booking: bookingWord() }),
+  'booking.cancelled': () =>
+    t('automations.trigger.bookingCancelled', 'When a {booking} is cancelled', { booking: bookingWord() }),
+  'booking.rebooked': () =>
+    t('automations.trigger.bookingRebooked', 'When a {booking} is replaced by a new one', {
+      booking: bookingWord(),
+    }),
   'contact.created': () =>
     t('automations.trigger.contactCreated', 'When a new {contact} is added', {
       contact: lower(entityLabel('contact', 'one')),
@@ -102,7 +112,9 @@ const TRIGGERS: Record<string, () => string> = {
       inquiry: lower(entityLabel('inquiry', 'one')),
     }),
   'attendance.changed': () =>
-    t('automations.trigger.attendanceChanged', 'When someone attends or misses their visit'),
+    t('automations.trigger.attendanceChanged', 'When someone attends or misses their {booking}', {
+      booking: bookingWord(),
+    }),
   'message.received': () => t('automations.trigger.messageReceived', 'When a message arrives'),
 };
 
@@ -161,7 +173,10 @@ export function runStateWord(state: RunState): string {
 /** Reason codes a run ends or blocks with (src/platform/automation/engine.ts, conditions.ts). */
 const REASONS: Record<string, () => string> = {
   workflow_archived: () => t('automations.reason.workflow_archived', 'the automation was archived'),
-  rebooked: () => t('automations.reason.rebooked', 'the visit was moved, so this run no longer applied'),
+  rebooked: () =>
+    t('automations.reason.rebooked', 'the {booking} was moved, so this run no longer applied', {
+      booking: bookingWord(),
+    }),
   condition_false: () => t('automations.reason.condition_false', 'a condition was not true'),
   expired: () => t('automations.reason.expired', 'it became due too late to be worth doing'),
   guard_failed: () => t('automations.reason.guard_failed', 'a check before the step said no'),
@@ -197,24 +212,32 @@ export function runLine(run: { state: RunState; reason: string | null }): string
 /* ---- step history ---- */
 
 const OUTCOMES: Record<string, () => string> = {
-  wait_over: () => t('automations.outcome.wait_over', 'the wait ended'),
-  condition_true: () => t('automations.outcome.condition_true', 'the condition was true, so it carried on'),
+  wait_over: () => t('automations.outcome.wait_over', 'The wait ended'),
+  condition_true: () => t('automations.outcome.condition_true', 'The condition was true, so it carried on'),
   condition_false: () =>
-    t('automations.outcome.condition_false', 'the condition was not true, so it stopped'),
-  expired: () => t('automations.outcome.expired', 'it was too late to do this'),
+    t('automations.outcome.condition_false', 'The condition was not true, so it stopped'),
+  expired: () => t('automations.outcome.expired', 'It was too late to do this'),
   held_attention: () =>
-    t('automations.outcome.held_attention', 'held back: the visit needs a person to look at it first'),
-  held_breaker: () => t('automations.outcome.held_breaker', 'held back by the safety limit'),
+    t('automations.outcome.held_attention', 'Held back: the {booking} needs a person to look at it first', {
+      booking: bookingWord(),
+    }),
+  held_breaker: () => t('automations.outcome.held_breaker', 'Held back by the safety limit'),
   held_allowance: () =>
-    t('automations.outcome.held_allowance', 'held back: the allowance for this month is used up'),
-  handed_off: () => t('automations.outcome.handed_off', 'queued to be sent'),
-  done: () => t('automations.outcome.done', 'done'),
-  already_done: () => t('automations.outcome.already_done', 'already done, so nothing was repeated'),
-  rebooked: () => t('automations.outcome.rebooked', 'the visit was moved, so this step was skipped'),
-  guard_failed: () => t('automations.outcome.guard_failed', 'a check before the step said no'),
+    t('automations.outcome.held_allowance', 'Held back: the allowance for this month is used up'),
+  handed_off: () => t('automations.outcome.handed_off', 'Queued to be sent'),
+  done: () => t('automations.outcome.done', 'Done'),
+  already_done: () => t('automations.outcome.already_done', 'Already done, so nothing was repeated'),
+  rebooked: () =>
+    t('automations.outcome.rebooked', 'The {booking} was moved, so this step was skipped', {
+      booking: bookingWord(),
+    }),
+  guard_failed: () => t('automations.outcome.guard_failed', 'A check before the step said no'),
 };
 
 export function outcomeWord(code: string): string {
   const known = OUTCOMES[code];
-  return known ? known() : readable(code);
+  if (known) return known();
+  // a code nobody here knows still starts like a sentence
+  const words = readable(code);
+  return words.charAt(0).toLocaleUpperCase(i18nLocale()) + words.slice(1);
 }

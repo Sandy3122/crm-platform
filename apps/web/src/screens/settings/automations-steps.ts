@@ -7,8 +7,12 @@
 //     server refuses anything else). So every control here picks from a list or takes a number.
 //   * A step this version of the screen does not understand is KEPT AS IT IS (`raw`), shown as such and written back
 //     unchanged. A newer automation is never silently emptied by an older screen.
+import { i18n } from '@lingui/core';
+import { codeLabel } from '@/lib/code-label';
+import { listWords } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
+import { bookingWord } from './attention-words';
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -207,61 +211,64 @@ export const replaceStep = (steps: readonly EditorStep[], index: number, step: E
 
 /* ---- plain words ---- */
 
-/** A length of time in whole units: "2 hours", "7 days", "30 minutes". */
+/** A length of time in whole units, in the plural the language needs: "2 hours", "7 days", "30 minutes". */
 export function durationWords(ms: number): string {
   const abs = Math.abs(ms);
   if (abs === 0) return t('automations.wait.none', 'no time');
   if (abs % DAY_MS === 0) {
-    const days = abs / DAY_MS;
-    return days === 1
-      ? t('automations.wait.day', '1 day')
-      : t('automations.wait.days', '{count} days', { count: days });
+    return t('automations.wait.days', '{count, plural, one {# day} other {# days}}', { count: abs / DAY_MS });
   }
   if (abs % HOUR_MS === 0) {
-    const hours = abs / HOUR_MS;
-    return hours === 1
-      ? t('automations.wait.hour', '1 hour')
-      : t('automations.wait.hours', '{count} hours', { count: hours });
+    return t('automations.wait.hours', '{count, plural, one {# hour} other {# hours}}', {
+      count: abs / HOUR_MS,
+    });
   }
-  const minutes = Math.round(abs / 60_000);
-  return minutes === 1
-    ? t('automations.wait.minute', '1 minute')
-    : t('automations.wait.minutes', '{count} minutes', { count: minutes });
+  return t('automations.wait.minutes', '{count, plural, one {# minute} other {# minutes}}', {
+    count: Math.round(abs / 60_000),
+  });
 }
 
-/** The wait, said as a clinic would say it: "2 hours before the visit starts". */
+/** The wait, said as a clinic would say it: "2 hours before the booking starts". */
 export function waitWords(step: WaitStep): string {
-  if (step.offsetMs === 0) return t('automations.wait.atStart', 'When the visit starts');
+  const booking = bookingWord();
+  if (step.offsetMs === 0) return t('automations.wait.atStart', 'When the {booking} starts', { booking });
   return step.offsetMs < 0
-    ? t('automations.wait.before', 'Wait until {time} before the visit starts', {
+    ? t('automations.wait.before', 'Wait until {time} before the {booking} starts', {
         time: durationWords(step.offsetMs),
+        booking,
       })
-    : t('automations.wait.after', 'Wait until {time} after the visit starts', {
+    : t('automations.wait.after', 'Wait until {time} after the {booking} starts', {
         time: durationWords(step.offsetMs),
+        booking,
       });
 }
 
-/** The guards the engine and the modules register, said as the check they make. */
+/** The guards the engine and the modules register, said as the check they make. Each starts like a sentence. */
 const GUARDS: Record<string, () => string> = {
-  booking_active: () => t('automations.guard.booking_active', 'only while the visit is still on'),
-  not_rebooked: () => t('automations.guard.not_rebooked', 'only if the visit has not been moved'),
-  record_state: () => t('automations.guard.record_state', 'only while the record is still open'),
+  booking_active: () =>
+    t('automations.guard.booking_active', 'Only while the {booking} is still on', { booking: bookingWord() }),
+  not_rebooked: () =>
+    t('automations.guard.not_rebooked', 'Only if the {booking} has not been moved', {
+      booking: bookingWord(),
+    }),
+  record_state: () => t('automations.guard.record_state', 'Only while the record is still open'),
   contact_not_merging: () =>
-    t('automations.guard.contact_not_merging', 'not while the person is being merged'),
-  contact_not_held: () => t('automations.guard.contact_not_held', 'not while the person is held for staff'),
+    t('automations.guard.contact_not_merging', 'Not while the person is being merged'),
+  contact_not_held: () => t('automations.guard.contact_not_held', 'Not while the person is held for staff'),
   contact_marketing_allowed: () =>
-    t('automations.guard.contact_marketing_allowed', 'only if the person allows marketing messages'),
+    t('automations.guard.contact_marketing_allowed', 'Only if the person allows marketing messages'),
 };
 
 export function guardWords(code: string): string {
   const known = GUARDS[code];
-  return known ? known() : code.replace(/_/g, ' ');
+  return known ? known() : codeLabel(code);
 }
 
 /* ---- the parameters, in words ---- */
 
 const CATEGORY_WORDS: Record<string, () => string> = {
-  transactional: () => t('automations.category.transactional', 'about a visit'),
+  transactional: () =>
+    t('automations.category.transactional', 'about a {booking}', { booking: bookingWord() }),
   marketing: () => t('automations.category.marketing', 'marketing'),
 };
 const RECIPIENT_WORDS: Record<string, () => string> = {
@@ -271,14 +278,79 @@ const RECIPIENT_WORDS: Record<string, () => string> = {
 };
 const VARIABLE_WORDS: Record<string, () => string> = {
   first_name: () => t('automations.variable.first_name', 'first name'),
-  appointment_date: () => t('automations.variable.appointment_date', 'date of the visit'),
-  appointment_time: () => t('automations.variable.appointment_time', 'time of the visit'),
+  appointment_date: () =>
+    t('automations.variable.appointment_date', 'date of the {booking}', { booking: bookingWord() }),
+  appointment_time: () =>
+    t('automations.variable.appointment_time', 'time of the {booking}', { booking: bookingWord() }),
   location_name: () => t('automations.variable.location_name', 'name of the Location'),
 };
 
 export const categoryWords = (code: string): string => CATEGORY_WORDS[code]?.() ?? code;
 export const recipientWords = (code: string): string => RECIPIENT_WORDS[code]?.() ?? code;
 export const variableWords = (code: string): string => VARIABLE_WORDS[code]?.() ?? code;
+
+/**
+ * The kinds of {task} and the notices the platform's own starter automations use (src/platform/automation/starters.ts).
+ * The server takes any code that fits the pattern, so a code that is not here (one an older automation already holds)
+ * stays on the list under its words (`codeLabel`) and is never lost.
+ */
+export const TASK_TYPES = [
+  'follow_up',
+  'call_enquirer',
+  'first_reply',
+  'recall_call',
+  'rebook_call',
+  'to_rebook',
+  'enquiry_follow_up',
+] as const;
+export const NOTICES = ['new_enquiry', 'enquiry_unanswered'] as const;
+
+const TASK_TYPE_WORDS: Record<string, () => string> = {
+  follow_up: () => t('automations.taskType.follow_up', 'Follow up'),
+  call_enquirer: () => t('automations.taskType.call_enquirer', 'Call the person who got in touch'),
+  first_reply: () => t('automations.taskType.first_reply', 'Send a first reply'),
+  recall_call: () => t('automations.taskType.recall_call', 'Call to invite back'),
+  rebook_call: () => t('automations.taskType.rebook_call', 'Call to rebook'),
+  to_rebook: () => t('automations.taskType.to_rebook', 'Find a new time'),
+  enquiry_follow_up: () =>
+    t('automations.taskType.enquiry_follow_up', 'Follow up on the {inquiry}', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
+};
+const NOTICE_WORDS: Record<string, () => string> = {
+  new_enquiry: () =>
+    t('automations.notice.new_enquiry', 'A new {inquiry} came in', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
+  enquiry_unanswered: () =>
+    t('automations.notice.enquiry_unanswered', 'A {inquiry} has had no reply', {
+      inquiry: lower(entityLabel('inquiry', 'one')),
+    }),
+};
+
+export const taskTypeWords = (code: string): string => TASK_TYPE_WORDS[code]?.() ?? codeLabel(code);
+export const noticeWords = (code: string): string => NOTICE_WORDS[code]?.() ?? codeLabel(code);
+
+/** What a permission lets a person do, as a verb phrase: "manage activities". For a sentence "Publishing needs permission to ...". */
+export function permissionWords(code: string): string {
+  switch (code) {
+    case 'tasks.manage':
+      return t('automations.permission.tasks', 'manage {tasks}', {
+        tasks: lower(entityLabel('task', 'many')),
+      });
+    case 'contacts.manage':
+      return t('automations.permission.contacts', 'manage {contacts}', {
+        contacts: lower(entityLabel('contact', 'many')),
+      });
+    case 'conversations.manage':
+      return t('automations.permission.conversations', 'manage conversations');
+    default:
+      return codeLabel(code).toLocaleLowerCase(i18n.locale || undefined);
+  }
+}
+
+/** A list of permissions in words: "manage activities and manage conversations". */
+export const permissionsWords = (codes: readonly string[]): string => listWords(codes.map(permissionWords));
 
 /* ---- what the refusals mean ---- */
 
@@ -298,7 +370,9 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.anchor:unknown': () =>
       t('automations.invalid.anchor', 'The wait is measured from something this automation cannot use.'),
     'steps.offset_ms:invalid': () =>
-      t('automations.invalid.offset', 'A wait can be at most a year before or after the visit.'),
+      t('automations.invalid.offset', 'A wait can be at most a year before or after the {booking}.', {
+        booking: bookingWord(),
+      }),
     'steps.action:unknown': () =>
       t('automations.invalid.actionUnknown', 'One step does something nobody knows.'),
     'steps.action:not_registered': () =>
@@ -320,14 +394,16 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.params:category_invalid': () =>
       t(
         'automations.invalid.categoryInvalid',
-        'A message step must say whether it is about a visit or marketing.',
+        'A message step must say whether it is about a {booking} or marketing.',
+        { booking: bookingWord() },
       ),
     'steps.params:recipients_invalid': () =>
       t('automations.invalid.recipientsInvalid', 'A message step names people it cannot reach.'),
     'steps.params:reply_buttons_invalid': () =>
       t(
         'automations.invalid.replyButtons',
-        'Confirm buttons can only be put on a message about a visit, never on a marketing message.',
+        'Confirm buttons can only be put on a message about a {booking}, never on a marketing message.',
+        { booking: bookingWord() },
       ),
     'steps.params:field_not_approved': () =>
       t(
@@ -344,14 +420,13 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.params:op_invalid': () =>
       t('automations.invalid.opInvalid', 'A tag step must say whether it adds or removes the tag.'),
     'steps.params:role_required': () =>
-      t('automations.invalid.roleRequired', 'An "give it to" step needs a role.'),
+      t('automations.invalid.roleRequired', 'A step that gives the record to someone needs a role.'),
     'steps.params:notice_required': () =>
-      t('automations.invalid.noticeRequired', 'A "tell the staff" step needs a notice code.'),
+      t('automations.invalid.noticeRequired', 'A step that tells the staff needs a notice.'),
     'steps.params:type_code_invalid': () =>
-      t(
-        'automations.invalid.typeCode',
-        'The type code is not allowed: lower case letters, digits, - . : and _.',
-      ),
+      t('automations.invalid.typeCode', 'The kind of {task} is not one the system accepts.', {
+        task: lower(entityLabel('task', 'one')),
+      }),
     'steps.params:due_in_conflict': () =>
       t('automations.invalid.dueConflict', 'A due time is set in hours or in working days, never both.'),
     'steps.params:due_in_hours_invalid': () =>
@@ -428,32 +503,48 @@ function actionSummary(step: ActionStep, names: SummaryNames): string {
         : base;
     }
     case 'create_task': {
-      const type = p.type_code ?? 'follow_up';
-      if (p.due_in_hours !== undefined) {
-        return t('automations.summary.createTaskHours', 'Open a "{type}" {task}, due in {count} hours', {
-          type,
-          task: lower(entityLabel('task', 'one')),
-          count: p.due_in_hours,
-        });
-      }
-      if (p.due_in_working_days !== undefined) {
-        return t(
-          'automations.summary.createTaskDays',
-          'Open a "{type}" {task}, due in {count} working days',
-          {
-            type,
-            task: lower(entityLabel('task', 'one')),
-            count: p.due_in_working_days,
-          },
-        );
-      }
-      return t('automations.summary.createTask', 'Open a "{type}" {task} for staff', {
-        type,
-        task: lower(entityLabel('task', 'one')),
-      });
+      const task = lower(entityLabel('task', 'one'));
+      const base = p.type_code
+        ? t('automations.summary.createTask', 'Open a "{type}" {task}', {
+            type: taskTypeWords(p.type_code),
+            task,
+          })
+        : t('automations.summary.createTaskNoType', 'Open a staff {task}', { task });
+      const due =
+        p.due_in_hours !== undefined
+          ? Number.isFinite(Number(p.due_in_hours))
+            ? t(
+                'automations.summary.dueHours',
+                '{base}, due in {count, plural, one {# hour} other {# hours}}',
+                { base, count: Number(p.due_in_hours) },
+              )
+            : t('automations.summary.dueHoursRaw', '{base}, due in {count} hours', {
+                base,
+                count: p.due_in_hours,
+              })
+          : p.due_in_working_days !== undefined
+            ? Number.isFinite(Number(p.due_in_working_days))
+              ? t(
+                  'automations.summary.dueDays',
+                  '{base}, due in {count, plural, one {# working day} other {# working days}}',
+                  { base, count: Number(p.due_in_working_days) },
+                )
+              : t('automations.summary.dueDaysRaw', '{base}, due in {count} working days', {
+                  base,
+                  count: p.due_in_working_days,
+                })
+            : base;
+      // nothing was picked: say so instead of describing a kind nobody chose
+      return p.type_code
+        ? due
+        : t('automations.summary.typeNotChosen', '{base} (kind not chosen yet)', { base: due });
     }
     case 'notify_staff':
-      return t('automations.summary.notifyStaff', 'Tell the staff: "{notice}"', { notice: p.notice ?? '' });
+      return p.notice
+        ? t('automations.summary.notifyStaff', 'Tell the staff: "{notice}"', {
+            notice: noticeWords(p.notice),
+          })
+        : t('automations.summary.notifyStaffNone', 'Tell the staff (notice not chosen yet)');
     case 'assign': {
       const role =
         names.roleName(p.role_id ?? '') ?? t('automations.summary.roleGone', 'a role that is gone');
@@ -472,20 +563,19 @@ function actionSummary(step: ActionStep, names: SummaryNames): string {
   }
 }
 
-/** The whole step in one line: what it does, the checks before it, and when it gives up. */
+/** The whole step in one line: what it does, then the checks before it and when it gives up, each its own sentence. */
 export function stepLine(step: EditorStep, names: SummaryNames): string {
   const base = stepSummary(step, names);
   if (step.type !== 'action') return base;
-  const parts: string[] = [];
-  if (step.guards.length > 0) parts.push(step.guards.map(guardWords).join(', '));
+  const parts: string[] = step.guards.map(guardWords);
   if (step.dropAfterMs !== undefined) {
     parts.push(
-      t('automations.summary.dropAfter', 'give up if it is more than {time} late', {
+      t('automations.summary.dropAfter', 'Gives up if it is more than {time} late', {
         time: durationWords(step.dropAfterMs),
       }),
     );
   }
   return parts.length === 0
     ? base
-    : t('automations.summary.withChecks', '{base} - {parts}', { base, parts: parts.join('; ') });
+    : t('automations.summary.withChecks', '{base}. {parts}.', { base, parts: parts.join('. ') });
 }

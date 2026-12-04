@@ -7,7 +7,7 @@
 //
 // Designed states: loading, not found (404: the automation is gone or belongs to someone else), not permitted (403),
 // error with a retry, empty run history, and a banner when the safety limit paused it.
-import { ArrowLeft, Pause, Play, Trash2 } from 'lucide-react';
+import { Archive, ArrowLeft, Pause, Play } from 'lucide-react';
 import { type Ref, useState } from 'react';
 import { Link } from 'react-router';
 import { RecordSection } from '@/components/patterns/record-page';
@@ -48,7 +48,8 @@ import {
   triggerWord,
 } from './automations-words';
 import { SettingsPage } from './frame';
-import { Fact, IdText } from './unite-parts';
+import { OpenRecord, recordTypeWord } from './record-open';
+import { Fact } from './unite-parts';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const ROW =
@@ -67,7 +68,7 @@ function BackToList() {
       className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
     >
       <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
-      {t('automations.back', 'All automations')}
+      {t('automations.back', 'Back to the list')}
     </Link>
   );
 }
@@ -119,7 +120,7 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
         ) : null}
         {canArchive ? (
           <Button variant="outline" onPress={() => setArchiving(true)}>
-            <Icon icon={Trash2} name="Trash2" className="size-4" />
+            <Icon icon={Archive} name="Archive" className="size-4" />
             {t('automations.archive', 'Archive')}
           </Button>
         ) : null}
@@ -156,7 +157,8 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
 
 /* ---- the published versions ---- */
 
-function Versions({ id }: { id: string }) {
+/** `trigger`: what starts the automation now, so a version only says it when it started otherwise. */
+function Versions({ id, trigger }: { id: string; trigger: string }) {
   const [open, setOpen] = useState(false);
   const versions = useVersions(id, open);
   const place = useLocations().placeFor(null);
@@ -195,7 +197,9 @@ function Versions({ id }: { id: string }) {
                   })}
                 </span>
               </div>
-              <span className={QUIET}>{triggerWord(v.trigger_event)}</span>
+              {v.trigger_event === trigger ? null : (
+                <span className={QUIET}>{triggerWord(v.trigger_event)}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -237,15 +241,21 @@ function RunRow({ workflowId, run }: { workflowId: string; run: WorkflowRun }) {
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="font-medium text-[var(--color-ink)]">{runLine(run)}</span>
           <span className={QUIET}>
-            {t('automations.runs.started', 'Started {when} - step {step} - version {version}', {
+            {t('automations.runs.started', 'Started {when}, step {step}, version {version}', {
               when: formatDateTime(run.created_at, place),
               step: run.step_index + 1,
               version: run.workflow_version,
             })}
           </span>
-          <span className={QUIET}>
-            {t('automations.runs.about', 'About one {kind}:', { kind: run.entity_type })}{' '}
-            <IdText>{run.entity_id}</IdText>
+          <span className={`${QUIET} flex flex-wrap items-center gap-x-2`}>
+            {t('automations.runs.about', 'About one {kind}', { kind: recordTypeWord(run.entity_type) })}
+            <OpenRecord
+              type={run.entity_type}
+              id={run.entity_id}
+              describe={t('automations.runs.openWhat', 'the run that started {when}', {
+                when: formatDateTime(run.created_at, place),
+              })}
+            />
           </span>
         </div>
         <Button
@@ -279,7 +289,7 @@ function Runs({ id }: { id: string }) {
       title={t('automations.runs.title', 'What it has done')}
       description={t(
         'automations.runs.description',
-        'One line per run, newest first. A run says what happened as a code, never a name, a number or any message text.',
+        'One line per run, newest first. Each says what happened in words, never a name, a number or any message text.',
       )}
       action={
         <div className="w-56">
@@ -357,9 +367,11 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
             <Badge variant={statusTone(w.status)}>{statusWord(w.status)}</Badge>
           </Fact>
           <Fact label={t('automations.facts.trigger', 'What starts it')}>{triggerWord(w.trigger_event)}</Fact>
-          <Fact label={t('automations.facts.version', 'Version the runs follow')}>
-            {w.version === 0 ? t('automations.version.none', 'Never published') : String(w.version)}
-          </Fact>
+          {w.status === 'active' ? null : (
+            <Fact label={t('automations.facts.version', 'Version the runs follow')}>
+              {w.version === 0 ? t('automations.version.none', 'Never published') : String(w.version)}
+            </Fact>
+          )}
           <Fact label={t('automations.facts.created', 'Added')}>{formatDateTime(w.created_at, place)}</Fact>
           <Fact label={t('automations.facts.chained', 'Started by another automation')}>
             {w.allow_chained
@@ -386,7 +398,7 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
         ) : null}
       </RecordSection>
       <StepsSection workflow={w} />
-      <Versions id={id} />
+      <Versions id={id} trigger={w.trigger_event} />
       <Runs id={id} />
     </SettingsPage>
   );

@@ -27,13 +27,16 @@ const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 
 /**
  * The second line of a card: only what the state line does not already say. An automation that is on already says
- * "Running on version 2", and one that was never published already says so, so a card repeats neither.
+ * "Running on version 2", and one that was never published already says so (and has nothing but unpublished
+ * changes), so a card repeats neither.
  */
 export function versionLine(w: WorkflowSummary): string | null {
+  // never published: the state line already says there is nothing live, and every draft is unpublished
+  if (w.version === 0) return null;
   if (w.has_draft) {
     return t('automations.version.withDraft', 'Unpublished changes are waiting to be published.');
   }
-  if (w.status === 'active' || w.version === 0) return null;
+  if (w.status === 'active') return null;
   return t('automations.version.published', 'Version {version}', { version: w.version });
 }
 

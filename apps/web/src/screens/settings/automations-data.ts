@@ -142,7 +142,7 @@ export function refusalWords(error: ApiError): string | null {
   if (error.status === 422 || error.status === 400) {
     return t(
       'automations.error.invalid',
-      'This automation cannot be saved as it is. The problems are listed above each step.',
+      'This automation cannot be saved as it is. The problems are listed at the top of the steps.',
     );
   }
   return null;

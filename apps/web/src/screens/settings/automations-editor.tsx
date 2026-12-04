@@ -26,6 +26,7 @@ import { ConfirmDialog } from '@/records/confirm-dialog';
 import { SelectField } from '@/records/form-fields';
 import { useRoles } from '@/records/roles';
 import { lower, t } from '@/records/t';
+import { bookingWord } from './attention-words';
 import {
   alsoKeys,
   type Catalogue,
@@ -48,7 +49,10 @@ import {
   MESSAGE_CATEGORIES,
   moveStep,
   type NewStepKind,
+  NOTICES,
   newStep,
+  noticeWords,
+  permissionsWords,
   RECIPIENT_SETS,
   readSteps,
   removeStep,
@@ -56,9 +60,13 @@ import {
   type SummaryNames,
   stepLine,
   TAG_OPERATIONS,
+  TASK_TYPES,
+  taskTypeWords,
+  variableWords,
   writeSteps,
 } from './automations-steps';
 import { actionWord } from './automations-words';
+import { TemplateFields } from './template-fields';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const CARD = 'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
@@ -115,11 +123,19 @@ function WaitControls({
       />
       <SelectField
         name={`${step.id}.side`}
-        label={t('automations.edit.wait.side', 'Before or after the visit')}
+        label={t('automations.edit.wait.side', 'Before or after the {booking}', { booking: bookingWord() })}
         value={step.offsetMs < 0 ? 'before' : 'after'}
         options={[
-          { id: 'before', label: t('automations.edit.wait.before', 'Before the visit starts') },
-          { id: 'after', label: t('automations.edit.wait.after', 'After the visit starts') },
+          {
+            id: 'before',
+            label: t('automations.edit.wait.before', 'Before the {booking} starts', {
+              booking: bookingWord(),
+            }),
+          },
+          {
+            id: 'after',
+            label: t('automations.edit.wait.after', 'After the {booking} starts', { booking: bookingWord() }),
+          },
         ]}
         onChange={(v) => set(size, unit, v)}
       />
@@ -159,8 +175,11 @@ function TagConditionControls({
         label={t('automations.edit.tag.has', 'Carry on when')}
         value={step.has ? 'has' : 'has_not'}
         options={[
-          { id: 'has', label: t('automations.edit.tag.hasIt', 'the person has this tag') },
-          { id: 'has_not', label: t('automations.edit.tag.hasNotIt', 'the person does not have this tag') },
+          { id: 'has', label: t('automations.edit.tag.hasIt', 'The person has this tag') },
+          {
+            id: 'has_not',
+            label: t('automations.edit.tag.hasNotIt', 'The person does not have this tag'),
+          },
         ]}
         onChange={(v) => onChange({ ...step, has: v === 'has' })}
       />
@@ -244,23 +263,26 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
     );
   }
   if (step.action === 'create_task') {
+    const current = step.params.type_code ?? '';
+    const kinds: string[] = [...TASK_TYPES];
+    // a kind an older automation already holds stays on the list, so opening the step never loses it
+    if (current && !kinds.includes(current)) kinds.unshift(current);
     return (
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
+      <div className="grid items-start gap-3 sm:grid-cols-2">
+        <SelectField
           name={`${step.id}.type_code`}
-          label={t('automations.edit.task.type', '{task} type code', {
-            task: entityLabel('task', 'one'),
+          label={t('automations.edit.task.type', 'Kind of {task}', {
+            task: lower(entityLabel('task', 'one')),
           })}
           description={t(
             'automations.edit.task.typeHelp',
-            'A short code, not a sentence: lower case letters, digits, - . : and _. It names the kind, for example follow_up.',
+            'Until you pick one, staff get a plain follow-up.',
           )}
-          value={step.params.type_code ?? ''}
+          value={current}
+          options={kinds.map((k) => ({ id: k, label: taskTypeWords(k) }))}
           onChange={(v) => setParam('type_code', v)}
-          validationBehavior="aria"
-        >
-          <Input />
-        </FormField>
+          placeholder={t('automations.edit.task.pick', 'Pick what staff should do')}
+        />
         <FormField
           name={`${step.id}.due_in_hours`}
           label={t('automations.edit.task.due', 'Due in hours')}
@@ -276,20 +298,19 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
     );
   }
   if (step.action === 'notify_staff') {
+    const current = step.params.notice ?? '';
+    const notices: string[] = [...NOTICES];
+    if (current && !notices.includes(current)) notices.unshift(current);
     return (
-      <FormField
+      <SelectField
         name={`${step.id}.notice`}
-        label={t('automations.edit.notify.notice', 'Notice code')}
-        description={t(
-          'automations.edit.notify.help',
-          'A short code staff will see as the title of the notice, for example recall_due. Never a message and never a name.',
-        )}
-        value={step.params.notice ?? ''}
+        label={t('automations.edit.notify.notice', 'Notice')}
+        description={t('automations.edit.notify.help', 'What staff see as the title of the alert.')}
+        value={current}
+        options={notices.map((n) => ({ id: n, label: noticeWords(n) }))}
         onChange={(v) => setParam('notice', v)}
-        validationBehavior="aria"
-      >
-        <Input />
-      </FormField>
+        placeholder={t('automations.edit.notify.pick', 'Pick a notice')}
+      />
     );
   }
   if (step.action === 'send_message') return <MessageParams step={step} onChange={onChange} />;
@@ -297,9 +318,9 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
 }
 
 /**
- * A message step. The template and its language are codes of the provider's own approved template, and the variables
- * can be filled only from the four fields the platform approves - so no message here can carry anything a template
- * was not approved for.
+ * A message step. The template and its language are chosen together from the provider's approved templates, and the
+ * variables can be filled only from the four fields the platform approves, so no message here can carry anything a
+ * template was not approved for.
  */
 function MessageParams({ step, onChange }: { step: ActionStep; onChange: (s: EditorStep) => void }) {
   const setParam = (key: string, value: string | undefined) => {
@@ -311,48 +332,35 @@ function MessageParams({ step, onChange }: { step: ActionStep; onChange: (s: Edi
   const variables = Object.entries(step.params).filter(([k]) => k.startsWith('var_'));
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          name={`${step.id}.template`}
-          label={t('automations.edit.message.template', 'Template name')}
-          description={t(
-            'automations.edit.message.templateHelp',
-            'The name of the approved template on your WhatsApp number. Copy it from Settings > Integrations > WhatsApp.',
-          )}
-          value={step.params.template ?? ''}
-          onChange={(v) => setParam('template', v)}
-          validationBehavior="aria"
-        >
-          <Input />
-        </FormField>
-        <FormField
-          name={`${step.id}.language`}
-          label={t('automations.edit.message.language', 'Template language')}
-          description={t(
-            'automations.edit.message.languageHelp',
-            'As the provider writes it, for example en or ar.',
-          )}
-          value={step.params.language ?? ''}
-          onChange={(v) => setParam('language', v)}
-          validationBehavior="aria"
-        >
-          <Input />
-        </FormField>
-      </div>
+      <TemplateFields
+        category={step.params.category === 'marketing' ? 'marketing' : 'transactional'}
+        name={`${step.id}.template`}
+        template={step.params.template ?? ''}
+        language={step.params.language ?? ''}
+        onChange={(next) => {
+          const params = { ...step.params };
+          if (next.template) params.template = next.template;
+          else delete params.template;
+          if (next.language) params.language = next.language;
+          else delete params.language;
+          onChange({ ...step, params });
+        }}
+      />
       <div className="grid gap-3 sm:grid-cols-2">
         <SelectField
           name={`${step.id}.category`}
           label={t('automations.edit.message.category', 'What kind of message')}
           description={t(
             'automations.edit.message.categoryHelp',
-            'About a visit: it is sent to anyone with a visit. Marketing: only to people who allow marketing.',
+            'About a {booking}: it is sent to anyone with a {booking}. Marketing: only to people who allow marketing.',
+            { booking: bookingWord() },
           )}
           value={step.params.category ?? 'transactional'}
           options={MESSAGE_CATEGORIES.map((c) => ({
             id: c,
             label:
               c === 'transactional'
-                ? t('automations.edit.message.transactional', 'About a visit')
+                ? t('automations.edit.message.transactional', 'About a {booking}', { booking: bookingWord() })
                 : t('automations.edit.message.marketing', 'Marketing'),
           }))}
           onChange={(v) => {
@@ -385,7 +393,8 @@ function MessageParams({ step, onChange }: { step: ActionStep; onChange: (s: Edi
       >
         {t(
           'automations.edit.message.replyButtons',
-          'Add Confirm and Need to change buttons (only on a message about a visit)',
+          'Add Confirm and Need to change buttons (only on a message about a {booking})',
+          { booking: bookingWord() },
         )}
       </Checkbox>
       {variables.length > 0 ? (
@@ -397,9 +406,11 @@ function MessageParams({ step, onChange }: { step: ActionStep; onChange: (s: Edi
             <SelectField
               key={k}
               name={`${step.id}.${k}`}
-              label={k.slice('var_'.length)}
+              label={t('automations.edit.message.variable', 'Value for {name}', {
+                name: k.slice('var_'.length),
+              })}
               value={v}
-              options={APPROVED_VARIABLE_FIELDS.map((f) => ({ id: f, label: f.replace(/_/g, ' ') }))}
+              options={APPROVED_VARIABLE_FIELDS.map((f) => ({ id: f, label: variableWords(f) }))}
               onChange={(next) => setParam(k, next)}
             />
           ))}
@@ -465,6 +476,7 @@ function StepCard({
           <Button
             variant="ghost"
             size="sm"
+            data-remove={step.id}
             onPress={onRemove}
             aria-label={t('automations.edit.remove', 'Remove step {n}', { n: index + 1 })}
           >
@@ -586,7 +598,7 @@ function PublishDialog({
         })
       }
     >
-      <div className="flex flex-col gap-3 text-[length:var(--text-sm)]">
+      <div className="flex flex-col gap-4 text-[length:var(--text-sm)]">
         <div>
           <p className="font-medium text-[var(--color-ink)]">
             {t('automations.publish.checks', 'What is checked before it goes live')}
@@ -595,8 +607,8 @@ function PublishDialog({
             <li>
               {permissions.length === 0
                 ? t('automations.publish.noPermissions', 'These steps need no extra permission.')
-                : t('automations.publish.permissions', 'You must hold: {list}', {
-                    list: permissions.join(', '),
+                : t('automations.publish.permissions', 'Publishing needs permission to {list}.', {
+                    list: permissionsWords(permissions),
                   })}
             </li>
             <li>
@@ -604,7 +616,7 @@ function PublishDialog({
                 ? t('automations.publish.noFields', 'No condition reads a field of a record.')
                 : t(
                     'automations.publish.fields',
-                    'You must be able to read every field the {count} field conditions name.',
+                    'You must be able to read every field named in the {count, plural, one {# field condition} other {# field conditions}}.',
                     { count: fieldConditions },
                   )}
             </li>
@@ -626,7 +638,7 @@ function PublishDialog({
               {caps
                 ? t(
                     'automations.publish.breaker',
-                    'For its first {days} days it may act at most {cap} times an hour. Past that it is paused by itself and you are told.',
+                    'For its first {days, plural, one {# day} other {# days}} it may act at most {cap, plural, one {# time} other {# times}} an hour. Past that it is paused by itself and you are told.',
                     { days: caps.new_workflow_days, cap: caps.breaker_fixed_cap_per_hour },
                   )
                 : t(
@@ -638,7 +650,7 @@ function PublishDialog({
               {caps
                 ? t(
                     'automations.publish.perConversation',
-                    'One person gets at most {hour} marketing message an hour from this automation, and at most {day} automated messages a day from all of them together.',
+                    'One person gets at most {hour, plural, one {# marketing message} other {# marketing messages}} an hour from this automation, and at most {day, plural, one {# automated message} other {# automated messages}} a day from all of them together.',
                     {
                       hour: caps.per_conversation_per_hour_per_workflow,
                       day: caps.per_conversation_per_day,
@@ -698,10 +710,27 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
     setSteps(draft);
     setEditing(true);
   };
+  /** The steps differ from what is saved: leaving now would throw something away. */
+  const dirty = editing && JSON.stringify(writeSteps(steps)) !== JSON.stringify(writeSteps(draft));
   const stop = () => {
     setEditing(false);
     setRefused([]);
     save.reset();
+    if (dirty) toast(t('automations.steps.discarded', 'Changes discarded'));
+  };
+  /**
+   * Removing a step: focus goes to the remove button of the step that took its place, else of the one before it,
+   * else to "Add step", so a keyboard user never lands on the page. The same fallback as moving a step.
+   */
+  const remove = (index: number) => {
+    const next = steps[index + 1]?.id ?? steps[index - 1]?.id;
+    setSteps((cur) => removeStep(cur, index));
+    setSaid(t('automations.edit.removed', 'Step removed'));
+    requestAnimationFrame(() => {
+      const root = container.current;
+      const target = next ? root?.querySelector<HTMLElement>(`[data-remove="${next}"]`) : null;
+      (target ?? document.querySelector<HTMLElement>('[data-add-step]'))?.focus();
+    });
   };
   /** Moving a step: the list is reordered, focus returns to the same button, and one line says where it landed. */
   const move = (index: number, delta: number, side: 'up' | 'down') => {
@@ -730,6 +759,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
 
   return (
     <RecordSection
+      stacked
       title={t('automations.steps.title', 'What it does, step by step')}
       description={
         editing
@@ -747,7 +777,9 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
         system || archived ? null : editing ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" onPress={stop}>
-              {t('automations.steps.cancel', 'Stop editing')}
+              {dirty
+                ? t('automations.steps.discard', 'Discard changes')
+                : t('automations.steps.cancel', 'Stop editing')}
             </Button>
             <Button
               isPending={save.pending}
@@ -821,10 +853,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
                 names={names}
                 onChange={(s) => setSteps((cur) => replaceStep(cur, index, s))}
                 onMove={(delta, side) => move(index, delta, side)}
-                onRemove={() => {
-                  setSteps((cur) => removeStep(cur, index));
-                  setSaid(t('automations.edit.removed', 'Step removed'));
-                }}
+                onRemove={() => remove(index)}
               />
             ) : (
               <li key={step.id} className={`${CARD} flex flex-col gap-1`}>
@@ -846,7 +875,12 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
               value={addKind}
               options={[
                 { id: 'action', label: t('automations.edit.add.action', 'Do something') },
-                { id: 'wait', label: t('automations.edit.add.wait', 'Wait until a time around the visit') },
+                {
+                  id: 'wait',
+                  label: t('automations.edit.add.wait', 'Wait until a time around the {booking}', {
+                    booking: bookingWord(),
+                  }),
+                },
                 {
                   id: 'business_hours',
                   label: t('automations.edit.add.hours', 'Only when the Location is open'),
@@ -858,6 +892,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
           </div>
           <Button
             variant="outline"
+            data-add-step=""
             isDisabled={steps.length >= max}
             onPress={() => {
               const step = newStep(addKind, steps, firstAction);
@@ -870,7 +905,11 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
           </Button>
           {steps.length >= max ? (
             <p className={QUIET}>
-              {t('automations.edit.full', 'An automation can have at most {max} steps.', { max })}
+              {t(
+                'automations.edit.full',
+                'An automation can have at most {max, plural, one {# step} other {# steps}}.',
+                { max },
+              )}
             </p>
           ) : null}
         </div>
@@ -879,7 +918,7 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
         <p className={QUIET}>
           {t(
             'automations.steps.draftNote',
-            'These are the unpublished changes. The live version still has {count} steps.',
+            'These are the unpublished changes. The live version still has {count, plural, one {# step} other {# steps}}.',
             { count: live.length },
           )}
         </p>
