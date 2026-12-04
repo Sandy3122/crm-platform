@@ -595,6 +595,31 @@ Steps: one screen per type: state, start time, the "old sender is off" confirmat
       per colour scheme and direction; every string goes through `t()`.
 Reviewers: ui-reviewer.
 
+**UI review and its fixes (2026-12-04).** The `ui-reviewer` looked at the three screens with screenshots and found
+14 things, four of them "must fix". All 14 are fixed, in the same branch, with the specs extended to hold them:
+- **Contrast (a blocker in axe):** the "On" badge in the header failed contrast; state is now said once, under
+  "Where it stands", and axe runs over a message that is ON and one switched off again, in both colour schemes and
+  both directions.
+- **The call list was unusable:** it showed a raw booking id with nothing to do about it. Each row is now the time
+  and the Location with "Open in calendar", which reads the booking - where the permission is checked - and opens
+  the Calendar on that Location and day. The helper is shared with the run history.
+- **The Standard messages list read as machine-made:** one row per message with its state, when it goes out and
+  what is still missing ("Template missing", "Old sender not confirmed", "Ready to switch on."); the old-sender rule
+  is said once at the top; the timing line is printed only for messages that wait.
+- **Spacing:** `RecordSection` gained an opt-in `stacked` prop rather than a changed default, which would have
+  re-spaced 19 screens.
+- Codes and ids are gone from the screens (task kinds, notices, template variables, languages and dates all read as
+  words); a new activity step says what is not chosen yet; removing a step keeps the keyboard focus; plurals use ICU
+  forms; repeated facts are dropped; "visit" comes from the label catalogue as "booking"; "Report a message sent
+  twice" moved into a More actions menu and offers only the messages that are on; one template picker is shared by
+  both screens and lists only approved templates of the right kind; and the start time is echoed back in the
+  clinic's own time with a real error when it does not exist.
+Bundle after the fixes: entry 138.92 kB of 170, all JavaScript 528.1 kB of 550 (about 22 kB left), CSS 13.43 kB of 50.
+Left alone on purpose: the Inbox and Lead "Book appointment" wording lives outside these screens (someone must
+decide whether the catalogue word becomes "Appointment"); the Automations list is still a grid of identical cards;
+and the first-two-weeks report cannot show visits beside sends without a backend change, so its sentence changed
+instead. The owner's question about which actions ask "are you sure?" is item 5b in `docs/status/M6-CLOSE.md`.
+
 ## M6-22 The first triggers in production: booking and Contact business events
 Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **its tests written later the same day**: `test/workflow-triggers-production.test.ts` (27), on the production registry (batched, see M6-12). Built:
 the event list was read from the code (recorded in the header of `src/app/workflow-triggers.ts`), `contact.created`
