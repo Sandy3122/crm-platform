@@ -11492,23 +11492,40 @@ components:
           description: >
             Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
             workflow is read here but changed only on the notification-type routes.
+    # Spelled out, not `allOf` with WorkflowSummary: that schema is `additionalProperties: false`, and inside an
+    # allOf branch that keyword sees only its own branch's properties, so `definition`, `draft` and `run_counts`
+    # counted as extra fields and a strict validator refused every real answer of GET /v1/workflows/{id}.
     Workflow:
-      allOf:
-        - $ref: '#/components/schemas/WorkflowSummary'
-        - type: object
-          required: [definition, draft]
-          properties:
-            definition:
-              oneOf:
-                - $ref: '#/components/schemas/WorkflowDefinition'
-                - type: 'null'
-            draft:
-              oneOf:
-                - $ref: '#/components/schemas/WorkflowDraft'
-                - type: 'null'
-            run_counts:
-              type: object
-              additionalProperties: { type: integer }
+      type: object
+      required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at, system_type, definition, draft]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        status: { type: string, enum: [draft, active, paused, archived] }
+        version: { type: integer, description: 'The published version the runs follow; 0 = never published.' }
+        trigger_event: { type: string }
+        allow_chained: { type: boolean, description: 'Whether a run may be started by another automation.' }
+        pause_reason: { type: [string, 'null'], enum: [manual, circuit_breaker, null] }
+        created_at: { type: string, format: date-time }
+        has_draft: { type: boolean }
+        draft_updated_at: { type: [string, 'null'], format: date-time }
+        system_type:
+          type: [string, 'null']
+          description: >
+            Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system
+            workflow is read here but changed only on the notification-type routes.
+        definition:
+          oneOf:
+            - $ref: '#/components/schemas/WorkflowDefinition'
+            - type: 'null'
+        draft:
+          oneOf:
+            - $ref: '#/components/schemas/WorkflowDraft'
+            - type: 'null'
+        run_counts:
+          type: object
+          additionalProperties: { type: integer }
     WorkflowPage:
       type: object
       required: [data, next_cursor]

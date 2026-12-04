@@ -6352,7 +6352,26 @@ export interface components {
             /** @description Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
             system_type: string | null;
         };
-        Workflow: components["schemas"]["WorkflowSummary"] & {
+        Workflow: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "draft" | "active" | "paused" | "archived";
+            /** @description The published version the runs follow; 0 = never published. */
+            version: number;
+            trigger_event: string;
+            /** @description Whether a run may be started by another automation. */
+            allow_chained: boolean;
+            /** @enum {string|null} */
+            pause_reason: "manual" | "circuit_breaker" | null;
+            /** Format: date-time */
+            created_at: string;
+            has_draft: boolean;
+            /** Format: date-time */
+            draft_updated_at: string | null;
+            /** @description Which notification type this workflow is (M6-12), or null for an ordinary one. A protected system workflow is read here but changed only on the notification-type routes. */
+            system_type: string | null;
             definition: components["schemas"]["WorkflowDefinition"] | null;
             draft: components["schemas"]["WorkflowDraft"] | null;
             run_counts?: {
