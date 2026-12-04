@@ -71,7 +71,9 @@ describe('the state and what is missing', () => {
 
 describe('refusals', () => {
   it('says the ones this screen knows, and leaves the rest to the shared words', () => {
-    expect(refusalWords({ status: 422, code: 'out_of_bounds' })).toContain('outside what this message allows');
+    expect(refusalWords({ status: 422, code: 'out_of_bounds' })).toContain(
+      'outside what this message allows',
+    );
     expect(refusalWords({ status: 400 })).toContain('must be set, approved');
     expect(refusalWords({ status: 403 })).toContain('do not have permission');
     expect(refusalWords({ status: 404 })).toContain('already be in that state');
