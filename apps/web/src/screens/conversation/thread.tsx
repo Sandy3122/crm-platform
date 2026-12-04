@@ -53,6 +53,7 @@ import {
 const TemplateDialog = lazy(() => import('./template-dialog'));
 const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
 const BookVisit = lazy(() => import('./book-visit'));
+const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
@@ -308,6 +309,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   // the name of the person just picked for a held thread, until a list that has it is read
   const [pickedName, setPickedName] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
+  // "Sent twice": the report that a standard message reached this patient more than once (M6-18)
+  const [sentTwice, setSentTwice] = useState(false);
   const sendLock = useRef(false);
   const actLock = useRef(false);
   const replyKeys = useRef(createKeyKeeper());
@@ -579,6 +582,9 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               {t('inbox.resolve', 'Resolve')}
             </Button>
           )}
+          <Button size="sm" variant="outline" data-action="sent-twice" onPress={() => setSentTwice(true)}>
+            {t('inbox.sentTwice.open', 'Sent twice')}
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -703,6 +709,11 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             onPicked={(picked) => setPickedName(picked)}
             onClose={() => setPicking(false)}
           />
+        </Suspense>
+      ) : null}
+      {sentTwice ? (
+        <Suspense fallback={null}>
+          <SentTwiceDialog id={id} onClose={() => setSentTwice(false)} />
         </Suspense>
       ) : null}
       {booking && thread.contact_id ? (
