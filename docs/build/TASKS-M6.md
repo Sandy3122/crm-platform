@@ -106,7 +106,8 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
 - **Still open before this task can be called fully done:** `db:commit` of 000041 is the owner's; a real product kind proven on `deliverIn` (none exists yet in M6); the permission half; the patient-data-deletion gap. Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
 
 ## M6-03 Workflow versions and lifecycle tables
-Status: todo · Depends on: M6-01 (met); the owner's `db:commit` of 000040 (met, PR #100) · Migration: 000041 (same
+Status: done (the header said `todo` until 2026-12-04; the task's own "Status: done" line below, written when it was
+built, is the right one) · Depends on: M6-01 (met); the owner's `db:commit` of 000040 (met, PR #100) · Migration: 000041 (same
 file as M6-02, appended; stays one 000041, `latest` stays 41) · Decisions: PADR-051 (`05d` 81-83, 89, 113-118, 134-138,
 170), 009
 
@@ -427,7 +428,7 @@ Reviewers: isolation-auditor, migration-reviewer.
 - Reading of "at 100 % a 7-day grace": the grace starts the first time the month's budget is reached (`over_since`); actions still go through it; after 7 days a non-transactional step is held until the next month, a bigger plan, or its own expiry.
 
 ## M6-10 The real actions: send message, notify staff, tag or list, assign, Tasks in working days
-Status: PARTIAL — slice 1 (the real `send_message`, merged, PR #126) and slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30, Claude Code) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`; only `tag_or_list` is open; its decision PADR-086 was ACCEPTED by the owner 2026-12-03, so slice 3 builds it · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
+Status: BUILT — slice 1 (the real `send_message`, merged, PR #126), slice 2 (`notify_staff`, `assign`, due dates in working days, merged, PR #130, 2026-11-30) and slice 3 (`tag_or_list` plus the `contact_tag` condition, the Contact tag tables and API, the saved-view tag filter; built 2026-12-04 on `m6-10-tags`, **tag tests not yet written**, batched as in M6-12) are built; the moved-visit gap found in slice 1 is closed by the follow-up on branch `m6-moved-visit-task`. PADR-086 was ACCEPTED by the owner 2026-12-03 and slice 3 follows it as written · Depends on: M6-04, M6-06 · Migration: none so far (assignment avoids a pointer, see below) · Decisions: PADR-035 (`05e` 114), 048, 065, 040
 Steps: implement `send_message` **only through** `createSendPath` (category from the template's purpose; consent and contact-time applied by Messaging; the workflow chooses a template **id** from the approved list, never text); `notify_staff` (in-product notice); `tag_or_list`; `assign` with round-robin within a role and Location and a Location queue; Task due dates in working days (Location calendar, locale component). A step that has no executor still fails loudly into the dead letters (kept).
 - [x] A workflow `send_message` reaches the simulator through the one send path and nowhere else. Evidence: `test/workflow-send-message.test.ts` (31 tests: the real action, the real send path, the real Contact and Scheduling records, the simulator); `messaging-send-boundary.test.ts` stays green and fails when the action calls `channel.send` itself (mutation shown).
 - [x] A template not approved or whose effective category is marketing cannot be used by a transactional step; a transactional send blocked this way becomes a staff Task. Evidence: the PADR-048 cases in the same file (unknown, paused, re-classed by Meta, marketing template named by a transactional step, no connection, no Location locale): nothing sent, the run ends with the code, ONE `deadline` Task for the visit, no action-log row, no allowance count. Mutations: removing the category check fails 2 tests, removing the Task fails 6, writing an action-log row for a stopped step fails 4, ignoring the step's own category fails the allowance test, removing the params check fails the publish tests.
@@ -467,7 +468,15 @@ Isolation cases: run facts of B invisible to A. Evidence: `a1-m6-coverage.test.t
 **Built, with the readings it needed:** PADR-084 (`05f` §18, accepted 2026-11-29) records the ages; the action log goes with its run at 13 months, so `tools/checks/db-catalog.ts` moved it from `APPEND_ONLY` to a new `NO_UPDATE` list (owner-approved; mutation case in `a1-tenant-isolation.test.ts`). The run's state changes are the run row itself (state, reason, updated time); step lines are the per-step detail. The `blocked` state replaces `exited` + a `blocked_*` reason for conditions that cannot be judged and for a chain stopped at its depth (owner item 21 retires).
 
 ## M6-12 Notification types as protected system workflows (the cutover controls)
-Status: todo · Depends on: M6-05, M6-06, M6-10 · Migration: yes · Decisions: PADR-062 (`05e` 280-285), 046, 047, owner items 3 and 10
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (the owner's instruction of
+2026-12-04: build every implementation first, then write the tests in one batch). Built: the five platform types
+(`src/platform/notifications/index.ts`), their API (`routes.ts`), the per-type switch with its start time T, the
+recorded old-sender confirmation, the impact read, the previewed backfill armed once per booking, the duplicate
+watch, the send report, the rollback list, the run-time gate in the send step, and `assertNotSystem` on all five
+ordinary workflow writes. Its migration (schema 47: `workflow.system_type`, `platform.notification_type`,
+`notification_type_location`, `notification_duplicate_flag`) is in `migrations/current.sql` and **waits for the
+owner's `npm run db:commit`**. Not built: the reminder types do not yet carry the confirm buttons of M6-13 — that
+needs a per-type setting, and so a migration slot (recorded below) · Depends on: M6-05, M6-06, M6-10 · Migration: yes · Decisions: PADR-062 (`05e` 280-285), 046, 047, owner items 3 and 10
 Steps: platform-defined types for §5.1 rows 1 to 5, each a protected system workflow: tenants edit wording (an approved template id), timing within bounds, Locations; not the trigger. Per-type switch with a **start time T, off by default**; switching on needs the admin to confirm the old sender is off (recorded, audited), a template that Meta classes as marketing blocks it; an **impact screen** (messages due in the next 7 days, bookings within a day of T); at T a **previewed backfill arms reminders once for existing future bookings** (gap 2; pre-go-live visits never trigger recall); **duplicate watch** for 14 days (a daily per-type send report, a staff "got this twice" action); **rollback** = switch off plus a list of bookings whose message fell due during the switch. A cancel-and-recreate linked as `rebooked` sends one "moved" message and no cancellation (PADR-046).
 - **From M6-10 slice 1:** the workflow `send_message` and `stepStillValid` only reach attendees whose status is booked or confirmed. The cancellation notice (row 5) is sent after the attendees are cancelled, so M6-12 must read cancelled attendees for that one type, or it will find no one and make a Task instead of a message. Also: a visit moved after the hand-off gets no reminder from the finished run (see M6-10 risk 1).
 - [ ] A type is off by default and sends nothing before T; sends exactly once after T for a booking made before T. Evidence: test on the controllable clock.
@@ -478,23 +487,74 @@ Steps: platform-defined types for §5.1 rows 1 to 5, each a protected system wor
 Isolation cases: types, switches, impact and backfill read the tenant only. Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
 
 ## M6-13 Confirm-by-reply (PADR-065)
-Status: todo · Depends on: M6-10, M6-12 · Migration: no · Decisions: PADR-065 (`05e` 295-297), 047, 061, owner item 5
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12). Built:
+a payload per quick-reply button on a template send, the inbound reader that takes the payload and never the words,
+`SendPath.matchesReminder` (did we message this number about this visit, on this connection), the rule
+(`src/platform/inbound/booking-reply.ts`), its Task port and the wiring in both composition roots, and the
+`reply_buttons` param on `send_message`. Readings recorded below · Depends on: M6-10, M6-12 · Migration: no · Decisions: PADR-065 (`05e` 295-297), 047, 061, owner item 5
 Steps: reminders carry quick-reply buttons "Confirm" and "Need to change"; an inbound reply (through the M4 inbound path) is matched to the booking and attendee by the button's payload, never by free text; Scheduling Locations: attendee becomes confirmed through Scheduling's command; Unite Locations: activity plus staff Task, **no write to Unite**; "Need to change" opens a staff Task; a reply to an old, cancelled or moved booking says so to staff and changes nothing.
 - [ ] "Confirm" on a Scheduling Location confirms the attendee once; a second tap changes nothing. Evidence: test.
 - [ ] "Confirm" on a Unite Location writes nothing to Unite (the write work kind is never enqueued) and creates the Task. Evidence: test.
 - [ ] A reply to another tenant's or a cancelled booking changes nothing and answers like an unknown one. Evidence: test.
 Reviewers: isolation-auditor.
 
+**Readings taken while building it (2026-12-04; none changes an accepted decision):**
+- The payload is `cfm:<attendeeId>:<bookingVersion>` (and `chg:` for "Need to change"). The ATTENDEE, because a
+  family books on one number; the booking's VERSION, because a reschedule bumps it, so a tap on a reminder for a
+  visit that has since moved is recognised as stale instead of confirming a time nobody told the patient about.
+  Both are ids and a number: no personal data leaves on a button.
+- A code is not proof of who is replying, so the reply acts only when an attempt of this connection for this booking
+  was addressed to the number replying (`SendPath.matchesReminder`, constant-time compare on the keyed hash). Under
+  row level security another tenant's payload answers exactly like an unknown one.
+- PADR-065 says a Unite Location's confirmation is written to Unite through PADR-047. **Owner item 5 overrides that
+  for now: nothing is written to Unite.** The reply becomes the visit's own history plus one staff Task.
+- The reply runs inside the inbox transaction, so the confirmation and the message on the staff thread land together
+  or not at all.
+- The Gallabox field name for a quick-reply payload is NOT in the documentation (facts file section 3 says only
+  "button values"). The adapter sends `template.buttonValues` keyed by the button's 1-based position, marked in the
+  code as an assumption to confirm on the first real call, and sends it ONLY for a step that asked for the buttons,
+  so no ordinary reminder can be refused by a wrong guess.
+- **Open, needs a migration slot:** the notification types of M6-12 cannot switch the buttons on per type yet (that
+  is a column on `platform.notification_type`). Until then confirm-by-reply is used by a tenant workflow or a
+  starter draft that sets `reply_buttons: yes`.
+
 ## M6-14 Starter templates T1 to T10 as drafts
-Status: todo · Depends on: M6-04, M6-10, M6-12 · Migration: no · Decisions: PADR-051, 037, 048, Q-044
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), with its tests (the one place where the stored SQL
+could be wrong). **EIGHT drafts, not nine:** T1, T2, T5, T6, T7, T8, T9 and T10(a). The criteria below say "nine";
+the T table has ten rows, T3 and T4 are the notification types of M6-12 and T10(b) is out by PADR-064, which leaves
+eight. The count in the criteria is an arithmetic slip in the plan, not a missing draft. Also built, because the
+drafts could not exist without them: the `inquiry.created` trigger, three visit-scoped attendance events and their
+triggers (`attendance.attended`, `attendance.no_show`, `attendance.seat_cancelled`) and the `attended` recipient set
+on `send_message` · Depends on: M6-04, M6-10, M6-12 · Migration: no · Decisions: PADR-051, 037, 048, Q-044
 Steps: seed T1, T2, T5 to T10 as **drafts** in every dental tenant (T3 and T4 are the notification types of M6-12); reduced forms (claude/14:253) become full where the new catalogue allows it (T1 with business hours and round-robin; T5 and T8 with the related-record conditions; T6 due in a working day); T10(b) (campaigns) stays out (PADR-064). Each draft is edited and published by the clinic under the section 5 rules. When the real Ledsak list arrives, each automation is checked against this table first.
 - [ ] Each seeded draft passes `validateDefinition` and the publish check for a user holding the needed permissions. Evidence: test over all nine.
 - [ ] A new dental tenant gets the nine drafts, none published, none sending. Evidence: test.
 - [ ] No draft holds message text or a personal field outside the approved list. Evidence: test.
-Isolation cases: seeding twice for one tenant makes no second copy; B's drafts invisible to A. Reviewers: isolation-auditor.
+Isolation cases: seeding twice for one tenant makes no second copy; B's drafts invisible to A. Evidence:
+`test/starter-workflows.test.ts` (both). Reviewers: isolation-auditor.
+
+**Readings taken while building it (2026-12-04; none changes an accepted decision). The reduced forms and why:**
+- T1 and T2 are about an Inquiry, and `send_message` only knows how to write to a visit's attendees. So the first
+  reply and the chase are a Task plus a notice to staff, not a message. The business-hours condition is a booking
+  condition for the same reason, so T1 carries none.
+- Assignment is left out of T1: `assign` names a role by id and a new tenant has no role but its admin's. The clinic
+  adds the step when it has a front-desk role.
+- `booking.starts_at` is the only anchor, so "24 hours after the visit ENDS" is seeded as 24 hours after it starts.
+- "No upcoming booking", "no visit since" and "not rebooked yet" are related-record conditions the catalogue has not
+  got (gap 6b), so T5, T8 and T10 always act and the Task they make says to check first.
+- T10's "add to the lapsed list" needs a tag, and a tag is the tenant's own (PADR-086): the clinic creates it and
+  adds the one step.
+- Every tenant is seeded, not only a dental one: nothing on a tenant says which vertical it is, and the product has
+  one vertical. The line in `src/app/provision.ts` is the one that becomes conditional when a second arrives.
+- A seat row has no Location, start time or attendees, so a workflow about what follows a visit could not act on
+  `attendance.changed`. Three visit-scoped events were added next to it (`attendance.attended`, `.no_show`,
+  `.seat_cancelled`): same transaction, same origin, the booking's own version.
 
 ## M6-15 Workflow API (routes and contract)
-Status: todo · Depends on: M6-03, M6-05, M6-08, M6-11 · Migration: no · Decisions: PADR-051, 040
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12).
+Built: the workflow reads (`src/platform/automation/reads.ts`), the routes (`routes.ts`: list, read, create draft,
+edit draft, publish, pause, resume, archive, versions, runs, run steps, the catalogue) and the notification-type
+routes of M6-12, all additive in `api/openapi.yaml` with existing Problem codes, types regenerated · Depends on: M6-03, M6-05, M6-08, M6-11 · Migration: no · Decisions: PADR-051, 040
 Steps: `/v1/workflows` list, read, create draft, edit draft, publish, pause, resume, archive; versions; run history and run facts; the catalogue (what a tenant may pick); notification types and their switches (M6-12). `If-Match` on edits, `Idempotency-Key` on writes, the standard Problem codes (a new code trips the oasdiff gate, `reference_github-ci-oasdiff-gate`: reuse existing codes where one fits). `api/openapi.yaml` updated; no personal data in any response.
 - [ ] Every route is permission-checked at the one enforcement point; a person without `workflows.view` gets the same answer as for an unknown workflow. Evidence: route tests.
 - [ ] Another tenant's workflow, version or run answers 404. Evidence: isolation tests.
@@ -523,7 +583,11 @@ Steps: one screen per type: state, start time, the "old sender is off" confirmat
 Reviewers: ui-reviewer.
 
 ## M6-22 The first triggers in production: booking and Contact business events
-Status: todo (added 2026-12-03 by the owner's answer to owner item 29) · Depends on: M6-04 · Migration: no (events
+Status: BUILT 2026-12-04 on branch `m6-10-tags` (Claude Code), **tests not yet written** (batched, see M6-12). Built:
+the event list was read from the code (recorded in the header of `src/app/workflow-triggers.ts`), `contact.created`
+added to `createContact` (the one event production did not publish), the four triggers registered with their
+`onLateEvent` policy, and both composition roots wiring them. A Unite first load publishes none of them (the sync
+passes no bus for an `import` origin), so a welcome workflow never fires for an imported back catalogue · Depends on: M6-04 · Migration: no (events
 only, if every event already exists) · Decisions: PADR-051 (`05d` 81-83, triggers come from business events), 005
 (no trigger from restore, migration, import or `parameter_change`), PADR-083 (`onLateEvent` per trigger)
 Steps: (1) list every business event the Scheduling and Contact modules already publish and compare it with the
