@@ -20,6 +20,7 @@ import { type AuditInput, audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin } from '../../platform/db/schema.ts';
+import { type EventBus, isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
   applyFieldValues,
@@ -47,6 +48,15 @@ export interface ContactCtx {
   /** who is acting; the correlation id ties the feed entry and the audit row together */
   actor: Actor;
   origin: Origin;
+  /**
+   * Where a Contact command publishes the business event a workflow trigger can start from (M6-22; PADR-051 `05d`
+   * 81-83), the same shape the booking commands use. Optional, so a caller that feeds no automation stays as it is;
+   * an origin that never emits (`import`, `restore`, `migration`, `parameter_change`) writes the feed entry only.
+   */
+  events?: {
+    bus: EventBus /** set only by automation actions: the run's chain depth */;
+    chainDepth?: number;
+  };
 }
 
 export interface ContactRecord {
@@ -315,6 +325,18 @@ export async function createContact(c: ContactCtx, input: CreateContactInput): P
     .execute();
   await indexContact(c.tx, c.clock, id);
   await logWrite(c, 'contact.created', 'contact', id, 1, 'created');
+  // the trigger "a Contact was created" (M6-22). In the same transaction as the write, so a Contact that exists and a
+  // run that was asked for are never out of step; an import or a restore writes the feed entry and no event.
+  if (c.events && isEventOrigin(c.origin))
+    await c.events.bus.emit(c.tx, {
+      type: 'contact.created',
+      origin: c.origin,
+      entityType: 'contact',
+      entityId: id,
+      entityVersion: 1,
+      correlationId: c.actor.correlationId,
+      chainDepth: c.events.chainDepth ?? 0,
+    });
   return (await getContact(c.tx, id)) as ContactRecord;
 }
 
