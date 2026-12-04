@@ -68,6 +68,7 @@ import {
   taskMergeMover,
 } from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
+import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -321,7 +322,7 @@ export function composeApi(deps: {
       ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
     },
   );
-  const { registry, bus, reporting } = runtime;
+  const { registry, bus, reporting, automation } = runtime;
   // M5-04: the Page requests the routes below enqueue, and the resolver the sweep and lead processing use (the Graph
   // client over the stored Page token when the Meta app and a secret store are configured; else "not connected")
   const pages = registerLeadAdsPagePorts(registry, {
@@ -370,6 +371,8 @@ export function composeApi(deps: {
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
   registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
+  // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
+  registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
   // server's one rate limiter (60 searches a minute per user) and share one search telemetry (no search text)
   const searchMetrics = searchTelemetry(metrics, clock);

@@ -1,0 +1,649 @@
+// The workflow API (M6-15; PADR-051, 040). One route family for the builder UI (M6-16 to M6-18) and for a
+// server-side client: list and read workflows, write and publish a draft, pause, resume, archive, read the published
+// versions, read the run history, and read the catalogue a tenant may pick from.
+//
+// Shape and rules, all from `api-and-privacy`:
+//  * Reads need `workflows.view`, tenant-wide: a workflow belongs to the tenant, not to a Location. A caller without
+//    it gets the same answer as for a workflow that does not exist, so a 403 never says that one is there.
+//  * Writes go through `lifecycle.ts`, which checks `workflows.manage`, `workflows.publish` and (for a chained one)
+//    `workflows.publish_chained`, plus the publish-time escalation rule and the chain-cycle check. This file adds no
+//    permission logic of its own; it would be a second enforcement point.
+//  * Another tenant's workflow, version or run is 404 (row level security finds nothing).
+//  * No personal data anywhere: a run says which RECORD it is about by id, and nothing about the person.
+//  * `Idempotency-Key` on every write, through `pipeline.runWrite`. The draft is a full replace with no `If-Match`:
+//    `workflow.version` numbers PUBLISHED versions and does not move when a draft changes, so an ETag on it would
+//    promise a staleness check it cannot make. A draft is one editor's workspace; publishing is the guarded step.
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Clock } from '../clock/index.ts';
+import type { Pipeline, PipelineContext } from '../http/auth.ts';
+import { ProblemError } from '../http/problems.ts';
+import { isUuid } from '../ids.ts';
+import type { Actor } from '../policy/index.ts';
+import type { WorkRegistry } from '../work/index.ts';
+import type { WorkflowDefinition } from './engine.ts';
+import {
+  archiveWorkflow,
+  createDraft,
+  editDraft,
+  pauseWorkflow,
+  publishDraft,
+  resumeWorkflow,
+} from './lifecycle.ts';
+import {
+  catalogueOf,
+  getRun,
+  getWorkflow,
+  getWorkflowVersion,
+  listRunSteps,
+  listRuns,
+  listWorkflows,
+  listWorkflowVersions,
+  type RunState,
+  runCountsOfWorkflow,
+  type WorkflowStatus,
+} from './reads.ts';
+import type { AutomationRegistry } from './registry.ts';
+
+const DEFAULT_LIMIT = 50;
+const STATUSES = ['draft', 'active', 'paused', 'archived'] as const;
+const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as const;
+/** A workflow name is tenant text, but it is a NAME THE TENANT GAVE A WORKFLOW, not a person's: it may be stored. */
+const MAX_NAME = 120;
+
+const stepSchema = { type: 'object', additionalProperties: true } as const;
+const definitionSchema = {
+  type: 'object',
+  required: ['steps'],
+  additionalProperties: false,
+  properties: { steps: { type: 'array', items: stepSchema, maxItems: 20 } },
+} as const;
+
+const summarySchema = {
+  type: 'object',
+  required: [
+    'id',
+    'name',
+    'status',
+    'version',
+    'trigger_event',
+    'allow_chained',
+    'pause_reason',
+    'created_at',
+    'has_draft',
+    'draft_updated_at',
+  ],
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    status: { type: 'string' },
+    version: { type: 'integer' },
+    trigger_event: { type: 'string' },
+    allow_chained: { type: 'boolean' },
+    pause_reason: { type: ['string', 'null'] },
+    created_at: { type: 'string' },
+    has_draft: { type: 'boolean' },
+    draft_updated_at: { type: ['string', 'null'] },
+  },
+} as const;
+
+const detailSchema = {
+  type: 'object',
+  required: [...summarySchema.required, 'definition', 'draft'],
+  properties: {
+    ...summarySchema.properties,
+    definition: { type: ['object', 'null'], additionalProperties: true },
+    draft: { type: ['object', 'null'], additionalProperties: true },
+    run_counts: { type: 'object', additionalProperties: { type: 'integer' } },
+  },
+} as const;
+
+const versionSchema = {
+  type: 'object',
+  required: ['version', 'trigger_event', 'allow_chained', 'content_hash', 'published_at', 'published_by'],
+  properties: {
+    version: { type: 'integer' },
+    trigger_event: { type: 'string' },
+    allow_chained: { type: 'boolean' },
+    content_hash: { type: 'string' },
+    published_at: { type: 'string' },
+    published_by: { type: ['string', 'null'] },
+    definition: { type: 'object', additionalProperties: true },
+  },
+} as const;
+
+const runSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'workflow_id',
+    'workflow_version',
+    'entity_type',
+    'entity_id',
+    'state',
+    'reason',
+    'step_index',
+    'origin',
+    'chain_depth',
+    'anchor_value',
+    'deadline',
+    'created_at',
+    'updated_at',
+  ],
+  properties: {
+    id: { type: 'string' },
+    workflow_id: { type: 'string' },
+    workflow_version: { type: 'integer' },
+    entity_type: { type: 'string' },
+    entity_id: { type: 'string' },
+    state: { type: 'string' },
+    reason: { type: ['string', 'null'] },
+    step_index: { type: 'integer' },
+    origin: { type: 'string' },
+    chain_depth: { type: 'integer' },
+    anchor_value: { type: ['string', 'null'] },
+    deadline: { type: ['string', 'null'] },
+    created_at: { type: 'string' },
+    updated_at: { type: 'string' },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['step_id', 'outcome_code', 'created_at'],
+        properties: {
+          step_id: { type: 'string' },
+          outcome_code: { type: 'string' },
+          created_at: { type: 'string' },
+        },
+      },
+    },
+  },
+} as const;
+
+const pageOf = (item: unknown) =>
+  ({
+    type: 'object',
+    required: ['data', 'next_cursor'],
+    properties: { data: { type: 'array', items: item }, next_cursor: { type: ['string', 'null'] } },
+  }) as const;
+
+export interface WorkflowRouteDeps {
+  clock: Clock;
+  registry: WorkRegistry;
+  automation: AutomationRegistry;
+}
+
+const encode = (id: string) => Buffer.from(id).toString('base64url');
+const decode = (cursor: string): string => {
+  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  if (!isUuid(id)) throw new ProblemError('bad_request', { errors: [{ field: 'cursor', code: 'invalid' }] });
+  return id;
+};
+
+const presentSummary = (w: Awaited<ReturnType<typeof listWorkflows>>[number]) => ({
+  id: w.id,
+  name: w.name,
+  status: w.status,
+  version: w.version,
+  trigger_event: w.triggerEvent,
+  allow_chained: w.allowChained,
+  pause_reason: w.pauseReason,
+  created_at: w.createdAt.toISOString(),
+  has_draft: w.hasDraft,
+  draft_updated_at: w.draftUpdatedAt?.toISOString() ?? null,
+});
+
+const presentRun = (r: Awaited<ReturnType<typeof listRuns>>[number]) => ({
+  id: r.id,
+  workflow_id: r.workflowId,
+  workflow_version: r.workflowVersion,
+  entity_type: r.entityType,
+  entity_id: r.entityId,
+  state: r.state,
+  reason: r.reason,
+  step_index: r.stepIndex,
+  origin: r.origin,
+  chain_depth: r.chainDepth,
+  anchor_value: r.anchorValue?.toISOString() ?? null,
+  deadline: r.deadline?.toISOString() ?? null,
+  created_at: r.createdAt.toISOString(),
+  updated_at: r.updatedAt.toISOString(),
+});
+
+export function registerWorkflowRoutes(
+  app: FastifyInstance,
+  pipeline: Pipeline,
+  deps: WorkflowRouteDeps,
+): void {
+  const { clock, registry, automation } = deps;
+
+  const actorOf = (p: PipelineContext): Actor => ({
+    kind: p.principal.kind === 'membership' ? 'membership' : 'service_client',
+    id: p.principal.id,
+  });
+
+  /** Every read starts here: the permission, then the record. Both missing and unreadable answer the same 404. */
+  const readable = async (p: PipelineContext): Promise<void> => {
+    await p.access.require('workflows.view');
+  };
+
+  /** The workflow, or the 404 an unknown id gets. */
+  const workflowOr404 = async (p: PipelineContext, id: string) => {
+    const w = isUuid(id) ? await getWorkflow(p.tx, id) : undefined;
+    if (!w) throw new ProblemError('not_found');
+    return w;
+  };
+
+  app.get<{ Querystring: { limit?: number; cursor?: string; status?: WorkflowStatus } }>(
+    '/v1/workflows',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
+            cursor: { type: 'string', minLength: 1, maxLength: 200 },
+            status: { type: 'string', enum: [...STATUSES] },
+          },
+        },
+        response: { 200: pageOf(summarySchema) },
+      },
+    },
+    async (req, reply) => {
+      const limit = req.query.limit ?? DEFAULT_LIMIT;
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const rows = await listWorkflows(p.tx, {
+          limit: limit + 1,
+          ...(req.query.cursor ? { after: decode(req.query.cursor) } : {}),
+          ...(req.query.status ? { status: req.query.status } : {}),
+        });
+        const page = rows.slice(0, limit);
+        const last = page.at(-1);
+        return {
+          data: page.map(presentSummary),
+          next_cursor: rows.length > limit && last ? encode(last.id) : null,
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.post<{
+    Body: { name: string; trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean };
+  }>(
+    '/v1/workflows',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name', 'trigger_event', 'definition'],
+          additionalProperties: false,
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: MAX_NAME },
+            trigger_event: { type: 'string', minLength: 1, maxLength: 80 },
+            definition: definitionSchema,
+            allow_chained: { type: 'boolean' },
+          },
+        },
+        response: {
+          201: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const created = await createDraft(p.tx, { access: p.access, automation }, clock, {
+          name: req.body.name.trim(),
+          triggerEvent: req.body.trigger_event,
+          definition: req.body.definition,
+          ...(req.body.allow_chained === true ? { allowChained: true } : {}),
+        });
+        return { status: 201, body: { id: created.id } };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/workflows/:id',
+    { schema: { response: { 200: detailSchema } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        return {
+          ...presentSummary(w),
+          definition: w.definition ?? null,
+          draft:
+            w.draft === null
+              ? null
+              : {
+                  definition: w.draft.definition,
+                  trigger_event: w.draft.triggerEvent,
+                  allow_chained: w.draft.allowChained,
+                },
+          run_counts: await runCountsOfWorkflow(p.tx, w.id),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.put<{
+    Params: { id: string };
+    Body: { trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean };
+  }>(
+    '/v1/workflows/:id/draft',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['trigger_event', 'definition'],
+          additionalProperties: false,
+          properties: {
+            trigger_event: { type: 'string', minLength: 1, maxLength: 80 },
+            definition: definitionSchema,
+            allow_chained: { type: 'boolean' },
+          },
+        },
+        response: { 204: { type: 'null' } },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        await editDraft(p.tx, { access: p.access, automation }, clock, req.params.id, {
+          triggerEvent: req.body.trigger_event,
+          definition: req.body.definition,
+          ...(req.body.allow_chained === true ? { allowChained: true } : {}),
+        });
+        return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { cancel_in_flight?: boolean } }>(
+    '/v1/workflows/:id/publish',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { cancel_in_flight: { type: 'boolean' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['id', 'version', 'cancelled_runs'],
+            properties: {
+              id: { type: 'string' },
+              version: { type: 'integer' },
+              cancelled_runs: { type: 'integer' },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        const out = await publishDraft(
+          p.tx,
+          { clock, access: p.access, automation, actor: actorOf(p), correlationId: req.id },
+          req.params.id,
+          req.body?.cancel_in_flight === true ? { cancelInFlight: true } : {},
+        );
+        return {
+          status: 200,
+          body: { id: out.id, version: out.version, cancelled_runs: out.cancelledRuns },
+        };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/v1/workflows/:id/pause',
+    { schema: { response: { 204: { type: 'null' } } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        // only a person pauses from here; the circuit breaker's own pause is the engine's, with reason
+        // `circuit_breaker`, and is never reachable through the API
+        await pauseWorkflow(
+          p.tx,
+          { access: p.access, actor: actorOf(p), correlationId: req.id },
+          req.params.id,
+          'manual',
+        );
+        return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/v1/workflows/:id/resume',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['woken_runs'],
+            properties: { woken_runs: { type: 'integer' } },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        const out = await resumeWorkflow(
+          p.tx,
+          {
+            clock,
+            registry,
+            access: p.access,
+            automation,
+            actor: actorOf(p),
+            correlationId: req.id,
+          },
+          req.params.id,
+        );
+        return { status: 200, body: { woken_runs: out.wokenRuns } };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/v1/workflows/:id/archive',
+    { schema: { response: { 204: { type: 'null' } } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        await archiveWorkflow(
+          p.tx,
+          { clock, access: p.access, actor: actorOf(p), correlationId: req.id },
+          req.params.id,
+        );
+        return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/workflows/:id/versions',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['data'],
+            properties: { data: { type: 'array', items: versionSchema } },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        const rows = await listWorkflowVersions(p.tx, w.id);
+        return {
+          data: rows.map((v) => ({
+            version: v.version,
+            trigger_event: v.triggerEvent,
+            allow_chained: v.allowChained,
+            content_hash: v.contentHash,
+            published_at: v.publishedAt.toISOString(),
+            published_by: v.publishedBy,
+          })),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.get<{ Params: { id: string; version: string } }>(
+    '/v1/workflows/:id/versions/:version',
+    { schema: { response: { 200: versionSchema } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        const n = Number(req.params.version);
+        if (!Number.isInteger(n) || n < 1) throw new ProblemError('not_found');
+        const v = await getWorkflowVersion(p.tx, w.id, n);
+        if (!v) throw new ProblemError('not_found');
+        return {
+          version: v.version,
+          trigger_event: v.triggerEvent,
+          allow_chained: v.allowChained,
+          content_hash: v.contentHash,
+          published_at: v.publishedAt.toISOString(),
+          published_by: v.publishedBy,
+          definition: v.definition,
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.get<{
+    Params: { id: string };
+    Querystring: { limit?: number; cursor?: string; state?: RunState };
+  }>(
+    '/v1/workflows/:id/runs',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
+            cursor: { type: 'string', minLength: 1, maxLength: 200 },
+            state: { type: 'string', enum: [...RUN_STATES] },
+          },
+        },
+        response: { 200: pageOf(runSchema) },
+      },
+    },
+    async (req, reply) => {
+      const limit = req.query.limit ?? DEFAULT_LIMIT;
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        const rows = await listRuns(p.tx, {
+          workflowId: w.id,
+          limit: limit + 1,
+          ...(req.query.cursor ? { after: decode(req.query.cursor) } : {}),
+          ...(req.query.state ? { state: req.query.state } : {}),
+        });
+        const page = rows.slice(0, limit);
+        const last = page.at(-1);
+        return {
+          data: page.map(presentRun),
+          next_cursor: rows.length > limit && last ? encode(last.id) : null,
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.get<{ Params: { id: string; run_id: string } }>(
+    '/v1/workflows/:id/runs/:run_id',
+    { schema: { response: { 200: runSchema } } },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        const run = isUuid(req.params.run_id) ? await getRun(p.tx, req.params.run_id) : undefined;
+        // a run of another workflow answers like an unknown one: the path says which workflow it belongs to
+        if (!run || run.workflowId !== w.id) throw new ProblemError('not_found');
+        const steps = await listRunSteps(p.tx, run.id);
+        return {
+          ...presentRun(run),
+          steps: steps.map((s) => ({
+            step_id: s.stepId,
+            outcome_code: s.outcomeCode,
+            created_at: s.createdAt.toISOString(),
+          })),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  app.get(
+    '/v1/workflow-catalogue',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['triggers', 'actions', 'guards'],
+            properties: {
+              triggers: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              actions: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              guards: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+      },
+    },
+    async (req: FastifyRequest, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        // the platform's own catalogue, the same for every tenant: no tenant data is read here
+        const c = catalogueOf(automation);
+        return {
+          triggers: c.triggers.map((t) => ({
+            name: t.name,
+            module: t.module,
+            event_type: t.eventType,
+            entity_type: t.entityType,
+          })),
+          actions: c.actions.map((a) => ({
+            name: a.name,
+            module: a.module,
+            kind: a.kind,
+            permissions: a.permissions,
+            entity_types: a.entityTypes,
+          })),
+          guards: c.guards,
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+}
