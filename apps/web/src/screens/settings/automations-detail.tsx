@@ -37,6 +37,7 @@ import {
   type Workflow,
   type WorkflowRun,
 } from './automations-data';
+import { StepsSection } from './automations-editor';
 import {
   outcomeWord,
   runLine,
@@ -384,6 +385,7 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
           </p>
         ) : null}
       </RecordSection>
+      <StepsSection workflow={w} />
       <Versions id={id} />
       <Runs id={id} />
     </SettingsPage>
