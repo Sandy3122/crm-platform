@@ -1156,9 +1156,9 @@ describe('M6-12 the impact read and the backfill', () => {
     await expect(backfill(w, 'reminder')).rejects.toMatchObject({ code: 'not_found' });
   });
 
-  // KNOWN GAP in the criterion "the preview equals what is armed": a booking made after the switch has its OWN waiting
-  // run (from its booking.created event), so the backfill cannot arm it a second time - yet the preview counts it.
-  it.fails('KNOWN GAP: the preview counts only what the backfill will arm (a booking made after the switch already has its run)', async () => {
+  // Fixed 2026-12-04: a booking made after the switch has its OWN waiting run (from its booking.created event), so the
+  // backfill cannot arm it a second time, and the preview no longer counts it.
+  it('the preview counts only what the backfill will arm (a booking made after the switch already has its run)', async () => {
     const w = await world('backfill-preview-gap');
     await book(w, [await person(w, 'Tariq Gap')], visitAt(3));
     await switchOn(w, 'reminder', visitAt(1));
@@ -1631,11 +1631,7 @@ describe('M6-12 isolation: a type, a switch, an impact, a backfill or a flag of 
 
 // ====================================================================================================================
 describe("M6-12 a switch-on is not blocked by a tenant's own workflow named like the system one", () => {
-  // KNOWN GAP: the system workflow is named `notification:<code>`; the name is unique per tenant and tenants name their
-  // own workflows freely, so a tenant that already has a workflow with that name makes the switch-on fail on the unique
-  // index (an unhandled database error, not an answer). Change to `it` when the switch-on copes.
-  it.fails('KNOWN GAP: a tenant workflow named "notification:reminder" does not stop the reminder from being switched on', async () => {
-    const w = await world('name-clash');
+  const draftNamed = (w: World, name: string) => {
     const definition: WorkflowDefinition = {
       steps: [
         {
@@ -1646,7 +1642,7 @@ describe("M6-12 a switch-on is not blocked by a tenant's own workflow named like
         },
       ],
     };
-    await t.db.withTenant(w.tenantId, async (tx) => {
+    return t.db.withTenant(w.tenantId, (tx) => {
       const d = {
         clock,
         access: createAccess({ tx, catalogue, actor: w.admin, clock }),
@@ -1655,12 +1651,31 @@ describe("M6-12 a switch-on is not blocked by a tenant's own workflow named like
         correlationId: uuidv7(),
         registry,
       };
-      await createDraft(tx, d, clock, {
-        name: 'notification:reminder',
-        triggerEvent: 'booking.created',
-        definition,
-      });
+      return createDraft(tx, d, clock, { name, triggerEvent: 'booking.created', definition });
     });
+  };
+
+  // Fixed 2026-12-04. The system workflow behind a standard message is named `notification:<code>` and a name is
+  // unique per tenant, so a tenant workflow with that name used to make the switch-on fail on the unique index: an
+  // unhandled database error, not an answer. `notification:` is now the platform's namespace and nobody else may
+  // take a name in it, which is also what stops two rows with the same name in the automations list.
+  it("a tenant cannot name its own workflow in the platform's namespace", async () => {
+    const w = await world('name-clash');
+    // the refusal names the field, so the screen can say which box to change
+    await expect(draftNamed(w, 'notification:reminder')).rejects.toMatchObject({
+      code: 'bad_request',
+      extra: { errors: [{ field: 'name', code: 'name_reserved' }] },
+    });
+    // whatever the case, and whatever follows it
+    await expect(draftNamed(w, 'Notification:anything at all')).rejects.toMatchObject({
+      code: 'bad_request',
+      extra: { errors: [{ field: 'name', code: 'name_reserved' }] },
+    });
+    // and a name that merely mentions it is fine: the namespace is the START of the name
+    await expect(draftNamed(w, 'Our notification:reminder copy')).resolves.toMatchObject({
+      id: expect.any(String),
+    });
+    // the standard message still switches on
     await switchOn(w, 'reminder', visitAt(1));
     expect((await typeOf(w, 'reminder'))?.enabled).toBe(true);
   });
