@@ -16,7 +16,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import type { TenantTx } from '../../db/index.ts';
-import type { MembershipRemovedNotice } from '../../runtime/index.ts';
 import { joinTenant, removeMembership } from '../../identity/index.ts';
 import type { InviteService } from '../../identity/invite.ts';
 import { isUuid } from '../../ids.ts';
@@ -29,6 +28,7 @@ import {
   takeAwayDecision,
   wouldRemoveLastAdmin,
 } from '../../policy/index.ts';
+import type { MembershipRemovedNotice } from '../../runtime/index.ts';
 import type { Pipeline } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 
@@ -215,7 +215,7 @@ export function registerMemberRoutes(
      * reach the tenant's administrators. Injected, because the platform may not import the Task module; unwired
      * (a test, a build without automations), the removal itself is unchanged.
      */
-      publisherRemoved?: MembershipRemovedNotice;
+    publisherRemoved?: MembershipRemovedNotice;
   },
 ): void {
   const { pipeline, clock, invites } = deps;
