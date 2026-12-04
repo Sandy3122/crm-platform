@@ -161,6 +161,15 @@ The owner's words: test big and crucial functionality, not every small thing. Th
 and replaces any habit of writing a test per detail. It is about the tests we WRITE from now on; it never means
 weakening a release gate, skipping a hook, or deleting an existing test as part of an ordinary task.
 
+**The question is what the change DOES, not which file it is in** (owner, 2026-12-04). A small change gets no test
+even inside a crucial module: a button, a label, a style, a copy or wording change, a rename, a moved field, a config
+value, a screen that only draws what an answer already carries. A change is "small" when the worst case is that it
+looks or reads wrong. Write no test for those, and do not re-run a whole gate for them either.
+
+The other side holds just as firmly: when the change touches **security, permissions, tenant isolation, Unite or any
+external system, or a message that reaches a patient**, it gets its tests AND they must be green before the task is
+called done. No "known red", no "fix it next task", no proof marked PASS on a failing criterion.
+
 **Always test, no exceptions** (these are the things that hurt a real person or a real clinic):
 - tenant isolation and permissions on anything new that reads or writes tenant data;
 - anything that sends a message to a patient, or decides NOT to send one (the send path, the gates, the holds);
