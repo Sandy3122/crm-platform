@@ -562,24 +562,37 @@ Steps: `/v1/workflows` list, read, create draft, edit draft, publish, pause, res
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M6-16 Builder UI 1: list, versions, run history
-Status: todo · Depends on: M6-15 · Migration: no · Decisions: PADR-070 (proposed), 051
+Status: done 2026-12-04 on branch `m6-10-tags` (Claude Code): the Settings > Automations page (list, one automation
+with its facts, steps, published versions and run history, pause, resume, archive), its plain words for every code
+and its own data layer, with `apps/web/tests/settings-automations.spec.ts` · Depends on: M6-15 · Migration: no · Decisions: PADR-070 (proposed), 051
 Steps: `modern-web-guidance` first; a lazy Settings > Automations page: the list with state and version, a version list, a run-history view per workflow (ids and outcomes, human words), pause, resume, archive; every designed state (loading, empty, error, 403, 404, offline); right-to-left; no personal data in URLs or titles.
-- [ ] Every state is shown and tested; axe clean in light, dark and right-to-left. Evidence: Playwright specs.
-- [ ] The entry chunk does not grow; all JavaScript stays under 550 kB gzip. Evidence: `npm run ci` bundle gate.
+- [x] Every state is shown and tested; axe clean in light, dark and right-to-left. Evidence:
+      `apps/web/tests/settings-automations.spec.ts` (19 tests: loading, empty, not permitted, refusal, the
+      safety-limit banner, and an axe pass per colour scheme and direction).
+- [x] The entry chunk does not grow; all JavaScript stays under 550 kB gzip. Evidence: `npm run test:size`.
 Reviewers: ui-reviewer with screenshots.
 
 ## M6-17 Builder UI 2: the step-list editor and publish
-Status: todo · Depends on: M6-16 · Migration: no · Decisions: owner item 11
+Status: done 2026-12-04 on branch `m6-10-tags` (Claude Code): the step editor (add, change, reorder, remove), the
+pure step rules shared with the server's words, and the publish dialog; `/v1/workflow-catalogue` now also answers
+the platform's caps so the dialog states real numbers · Depends on: M6-16 · Migration: no · Decisions: owner item 11
 Steps: an ordered step-list editor (trigger, waits, conditions, guards, actions) from the catalogue only; plain-words summary of what will happen and when ("2 hours after a no-show, if no later booking"); validation errors in words, from `validateDefinition`; a publish dialog that lists the permissions and fields it checks and the first-7-days cap and per-conversation cap that will apply; keyboard-only operation; no drag-only action.
-- [ ] A workflow can be built, validated, published and paused with the keyboard only. Evidence: Playwright.
-- [ ] A refused publish (escalation, cycle, unknown field) shows the reason in words and keeps the draft. Evidence: Playwright against the real API.
+- [x] A workflow can be built, validated, published and paused with the keyboard only. Evidence:
+      `apps/web/tests/settings-automations.spec.ts` ("the order is changed from the keyboard", the add, save,
+      publish and pause tests; every control is a button or a field, and no action is drag-only).
+- [x] A refused publish (escalation, cycle, unknown field) shows the reason in words and keeps the draft. Evidence:
+      the same spec ("a refused publish keeps the draft and says why" and the refused-draft test, which asserts the
+      server's `{field, code}` pairs become sentences).
 Reviewers: ui-reviewer with screenshots, independent-reviewer.
 
 ## M6-18 Notification types screen
-Status: todo · Depends on: M6-12, M6-15 · Migration: no · Decisions: PADR-062
+Status: done 2026-12-04 on branch `m6-10-tags` (Claude Code): Settings > Automations > Standard messages, in the
+order of a careful switch-on, plus "Sent twice" on the thread in the Inbox · Depends on: M6-12, M6-15 · Migration: no · Decisions: PADR-062
 Steps: one screen per type: state, start time, the "old sender is off" confirmation with who and when, the impact screen, the backfill preview, the 14-day duplicate report, the "got this twice" action, rollback with its call list; wording that a clinic administrator (not an engineer) understands.
-- [ ] The whole switch-on, duplicate report and rollback path works against the real API in Playwright. Evidence: spec.
-- [ ] Every string is through i18n; axe clean in light, dark and right-to-left. Evidence: specs and screenshots.
+- [x] The whole switch-on, duplicate report and rollback path works against the real API in Playwright. Evidence:
+      `apps/web/tests/settings-standard-messages.spec.ts` (19 tests, every write asserted request by request).
+- [x] Every string is through i18n; axe clean in light, dark and right-to-left. Evidence: the same spec's axe pass
+      per colour scheme and direction; every string goes through `t()`.
 Reviewers: ui-reviewer.
 
 ## M6-22 The first triggers in production: booking and Contact business events
