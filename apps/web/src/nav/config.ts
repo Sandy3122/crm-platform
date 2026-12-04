@@ -257,6 +257,27 @@ export const NAV: NavItem[] = [
         children: [page('profile', 'profile', m('nav.profile', 'Profile'))],
       },
       {
+        id: 'automations',
+        label: m('nav.automations', 'Automations'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'automations',
+        children: [
+          page(
+            'automations-workflows',
+            'workflows',
+            m('nav.automationsWorkflows', 'Automations'),
+            'workflows.view',
+          ),
+          page(
+            'automations-notifications',
+            'standard-messages',
+            m('nav.automationsStandardMessages', 'Standard messages'),
+            'workflows.view',
+          ),
+        ],
+      },
+      {
         id: 'integrations',
         label: m('nav.integrations', 'Integrations'),
         icon: Settings,
