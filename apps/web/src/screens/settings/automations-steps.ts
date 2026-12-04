@@ -120,7 +120,9 @@ export function readStep(raw: Record<string, unknown>, index: number): EditorSte
 }
 
 export function readSteps(definition: { steps: Record<string, unknown>[] } | null | undefined): EditorStep[] {
-  return (definition?.steps ?? []).map((s, i) => readStep(s, i));
+  const steps = definition?.steps;
+  // a server that answered something other than a list must not empty the screen or throw
+  return Array.isArray(steps) ? steps.map((s, i) => readStep(s, i)) : [];
 }
 
 /** Back to what the API stores. A `raw` step goes back byte for byte; nothing is added to any step. */
@@ -351,10 +353,7 @@ export function definitionErrorWords(field: string, code: string): string {
         'The type code is not allowed: lower case letters, digits, - . : and _.',
       ),
     'steps.params:due_in_conflict': () =>
-      t(
-        'automations.invalid.dueConflict',
-        'A due time is set in hours or in working days, never both.',
-      ),
+      t('automations.invalid.dueConflict', 'A due time is set in hours or in working days, never both.'),
     'steps.params:due_in_hours_invalid': () =>
       t('automations.invalid.dueHours', 'The hours until it is due are outside what is allowed.'),
     'steps.params:due_in_working_days_invalid': () =>

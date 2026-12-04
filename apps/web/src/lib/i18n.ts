@@ -13,6 +13,8 @@ export async function loadCatalog(locale: SupportedLocale): Promise<void> {
   const { messages } = await import(`../locales/${locale}/messages.ts`);
   i18n.load(locale, messages);
   i18n.activate(locale);
+  // outside a browser (a unit test of the pure word rules) there is no document to mark, and that is not an error
+  if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
   document.documentElement.dir = isRtl(locale) ? 'rtl' : 'ltr';
 }
