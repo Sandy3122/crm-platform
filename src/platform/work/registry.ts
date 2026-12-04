@@ -107,6 +107,13 @@ export interface WorkKind {
    * It is checked ONLY in `deliverIn`, never at claim time: the point is the hand-over, and the work itself (a
    * report built, a file written) is still recorded. A kind that declares one and runs in a deployment that wired no
    * permission check withholds rather than delivers (`permission_check_missing`): the fence fails closed.
+   *
+   * NOT YET USABLE BY A KIND WHOSE PERMISSION IS LIMITED TO A LOCATION. The fence asks the enforcement point
+   * without a Location, and `Grants.has(permission)` then counts tenant-wide grants only. So a person who holds
+   * this right for one Location and not the whole tenant is read as no longer holding it: the result is withheld
+   * with `permission_removed`, silently, although nothing was taken away. Until the work item carries the scope
+   * its route checked (see TASKS-M6.md M6-02, open), declare this ONLY for a permission your routes grant
+   * tenant-wide. No kind declares one yet.
    */
   deliverPermission?: string;
   /**

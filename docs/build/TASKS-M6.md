@@ -111,6 +111,22 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
   ANOTHER tenant counts for nothing" with that tenant's own item delivering. Mutation check: dropping the permission
   from the fence condition fails four of the six. Full suite after the change: 270 files, 4,643 tests, all passed in
   120 s.
+- **Two limits of the permission half, open (isolation-auditor, 2026-12-04; owner decided to merge with them named).**
+  Neither can hurt anyone today: no product kind declares `deliverPermission` and nothing outside tests calls
+  `deliverIn`. Both must be closed before the FIRST kind adopts the field.
+  (1) **A Location-limited grant is read as no grant.** The fence asks `createAccess(...).can(permission)` with no
+  Location (`src/app/worker.ts`), and `Grants.has(permission)` counts tenant-wide grants only
+  (`src/platform/policy/grants.ts`). So a person who holds the right for one Location, which is the usual setup for
+  clinic staff, is treated as having lost it: the result is withheld with `permission_removed`, silently, although
+  nothing was taken away. It fails closed, so nothing leaks. The fix is for the work item to carry the scope its
+  route checked and for the fence to pass that Location; that needs a column, so a migration and the owner's
+  `db:commit`. Until then the warning on `WorkKind.deliverPermission` says: declare it only for a tenant-wide
+  permission.
+  (2) **The fence is not mandatory for a kind that asks for it.** The permission is checked only inside `deliverIn`.
+  A handler of a declaring kind can still call `completeIn`, or return `{status:'done'}`, and hand its result over
+  without the check running. The Membership half always had this shape, but a kind that declares
+  `deliverPermission` has told the platform it needs the check, so the platform should refuse the other paths:
+  make `completeIn` throw for such a kind, and treat a `done` outcome that never passed the fence as an error.
 
 - **Known drift:** an earlier (wrong) version of this migration briefly widened the `work_item_finished` index in the local dev database before the migration-reviewer caught it; `current.sql` was corrected to never touch that index, but the *local dev* database still has the wider index until the next `tools/db/bootstrap.ts` run or a fresh `db:watch` against a reset dev db. Harmless (dev-only, extra predicate value on an unused index) but noted here so it isn't mistaken for drift from a committed migration.
 - **independent-reviewer (code vs A2, 2026-11-28) found and these were fixed:** PROOFS.md A2 rows 12, 33, 63 and 115 were stale (said the running handler "does deliver" — now corrected to `withheld`); the Membership-row lock closing the check-vs-removal race was reasoned about but not proven by a real concurrent test — added "deliverIn holds a lock on the Membership row..." (fires a real `removeMembership` while `deliver()` is gated open on another in-flight transaction, shows it blocks, then shows the already-checked item still delivers; run 15+ times green; shown load-bearing by manually flipping `{lock:true}` to `{lock:false}`, which left the test unable to reach a clean pass); the `completedAs` metrics fix had no test — added "a withheld result is reported to onOutcome as withheld, not as done". Also flagged, not yet closed: (a) `deliverIn` is used by zero real product kinds today (only test kinds) — the reviewer's wording is "the fence is opt-in, not enforced in one place"; existing user-started kinds that hand over a result (`messaging/send.ts`, `messaging/settings.ts`, `leadads/requests.ts`) still call plain `completeIn`. Nothing ships today that is unsafe (none of them visibly hand a result to the removed member), but PADR-074 Decision 5 reads as blocking any such kind from shipping until the fence is proven on a real kind, not only test kinds — this is now stated plainly in PADR-082 point 5 and PROOFS.md row 12, on top of the already-known permission gap. (b) PADR-074 Decision 3's "a result holding patient data is deleted" is not built — added as a named open gap next to the permission gap. (c) "audited" overstated what is built (only `last_error_code`, no `src/platform/audit` entry) — PADR-082 point 5 and PROOFS.md now say "recorded with the reason code".
