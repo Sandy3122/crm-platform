@@ -39,7 +39,7 @@ that is off, then `revenue.view`); every report says "data as of"; ids, counts a
   the PADR-052 key (the answer is `no-store`), a problem code for a read cancelled at 10 s (it answers 500). Because 05e:277 (accepted)
   lets breakdowns run on the primary only with the guard AND the cache, main is in breach of it until the owner decides PADR-085.
   No screen shows the breakdown, the attribution report or activity by origin. See the owner list.
-- **M7-15, the part not built:** (the version switch of A6 gap d is built, migration 000045: see the task file; the outcomes report can
+- **M7-15, the part not built:** (the version switch of A6 gap d is built and merged into `main` 2026-12-04; its table rides in the pending migration, not a number of its own: see the task file; the outcomes report can
   now gain the lost split by raising its kind's version); ad NAMES (fetched from Meta at read time). Built since the first close note: lost-reason CODE (the table has
   no category column) and workflow id/version on `rv_funnel_inquiry`, with their own report. The automation close that sets the
   workflow is M6's and not built, so the workflow split is proven with a direct update of the row, not the real command.
