@@ -43,7 +43,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
       data-status={workflow.status}
       className="flex flex-col gap-3 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="flex items-start justify-between gap-x-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent)]">
             <Icon icon={WorkflowIcon} name="Workflow" className="size-4" />
@@ -53,7 +53,9 @@ function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
             <p className={QUIET}>{triggerWord(workflow.trigger_event)}</p>
           </div>
         </div>
-        <Badge variant={statusTone(workflow.status)}>{statusWord(workflow.status)}</Badge>
+        <span className="shrink-0">
+          <Badge variant={statusTone(workflow.status)}>{statusWord(workflow.status)}</Badge>
+        </span>
       </div>
       <p className={QUIET}>{statusLine(workflow)}</p>
       {versionLine(workflow) ? <p className={QUIET}>{versionLine(workflow)}</p> : null}

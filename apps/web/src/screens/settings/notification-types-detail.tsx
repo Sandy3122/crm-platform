@@ -107,7 +107,7 @@ function WordingSection({ type }: { type: NotificationType }) {
       title={t('notifications.wording.title', 'The template, the timing and the Locations')}
       description={t(
         'notifications.wording.description',
-        'The only three things this message lets you set. A message that is already on picks a change up on its next send.',
+        'The only three things this message lets you set. The template name is in Settings > Integrations > WhatsApp; a message that is already on picks a change up on its next send.',
       )}
     >
       <div className="grid gap-3 sm:grid-cols-2">
@@ -116,7 +116,7 @@ function WordingSection({ type }: { type: NotificationType }) {
           label={t('notifications.field.template', 'Template name')}
           description={t(
             'notifications.field.templateHelp',
-            'The approved template on your WhatsApp number. Copy it from Settings > Integrations > WhatsApp. It must be approved and classified as a message about a visit.',
+            'The approved template name, classified as a message about a visit.',
           )}
           value={template}
           onChange={setTemplate}

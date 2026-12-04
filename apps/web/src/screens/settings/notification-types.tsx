@@ -46,7 +46,7 @@ function TypeCard({ type }: { type: NotificationType }) {
       data-state={type.enabled ? 'on' : 'off'}
       className="flex flex-col gap-3 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="flex items-start justify-between gap-x-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] text-[var(--color-accent)]">
             <Icon icon={MessageSquare} name="MessageSquare" className="size-4" />
@@ -56,7 +56,9 @@ function TypeCard({ type }: { type: NotificationType }) {
             <p className={QUIET}>{typePurpose(type.code)}</p>
           </div>
         </div>
-        <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
+        <span className="shrink-0">
+          <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
+        </span>
       </div>
       <p className={QUIET}>{timingWords(type)}</p>
       {type.enabled ? null : missing.length === 0 ? (
