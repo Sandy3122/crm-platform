@@ -22,6 +22,7 @@ import {
   setReferrer,
 } from '../../src/modules/inquiry/index.ts';
 import { completeTask, createTask, type TaskCtx } from '../../src/modules/task/index.ts';
+import { seedStarterWorkflows } from '../../src/platform/automation/starters.ts';
 import type { Clock } from '../../src/platform/clock/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
 import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/platform/identity/index.ts';
@@ -391,6 +392,8 @@ export async function seedDemo(
   });
 
   const runtime = composeRuntime(db, clock);
+  // the starter automations, as drafts (M6-14): the demo tenants show the shelf a real clinic starts from
+  await db.withTenant(tenantId, (tx) => seedStarterWorkflows(tx, { clock, automation: runtime.automation }));
   const base = {
     clock,
     registry: runtime.registry,
