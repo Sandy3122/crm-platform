@@ -612,8 +612,13 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
   // The real enforcement point, bound to the real permission catalogue: these tests prove the wiring the worker
   // uses (src/app/worker.ts), not a stand-in. The work queue never reads grants itself.
   const catalogue = buildPermissionCatalogue();
-  const realCheck: PermissionAtFence = (tx, membershipId, permission) =>
-    createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(permission);
+  // Exactly what src/app/worker.ts wires, the Location included: the fence asks about the scope the route
+  // checked, so a right held at one Location answers for an item scoped to that Location.
+  const realCheck: PermissionAtFence = (tx, membershipId, permission, locationId) =>
+    createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+      permission,
+      locationId ?? undefined,
+    );
 
   const arm = async (tenantId: string, membershipId: string, ref: string) => {
     await t.db.withTenant(tenantId, (tx) =>
@@ -740,9 +745,21 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
   // Both are now refused by the platform, so a kind cannot ask for the check and then take another path. These
   // matter because the handler, not the fence, used to decide: one wrong call and a result reached a person whose
   // right had been taken away.
-  const armKind = async (kind: string, tenantId: string, membershipId: string, ref: string) => {
+  const armKind = async (
+    kind: string,
+    tenantId: string,
+    membershipId: string,
+    ref: string,
+    deliverLocationId?: string,
+  ) => {
     await t.db.withTenant(tenantId, (tx) =>
-      enqueue(tx, registry, clock, { kind, correlationId: ref, refId: ref, membershipId }),
+      enqueue(tx, registry, clock, {
+        kind,
+        correlationId: ref,
+        refId: ref,
+        membershipId,
+        ...(deliverLocationId ? { deliverLocationId } : {}),
+      }),
     );
   };
 
@@ -777,6 +794,56 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
     expect(delivered).not.toContain(ref);
     expect(resultsDeleted).toContain(ref);
     expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  // The scope the route checked, carried on the item (M6-02's open limit 1, closed 2026-12-05). Before this, the
+  // fence asked tenant-wide, so clinic staff who hold a right at ONE Location - the usual setup - had their own
+  // results withheld as if the right had been taken away. That is the case this pair pins down.
+  it('a Location-scoped grant delivers when the item carries that Location', async () => {
+    const m = await newMember(A.tenantId);
+    const locationId = A.locationIds[0] as string;
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      locationId,
+    );
+    const ref = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, ref, locationId);
+    await run(ref, realCheck);
+    expect(delivered).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('the same grant does NOT deliver an item scoped to another Location, nor one asking tenant-wide', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      A.locationIds[0] as string,
+    );
+    // A Location this grant does not cover. It is also a Location that does not exist, which is the second
+    // thing worth pinning: the column carries no foreign key, and an ID that leads nowhere must fail CLOSED.
+    const other = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, other, other);
+    await run(other, realCheck);
+    expect(delivered).not.toContain(other);
+    expect(await itemOf(A.tenantId, other)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+    // and no Location at all still means tenant-wide, which this person does not hold
+    const wide = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, wide);
+    await run(wide, realCheck);
+    expect(delivered).not.toContain(wide);
+    expect(await itemOf(A.tenantId, wide)).toEqual({
       state: 'withheld',
       last_error_code: 'permission_removed',
     });
