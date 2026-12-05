@@ -5,11 +5,11 @@
 // another entity type is 400 until its presenter exists. Candidates come from the one search layer
 // with the caller's own reach (Location scope and the treating-doctor scope); each is then re-checked against the
 // Contact itself, so a stale search row never shows an erased, merged or moved-away Contact.
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import { catalogueFor, catalogueId } from '../../platform/fields/index.ts';
-import type { Pipeline, Principal } from '../../platform/http/auth.ts';
+import type { Pipeline, PipelineContext, Principal } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -158,6 +158,44 @@ export async function visibleCandidates(
  */
 export function spendSearch(limiter: RateLimiter | undefined, principal: Principal): void {
   limiter?.search(principal.tenantId, principal.id);
+}
+
+/**
+ * EVERY search route runs its handler through this instead of `pipeline.run`, so both limits are taken in one
+ * place and the concurrency slot is always given back (M8-12 review, medium M1):
+ *  - the caller's per-minute bucket (`spendSearch`), charged first, so a caller who is out of searches never takes
+ *    a slot;
+ *  - one of the tenant's concurrent-search slots, released in a `finally` however the handler ends.
+ *
+ * A route that charged the bucket and forgot the slot would leave this copy's database pool unprotected; a route
+ * that took a slot and forgot to release it would lock its whole tenant out of searching, one request at a time.
+ * Neither can happen from here. The slot is taken INSIDE the pipeline, because the tenant is only known once the
+ * caller is authenticated, and released outside it, after the transaction has ended.
+ */
+export async function runSearch<T>(
+  pipeline: Pipeline,
+  limiter: RateLimiter | undefined,
+  req: FastifyRequest,
+  fn: (ctx: PipelineContext) => Promise<T>,
+): Promise<T> {
+  let release: () => void = () => undefined;
+  try {
+    return await pipeline.run(req, async (ctx) => {
+      release = beginSearch(limiter, ctx.principal);
+      return fn(ctx);
+    });
+  } finally {
+    release();
+  }
+}
+
+/**
+ * The start of one search: the per-minute bucket and one concurrent-search slot. Exported for `runSearch` and for
+ * a test that drives the two limits directly; a route uses `runSearch`.
+ */
+export function beginSearch(limiter: RateLimiter | undefined, principal: Principal): () => void {
+  spendSearch(limiter, principal); // the bucket first: a caller out of searches never takes a slot
+  return limiter ? limiter.searchSlot(principal.tenantId) : () => undefined;
 }
 
 /** One result of POST /v1/search for another entity type: the SearchResult shape, the Contact fields null. */
@@ -342,8 +380,9 @@ export function registerContactSearchRoutes(
       const body = req.body;
       const limit = body.limit ?? MAX_PAGE;
       // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
-      return pipeline.run(req, async (p) => {
-        spendSearch(deps.limiter, p.principal); // every search counts, a refused one too
+      return runSearch(pipeline, deps.limiter, req, async (p) => {
+        // both limits are charged by runSearch: the per-minute bucket (a refused search counts too) and one of
+        // the tenant's concurrent-search slots, released when this handler ends
         // Contacts, and the types whose module registered a presenter; the value is never echoed
         const entity = deps.entities?.find((e) => e.entityType === body.entity_type);
         if (body.entity_type !== 'contact' && !entity) bad('entity_type', 'unsupported');
