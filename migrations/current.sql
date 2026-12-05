@@ -198,8 +198,8 @@ begin
 end
 $m715served$;
 
--- The schema this migration leaves behind. ALL THREE blocks above are ONE migration (graphile-migrate commits the
--- whole of current.sql as one file), so they share one number: the next after the newest committed one, 000045.
+-- The schema this migration leaves behind. EVERY block above is ONE migration (graphile-migrate commits the whole
+-- of current.sql as one file), so they all share one number: the next after the newest committed one, 000045.
 -- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag` and
 -- `platform.notification_type`, which schema 45 and below do not have, so it cannot run against them (the same
 -- reason 000041 and 000045 raised `min`, not only `latest`).
