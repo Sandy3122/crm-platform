@@ -13,8 +13,8 @@ import {
   registerLeadSweep,
 } from '../../src/platform/leadads/index.ts';
 import { pageRequestKind } from '../../src/platform/leadads/requests.ts';
-import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { createAccess } from '../../src/platform/policy/index.ts';
+import { buildRuntime } from '../../src/platform/runtime/index.ts';
 import { InMemorySecretStore, type SecretRef, type SecretStore } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
 

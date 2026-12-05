@@ -419,12 +419,7 @@ export class WorkerPool {
             permissionOk = false;
             withheldBecause = 'permission_check_missing';
           } else if (
-            !(await this.#o.holdsPermission(
-              tx,
-              locked.membership_id,
-              permission,
-              locked.deliver_location_id,
-            ))
+            !(await this.#o.holdsPermission(tx, locked.membership_id, permission, locked.deliver_location_id))
           ) {
             permissionOk = false;
             withheldBecause = 'permission_removed';

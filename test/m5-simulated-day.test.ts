@@ -49,7 +49,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue } from '../src/app/compose.ts';
-import { createAccess } from '../src/platform/policy/index.ts';
 import { createInboundIdentity } from '../src/app/inbound-identity.ts';
 import { inactivity } from '../src/app/inquiry-config.ts';
 import { createLeadIntake } from '../src/app/lead-intake.ts';
@@ -88,6 +87,7 @@ import {
   registerPageRequestKinds,
 } from '../src/platform/leadads/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
+import { createAccess } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { provisionTenant } from '../src/platform/tenancy/index.ts';
