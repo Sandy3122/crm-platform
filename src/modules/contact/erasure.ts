@@ -60,6 +60,14 @@ export interface ErasureResult {
   reviewRecordIds: { recordId: string; entityType: string }[];
   /** the review list was cut at one page: more records may mention the person (never silently dropped) */
   reviewTruncated: boolean;
+  /**
+   * The eraser cannot see every row the name sweep could have matched (M8-12 review, medium M2): they lack a tier
+   * permission, or they are scoped to some Locations. The list is incomplete FOR THEM and somebody with the wider
+   * reach should look too. Derived from the eraser's own grants only, so it reveals no hidden mention - and it says
+   * nothing about whether one exists. The erasure itself is complete either way: the person's own stored data is
+   * gone; this is about free text in OTHER records, which nothing edits automatically.
+   */
+  reviewLimited: boolean;
 }
 
 /** The Contact and every Contact merged into it, at any depth. */
@@ -339,7 +347,7 @@ export async function eraseContact(
       entityId: first.id,
       data: Object.fromEntries(Object.entries(cleared).map(([k, n]) => [`cleared_${k}`, n])),
     });
-  return { erasedIds, reviewRecordIds, reviewTruncated: swept.truncated };
+  return { erasedIds, reviewRecordIds, reviewTruncated: swept.truncated, reviewLimited: swept.limited };
 }
 
 /** What the erasure role deletes for one erased Contact (idempotent). Exported for tests. */
@@ -568,6 +576,7 @@ export function registerErasureRoutes(
             properties: {
               erased_ids: { type: 'array', items: { type: 'string' } },
               review_truncated: { type: 'boolean' },
+              review_limited: { type: 'boolean' },
               review_record_ids: {
                 type: 'array',
                 items: {
@@ -603,6 +612,7 @@ export function registerErasureRoutes(
               record_id: x.recordId,
             })),
             review_truncated: done.reviewTruncated,
+            review_limited: done.reviewLimited,
           },
         };
       });

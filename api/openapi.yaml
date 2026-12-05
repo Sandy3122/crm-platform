@@ -9388,6 +9388,16 @@ components:
           description: >
             True when the review list was cut at one page (50): more records may mention the person. Optional, so
             an answer stored before this field existed still replays.
+        review_limited:
+          type: boolean
+          description: >
+            True when YOU cannot see every record the name sweep could have matched, because you do not hold a tier
+            permission (`sensitive_data.view`, `health_data.view` / `clinical_record.view`) or you are scoped to
+            some Locations. The list is then incomplete for you and somebody with the wider reach should review as
+            well. It is derived from your own permissions alone, so it never says whether a hidden mention actually
+            exists. The erasure itself is complete either way: the person's own stored data is gone, and this is
+            about free text in other records, which nothing edits automatically. Optional, so an answer stored
+            before this field existed still replays.
     Company:
       type: object
       required: [id, name, status, custom_fields, version]
