@@ -45,6 +45,10 @@ export interface WorkContext {
    * instead, which re-checks the Membership (and so stays correct even for a handler that was
    * already running when the Membership was removed — PADR-074). Plain `completeIn` is for internal
    * effects nobody is handed (Tasks, field changes, platform housekeeping) and for system work.
+   *
+   * A kind that declares `deliverPermission` has told the platform its result needs the fence, so this throws
+   * `FenceRequired` for such a kind rather than completing it: the choice of path stops being the handler's to
+   * make. See `deliverPermission`.
    */
   completeIn(tx: TenantTx): Promise<void>;
   /**
@@ -114,8 +118,22 @@ export interface WorkKind {
    * with `permission_removed`, silently, although nothing was taken away. Until the work item carries the scope
    * its route checked (see TASKS-M6.md M6-02, open), declare this ONLY for a permission your routes grant
    * tenant-wide. No kind declares one yet.
+   *
+   * Declaring it also makes the fence MANDATORY for the kind: `completeIn` throws `FenceRequired`, and a handler
+   * that returns `{status:'done'}` without having gone through `deliverIn` ends `dead` with `fence_bypassed`
+   * rather than `done`. A kind cannot ask for the check and then take a path around it.
    */
   deliverPermission?: string;
+  /**
+   * PADR-074 Decision 3, last part: "a result holding patient data is deleted". Called by the fence, inside the
+   * same transaction and behind the same locks, when a result is WITHHELD (Membership or permission gone) — so the
+   * result the handler built never outlives the fence that refused to hand it over. Declare it on a kind that
+   * stores its result anywhere a person could later reach (a file row, an export table, a cached answer); leave it
+   * unset for a kind whose result exists only in the delivery the fence just skipped. A throw rolls the whole
+   * fence transaction back: the item stays claimed and is retried, which is right — a result that cannot be
+   * deleted must not be quietly abandoned.
+   */
+  deleteWithheldResult?: (tx: TenantTx, item: ClaimedItem) => Promise<void>;
   /**
    * Optional: called once an item of this kind is committed as dead (the handler said so, or its retries ran out),
    * never for a lost claim. For an alert to the dead-letter owner; ids and codes only. A throw is ignored.
@@ -127,6 +145,20 @@ export interface WorkKind {
 export class FencedOut extends Error {
   constructor(itemId: string, attempt: number) {
     super(`work item ${itemId} attempt ${attempt} lost its claim; its effects were rolled back`);
+  }
+}
+
+/**
+ * A kind that declares `deliverPermission` called `completeIn` instead of `deliverIn` (PADR-074 Decision 3). A
+ * code defect, not a transient fault: the item ends `dead` so the dead-letter owner sees it, because retrying
+ * would only run the same wrong path again.
+ */
+export class FenceRequired extends Error {
+  readonly code = 'fence_required';
+  constructor(kindName: string) {
+    super(
+      `work kind ${kindName} declares deliverPermission, so its result must be handed over with deliverIn`,
+    );
   }
 }
 

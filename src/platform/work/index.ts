@@ -8,6 +8,7 @@ import { isMembershipActive } from '../identity/index.ts';
 import {
   type ClaimedItem,
   FencedOut,
+  FenceRequired,
   type Outcome,
   type Pool,
   type WorkContext,
@@ -359,6 +360,9 @@ export class WorkerPool {
       details: () => this.#details(item),
       inTenant: (fn) => this.#db.withTenant(item.tenantId, fn),
       completeIn: async (tx) => {
+        // A kind that declares deliverPermission asked for the fence; it does not get to go around it
+        // (PADR-074 Decision 3). Thrown before anything is written, so the handler's transaction rolls back.
+        if (kind.deliverPermission !== undefined) throw new FenceRequired(kind.name);
         const r = await tx.db
           .updateTable('platform.work_item')
           .set({ state: 'done', finished_at: this.#clock.now(), lease_until: null, last_error_code: null })
@@ -420,6 +424,10 @@ export class WorkerPool {
         } else {
           // Nothing is handed over: `deliver()` is never called. The item still ends with its work
           // recorded (PADR-074 Decision 3): terminal state `withheld`, audited `membership_removed`.
+          // Before that, the result itself goes (Decision 3, last part): a report or file the handler
+          // built must not outlive the fence that refused to hand it over. Same transaction, same locks,
+          // so it is deleted exactly when the withholding is recorded, or not at all.
+          if (kind.deleteWithheldResult !== undefined) await kind.deleteWithheldResult(tx, item);
           const u = await tx.db
             .updateTable('platform.work_item')
             .set({
@@ -473,12 +481,24 @@ export class WorkerPool {
         this.#o.onOutcome?.(item, { status: 'fenced' });
         return;
       }
-      const code = ac.signal.aborted ? 'timeout' : ((e as { code?: string }).code ?? 'handler_error');
-      outcome = { status: 'retry', errorCode: code };
+      if (e instanceof FenceRequired) {
+        // A code defect: retrying runs the same wrong path again, so it goes straight to the
+        // dead-letter owner instead of looping (PADR-074 Decision 3).
+        outcome = { status: 'dead', errorCode: e.code };
+      } else {
+        const code = ac.signal.aborted ? 'timeout' : ((e as { code?: string }).code ?? 'handler_error');
+        outcome = { status: 'retry', errorCode: code };
+      }
     } finally {
       clearTimeout(timer);
     }
     if (this.#abandoned) return; // the process "died": nothing is recorded
+    if (outcome.status === 'done' && !completed && kind.deliverPermission !== undefined) {
+      // The handler of a declaring kind returned done without going through the fence at all (it called
+      // neither completeIn, which now refuses, nor deliverIn). The permission was never re-checked, so this
+      // is not a delivery we can record as done: dead, for the dead-letter owner (PADR-074 Decision 3).
+      outcome = { status: 'dead', errorCode: 'fence_bypassed' };
+    }
     if (outcome.status === 'done' && completed) {
       // The handler's own return value is always {status: 'done'}; completedAs carries what
       // completeIn/deliverIn actually recorded, so a withheld result is not reported as delivered.
