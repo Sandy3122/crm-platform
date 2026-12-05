@@ -798,7 +798,12 @@ describe('M6-06 independent review: the real crash, the deadline, the pause', ()
           ?.id as string,
     );
 
-  it('a worker that DIED after the provider took the message: the lease runs out, the item is claimed again, the vendor is NOT called again', async () => {
+  // The after-crash state is WRITTEN here (attempt `pending`, item `ready`) rather than produced by a real lease
+  // expiry, and no provider call is really made - so this test proves "never called twice", not "the patient got
+  // exactly one". Reclaiming an expired lease is proven separately, in `test/proofs/a3-work-queue.test.ts`; the two
+  // together cover the path. Named this way after the independent review of 2026-12-05 (low L1), which rightly
+  // said the old title claimed more than the test does.
+  it('an attempt left `pending` by a dead worker is claimed again and the vendor is NOT called a second time', async () => {
     const w = await world('real-crash');
     const { due } = await startedRun(w, reminder());
     clock.set(due);
