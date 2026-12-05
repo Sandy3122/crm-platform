@@ -14,11 +14,30 @@ export function registerClearable(reset: () => void): () => void {
   return () => clearables.delete(reset);
 }
 
-function clearLocal(): void {
+function forgetAnswers(): void {
   void queryClient.cancelQueries();
   queryClient.clear();
+}
+
+function clearLocal(): void {
+  forgetAnswers();
   for (const reset of clearables) reset();
   sessionStore.set(null);
+}
+
+/**
+ * A Contact was erased (M8-12 review, low: the erase screen dropped only the `['contacts', id]` answers). An erased
+ * person's name can be in any cached answer, not only in theirs: the Leads list, a conversation thread, a booking's
+ * people, a search page, a report's drill-down. So every cached answer goes, in this tab and in the others — another
+ * tab may be showing the person right now — and the screens read again from the API, which no longer has them.
+ *
+ * The session stays: an erasure is not a sign-out. The registered in-memory stores stay too, on purpose: one of them
+ * is the review list the erase screen has just filled and is about to show (ids only, no names), and the rest hold
+ * what a person is in the middle of typing, which is not the erased record's stored data.
+ */
+export function forgetCachedRecords(): void {
+  forgetAnswers();
+  getChannel()?.postMessage('records-erased');
 }
 
 let channel: BroadcastChannel | null = null;
@@ -37,6 +56,11 @@ export function clearClientState(): void {
 /** In main.tsx: when another tab clears, clear here and run `then` (go to sign-in). */
 export function listenForClears(then: () => void): void {
   getChannel()?.addEventListener('message', (e) => {
+    // another tab erased somebody: drop the cached answers here too, but stay signed in and stay on this screen
+    if (e.data === 'records-erased') {
+      forgetAnswers();
+      return;
+    }
     if (e.data !== 'cleared') return;
     clearLocal();
     then();
