@@ -41,6 +41,7 @@ export const PUBLISHED_VIEWS = [
   'platform.rv_inquiry_attendee',
   'platform.rv_inquiry_attribution',
   'platform.rv_activity_origin',
+  'platform.rv_contact_invoice',
 ] as const;
 
 export const STEPS = ['enquiries', 'booked', 'attended'] as const;
