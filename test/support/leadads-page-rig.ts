@@ -138,10 +138,11 @@ export function makePageRig(db: Database, clock = new TestClock(RIG_START)): Pag
     openChannel,
     alert: (e) => alerts.push(e),
   };
-  // The delivery fence of `leadads.page_request` (M6-02, PADR-074 Decision 3) re-asks for integrations.manage at
-  // the hand-over, through the one enforcement point. This rig wires it EXACTLY as src/app/worker.ts does: left
-  // out, the fence fails closed and every request a staff member asked for would end `failed`/`not_found` here
-  // while working in production, which is the opposite of what a test rig should tell us.
+  // The permission port the delivery fence asks when a kind declares `deliverPermission` (PADR-074 Decision 3),
+  // wired EXACTLY as src/app/worker.ts wires it. No kind declares one today - `leadads.page_request` does its own
+  // `stillPermitted` check at the start of its handler - so this changes nothing yet. It is here because a rig
+  // that lacks the port makes the fence fail closed, and a request that succeeds in production would then end
+  // `failed`/`not_found` here, which is the opposite of what a rig should tell us.
   const fencePermissions = buildPermissionCatalogue();
   const pools = (['a', 'b'] as const).map(
     (p) =>

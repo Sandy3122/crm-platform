@@ -37,6 +37,7 @@ let B: Awaited<ReturnType<typeof makeTenant>>;
 const registry = new WorkRegistry();
 const delivered: string[] = [];
 const resultsDeleted: string[] = [];
+const deleterFailedOnce = new Set<string>();
 let slowStarted: (() => void) | undefined;
 let slowProceed: (() => void) | undefined;
 let lockGateStarted: (() => void) | undefined;
@@ -134,6 +135,43 @@ beforeAll(async () => {
       const { refId } = await ctx.details();
       delivered.push(String(refId));
       return { status: 'done' } as const;
+    },
+  });
+  // A declaring kind whose deleter fails the first time it is asked: proves a result that cannot be deleted is
+  // not written off as finished (isolation-auditor, 2026-12-05, medium M1).
+  registry.register({
+    name: 'test.stubborn_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
+    deleteWithheldResult: async (tx, item) => {
+      const r = await tx.db
+        .selectFrom('platform.work_item')
+        .select('ref_id')
+        .where('id', '=', item.id)
+        .executeTakeFirstOrThrow();
+      const ref = String(r.ref_id);
+      if (!deleterFailedOnce.has(ref)) {
+        deleterFailedOnce.add(ref);
+        throw new Error('the result store is unreachable');
+      }
+      resultsDeleted.push(ref);
+    },
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
+        return { status: 'done' } as const;
+      });
     },
   });
   // A declaring kind that stores its result, so the fence has something to delete when it withholds
@@ -846,6 +884,62 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
     expect(await itemOf(A.tenantId, wide)).toEqual({
       state: 'withheld',
       last_error_code: 'permission_removed',
+    });
+  });
+
+  // The composite foreign key on iam.role_assignment means a tenant-A grant can never name a tenant-B Location,
+  // so B's real Location id on an A item can only make the check false. Pinned here rather than argued
+  // (isolation-auditor, 2026-12-05, low L5).
+  it("tenant B's REAL Location id on one of A's items delivers nothing", async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      A.locationIds[0] as string,
+    );
+    const ref = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, ref, B.locationIds[0] as string);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  it('a result that cannot be deleted leaves the item unfinished, and it is deleted on the next try', async () => {
+    const m = await newMember(A.tenantId); // holds nothing, so the fence withholds
+    const ref = uuidv7();
+    await armKind('test.stubborn_export', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck); // the deleter throws: nothing recorded, nothing deleted
+    expect(resultsDeleted).not.toContain(ref);
+    const afterFirst = await itemOf(A.tenantId, ref);
+    // not finished: neither handed over nor written off while its result is still there
+    expect(['ready', 'claimed']).toContain(afterFirst.state);
+    // the lease runs out and the item is tried again; this time the deleter works
+    clock.advance(60_000);
+    await run(ref, realCheck);
+    expect(resultsDeleted).toContain(ref);
+    expect(delivered).not.toContain(ref);
+  });
+
+  // The hole the medium finding named: an item can reach a terminal state without ever reaching the fence, and a
+  // result an earlier attempt built would then outlive it. Here the Membership is removed BEFORE the handler runs,
+  // so the platform drops the item and the fence is never entered.
+  it('a result is deleted even when the item is DROPPED before its handler runs', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await armKind('test.deleting_export', A.tenantId, m.membershipId, ref);
+    await remove(A.tenantId, m.membershipId); // gone before the worker gets to it
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(resultsDeleted).toContain(ref); // the result does not survive the drop
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'dropped',
+      last_error_code: 'membership_removed',
     });
   });
 
