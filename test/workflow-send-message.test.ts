@@ -1015,6 +1015,67 @@ describe('M6-10 independent review: a reminder or confirmation never goes after 
     expect(await tasks(w)).toHaveLength(0);
     expect(await attempts(w)).toHaveLength(0);
   });
+
+  // Independent review of M6-06, 2026-12-05 (medium): a sync attention item opening AFTER the send was handed to
+  // pool a used to drop the message for good - no Task, no alert, and the run already `completed`, so nothing ever
+  // tried again. A transient `missing` from a Unite poll, or an `operation_unknown` from one of our own writes,
+  // silently cost a patient their reminder. The timer treats the same hold as a wait, and now so does pool a.
+  it('an attention item opening after the hand-off HOLDS the reminder and it still goes once staff clear it', async () => {
+    const w = await world('attention-hold');
+    const a = await person(w, 'Zuhra Test');
+    await publish(w, `wf-${++seq}`, noWait());
+    const startsAt = new Date(clock.now().getTime() + 5 * HOUR);
+    startsAt.setUTCMinutes(0, 0, 0);
+    const bookingId = await book(w, [a], startsAt);
+    await drain(poolB); // handed off to pool a
+    expect(w.sim.controls.messages).toHaveLength(0);
+
+    // a Unite poll opens a transient hold on this very booking
+    const itemId = await t.db.withTenant(w.tenantId, async (tx) => {
+      const conn = await tx.db
+        .insertInto('platform.unite_connection')
+        .values({ name: `Hold link ${++seq}`, credential_ref: 'ref' })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const row = await tx.db
+        .insertInto('platform.sync_attention_item')
+        .values({
+          unite_connection_id: conn.id,
+          location_id: w.locationId,
+          kind: 'missing',
+          appointment_id: `appt-${++seq}`,
+          booking_id: bookingId,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0); // held, not sent
+    // and NOT thrown away: the item waits rather than ending dropped or failed
+    const held = await t.db.withTenant(
+      w.tenantId,
+      async (tx) =>
+        (
+          await sql<{ state: string }>`
+            select state from platform.work_item where kind = 'messaging.send'`.execute(tx.db)
+        ).rows,
+    );
+    expect(held.map((i) => i.state)).toEqual(['ready']);
+
+    // staff look and dismiss it; the visit is real and still in the future
+    await t.db.withTenant(w.tenantId, (tx) =>
+      tx.db
+        .updateTable('platform.sync_attention_item')
+        .set({ state: 'resolved', resolution: 'dismissed', resolved_at: clock.now() })
+        .where('id', '=', itemId)
+        .execute(),
+    );
+    clock.set(new Date(clock.now().getTime() + 20 * 60_000)); // past the 15-minute wait
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(1); // the patient gets their reminder after all
+  });
 });
 
 // ====================================================================================================================
