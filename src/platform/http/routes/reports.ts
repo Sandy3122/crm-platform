@@ -10,6 +10,7 @@ import type { Database, TenantTx } from '../../db/index.ts';
 import type { PermissionCatalogue } from '../../policy/index.ts';
 import {
   ACTIVITY_ORIGIN,
+  CONTACT_LTV,
   closeReferralMonth,
   FUNNEL_ACTIVITY,
   FUNNEL_SOURCE,
@@ -19,8 +20,10 @@ import {
   PLATFORM_QUEUE_SOURCES,
   type QueueSource,
   REFERRAL_COUNTS,
+  REVENUE_SOURCE,
   readActivityByOrigin,
   readAttribution,
+  readContactLtv,
   readFunnel,
   readFunnelBySource,
   readInquiryOutcomeRange,
@@ -28,6 +31,7 @@ import {
   readPortfolio,
   readQueues,
   readReferralReport,
+  readRevenueBySource,
   readWorkflowRuns,
   referralWatermark,
   reportCacheKey,
@@ -975,6 +979,184 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
             stage_changes: r.stageChanges,
             referrer_changes: r.referrerChanges,
             tasks_created: r.tasksCreated,
+            pending: r.pending,
+          })),
+        };
+      });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
+    },
+  );
+  // ---- M7-16: the two money reports -------------------------------------------------------------------------
+  // Both go through the ONE revenue gate of M7-02 (the platform switch AND `revenue.view` for the Location), and
+  // both refuse rather than answer with the amounts stripped out. These reports are only about money: a row with
+  // no amounts would read as "no revenue from this source", which is the one thing they must never say. So a
+  // caller who may see money in no Location at all gets 403, and a Location they may not see money for is simply
+  // not in the rows. While the platform switch is off (PADR-087: revenue stays hidden until the finance link is
+  // verified) that means every caller gets 403, which is exactly what the owner asked for.
+  const maySeeMoneySomewhere = async (access: {
+    grants: () => Promise<{ hasAny: (p: string) => boolean }>;
+  }) => (deps.revenueVisible ?? false) && (await access.grants()).hasAny('revenue.view');
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/revenue-by-source',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'source_category',
+                    'unattributed',
+                    'revenue',
+                    'invoices',
+                    'link_methods',
+                    'rebooked',
+                    'group_booking',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    source_category: { type: ['string', 'null'] },
+                    unattributed: { type: 'boolean' },
+                    revenue: { type: 'object', additionalProperties: { type: 'integer' } },
+                    invoices: { type: 'integer' },
+                    link_methods: { type: 'object', additionalProperties: { type: 'integer' } },
+                    rebooked: { type: 'integer' },
+                    group_booking: { type: 'integer' },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      const out = await pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        if (!(await maySeeMoneySomewhere(access))) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.revenue_source',
+            permission: 'revenue.view',
+            kinds: [{ name: REVENUE_SOURCE.name, definitionVersion: REVENUE_SOURCE.definitionVersion }],
+            range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
+        const report = await readRevenueBySource(tx, access, range, {
+          revenueVisible: deps.revenueVisible ?? false,
+        });
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            source_category: r.sourceCategory,
+            unattributed: r.unattributed,
+            revenue: r.revenue,
+            invoices: r.invoices,
+            link_methods: r.linkMethods,
+            rebooked: r.rebooked,
+            group_booking: r.groupBooking,
+            pending: r.pending,
+          })),
+        };
+      });
+      return out === NOT_MODIFIED ? reply.code(304).send() : out;
+    },
+  );
+
+  app.get<{ Querystring: { from: string; to: string } }>(
+    '/v1/reports/lifetime-value',
+    {
+      schema: {
+        querystring: rangeQuery,
+        response: {
+          200: {
+            type: 'object',
+            required: ['data_as_of', 'data'],
+            properties: {
+              data_as_of: { type: ['string', 'null'] },
+              data: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: [
+                    'period',
+                    'location_id',
+                    'source_category',
+                    'contacts',
+                    'paying_contacts',
+                    'invoices',
+                    'revenue',
+                    'age_months',
+                    'pending',
+                  ],
+                  properties: {
+                    period: { type: 'string' },
+                    location_id: { type: 'string' },
+                    source_category: { type: ['string', 'null'] },
+                    contacts: { type: 'integer' },
+                    paying_contacts: { type: 'integer' },
+                    invoices: { type: 'integer' },
+                    revenue: { type: 'object', additionalProperties: { type: 'integer' } },
+                    age_months: { type: 'integer' },
+                    pending: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      const out = await pipeline.run(req, async ({ tx, access }) => {
+        if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
+        if (!(await maySeeMoneySomewhere(access))) throw new ProblemError('forbidden');
+        const range = parseMonthRange(req.query);
+        const tag = reportEtag(
+          await reportCacheKey(tx, access, {
+            namespace: 'reporting.contact_ltv',
+            permission: 'revenue.view',
+            kinds: [{ name: CONTACT_LTV.name, definitionVersion: CONTACT_LTV.definitionVersion }],
+            range,
+          }),
+        );
+        reply.header('etag', tag);
+        if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
+        const report = await readContactLtv(tx, access, range, {
+          revenueVisible: deps.revenueVisible ?? false,
+          clock: deps.clock,
+        });
+        return {
+          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+          data: report.rows.map((r) => ({
+            period: r.period,
+            location_id: r.locationId,
+            source_category: r.sourceCategory,
+            contacts: r.contacts,
+            paying_contacts: r.payingContacts,
+            invoices: r.invoices,
+            revenue: r.revenue,
+            age_months: r.ageMonths,
             pending: r.pending,
           })),
         };
