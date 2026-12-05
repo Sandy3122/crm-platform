@@ -39,8 +39,8 @@ that is off, then `revenue.view`); every report says "data as of"; ids, counts a
   the PADR-052 key (the answer is `no-store`), a problem code for a read cancelled at 10 s (it answers 500). Because 05e:277 (accepted)
   lets breakdowns run on the primary only with the guard AND the cache, main is in breach of it until the owner decides PADR-085.
   No screen shows the breakdown, the attribution report or activity by origin. See the owner list.
-- **M7-15, the part not built:** the "version complete" marker (A6 gap d), which is also what lets the outcomes report gain the
-  lost split in place; ad NAMES (fetched from Meta at read time). Built since the first close note: lost-reason CODE (the table has
+- **M7-15, the part not built:** (the version switch of A6 gap d is built and merged into `main` 2026-12-04; its table rides in the pending migration, not a number of its own: see the task file; the outcomes report can
+  now gain the lost split by raising its kind's version); ad NAMES (fetched from Meta at read time). Built since the first close note: lost-reason CODE (the table has
   no category column) and workflow id/version on `rv_funnel_inquiry`, with their own report. The automation close that sets the
   workflow is M6's and not built, so the workflow split is proven with a direct update of the row, not the real command.
 - **M7-16 link method, unattributed revenue row, lifetime value:** needs a migration and the owner's answer on Q-018 (how revenue
@@ -84,5 +84,5 @@ by origin. Open: (d), (e), (f), the invoice source.
     Add an `a1-m7-coverage` proof if the owner wants one list. Revenue-omitted is tested only on the funnel, portfolio, ETag and A6
     paths; the other routes have no revenue property in their responses (safe by construction, not tested per route).
 
-Next: the version-complete marker (A6 gap d; 000045 or later), a screen for the breakdown, attribution and lost-reasons reports; M7-16 after Q-018; then the independent milestone review and
+Next: M7-16 (revenue, hidden; PADR-087); a field picker and screen for the breakdown; the index backfill and a timeout problem code (PADR-085 point 3); then the independent milestone review and
 `/stage-close M7`.

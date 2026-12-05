@@ -162,8 +162,44 @@ begin
 end
 $m612notify$;
 
--- The schema this migration leaves behind. Both blocks above are ONE migration (graphile-migrate commits the whole
--- of current.sql as one file), so they share one number: the next one after the newest committed migration, 000045.
+-- -----------------------------------------------------------------------------------------------------------------
+-- M7-15: the served-version pointer (PADR-052; A6 gap (d)). Written on branch `m7-19-version-marker` as its own
+-- committed migration 000045, but M6-07's loop protection had already taken that number (67a9d3d) and two
+-- migrations cannot share a slot. The owner decided on 2026-12-04 to fold this table into the pending migration
+-- rather than give it a slot of its own, so it rides along in this one.
+--
+-- Expand only: one NEW table, nothing existing is touched. An older build keeps working unchanged: it never reads
+-- this table and keeps reading its own version's rows. `lock_timeout` is set once at the top of this file.
+-- -----------------------------------------------------------------------------------------------------------------
+do $m715served$
+begin
+  -- re-runnable: graphile-migrate applies current.sql again on every watch
+  if to_regclass('platform.rollup_served') is not null then
+    return;
+  end if;
+
+  -- A pointer per tenant and kind: which definition version of each rollup kind this tenant's reports are served
+  -- from. A full rebuild under a higher definition version moves it in the same transaction that ends the rebuild;
+  -- until then readers keep the old version's rows. No backfill here: a migration runs as crm_owner under FORCE row
+  -- level security and cannot see tenant rows. A missing pointer is read in code as "the highest version that has
+  -- rows, or the code's version when there are none", and the first write under a higher version records the
+  -- pointer first.
+  create table platform.rollup_served (
+    tenant_id      uuid not null default platform.current_tenant_id() references platform.tenant (id),
+    kind           text not null check (kind ~ '^[a-z][a-z0-9_.]{0,63}$'),
+    served_version integer not null check (served_version >= 1),
+    switched_at    timestamptz not null,
+    primary key (tenant_id, kind)
+  );
+  call platform.protect_tenant_table('platform.rollup_served');
+  -- UPDATE as well as INSERT: a completed rebuild MOVES the pointer forward. No DELETE - a pointer is never
+  -- withdrawn, only moved, and a grant the code does not use could only let a bug hide a tenant's numbers.
+  grant select, insert, update on platform.rollup_served to crm_app;
+end
+$m715served$;
+
+-- The schema this migration leaves behind. EVERY block above is ONE migration (graphile-migrate commits the whole
+-- of current.sql as one file), so they all share one number: the next after the newest committed one, 000045.
 -- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag` and
 -- `platform.notification_type`, which schema 45 and below do not have, so it cannot run against them (the same
 -- reason 000041 and 000045 raised `min`, not only `latest`).

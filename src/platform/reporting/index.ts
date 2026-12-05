@@ -7,6 +7,7 @@ export * from './outcome.ts';
 export * from './queues.ts';
 export * from './read.ts';
 export * from './rollups.ts';
+export * from './served.ts';
 export * from './source.ts';
 export * from './sources.ts';
 export * from './workflows.ts';

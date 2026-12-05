@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { cacheKey } from '../cache/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import type { Access } from '../policy/index.ts';
+import { servedVersion } from './served.ts';
 
 export interface ReportKeyInput {
   /** what the report is, a code such as `reporting.funnel` */
@@ -35,16 +36,18 @@ export async function reportCacheKey(tx: TenantTx, access: Access, input: Report
   const seeAll = scope === 'all';
   const visible = scope === 'all' || scope === 'none' ? [] : scope.locationIds;
   const names = input.kinds.map((k) => k.name);
-  const versions = input.kinds.map((k) => k.definitionVersion);
+  const written = input.kinds.map((k) => k.definitionVersion);
+  // the rows a reader sees are the SERVED version's: the key changes when the pointer moves to a rebuilt version
+  const served = await Promise.all(input.kinds.map((k) => servedVersion(tx, k)));
   // only the Locations this viewer may see, and only the definition versions this report reads
   const rows = await sql<{ at: string; n: number }>`
     select coalesce(max(data_as_of)::text, '') as at, count(*)::int as n from platform.rollup
-    where (kind, definition_version) in (select k, v from unnest(${names}::text[], ${versions}::int[]) as u(k, v))
+    where (kind, definition_version) in (select k, v from unnest(${names}::text[], ${served}::int[]) as u(k, v))
       and period between ${input.range.from}::date and ${input.range.to}::date
       and (${seeAll}::boolean or location_id = any(${visible}::uuid[]))`.execute(tx.db);
   const waiting = await sql<{ at: string; n: number }>`
     select coalesce(max(marked_at)::text, '') as at, count(*)::int as n from platform.rollup_dirty
-    where (kind, definition_version) in (select k, v from unnest(${names}::text[], ${versions}::int[]) as u(k, v))
+    where (kind, definition_version) in (select k, v from unnest(${names}::text[], ${written}::int[]) as u(k, v))
       and period between ${input.range.from}::date and ${input.range.to}::date
       and (${seeAll}::boolean or location_id = any(${visible}::uuid[]))`.execute(tx.db);
   const watermark = [
@@ -63,7 +66,7 @@ export async function reportCacheKey(tx: TenantTx, access: Access, input: Report
     parts: {
       from: input.range.from,
       to: input.range.to,
-      versions: input.kinds.map((k) => `${k.name}:${k.definitionVersion}`).join(','),
+      versions: input.kinds.map((k, i) => `${k.name}:${served[i]}`).join(','),
       watermark,
       ...input.extra,
     },
