@@ -1,7 +1,8 @@
-// S17-06: liveness and readiness (PADR-055 F as amended), graceful shutdown.
+// S17-06: liveness and readiness (PADR-055 F as amended), graceful shutdown, and the worker's start guard.
 import { readdirSync, readFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { schemaBlockingStart } from '../src/app/worker.ts';
 import type { Config } from '../src/platform/config/index.ts';
 import { Database, sql } from '../src/platform/db/index.ts';
 import { SUPPORTED_SCHEMA, schemaInRange } from '../src/platform/db/schema-version.ts';
@@ -179,5 +180,36 @@ describe('schema range', () => {
     expect(r.rows[0].v).toBe(SUPPORTED_SCHEMA.latest);
     expect(schemaInRange(r.rows[0].v)).toBe(true);
     expect(schemaInRange(null)).toBe(false);
+  });
+});
+
+// The same question, asked by the other process: a worker must refuse to start on a schema it cannot write to
+// (migration-reviewer, 2026-12-05). The API answers 503 and the load balancer takes it out; a worker has nobody
+// to tell, so it must not come up at all, or it would claim items, fail every enqueue and delivery on a column
+// that does not exist yet, and bury them in the dead letter.
+describe('the worker refuses to start on a schema it cannot use', () => {
+  it('names schema_out_of_range below the supported minimum, and starts on the supported schema', async () => {
+    const db = new Database(t.config);
+    expect(await schemaBlockingStart(db, 1500)).toBeNull();
+    const owner = await t.raw('crm_owner');
+    await owner.query(
+      `create or replace function platform.schema_version() returns integer language sql immutable as 'select ${SUPPORTED_SCHEMA.min - 1}'`,
+    );
+    expect(await schemaBlockingStart(db, 1500)).toBe('schema_out_of_range');
+    // a newer, expand-only schema is a rolling deploy mid-flight, not a reason to refuse
+    await owner.query(
+      `create or replace function platform.schema_version() returns integer language sql immutable as 'select ${SUPPORTED_SCHEMA.latest + 1}'`,
+    );
+    expect(await schemaBlockingStart(db, 1500)).toBeNull();
+    await owner.query(
+      `create or replace function platform.schema_version() returns integer language sql immutable as 'select ${SUPPORTED_SCHEMA.latest}'`,
+    );
+    await db.close();
+  });
+
+  it('names database_unavailable when there is no database to ask', async () => {
+    const dead = new Database({ ...t.config, port: 1 }); // nothing listens there
+    expect(await schemaBlockingStart(dead, 1500)).toBe('database_unavailable');
+    await dead.close();
   });
 });

@@ -20,6 +20,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
+import { checkReadiness } from '../platform/http/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
@@ -208,6 +209,26 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   return runtime;
 }
 
+/**
+ * Whether a worker must refuse to start against this database, and why (migration-reviewer, 2026-12-05).
+ *
+ * The worker had no schema check at all, unlike the API's readiness probe. A worker that starts before the
+ * migration of its own release has run writes columns that do not exist yet: every `enqueue` and every `deliverIn`
+ * fails on an unknown column, their handlers retry and the items end `dead`, with nothing in the queue saying why.
+ * Until now the deploy order alone ("migrate first, then the rolling deploy", `.gmrc`) stood between that and
+ * production.
+ *
+ * It asks the same question the API asks, through the same helper, so there is one definition of "this build can
+ * run against this database": the schema version must be at or above `SUPPORTED_SCHEMA.min`. A database that
+ * cannot be reached at all also blocks the start — a worker with no database has nothing to do.
+ *
+ * Returns the readiness code to refuse with, or null to start.
+ */
+export async function schemaBlockingStart(db: Database, timeoutMs: number): Promise<string | null> {
+  const readiness = await checkReadiness(db, timeoutMs);
+  return readiness.ready ? null : readiness.code;
+}
+
 // ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
 if (import.meta.main) {
   const config = loadConfig();
@@ -232,6 +253,15 @@ if (import.meta.main) {
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
   // because only here is this deployment's permission catalogue known; the work queue itself never reads grants.
   const fencePermissions = buildPermissionCatalogue();
+  // Refuse to start on a schema this build cannot use (see schemaBlockingStart). Exiting non-zero rather than
+  // waiting: the platform restarts the process, so a worker that came up a moment too early starts by itself once
+  // the migration has run, and one pointed at the wrong database keeps failing visibly instead of eating items.
+  const blocked = await schemaBlockingStart(db, config.http.readinessTimeoutMs);
+  if (blocked) {
+    log.error('worker.schema_not_usable', { error_code: blocked });
+    await db.close().catch(() => undefined);
+    process.exit(1);
+  }
   const workers = startWorkers(db, runtime, systemClock, {
     workerId: randomUUID(),
     log,
