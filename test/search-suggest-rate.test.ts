@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   placeContactHold,
   rebuildContactSearch,
+  registerContactHeldSearchRoutes,
   registerContactPermissions,
   registerContactRoutes,
   registerContactSearchRoutes,
@@ -60,6 +61,7 @@ let telemetry: SearchTelemetry;
 const registry = new WorkRegistry();
 const permissions = registerContactPermissions(platformPermissions());
 const ALL = ['locations.view', 'contacts.view', 'contacts.manage'];
+const HOLDER = [...ALL, 'retention_hold.view'];
 const logLines: string[] = [];
 const ids: Record<string, string> = {};
 
@@ -137,6 +139,9 @@ beforeAll(async () => {
       const deps = { clock, limiter: server.limiter, telemetry };
       registerContactSearchRoutes(server.app, server.pipeline, { ...deps, permissions });
       registerContactSuggestRoutes(server.app, server.pipeline, deps);
+      // the held search shares the ONE telemetry too (M8-12 review, low): it recorded none, so a held search
+      // that was slow, timed out or stopped at the batch cap left no trace in any metric
+      registerContactHeldSearchRoutes(server.app, server.pipeline, deps);
     },
   });
   A = await makeTenant(t.db, 'Suggest A', 'AE');
@@ -317,6 +322,23 @@ describe('telemetry', () => {
         expect(list, `${name}=${value}`).toContain(value);
       }
     expect(snap.find((m) => m.name === 'search_latency_ms')?.series.length).toBeGreaterThan(0);
+  });
+
+  it('the held search records under its own `held` kind, with no search text in the metric', async () => {
+    const holder = await member(A.tenantId, HOLDER);
+    const res = await post(holder, '/v1/search/held', { entity_type: 'contact', name: 'sugravel' });
+    expect(res.status).toBe(200);
+    // the one held Contact of this tenant, so the range is 1-9 and not 0: the metric follows a real result
+    expect((await res.json()).data.map((c: { id: string }) => c.id)).toEqual([ids.held]);
+    const snap = metrics.snapshot();
+    const labels = (snap.find((m) => m.name === 'search_results_total')?.series ?? []).map((s) => s.labels);
+    expect(labels).toContain('kind=held,result=1-9');
+    expect((snap.find((m) => m.name === 'search_latency_ms')?.series ?? []).map((s) => s.labels)).toContain(
+      'kind=held,outcome=ok',
+    );
+    // `held` is a fixed code, so it is a real label and not folded into `other`
+    expect(SEARCH_QUERY_KINDS).toContain('held');
+    expect(JSON.stringify(snap).toLowerCase()).not.toContain('sugravel');
   });
 
   it('result ranges: 0, 1-9, 10-49, 50', () => {
