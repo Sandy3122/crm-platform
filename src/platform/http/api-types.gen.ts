@@ -3195,6 +3195,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/revenue-by-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Revenue by first-touch source, with unattributed revenue as its own row
+         * @description Needs `reports.view` AND `revenue.view`, and the platform's revenue switch has to be on; without any of those the answer is 403, never a report with the amounts taken out. This report is only about money, and a row with no amounts would read as "no revenue from this source". While revenue is hidden platform-wide (the finance link is not verified yet) every caller gets 403. A Location the caller may not see money for is not in the rows at all.
+         *     `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month (the month of the visit) and first-touch source category. `revenue` is minor units per currency; one currency is never added to another. `unattributed` marks the single row that holds revenue no source can be claimed for - a group Booking, whose invoice this platform will not divide between people, or a visit nobody linked to an Inquiry. `source_category` is null on that row and on the row for a visit that IS linked to an Inquiry with no first touch recorded. Nothing is split and nothing is dropped: the rows add up to the money the reports can see.
+         *     `link_methods` counts how the attributed visits reached their Inquiry (`exact`, `auto_matched`, `staff_confirmed`), so a reader can tell a figure resting on an exact link from one resting on a guess. `rebooked` counts invoices that arrived through a Booking that was cancelled and replaced; `group_booking` counts invoices on a Booking with more than one Attendee. An invoice with no Booking at all has no visit, so no month and no Location, and appears in no report keyed by those. `data_as_of`, `pending` and the `ETag` work as in the funnel report.
+         */
+        get: operations["getRevenueBySourceReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/lifetime-value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lifetime value by first-touch source and acquisition month
+         * @description Needs `reports.view` AND `revenue.view` with the platform's revenue switch on, exactly as `GET /v1/reports/revenue-by-source`; otherwise 403.
+         *     One row per acquisition month, Location and first-touch source. A Contact is acquired by its earliest Inquiry, at the Location that Inquiry came in at, and the row holds EVERY invoice those Contacts have ever had - so a cell keeps growing as the cohort matures, which is what `age_months` is for (whole calendar months since the acquisition month, 0 in its own month). This is never mixed with the funnel, which counts each step in the month it happened. `contacts` is the size of the cohort, `paying_contacts` how many of them have any revenue, `revenue` minor units per currency.
+         *     Revenue that belongs to no single Contact has no acquisition month and is not here; it is the unattributed row of `GET /v1/reports/revenue-by-source`, which is where the money adds up. `data_as_of`, `pending` and the `ETag` work as in the funnel report.
+         */
+        get: operations["getLifetimeValueReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports/breakdown/inquiries": {
         parameters: {
             query?: never;
@@ -5749,6 +5793,43 @@ export interface components {
         FunnelBySourceReport: {
             data_as_of: string | null;
             data: components["schemas"]["FunnelBySourceRow"][];
+        };
+        RevenueBySourceRow: {
+            period: string;
+            location_id: string;
+            source_category: string | null;
+            unattributed: boolean;
+            revenue: {
+                [key: string]: number;
+            };
+            invoices: number;
+            link_methods: {
+                [key: string]: number;
+            };
+            rebooked: number;
+            group_booking: number;
+            pending: boolean;
+        };
+        RevenueBySourceReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["RevenueBySourceRow"][];
+        };
+        LifetimeValueRow: {
+            period: string;
+            location_id: string;
+            source_category: string | null;
+            contacts: number;
+            paying_contacts: number;
+            invoices: number;
+            revenue: {
+                [key: string]: number;
+            };
+            age_months: number;
+            pending: boolean;
+        };
+        LifetimeValueReport: {
+            data_as_of: string | null;
+            data: components["schemas"]["LifetimeValueRow"][];
         };
         WorkflowRunRow: {
             period: string;
@@ -13783,6 +13864,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityByOriginReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getRevenueBySourceReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revenue rows by source. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueBySourceReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getLifetimeValueReport: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lifetime-value rows by acquisition cohort. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueReport"];
                 };
             };
             /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */

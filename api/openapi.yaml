@@ -6766,6 +6766,95 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/revenue-by-source:
+    get:
+      operationId: getRevenueBySourceReport
+      tags: [Reports]
+      summary: Revenue by first-touch source, with unattributed revenue as its own row
+      description: >
+        Needs `reports.view` AND `revenue.view`, and the platform's revenue switch has to be on; without any of
+        those the answer is 403, never a report with the amounts taken out. This report is only about money, and a
+        row with no amounts would read as "no revenue from this source". While revenue is hidden platform-wide
+        (the finance link is not verified yet) every caller gets 403. A Location the caller may not see money for
+        is not in the rows at all.
+
+        `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month
+        (the month of the visit) and first-touch source category. `revenue` is minor units per currency; one
+        currency is never added to another. `unattributed` marks the single row that holds revenue no source can
+        be claimed for - a group Booking, whose invoice this platform will not divide between people, or a visit
+        nobody linked to an Inquiry. `source_category` is null on that row and on the row for a visit that IS
+        linked to an Inquiry with no first touch recorded. Nothing is split and nothing is dropped: the rows add
+        up to the money the reports can see.
+
+        `link_methods` counts how the attributed visits reached their Inquiry (`exact`, `auto_matched`,
+        `staff_confirmed`), so a reader can tell a figure resting on an exact link from one resting on a guess.
+        `rebooked` counts invoices that arrived through a Booking that was cancelled and replaced; `group_booking`
+        counts invoices on a Booking with more than one Attendee. An invoice with no Booking at all has no visit,
+        so no month and no Location, and appears in no report keyed by those.
+        `data_as_of`, `pending` and the `ETag` work as in the funnel report.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The revenue rows by source.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevenueBySourceReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/lifetime-value:
+    get:
+      operationId: getLifetimeValueReport
+      tags: [Reports]
+      summary: Lifetime value by first-touch source and acquisition month
+      description: >
+        Needs `reports.view` AND `revenue.view` with the platform's revenue switch on, exactly as
+        `GET /v1/reports/revenue-by-source`; otherwise 403.
+
+        One row per acquisition month, Location and first-touch source. A Contact is acquired by its earliest
+        Inquiry, at the Location that Inquiry came in at, and the row holds EVERY invoice those Contacts have
+        ever had - so a cell keeps growing as the cohort matures, which is what `age_months` is for (whole
+        calendar months since the acquisition month, 0 in its own month). This is never mixed with the funnel,
+        which counts each step in the month it happened. `contacts` is the size of the cohort, `paying_contacts`
+        how many of them have any revenue, `revenue` minor units per currency.
+
+        Revenue that belongs to no single Contact has no acquisition month and is not here; it is the
+        unattributed row of `GET /v1/reports/revenue-by-source`, which is where the money adds up.
+        `data_as_of`, `pending` and the `ETag` work as in the funnel report.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+      responses:
+        '200':
+          description: The lifetime-value rows by acquisition cohort.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LifetimeValueReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/reports/breakdown/inquiries:
     get:
       operationId: getInquiryFieldBreakdown
@@ -10758,6 +10847,53 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/FunnelBySourceRow' }
+    RevenueBySourceRow:
+      type: object
+      required: [period, location_id, source_category, unattributed, revenue, invoices, link_methods, rebooked, group_booking, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        source_category: { type: [string, 'null'] }
+        unattributed: { type: boolean }
+        revenue: { type: object, additionalProperties: { type: integer } }
+        invoices: { type: integer }
+        link_methods: { type: object, additionalProperties: { type: integer } }
+        rebooked: { type: integer }
+        group_booking: { type: integer }
+        pending: { type: boolean }
+    RevenueBySourceReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/RevenueBySourceRow' }
+    LifetimeValueRow:
+      type: object
+      required: [period, location_id, source_category, contacts, paying_contacts, invoices, revenue, age_months, pending]
+      additionalProperties: false
+      properties:
+        period: { type: string }
+        location_id: { type: string }
+        source_category: { type: [string, 'null'] }
+        contacts: { type: integer }
+        paying_contacts: { type: integer }
+        invoices: { type: integer }
+        revenue: { type: object, additionalProperties: { type: integer } }
+        age_months: { type: integer }
+        pending: { type: boolean }
+    LifetimeValueReport:
+      type: object
+      required: [data_as_of, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: [string, 'null'] }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/LifetimeValueRow' }
     WorkflowRunRow:
       type: object
       required: [period, workflow_id, workflow_name, workflow_version, state, reason, origin, chain_depth, runs]
