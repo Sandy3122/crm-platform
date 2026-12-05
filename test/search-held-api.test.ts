@@ -386,6 +386,42 @@ describe('the erasure name sweep reads protected words only with the permission 
     expect(found.records.map((r) => r.recordId)).not.toContain(tagged);
   });
 
+  it('says the list is incomplete FOR THIS READER when a tier is out of their reach (M8-12 review M2)', async () => {
+    // The gap this closes: the sweep silently left out protected text the eraser may not read, so a narrow eraser
+    // saw a short list and had no way to know it was short. The answer now says so - from the reader's own grants
+    // alone, so it never reveals that a hidden mention exists.
+    const narrow = await sweep(grantsOf('health_data.view'), ['Quentavia Marsh']);
+    expect(narrow.limited).toBe(true); // no clinical_record.view, so clinical text cannot be read
+    const noSensitive = await sweep(grantsOf('health_data.view', 'clinical_record.view'), [
+      'Quentavia Marsh',
+    ]);
+    expect(noSensitive.limited).toBe(true); // still no sensitive_data.view
+    const full = await sweep(grantsOf('health_data.view', 'clinical_record.view', 'sensitive_data.view'), [
+      'Quentavia Marsh',
+    ]);
+    expect(full.limited).toBe(false);
+    // it is about the reader, not about the data: the same full reader asking about a name nobody mentions is not
+    // "limited" either, so the flag can never be read as "something is hidden here"
+    const nothing = await sweep(grantsOf('health_data.view', 'clinical_record.view', 'sensitive_data.view'), [
+      'Nobodius Vanterre',
+    ]);
+    expect({ limited: nothing.limited, records: nothing.records }).toEqual({ limited: false, records: [] });
+  });
+
+  it('a Location-scoped eraser is told the same, because records at other Locations are out of reach', async () => {
+    const scoped = new Grants([
+      { permission: 'retention_hold.view', scope: { type: 'tenant' as const } },
+      { permission: 'sensitive_data.view', scope: { type: 'tenant' as const } },
+      { permission: 'health_data.view', scope: { type: 'tenant' as const } },
+      { permission: 'clinical_record.view', scope: { type: 'tenant' as const } },
+      { permission: 'contacts.view', scope: { type: 'location' as const, locationId: loc() } },
+    ]);
+    const out = await t.db.withTenant(A.tenantId, (tx) =>
+      nameSweepReview(tx, viewerFor(scoped, 'contacts.view'), ['Quentavia Marsh']),
+    );
+    expect(out.limited).toBe(true);
+  });
+
   it('says so when the list was cut at the page size instead of stopping silently', async () => {
     for (let n = 0; n < 51; n++) await note('Brevendra Salk came in', 'normal');
     const big = await sweep(grantsOf(), ['Brevendra Salk']);

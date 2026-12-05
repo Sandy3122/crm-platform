@@ -634,6 +634,71 @@ describe('rebuild', () => {
     expect(await found(admin, { entity_type: 'inquiry', name: 'rebuildia' })).toEqual([i.id]);
   });
 
+  it('restore + rebuild: every Company and Lead row deleted comes back the same, with no event (M8-12 low)', async () => {
+    const co = await company(A, 'Restoria Holdings');
+    const p = await person(A, 'Restoria Pemberly', loc1);
+    const i = await lead(A, p.id, loc1);
+    const snapshot = () =>
+      t.db.withTenant(
+        A.tenantId,
+        async (tx) =>
+          (
+            await sql<{
+              entity_type: string;
+              record_id: string;
+              tier: string;
+              name_keys: string[];
+              name_text: string;
+              trigram_text: string;
+              field_values: string[];
+              location_ids: string[];
+              index_version: string;
+            }>`select entity_type, record_id, tier, name_keys, name_text, trigram_text, field_values,
+                    location_ids, index_version
+               from platform.search_entry where entity_type in ('company', 'inquiry')
+              order by entity_type, record_id, tier`.execute(tx.db)
+          ).rows,
+      );
+    const before = await snapshot();
+    expect(before.length).toBeGreaterThanOrEqual(2);
+
+    // A restore from backup brings the owning tables back and leaves the derived search rows missing: the rows are
+    // DELETED here, not made stale, which is the case the earlier tests never covered.
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`delete from platform.search_entry where entity_type in ('company', 'inquiry')`.execute(tx.db),
+    );
+    expect(await found(admin, { entity_type: 'company', name: 'restoria' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'restoria' })).toEqual([]);
+
+    // the hourly check notices on its own, and the rebuild writes the rows again from the records themselves
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureCompanySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(true);
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => ensureInquirySearchCurrent(tx, registry, clock, uuidv7())),
+    ).toBe(true);
+    await t.db.withTenant(A.tenantId, (tx) => rebuildCompanySearchBatch(tx, clock, 500));
+    await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500));
+
+    // byte for byte what the live indexer had written, and both records findable again
+    expect(await snapshot()).toEqual(before);
+    expect(await found(admin, { entity_type: 'company', name: 'restoria' })).toEqual([co.id]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'restoria' })).toEqual([i.id]);
+    // a rebuild reads state and emits nothing (PADR-052): no business event came out of it
+    const events = await t.db.withTenant(A.tenantId, async (tx) =>
+      Number(
+        (
+          await sql<{ n: string }>`select count(*)::text as n from platform.business_event
+            where type like 'search%' or type like '%rebuild%'`.execute(tx.db)
+        ).rows[0]?.n ?? '0',
+      ),
+    );
+    expect(events).toBe(0);
+    // and nothing is left to do
+    expect(await t.db.withTenant(A.tenantId, (tx) => rebuildCompanySearchBatch(tx, clock, 500))).toBe(0);
+    expect(await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 500))).toBe(0);
+  });
+
   it('a Contact rename makes its Lead rows stale; the rebuild finds the Lead by the new name', async () => {
     const p = await person(A, 'Oldenmere Vasq', loc1);
     const i = await lead(A, p.id, loc1);
