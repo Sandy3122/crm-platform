@@ -25,10 +25,17 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 3. Held Leads are hidden by the route check, not by the row; `findHeld` does not list them.
 4. Typo search misses three short-word misspellings (known, tested).
 5. Service accounts and Location-scoped `retention_hold.view` holders get 403 on the held search.
-6. The cap of 4 concurrent searches per tenant is not built (no primitive).
+6. ~~The cap of 4 concurrent searches per tenant is not built (no primitive).~~ **Built 2026-12-05** on branch
+   `m6-02-fence-and-m6-status`: four slots per tenant per API copy in the one rate limiter, taken and returned by
+   `runSearch`, which is now the single path for both search limits on all three search routes.
 7. Free text of mixed scripts is normalised as one script.
-8. The erasure review list leaves out protected (clinical, health) text the eraser may not read, and does not say so (milestone review M2). Owner decision: who reviews protected mentions, or a notice in the list.
-9. Not measured: p95 of the route and free-text queries; B8 (3x peak) is the go-live proof. Word-character proof on the managed database is a go-live item.
+8. ~~The erasure review list leaves out protected (clinical, health) text the eraser may not read, and does not say
+   so (milestone review M2).~~ **The notice was built 2026-12-05**: the sweep returns `limited`, the 202 carries
+   `review_limited`, and the review screen says the list may be short. `limited` is computed from the reader's own
+   grants alone, so it never reveals that a hidden mention exists. Still an owner decision: WHO reviews the
+   protected mentions (a person who holds the permission), which no code can decide (section 5, item 12).
+9. The route's p95 is now measured (see section 8); free-text queries are still not. B8 (3x peak) is the go-live
+   proof, and the word-character proof on the managed database is a go-live item.
 
 ## 5. Owner-decision list (recommendation first)
 
@@ -45,7 +52,7 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 | 9 | The database must be owned by `crm_owner` (infra requirement of the pg_trgm wrappers) | Record for the AWS set-up |
 | 10 | Dependency audit red (picomatch) | Accept as known red until upstream fixes; no production exposure (build tooling) |
 | 11 | Erase button placement and visibility (M5), "erase a contact" on the DESIGN_SYSTEM confirm list (M6) | Accept |
-| 12 | Erasure review: protected mentions (gap 8) | Add a notice "some records you may not read can also mention this person", and name a reviewer who holds the permission |
+| 12 | Erasure review: protected mentions (gap 8) | The notice is built (2026-12-05). What is left for you: NAME a person who holds the wider permission and reviews those mentions |
 | 13 | Merge `m8-close` into `main` by pull request, then retention and the `release/M8` tag and `prod` fast-forward (needs 1 to 3 settled) | After items 2 and 3 |
 
 ## 6. Next session
@@ -55,6 +62,37 @@ M8 is closed from the build side. After the owner settles items 2 and 3 (and 13)
 ## 7. Independent milestone review
 
 Done 2026-11-18 (a fresh reviewer, six mutations run against the close-out fixes, all killed). No high; six mediums: route cost (a 4 s page budget added; route p95 and the concurrency cap still open), the protected-text gap (gap 8), the missing race test (added), stale status files and the uncommitted flake fix (fixed here), and the migration approval (owner, item 1). Verdict: M8 is not marked done until the clinic's seed review and the owner items are settled. Details: `docs/build/TASKS-M8.md` M8-12.
+
+## 8. The review's code items, closed 2026-12-05
+
+Built on branch `m6-02-fence-and-m6-status`: the 4-per-tenant concurrency cap, the route-level p95 bench, the
+protected-mentions notice, held-search telemetry, the client's cache clearing after an erasure, and the two
+missing tests (restore + rebuild for Leads and Companies, a log capture on the erasure route). Ten mutations were
+run and each killed a named test. The per-item table, with the test and the mutation for each, is in
+`docs/build/TASKS-M8.md` under M8-12.
+
+**The route's p95, measured 2026-12-05** (`node test/bench/search-bench.ts 100000 40 --route`; two tenants of
+100,000 search rows sharing the table, 40 runs per kind, local PostgreSQL 18 in Docker):
+
+| | one `findCandidates` call | the whole POST /v1/search |
+|---|---|---|
+| common name token | p50 37 / p95 39 ms | p50 1486 / **p95 1501** / max 1548 ms |
+| short prefix | p50 36 / p95 42 ms | p50 1474 / **p95 1497** / max 1497 ms |
+| typo | p50 97 / p95 102 ms | p50 2539 / **p95 2593** / max 2644 ms |
+
+The route is 38 to 65 times one call, because it reads batch after batch and re-checks every candidate against its
+record. These are the WORST case on purpose: this corpus has search rows and no Contact records, so every candidate
+is discarded and the loop runs to the 40-batch cap or the 4 s page budget - all 40 runs of all three kinds ended
+with a null cursor. Nothing exceeded the budget, and the margin is thin for a typo (2.6 s of 4 s). What this says
+for the product: the budget is doing real work and must stay; the number a user feels on a normal search is the
+single-call number, because a page of real hits fills in one or two batches.
+
+What the erasure log capture found is worth stating plainly: the erasure route writes **no log line at all**, on
+either the accepted or the refused path. That is the safe answer, not a missing test - the test now holds it in
+place, and proves the capture is live before claiming the name is absent from it.
+
+Nothing in section 5 was decided by this work. Items 1 to 11 and 13 are unchanged; item 12's notice is built and
+only the named reviewer is left.
 
 Current session: M8 close (M8-11 proof re-runs, M8-12 exit)
 Next session: merge `m8-close` and release M8 (owner decisions 2, 3, 13), then the next milestone
