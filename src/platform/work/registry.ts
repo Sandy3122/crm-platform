@@ -119,16 +119,36 @@ export interface WorkKind {
    * Declaring it also makes the fence MANDATORY for the kind: `completeIn` throws `FenceRequired`, and a handler
    * that returns `{status:'done'}` without having gone through `deliverIn` ends `dead` with `fence_bypassed`
    * rather than `done`. A kind cannot ask for the check and then take a path around it.
+   *
+   * Two rules a declaring kind must follow (isolation-auditor, 2026-12-05, lows L2 and L3):
+   * - **One Location, or none.** `deliverLocationId` must be the Location the route actually CHECKED, not one
+   *   taken from the request body. A result that spans several Locations must enqueue no Location at all: null is
+   *   tenant-wide, which fails closed for Location-scoped staff, where a single Location would wrongly pass for
+   *   the whole result.
+   * - **Dedupe by the person too.** A `dedupeKey` must include the Membership and the Location, or a second
+   *   person's request merges into the first item and the fence then answers for the FIRST person's scope.
    */
   deliverPermission?: string;
   /**
-   * PADR-074 Decision 3, last part: "a result holding patient data is deleted". Called by the fence, inside the
-   * same transaction and behind the same locks, when a result is WITHHELD (Membership or permission gone) — so the
-   * result the handler built never outlives the fence that refused to hand it over. Declare it on a kind that
-   * stores its result anywhere a person could later reach (a file row, an export table, a cached answer); leave it
-   * unset for a kind whose result exists only in the delivery the fence just skipped. A throw rolls the whole
-   * fence transaction back: the item stays claimed and is retried, which is right — a result that cannot be
-   * deleted must not be quietly abandoned.
+   * PADR-074 Decision 3, last part: "a result holding patient data is deleted". Declare it on a kind that stores
+   * its result anywhere a person could later reach (a file row, an export table, a cached answer); leave it unset
+   * for a kind whose result exists only in the delivery the fence just skipped.
+   *
+   * WHEN IT RUNS: on every terminal state that is not a delivery. The fence calls it when it WITHHOLDS, inside the
+   * same transaction and behind the same locks, so the result cannot outlive the refusal to hand it over; and the
+   * recorder calls it when the item ends `withheld`, `dropped` (a removed Membership before the handler ran, an
+   * expired `drop_after`) or `dead` (retries exhausted, a timeout, `fence_required`, `fence_bypassed`), because a
+   * result an earlier attempt built would otherwise survive all of those.
+   *
+   * A throw rolls that transaction back, so the item stays claimed, its lease expires and it is tried again: a
+   * result that cannot be deleted must not be written off as finished. A deleter that always throws therefore
+   * keeps its item out of a terminal state, where its dead-letter owner can see it.
+   *
+   * WHAT IT MAY DO: delete or tombstone database rows through the transaction it is given, and nothing else. It
+   * runs while the fence holds the work item `FOR UPDATE` and the Membership row `FOR SHARE`, so a long deleter
+   * queues every other change to that person's Membership behind it; and an outside call (a file or object store)
+   * can neither be rolled back with the transaction nor be undone if it later aborts. Queue a file removal through
+   * the file helper instead (isolation-auditor, 2026-12-05, low L1).
    */
   deleteWithheldResult?: (tx: TenantTx, item: ClaimedItem) => Promise<void>;
   /**

@@ -549,6 +549,20 @@ export class WorkerPool {
     const now = this.#clock.now();
     let deadCode: string | undefined;
     const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
+      // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
+      // over, but an item can reach a terminal state WITHOUT ever reaching the fence - dropped before its handler
+      // ran (a removed Membership, an expired drop_after), dead after its retries, or the two fence-bypass codes -
+      // and the result an earlier attempt built would then outlive every one of those. So the deleter runs for
+      // every terminal state that is not a delivery (isolation-auditor, 2026-12-05, medium M1).
+      //
+      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
+      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
+      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
+      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
+      const terminalWithoutDelivery =
+        outcome.status === 'withheld' || outcome.status === 'dropped' || outcome.status === 'dead';
+      if (terminalWithoutDelivery && kind.deleteWithheldResult !== undefined)
+        await kind.deleteWithheldResult(tx, item);
       let set: Updateable<WorkItemTable>;
       switch (outcome.status) {
         case 'done':
