@@ -111,9 +111,9 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
   ANOTHER tenant counts for nothing" with that tenant's own item delivering. Mutation check: dropping the permission
   from the fence condition fails four of the six. Full suite after the change: 270 files, 4,643 tests, all passed in
   120 s.
-- **Two limits of the permission half, open (isolation-auditor, 2026-12-04; owner decided to merge with them named).**
-  Neither can hurt anyone today: no product kind declares `deliverPermission` and nothing outside tests calls
-  `deliverIn`. Both must be closed before the FIRST kind adopts the field.
+- **Both limits of the permission half are CLOSED (2026-12-05).** They were (1) a Location-limited grant read as no
+  grant and (2) the fence not mandatory for a kind that asks for it. What was built, with evidence, is under
+  "2026-12-05" at the end of this task. The text below is kept as the record of what they were.
   (1) **A Location-limited grant is read as no grant.** The fence asks `createAccess(...).can(permission)` with no
   Location (`src/app/worker.ts`), and `Grants.has(permission)` counts tenant-wide grants only
   (`src/platform/policy/grants.ts`). So a person who holds the right for one Location, which is the usual setup for
@@ -132,7 +132,54 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
 - **independent-reviewer (code vs A2, 2026-11-28) found and these were fixed:** PROOFS.md A2 rows 12, 33, 63 and 115 were stale (said the running handler "does deliver" — now corrected to `withheld`); the Membership-row lock closing the check-vs-removal race was reasoned about but not proven by a real concurrent test — added "deliverIn holds a lock on the Membership row..." (fires a real `removeMembership` while `deliver()` is gated open on another in-flight transaction, shows it blocks, then shows the already-checked item still delivers; run 15+ times green; shown load-bearing by manually flipping `{lock:true}` to `{lock:false}`, which left the test unable to reach a clean pass); the `completedAs` metrics fix had no test — added "a withheld result is reported to onOutcome as withheld, not as done". Also flagged, not yet closed: (a) `deliverIn` is used by zero real product kinds today (only test kinds) — the reviewer's wording is "the fence is opt-in, not enforced in one place"; existing user-started kinds that hand over a result (`messaging/send.ts`, `messaging/settings.ts`, `leadads/requests.ts`) still call plain `completeIn`. Nothing ships today that is unsafe (none of them visibly hand a result to the removed member), but PADR-074 Decision 5 reads as blocking any such kind from shipping until the fence is proven on a real kind, not only test kinds — this is now stated plainly in PADR-082 point 5 and PROOFS.md row 12, on top of the already-known permission gap. (b) PADR-074 Decision 3's "a result holding patient data is deleted" is not built — added as a named open gap next to the permission gap. (c) "audited" overstated what is built (only `last_error_code`, no `src/platform/audit` entry) — PADR-082 point 5 and PROOFS.md now say "recorded with the reason code".
 - **independent-reviewer (PADR-082 citations, 2026-11-28) found and these were fixed in `05f` §16:** points 1 and 3 claimed to close claude/14 gaps 3 and 7, which were already routed to PADR-062/065 on 2026-10-15 (now say "refines"/"narrows", not "closes"); point 2.5 and its alternative (d) misread Q-022 decision 4 (continuation-on-exhaustion is by effective message category, unchanged; only the *counting exemption* is narrowed to the five notification types — now worded that way, with the M4-10 `platform_category` behaviour cited for alternative (d)); point 4 gave the pre-call record a single state `submitting` where the already-accepted PADR-081 item 6 says `pending` then `submitting` — now matches; a few line-number slips (08 241-247→241-248; 05a 205-206 split into 205/206) corrected.
 - `npm run db:watch` + `node tools/checks/db-catalog.ts`: OK. `npx tsc --noEmit`: clean. `test/proofs/a2-identity.test.ts`: 18 tests, green 15+ times across all the runs above. `test/proofs/a3-work-queue.test.ts`, `test/connection-request-kind.test.ts`, `test/leadads-page-connect-reconcile.test.ts`, `test/leadads-page-requests.test.ts`, `test/inquiry-inactivity.test.ts`: all green. Full backend suite at `--maxWorkers=2`: 230 files, 3838 tests, all green (the only full-`npx vitest run` red in this session's `npm run ci` was the documented connection-limit flake). The 8 browser-test failures from a full `npm run ci` run (unrelated to this task — zero `apps/web` changes) all pass alone, matching the documented "a handful time out in a full run" pattern.
-- **Still open before this task can be called fully done:** `db:commit` of 000041 is the owner's; a real product kind proven on `deliverIn` (none exists yet in M6); the permission half; the patient-data-deletion gap. Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
+- **Still open before this task can be called fully done:** `db:commit` of the pending migration is the owner's; a
+  real product kind proven on `deliverIn` (see the 2026-12-05 finding below). Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
+
+
+**2026-12-05 (Claude Code, branch `m6-12-exit`): three of the four open gaps closed, the fourth turned into a
+design finding.**
+
+1. **The fence is mandatory for a kind that declares `deliverPermission`** (was open limit 2). A handler could call
+   `completeIn`, or just return `{status:'done'}`, and hand its result over with no permission re-check: the
+   handler, not the platform, decided. Now `completeIn` throws `FenceRequired` for such a kind and the item ends
+   `dead` (a code defect: a retry runs the same wrong path again), and a `done` outcome that never passed the fence
+   ends `dead` with `fence_bypassed`. Evidence: two tests in `test/proofs/a2-identity.test.ts`, each shown to fail
+   on purpose by removing the guard.
+2. **A Location-scoped permission works** (was open limit 1). `platform.work_item` gains `deliver_location_id`
+   (nullable, no default, so metadata-only on a hot table; null means tenant-wide, which is what items written by
+   an older release already mean, so no backfill). `enqueue` takes `deliverLocationId`, `PermissionAtFence` takes
+   the Location, and `deliverIn` passes the value it read under the lock it already holds. No foreign key to
+   `location` on purpose: the queue holds IDs only, a Location that is gone must not refuse a delete or stall
+   erasure, and an ID leading nowhere fails the check closed. Evidence: two tests (a right held at one Location
+   delivers an item carrying it; the same right delivers neither an item scoped elsewhere nor one asking
+   tenant-wide, the second using an id that does not exist). Mutation check: making the fence ask tenant-wide
+   again fails the first. **Found on the way:** the A2 proof's own fence stub ignored the new argument, so it was
+   silently asking the old question; it now mirrors `src/app/worker.ts`.
+3. **PADR-074 Decision 3's "a result holding patient data is deleted" is built.** `WorkKind.deleteWithheldResult`
+   is called by the fence when it withholds, in the same transaction and behind the same locks, so a result cannot
+   outlive the refusal to hand it over. A throw rolls the fence back and the item is retried, which is right: a
+   result that cannot be deleted must not be quietly abandoned. Evidence: a test that it runs on withhold, and a
+   negative control that a DELIVERED result is never deleted (falsified by making the deleter run on the delivery
+   path too).
+4. **A real product kind on `deliverIn` stays OPEN, and the reason is now a finding, not an oversight.**
+   `leadads.page_request` was migrated to the fence and then reverted. Its handler does the external work FIRST
+   (`connectMetaPage` creates the connection and subscribes at Meta) and hands the answer over last, so withholding
+   at the hand-over would leave a Page genuinely connected while the screen reads `failed`/`not_found` — worse than
+   the start-of-handler check it would replace, and a clinic would act on the wrong answer. The same shape holds
+   for the WhatsApp connection requests in `messaging/settings.ts`. **So the fence's first real adopter must be a
+   kind whose ONLY effect is the hand-over (an export, a report, a download link), and no such kind exists yet.**
+   `deliverIn` cannot be forced onto an external-write kind without undoing the external effect, and that undo
+   needs a provider call, which the fence transaction must never make. Recommendation for the owner: leave this
+   open and adopt the fence with the first export kind, rather than bend a connection kind to it. PADR-074
+   Decision 5 therefore still blocks any NEW result-handing kind from shipping until that first adopter exists.
+   **Kept from the attempt:** both test rigs (`test/support/leadads-page-rig.ts`, `test/m5-simulated-day.test.ts`)
+   now wire `holdsPermission` exactly as `src/app/worker.ts` does. They did not before, which is the one wiring
+   mistake the fence cannot warn about: it fails closed, so a rig missing the check reports failure for work that
+   succeeds in production. It changes nothing today and is in place before the first declaring kind.
+
+Gates: `npx tsc --noEmit` clean; `npm run db:watch` + `node tools/checks/db-catalog.ts` OK; all 30 proof files
+green, 759 tests (A2 is 30, was 24); `test/proofs/a3-work-queue.test.ts` green five runs (the work-queue rule, for
+a change in `process`); the lead-ads suites 48 tests green after the revert.
 
 ## M6-03 Workflow versions and lifecycle tables
 Status: done (the header said `todo` until 2026-12-04; the task's own "Status: done" line below, written when it was
