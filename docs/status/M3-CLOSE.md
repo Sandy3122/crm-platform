@@ -1,6 +1,8 @@
 # M3 close — Unite adapter, simulator first (2026-11-14)
 
-**Status: M3 is built on the branch `m3-unite-adapter` (all 17 tasks have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No write was ever sent to Unite and no money endpoint was ever called; the only live calls were the read-only sandbox reads of M3-17 (section 4, gap 2).**
+**Status: M3 is built, and it IS merged into `main` — pull requests #82 (`7e482e8`, 2026-11-14) and #83 (`470e915`, 2026-11-15); the branch `m3-unite-adapter` was retired to the tag `archive/m3-unite-adapter`. It is NOT released to `prod`, and it is NOT go-live ready: the live proofs under Q-046 B are the owner's action and have not been run. No write was ever sent to Unite and no money endpoint was ever called; the only live calls were the read-only sandbox reads of M3-17 (section 4, gap 2).** All 17 tasks have code, tests and reviews.
+
+*Corrected 2026-12-05: this line used to say "NOT merged into `main`", which `git log main --merges` had already contradicted since 2026-11-15. Everything about go-live readiness still stands: merged into `main` is not the same as proven against the live Unite.*
 
 Written by the main session (Claude Code). Facts come from `git log`, `docs/build/TASKS-M3.md`, `docs/status/PROOFS.md` and the runs named below, all on 2026-11-14. The plan was drafted with an Opus planner from a `context-scout` brief; every owner decision in the plan was taken as recommended under your standing instruction of 2026-11-14.
 
