@@ -2,6 +2,7 @@
 // from the real date, one simulated Meta per token, and the `PageDeps` the connection commands take. The channel the
 // commands open is looked up by the TOKEN behind the secret reference, so the same rig serves a test that stores the
 // token itself and one that sends it through the HTTP route. Synthetic data only; no call leaves the machine.
+import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
 import { createPageResolver, type PageDeps } from '../../src/platform/leadads/connection.ts';
@@ -13,6 +14,7 @@ import {
 } from '../../src/platform/leadads/index.ts';
 import { pageRequestKind } from '../../src/platform/leadads/requests.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
+import { createAccess } from '../../src/platform/policy/index.ts';
 import { InMemorySecretStore, type SecretRef, type SecretStore } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
 
@@ -136,8 +138,25 @@ export function makePageRig(db: Database, clock = new TestClock(RIG_START)): Pag
     openChannel,
     alert: (e) => alerts.push(e),
   };
+  // The delivery fence of `leadads.page_request` (M6-02, PADR-074 Decision 3) re-asks for integrations.manage at
+  // the hand-over, through the one enforcement point. This rig wires it EXACTLY as src/app/worker.ts does: left
+  // out, the fence fails closed and every request a staff member asked for would end `failed`/`not_found` here
+  // while working in production, which is the opposite of what a test rig should tell us.
+  const fencePermissions = buildPermissionCatalogue();
   const pools = (['a', 'b'] as const).map(
-    (p) => new WorkerPool(db, registry, clock, { pool: p, workerId: `w-page-${p}-${++seq}`, concurrency: 1 }),
+    (p) =>
+      new WorkerPool(db, registry, clock, {
+        pool: p,
+        workerId: `w-page-${p}-${++seq}`,
+        concurrency: 1,
+        holdsPermission: (tx, membershipId, permission, locationId) =>
+          createAccess({
+            tx,
+            catalogue: fencePermissions,
+            actor: { kind: 'membership', id: membershipId },
+            clock,
+          }).can(permission, locationId ?? undefined),
+      }),
   );
   return {
     deps,
