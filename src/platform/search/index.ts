@@ -11,6 +11,7 @@ import { ProblemError } from '../http/problems.ts';
 import { isUuid } from '../ids.ts';
 import { normalizePhone } from '../locale/phone.ts';
 import {
+  ALL_TIERS,
   type Classification,
   type FieldCatalogue,
   type Grants,
@@ -754,6 +755,19 @@ export async function nameSweep(
  * tenant-wide, and a name word never matches inside a tag. `excludeEntityTypes` leaves out types whose rows only repeat
  * a Contact's name (a Lead's row holds its Contact's name; the Contact's own row is already in the list).
  */
+export interface NameSweepReview {
+  records: { recordId: string; entityType: string }[];
+  /** the page was cut at its cap: more records mention the name */
+  truncated: boolean;
+  /**
+   * This reader cannot see every row the sweep could have matched: they lack a tier permission
+   * (`sensitive_data.view`, `health_data.view` / `clinical_record.view`) or they are scoped to some Locations. The
+   * list is then incomplete FOR THEM and somebody with the wider reach should look as well. It is derived only
+   * from the reader's own grants, so it says nothing about whether a hidden mention actually exists.
+   */
+  limited: boolean;
+}
+
 export async function nameSweepReview(
   tx: TenantTx,
   viewer: Viewer,
@@ -764,12 +778,17 @@ export async function nameSweepReview(
     /** records left out in SQL (the erased chain's own rows), so they never use up the page */
     excludeRecords?: { entityType: string; recordIds: string[] };
   } = {},
-): Promise<{ records: { recordId: string; entityType: string }[]; truncated: boolean }> {
+): Promise<NameSweepReview> {
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
   }
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return { records: [], truncated: false };
-  if (names.length === 0) return { records: [], truncated: false };
+  // Whether this list can be complete FOR THIS READER (M8-12 review, medium M2: protected text the eraser may not
+  // read was left out and nothing said so). Computed from the reader's own grants and from nothing in the data, so
+  // it tells them only what they already know about themselves: it never says whether a hidden mention exists.
+  const limited = viewer.tiers.length < ALL_TIERS.length || viewer.locations !== 'all';
+  if (viewer.locations === 'none' || viewer.tiers.length === 0)
+    return { records: [], truncated: false, limited };
+  if (names.length === 0) return { records: [], truncated: false, limited };
   const allTerms = new Set<string>();
   // the words as free text stores them (trigram_text is normalizeForScript of the text): a note that mentions the name
   const textWords = new Set<string>();
@@ -793,7 +812,7 @@ export async function nameSweepReview(
       .map((term) => sql<boolean>`exists (select 1 from unnest(name_keys) k where k like ${like(term)})`),
     ...[...textWords].filter(keep).map(textWord),
   ];
-  if (conditions.length === 0) return { records: [], truncated: false };
+  if (conditions.length === 0) return { records: [], truncated: false, limited };
 
   await tx.db.executeQuery(
     sql`set local statement_timeout = ${sql.raw(String(SEARCH_STATEMENT_TIMEOUT_MS))}`.compile(tx.db),
@@ -825,6 +844,7 @@ export async function nameSweepReview(
   return {
     records: rows.slice(0, cap).map((r) => ({ recordId: r.record_id, entityType: r.entity_type })),
     truncated: rows.length > cap,
+    limited,
   };
 }
 
