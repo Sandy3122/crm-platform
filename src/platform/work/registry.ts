@@ -112,12 +112,9 @@ export interface WorkKind {
    * report built, a file written) is still recorded. A kind that declares one and runs in a deployment that wired no
    * permission check withholds rather than delivers (`permission_check_missing`): the fence fails closed.
    *
-   * NOT YET USABLE BY A KIND WHOSE PERMISSION IS LIMITED TO A LOCATION. The fence asks the enforcement point
-   * without a Location, and `Grants.has(permission)` then counts tenant-wide grants only. So a person who holds
-   * this right for one Location and not the whole tenant is read as no longer holding it: the result is withheld
-   * with `permission_removed`, silently, although nothing was taken away. Until the work item carries the scope
-   * its route checked (see TASKS-M6.md M6-02, open), declare this ONLY for a permission your routes grant
-   * tenant-wide. No kind declares one yet.
+   * A Location-scoped permission works too (closed 2026-12-05). Pass `deliverLocationId` to `enqueue` with the
+   * Location the ROUTE checked, and the fence re-asks the enforcement point about that same Location. Leave it
+   * out and the question stays tenant-wide, which is what items written before that column existed mean.
    *
    * Declaring it also makes the fence MANDATORY for the kind: `completeIn` throws `FenceRequired`, and a handler
    * that returns `{status:'done'}` without having gone through `deliverIn` ends `dead` with `fence_bypassed`

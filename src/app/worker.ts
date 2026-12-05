@@ -235,13 +235,13 @@ if (import.meta.main) {
   const workers = startWorkers(db, runtime, systemClock, {
     workerId: randomUUID(),
     log,
-    holdsPermission: (tx, membershipId, permission) =>
+    holdsPermission: (tx, membershipId, permission, locationId) =>
       createAccess({
         tx,
         catalogue: fencePermissions,
         actor: { kind: 'membership', id: membershipId },
         clock: systemClock,
-      }).can(permission),
+      }).can(permission, locationId ?? undefined),
   });
   log.info('worker.started');
 

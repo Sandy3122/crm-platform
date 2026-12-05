@@ -37,6 +37,13 @@ export interface EnqueueInput {
   dropAfter?: Date;
   membershipId?: string;
   /**
+   * The Location whose scope the ROUTE checked when the person started this work (PADR-074 Decision 3). Give it
+   * whenever the route's own permission check was Location-scoped, so the delivery fence can re-ask the same
+   * question it answered. Left out means tenant-wide, which is what every item written before this column
+   * existed means too.
+   */
+  deliverLocationId?: string;
+  /**
    * With a dedupe key: when a ready item with the key already exists, keep the EARLIER of the two `notBefore` times
    * instead of ignoring the new one. For self-arming maintenance work whose next due time can only get sooner.
    */
@@ -60,10 +67,11 @@ export async function enqueue(
   const r = await sql<{ id: string }>`
     insert into platform.work_item
       (kind, pool, priority, ordering_key, dedupe_key, runs_in_maintenance, runs_when_suspended,
-       not_before, drop_after, ref_type, ref_id, membership_id, correlation_id)
+       not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id, correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
             ${k.pause.maintenance === 'run'}, ${k.pause.suspended === 'run'}, ${notBefore}, ${dropAfter},
-            ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null}, ${input.correlationId})
+            ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
+            ${input.deliverLocationId ?? null}, ${input.correlationId})
     on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null
     ${
       input.keepEarliest
@@ -223,7 +231,13 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
  * (`createAccess(...).can`) bound to that deployment's permission catalogue, so the work queue never reads roles or
  * grants itself. Not wired, a kind that declares `deliverPermission` withholds its result rather than delivering it.
  */
-export type PermissionAtFence = (tx: TenantTx, membershipId: string, permission: string) => Promise<boolean>;
+export type PermissionAtFence = (
+  tx: TenantTx,
+  membershipId: string,
+  permission: string,
+  /** the Location the route checked, or null for a tenant-wide check (PADR-074 Decision 3) */
+  locationId: string | null,
+) => Promise<boolean>;
 
 export interface WorkerPoolOptions {
   pool: Pool;
@@ -380,7 +394,7 @@ export class WorkerPool {
         // item, or it is no longer 'claimed') throws here, so a stale worker never hands anything over.
         const locked = await tx.db
           .selectFrom('platform.work_item')
-          .select('membership_id')
+          .select(['membership_id', 'deliver_location_id'])
           .where('id', '=', item.id)
           .where('attempt', '=', item.attempt)
           .where('state', '=', 'claimed')
@@ -404,7 +418,14 @@ export class WorkerPool {
           if (this.#o.holdsPermission === undefined) {
             permissionOk = false;
             withheldBecause = 'permission_check_missing';
-          } else if (!(await this.#o.holdsPermission(tx, locked.membership_id, permission))) {
+          } else if (
+            !(await this.#o.holdsPermission(
+              tx,
+              locked.membership_id,
+              permission,
+              locked.deliver_location_id,
+            ))
+          ) {
             permissionOk = false;
             withheldBecause = 'permission_removed';
           }
