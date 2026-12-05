@@ -10,7 +10,7 @@ A6 is "PARTIAL". Its open gaps and where they close:
 |---|---|
 | (a) drill-down through the list API (no live route) | M7-03 |
 | (j) portfolio viewer list built by the route | M7-05 |
-| (c) cohort and maturity, split by source / provenance | M7-07; link method, unattributed revenue row and lifetime value are migration-bound (M7-16) |
+| (c) cohort and maturity, split by source / provenance | M7-07; link method, unattributed revenue row and lifetime value **done in M7-16, 2026-12-05** (A6.14) |
 | (d) definition versions: old-version rows keep being served until the new version is complete | M7-15 (needs a "version complete" marker, so a migration) |
 | (h) real sources instead of proof stubs | M7-09 (Inquiry, referrer, booking and attendance on real commands; invoice stays a stub until Q-018) |
 | (e) keys for old values the source no longer shows | **open**: not built in M7 (see M7-CLOSE) |
@@ -28,7 +28,7 @@ Verdict: M7 can start now on the no-migration slice. Nothing is "closed" until i
 | 3 | Custom-field breakdowns, definition-version switch and lost-reason categories need published views / a marker | Migration-bound (M7-15); wait for a free migration slot after M6's 000042 |
 | 4 | Server-side report cache store (does not exist; `src/platform/cache` only builds keys) | M7-10 proves key composition only. A store waits for a measured trigger (AGENTS.md) — owner may overrule |
 | 5 | Import review queue (M12) | The queue shows `not_available`, no fake list |
-| 6 | Revenue per referrer in the referral report (PADR-052 shows it to `revenue.view` holders and freezes it with the month) | Deferred behind Q-018 and M7-16, not dropped |
+| 6 | Revenue per referrer in the referral report (PADR-052 shows it to `revenue.view` holders and freezes it with the month) | Still deferred. M7-16 built revenue by SOURCE, not by referrer; the frozen-month rule of the referral report makes revenue per referrer its own task |
 | 7 | Hot-record alert, replica | Not M7 |
 | 8 | Branching | One branch per task, merged to `main` by pull request after green checks (AGENTS.md) |
 
@@ -176,11 +176,56 @@ Still open from the original scope of this task (named, not built): ad NAMES; a 
 
 
 ## M7-16 (migration-bound) Link-method split, unattributed row and lifetime value, hidden
-Status: UNBLOCKED 2026-11-30 (the owner answered Q-018: revenue hidden until the finance link is verified, PADR-087); build it behind the switch that is off. Was: blocked on a migration slot and Q-018 · Migration: yes — link method on `rv_inquiry_attendee` / `rv_invoice_visit`, a Contact-level invoice view · Decisions: PADR-018, 052 (`05d` 187-198)
+Status: **done 2026-12-05** (Claude Code, branch `m6-02-fence-and-m6-status`) · Was: UNBLOCKED 2026-11-30 (the owner answered Q-018: revenue hidden until the finance link is verified, PADR-087); built behind the switch that is off · Migration: yes — in the pending `migrations/current.sql` (becomes 000046), **views only** · Decisions: PADR-018, 052 (`05d` 187-198), 087
 Acceptance: unattributed revenue is its own row; LTV by first-touch source and acquisition month with age in months, never mixed with funnel; all of it behind the M7-02 gate.
 
+What was built:
+- **Migration (views only, appended with `create or replace`, nothing backfilled).** `rv_inquiry_attendee` publishes
+  `method` and `linked_at`; `rv_invoice_visit` publishes `link_method` (`direct` / `rebooked`) and
+  `source_booking_id`; `rv_contact_invoice` is new — one row per invoice with `contact_id`, `booking_attendee_id`,
+  `attendee_count` and `link_method` (`single_attendee` / `group_booking`).
+- **`src/platform/reporting/revenue.ts`**: rollup kinds `revenue_source` and `contact_ltv`, with
+  `readRevenueBySource` and `readContactLtv`.
+- **Routes** `GET /v1/reports/revenue-by-source` and `GET /v1/reports/lifetime-value`, OpenAPI and generated types.
+
+The attribution rule, written down because money depends on it: revenue is tied to a first-touch source only when
+the Booking has exactly ONE Attendee, that Attendee's attendance is linked to an Inquiry, and that Inquiry has a
+first touch. Everything else is the single `~unattributed` row. Nothing is split between people and nothing is
+dropped in silence, so the rows add up to the money the views can see. A visit that IS linked to an Inquiry with
+no first touch keeps the empty dimension (`source_category: null`), as `funnel_source` already does.
+
+**Why these two routes refuse instead of answering without amounts.** Every other report drops the amounts and
+keeps its counts. These two are only about money: a row with its amounts removed would read as "no revenue from
+this source", which is the one thing they must never say. So a caller who may see money in no Location gets 403,
+and a Location they may not see money for is left out of the rows. While the platform switch is off (PADR-087)
+that means every caller gets 403 — which is what "build it behind the switch that is off" asks for. If the owner
+wants count-only rows for a viewer without `revenue.view`, that is a one-line change and a decision to record.
+
+Evidence: `test/proofs/a6-reporting.test.ts` A6.14 (6 tests, through the real engine and a real rebuild),
+`test/reports-money-api.test.ts` (5 tests: the gate, the switch, the Location scope, tenant isolation, 304/400),
+and `test/inquiry-reporting.test.ts` (the published-view columns). Checked by mutation: opening the revenue gate,
+letting a group Booking claim one Attendee's source, and fixing the cohort age at zero each fail a test.
+
+Two real gaps the full proof run found (the new block alone passed; running the whole file did not), both fixed:
+1. an event about an Inquiry (`inquiry.linked`, entity type `inquiry`) mapped to no revenue cell, so money would
+   have stayed in the unattributed row for good once staff linked the visit;
+2. the cell a rebooked Booking LEAVES was looked up in the views, which no longer show it, so a stale number
+   survived there. The stored dimensions of that cell are now marked as well.
+
+Known gaps (named, not hidden):
+- **An invoice with no Booking reaches neither report.** It has no visit, so no month and no Location to be
+  counted in — `rv_invoice_visit` has always inner-joined the Booking. That revenue is invisible to every report
+  keyed by (month, Location). Placing it by `issued_at` would still leave it with no Location, so it needs a
+  decision about a Location-less cell before it can be shown anywhere.
+- **Group-booking revenue is reported, not divided.** `group_booking` on the unattributed row says how much money
+  is in that state. Dividing it needs a rule from the owner (per Attendee, per service, by the invoice's own
+  lines); this platform invents none.
+- **The cohort age is whole UTC calendar months**, while the acquisition month is computed in the Location's time
+  zone. One month of coarseness either way, never more.
+- **No UI.** Both reports are API only; a screen waits for the owner to turn revenue on.
+
 ## M7-17 A6 re-run and exit verification
-Status: todo · Depends on: M7-02 to M7-14 (M7-15, M7-16 named open if still blocked) · Migration: no
+Status: todo · Depends on: M7-02 to M7-14; M7-16 done 2026-12-05, M7-15 still needs live Meta · Migration: no
 Steps: re-run A6 five times; `independent-reviewer`; update PROOFS.md A6 row with what changed; `docs/status/M7-CLOSE.md` (readiness, gaps, owner list); `/stage-close M7`.
 Acceptance: every dashboard shows "data as of"; revenue omitted without `revenue.view` on every path (test per route); A6 criteria listed pass or open by name. A6 is not called PASS while M7-15/16 or the live finance proofs are open.
 
