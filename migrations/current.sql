@@ -206,8 +206,9 @@ $m715served$;
 -- result was withheld although nothing had been taken away. The item now carries the Location its route checked,
 -- and the fence passes that same Location to the one enforcement point.
 --
--- Expand only, and metadata-only on a hot table: a nullable column with no default does not rewrite
--- `platform.work_item` (PostgreSQL 11+), so this takes ACCESS EXCLUSIVE for an instant, not for a scan. Null
+-- Expand only, and metadata-only on a hot table: a nullable column with no default has never rewritten a table
+-- in any PostgreSQL this project supports, so this takes ACCESS EXCLUSIVE for an instant, not for a scan (it is
+-- the NON-null default that needed PostgreSQL 11, and this column has no default at all). Null
 -- means "tenant-wide", which is how every item written by an older release reads - exactly today's behaviour, so
 -- a rolling deploy needs no backfill.
 --
