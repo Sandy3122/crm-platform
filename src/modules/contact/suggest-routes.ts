@@ -14,7 +14,7 @@ import {
   SearchQueryRejected,
   viewerFor,
 } from '../../platform/search/index.ts';
-import { type SearchRouteDeps, spendSearch, visibleCandidates } from './search-routes.ts';
+import { runSearch, type SearchRouteDeps, visibleCandidates } from './search-routes.ts';
 
 export const MAX_SUGGESTIONS = 10;
 
@@ -70,8 +70,8 @@ export function registerContactSuggestRoutes(
     async (req) => {
       const body = req.body;
       const limit = body.limit ?? MAX_SUGGESTIONS;
-      return pipeline.run(req, async (p) => {
-        spendSearch(deps.limiter, p.principal);
+      return runSearch(pipeline, deps.limiter, req, async (p) => {
+        // runSearch charges the per-minute bucket and takes one of the tenant's concurrent-search slots
         if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
         const grants = await p.access.grants();
         const scope = grants.locations('contacts.view');

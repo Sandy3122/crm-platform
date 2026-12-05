@@ -5,7 +5,10 @@
 import type { Clock } from '../clock/index.ts';
 import type { MetricsRegistry } from '../log/index.ts';
 
-export const SEARCH_QUERY_KINDS = ['name', 'phone', 'ref', 'text', 'filter', 'suggest'] as const;
+// `held` is its own kind (M8-12 review, low): the held-records search is the one path that reaches held
+// Contacts, and a slow or timing-out held search must be visible without being mixed into ordinary name
+// searches. It is a fixed code like the others, so no caller's text can reach a label through it.
+export const SEARCH_QUERY_KINDS = ['name', 'phone', 'ref', 'text', 'filter', 'suggest', 'held'] as const;
 export type SearchQueryKind = (typeof SEARCH_QUERY_KINDS)[number];
 
 /** Result-count ranges: 0, 1-9, 10-49, 50 (a full page; there are no totals). */
