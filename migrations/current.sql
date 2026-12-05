@@ -198,10 +198,32 @@ begin
 end
 $m715served$;
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-02: the scope the route checked, carried on the work item (PADR-074 Decision 3, the permission half).
+--
+-- The delivery fence re-asks for the kind's declared permission, but it asked tenant-wide, so a person who holds
+-- the right for ONE Location - the usual setup for clinic staff - was read as no longer holding it and their
+-- result was withheld although nothing had been taken away. The item now carries the Location its route checked,
+-- and the fence passes that same Location to the one enforcement point.
+--
+-- Expand only, and metadata-only on a hot table: a nullable column with no default does not rewrite
+-- `platform.work_item` (PostgreSQL 11+), so this takes ACCESS EXCLUSIVE for an instant, not for a scan. Null
+-- means "tenant-wide", which is how every item written by an older release reads - exactly today's behaviour, so
+-- a rolling deploy needs no backfill.
+--
+-- No foreign key to `location` on purpose: the queue holds IDs only, and a Location that is gone must not be able
+-- to refuse a delete or stall erasure. A dangling ID simply fails the permission check, so the fence fails closed.
+-- ---------------------------------------------------------------------------------------------------------------
+do $m602scope$
+begin
+  alter table platform.work_item add column if not exists deliver_location_id uuid;
+end
+$m602scope$;
+
 -- The schema this migration leaves behind. EVERY block above is ONE migration (graphile-migrate commits the whole
 -- of current.sql as one file), so they all share one number: the next after the newest committed one, 000045.
--- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag` and
--- `platform.notification_type`, which schema 45 and below do not have, so it cannot run against them (the same
--- reason 000041 and 000045 raised `min`, not only `latest`).
+-- The build's `SUPPORTED_SCHEMA` is raised to {min: 46, latest: 46}: this build WRITES `contact.contact_tag`,
+-- `platform.notification_type` and `platform.work_item.deliver_location_id`, which schema 45 and below do not
+-- have, so it cannot run against them (the same reason 000041 and 000045 raised `min`, not only `latest`).
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 46';
