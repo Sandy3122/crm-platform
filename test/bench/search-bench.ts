@@ -1,15 +1,24 @@
 // M8-01 search benchmark (PADR-053: index choice and thresholds are set by measurement). NOT part of `npm test`:
-//   node test/bench/search-bench.ts [contacts=100000] [runs=40] [--explain]
+//   node test/bench/search-bench.ts [contacts=100000] [runs=40] [--explain] [--route]
+//
+// `--route` adds the ROUTE-level numbers (M8-12 milestone review, medium M1). The numbers above time ONE
+// findCandidates call, and that is not what a user waits for: POST /v1/search reads batches of candidates in a
+// loop, re-checking each against its record, until the page is full, the candidates run out, 40 batches have been
+// read or the 4 s page budget is spent. The corpus here has search rows and NO Contact records, so every candidate
+// is discarded by the re-check - which is the worst case on purpose: it is the one case that reaches the batch cap
+// and the budget, and the only one that says what the route costs when it does.
 // Builds a throwaway database from the migrated template (committed migrations + current.sql), writes a seeded
 // synthetic corpus of Contact search rows for one tenant through the search layer, then times each query kind and
 // prints p50 and p95 in milliseconds. Every name and phone is invented (seeded generator); nothing is logged but the
 // query KIND and the timings.
 import { performance } from 'node:perf_hooks';
+import { registerContactPermissions, registerContactSearchRoutes } from '../../src/modules/contact/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { Grants } from '../../src/platform/policy/index.ts';
+import { Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import { findCandidates, type Query, viewerFor, writeSearchRow } from '../../src/platform/search/index.ts';
+import { makeSession, startApi, withSession } from '../support/api.ts';
 import { createTestDb, makeTenant } from '../support/db.ts';
 import setup from '../support/global-setup.ts';
 
@@ -17,6 +26,7 @@ const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const N = Number(args[0] ?? 100_000);
 const RUNS = Number(args[1] ?? 40);
 const EXPLAIN = process.argv.includes('--explain');
+const ROUTE = process.argv.includes('--route');
 const KEEP = process.argv.includes('--keep'); // keep the database for EXPLAIN experiments; prints its name
 
 // A tiny deterministic generator (mulberry32): the same seed gives the same corpus on every machine.
@@ -203,6 +213,7 @@ async function main() {
         }),
       );
     }
+    if (ROUTE) await routeTimings(t, tenant, clock);
     if (EXPLAIN) {
       const plan = await t.db.withTenant(tenant.tenantId, (tx) =>
         tx.db.executeQuery(
@@ -217,6 +228,68 @@ async function main() {
   } finally {
     if (KEEP) console.log(JSON.stringify({ kept: t.name, tenant: 'Search bench' }));
     else await t.dispose();
+  }
+}
+
+/**
+ * The route's own p95 (M8-12 review, medium M1). Times POST /v1/search end to end: the session check, the
+ * permission read, the candidate loop with its re-checks, and the answer. Reported with the number of batches the
+ * page read, because that is the number the budget and the 40-batch cap act on; a page that stops early answers
+ * with a null cursor and is counted as capped in the telemetry.
+ */
+async function routeTimings(
+  t: Awaited<ReturnType<typeof createTestDb>>,
+  tenant: Awaited<ReturnType<typeof makeTenant>>,
+  clock: TestClock,
+): Promise<void> {
+  const permissions = registerContactPermissions(platformPermissions());
+  const api = await startApi(t.db, clock, {
+    permissions,
+    configure: (server) => {
+      registerContactSearchRoutes(server.app, server.pipeline, { clock, permissions });
+    },
+  });
+  try {
+    const cookie = await makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, clock.now(), [
+      'locations.view',
+      'contacts.view',
+      'contacts.manage',
+    ]);
+    const bodies: { kind: string; body: Record<string, unknown> }[] = [
+      { kind: 'route_name_common_token', body: { entity_type: 'contact', name: 'mohammed' } },
+      { kind: 'route_name_prefix_short', body: { entity_type: 'contact', name: 'ka' } },
+      { kind: 'route_name_typo', body: { entity_type: 'contact', name: 'venkatsh' } },
+    ];
+    for (const b of bodies) {
+      const times: number[] = [];
+      let nulls = 0;
+      for (let r = 0; r < RUNS; r++) {
+        const s = performance.now();
+        const res = await fetch(`${api.base}/v1/search`, {
+          method: 'POST',
+          ...withSession(cookie, { 'content-type': 'application/json' }),
+          body: JSON.stringify(b.body),
+        });
+        const json = (await res.json()) as { next_cursor: string | null };
+        times.push(performance.now() - s);
+        if (res.status !== 200) throw new Error(`${b.kind}: ${res.status}`);
+        if (json.next_cursor === null) nulls++;
+      }
+      console.log(
+        JSON.stringify({
+          kind: b.kind,
+          p50: Math.round(pct(times, 50)),
+          p95: Math.round(pct(times, 95)),
+          max: Math.round(Math.max(...times)),
+          // a null cursor here means the page ENDED: either the candidates ran out or the budget did
+          ended: nulls,
+          runs: RUNS,
+          note: 'every candidate is discarded by the re-check: the worst case',
+        }),
+      );
+    }
+  } finally {
+    await api.stop();
   }
 }
 
