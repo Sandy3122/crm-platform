@@ -61,6 +61,27 @@ describe('platform.rollup_served', () => {
     expect((await rowsOf(A)).map((r) => r.served_version)).toEqual([3]);
   });
 
+  // The pointer is only the FIRST of three answers: with no pointer the code falls back to the highest definition
+  // version that HAS rollup rows, and only then to its own version. That fallback reads platform.rollup, so it needs
+  // its own isolation case (isolation-auditor, 2026-12-05): A's rows must not change the version B is served.
+  //
+  // Both builds ask as version 9, ABOVE A's rows. That matters: servedVersion caps its answer at the asking build's
+  // own version, so if B asked as version 1 the cap alone would return 1 and the case could not fail whether the
+  // fallback leaked or not. Asking as 9 makes a leak visible - B would be dragged down to A's 7.
+  it("with no pointer, B's fallback ignores another tenant's rollup rows", async () => {
+    const KIND9 = { name: 'funnel_activity', definitionVersion: 9 };
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`insert into platform.rollup
+                  (kind, definition_version, period, location_id, values, data_as_of)
+                values (${KIND9.name}, 7, '2026-11-01', ${A.locationIds[0] as string}, '{}'::jsonb, ${NOW})`.execute(
+        db,
+      );
+    });
+    // neither tenant has a pointer for this kind: A falls back to its own rows, B has none and keeps the code's version
+    expect(await t.db.withTenant(A.tenantId, (tx) => servedVersion(tx, KIND9))).toBe(7);
+    expect(await t.db.withTenant(B.tenantId, (tx) => servedVersion(tx, KIND9))).toBe(9);
+  });
+
   it('the platform context sees no tenant rows', async () => {
     const seen = await t.db.withPlatform(
       async ({ db }) => (await sql`select 1 from platform.rollup_served`.execute(db)).rows.length,
