@@ -177,9 +177,38 @@ design finding.**
    mistake the fence cannot warn about: it fails closed, so a rig missing the check reports failure for work that
    succeeds in production. It changes nothing today and is in place before the first declaring kind.
 
-Gates: `npx tsc --noEmit` clean; `npm run db:watch` + `node tools/checks/db-catalog.ts` OK; all 30 proof files
-green, 759 tests (A2 is 30, was 24); `test/proofs/a3-work-queue.test.ts` green five runs (the work-queue rule, for
-a change in `process`); the lead-ads suites 48 tests green after the revert.
+**Isolation audit of this change (2026-12-05): no high finding and no tenant crossing.** It confirmed the Location
+cannot cross a tenant (`iam.role_assignment` has a composite foreign key `(tenant_id, location_id)` to
+`platform.location`, so a tenant-A grant can never name a tenant-B Location, and an unknown id only makes the check
+false); that the lock order has no cycle against the claim SQL (`for update ... skip locked`), member removal or
+contact erasure; that nothing personal reaches `platform.work_item` and the dispatcher holds no privilege on the new
+column; and that `fence_required`/`fence_bypassed` leak nothing through `last_error_code`, metrics or logs. Verdict:
+merge after fixes. **Its medium and the lows it asked to be written down are all handled:**
+- **M1 (medium), fixed:** `deleteWithheldResult` ran only on the `withheld` branch, so an item that reached a
+  terminal state without ever entering the fence — dropped before its handler ran because the Membership went, an
+  expired `drop_after`, dead after its retries, `fence_required`, `fence_bypassed` — left the result an earlier
+  attempt had built in place. The recorder now calls the deleter for `withheld`, `dropped` and `dead` as well, in
+  the same transaction as the state change. The docstring also overclaimed (it promised a retry where the code gave
+  a plain handler error) and now says what happens. Evidence: "a result is deleted even when the item is DROPPED
+  before its handler runs", mutation-checked by disabling the recorder's call.
+- **L1, L2, L3, written into the `WorkKind` docstrings as rules for the first adopter:** a deleter touches database
+  rows only (it runs holding the Membership row `FOR SHARE`, so a slow one queues every other change to that
+  person, and an outside call can neither roll back nor be undone); a declaring kind stores the Location its route
+  CHECKED, never one from the request body, and stores none at all for a result spanning several Locations; a
+  declaring kind's `dedupeKey` includes the Membership and Location, or a second person's request merges into the
+  first item and the fence answers for the first person's scope.
+- **L5, fixed:** a case with tenant B's REAL Location id on one of A's items (the composite-key argument is now
+  pinned by a test, not left as reasoning); a case for a deleter that throws; and the rig comment that still claimed
+  `leadads.page_request` has a delivery fence, left behind by the revert, corrected.
+- **L4, not fixed, pre-existing and recorded:** `completed` is set inside the transaction callback, so a handler
+  that calls `deliverIn`, then throws and swallows it inside the same `inTenant` callback, and returns `done`, is
+  reported `done` with nothing recorded and can deliver twice when the lease expires. It predates this change and
+  is not reachable by any kind today. Closing it means setting `completed` only after `inTenant` resolves.
+
+Gates: `npx tsc --noEmit` clean; `npm run db:watch` + `node tools/checks/db-catalog.ts` OK; `npm run check:repo` and
+`npm run boundaries` OK (run by the auditor); all 30 proof files green, **806 tests with the lead-ads suites** (A2
+is **33**, was 24); `test/proofs/a3-work-queue.test.ts` green five runs (the work-queue rule, for a change in
+`process`).
 
 ## M6-03 Workflow versions and lifecycle tables
 Status: done (the header said `todo` until 2026-12-04; the task's own "Status: done" line below, written when it was
