@@ -7,6 +7,7 @@
 // the cache; the lists are then read again.
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
+import { forgetCachedRecords } from '@/api/clear';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { toast } from '@/components/ui/toast';
@@ -80,14 +81,15 @@ export default function EraseDialog({
     addReview({
       erased: done.erased_ids.length,
       truncated: done.review_truncated === true,
+      // the reader's own reach, as the API read it: the list is incomplete for them and the page says so
+      limited: done.review_limited === true,
       rows: done.review_record_ids,
     });
-    // the record and every tab of each erased Contact (and of this one): dropped, not just marked old
-    for (const erasedId of new Set([contactId, ...done.erased_ids]))
-      queryClient.removeQueries({ queryKey: ['contacts', erasedId] });
+    // Every cached answer goes, in this tab and the others: an erased person's name can be in a Lead, a thread, a
+    // booking's people or a search page, not only in their own record (M8-12 review, low).
+    forgetCachedRecords();
     toast(erasedWords(done.erased_ids.length));
     await navigate('/settings/data/erasure-review');
-    void queryClient.invalidateQueries({ queryKey: ['contacts'] });
   };
   const close = () => {
     // a refusal means the record on screen may be out of date: read it again when the dialog goes

@@ -122,6 +122,14 @@ function Group({
           )}
         </p>
       ) : null}
+      {group.limited ? (
+        <p role="note" className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+          {t(
+            'settings.erasure.limited',
+            'This list covers only the records you can read. Ask someone who can read health and sensitive notes, and all Locations, to review as well.',
+          )}
+        </p>
+      ) : null}
       {group.rows.length === 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t('settings.erasure.none', 'No other record was found that may mention the erased person.')}

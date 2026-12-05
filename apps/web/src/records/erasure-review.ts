@@ -21,6 +21,11 @@ export interface Review {
   erased: number;
   /** the API cut the list at one page: more records may mention the person */
   truncated: boolean;
+  /**
+   * The person who erased cannot see every record the sweep could have matched (a tier permission they do not hold,
+   * or a Location scope). The list is incomplete for them and somebody with the wider reach should look too.
+   */
+  limited: boolean;
   rows: ReviewRow[];
 }
 interface State {
