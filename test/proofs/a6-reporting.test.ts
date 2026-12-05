@@ -53,7 +53,9 @@ import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createAccess, type Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import {
+  ageInMonths,
   closeReferralMonth,
+  contactLtvImpl,
   createReporting,
   createReportingRegistry,
   drillDownFunnel,
@@ -69,11 +71,14 @@ import {
   ROLLUP_REBUILD_KIND,
   ROLLUP_RECOMPUTE_KIND,
   RollupRegistry,
+  readContactLtv,
   readFunnel,
   readPortfolio,
   readReferralReport,
+  readRevenueBySource,
   referralCountsImpl,
   reportingImpls,
+  revenueSourceImpl,
   SOURCE_EVENTS,
   upsertInvoice,
 } from '../../src/platform/reporting/index.ts';
@@ -392,7 +397,9 @@ describe('A6.8 — every rollup kind declares its dirtying events; published vie
         }),
       );
     const i1 = await invoice('INV-K1', j.bookingId as string);
-    const x = await newBooking(w, noon('2026-06-20'));
+    // the journey's own patient, rebooking: the artificial alternative is a Booking whose Contact id belongs to
+    // nobody, which no cohort can hold, so contact_ltv (M7-16) would rightly have no cell to mark
+    const x = await newBooking(w, noon('2026-06-20'), w.location, j.contactId);
     await invoice('INV-K2', x.bookingId);
     await inTenant(w, (tx) =>
       cancelBooking(
@@ -401,7 +408,7 @@ describe('A6.8 — every rollup kind declares its dirtying events; published vie
         { bookingId: x.bookingId, reason: 'moved elsewhere' },
       ),
     );
-    const y = await newBooking(w, noon('2026-07-02'));
+    const y = await newBooking(w, noon('2026-07-02'), w.location, j.contactId);
     await inTenant(w, (tx) =>
       linkRebooking(
         tx,
@@ -417,7 +424,7 @@ describe('A6.8 — every rollup kind declares its dirtying events; published vie
       'booking.rescheduled': { entityType: 'booking', entityId: j.bookingId as string },
       'booking.rebooked': { entityType: 'booking', entityId: x.bookingId },
     };
-    for (const impl of [funnelActivityImpl, referralCountsImpl])
+    for (const impl of [funnelActivityImpl, referralCountsImpl, revenueSourceImpl, contactLtvImpl])
       for (const type of impl.kind.dirtyingEvents) {
         const target = entity[type];
         expect(target, `a test entity for ${type}`).toBeDefined();
@@ -847,11 +854,16 @@ describe('A6.5 — a late rebook link moves revenue between periods', () => {
     expect(row(r, '2026-05-01', w.location)?.revenue).toEqual({}); // the old key was recomputed too
     expect(row(r, '2026-06-01', w.location)).toMatchObject({ revenue: { AED: 40000 } });
     // the stored numbers equal what a full rebuild gives
-    // a rebuild drops rows that count nothing at all (an emptied month), so compare the rows that carry numbers
-    const nonEmpty = (rows: Awaited<ReturnType<typeof snapshot>>) =>
-      rows.filter(
-        (r) => JSON.stringify(r.values).replace(/[0\s"{}:,]|inquiries|booked|attended|revenue/g, '') !== '',
-      );
+    // A rebuild drops rows that count nothing at all (an emptied month), so compare the rows that carry numbers.
+    // Asked of the values themselves rather than of the funnel's field names, so a rollup kind added later (M7-16's
+    // revenue_source and contact_ltv) is judged the same way instead of being read as "carries something".
+    const carries = (v: unknown): boolean => {
+      if (typeof v === 'number') return v !== 0;
+      if (Array.isArray(v)) return v.some(carries);
+      if (v !== null && typeof v === 'object') return Object.values(v).some(carries);
+      return v !== null && v !== undefined && v !== '';
+    };
+    const nonEmpty = (rows: Awaited<ReturnType<typeof snapshot>>) => rows.filter((r) => carries(r.values));
     const stored = await snapshot(w);
     await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
     await drain();
@@ -2009,5 +2021,208 @@ describe('A6.13 — the served version moves only when a FULL rebuild completes 
         .sort(),
     );
     expect(after.every((p) => p.served_version === 1)).toBe(true);
+  });
+});
+
+// ---- 14. revenue by source, unattributed revenue and lifetime value (M7-16) --------------------------------------------
+
+describe('A6.14 — revenue by source, with unattributed revenue as its own row, and lifetime value', () => {
+  type RevVals = {
+    revenue: Record<string, number>;
+    invoices: number;
+    linkMethods: Record<string, number>;
+    rebooked: number;
+    groupBooking: number;
+  };
+  type LtvVals = {
+    contacts: number;
+    revenue: Record<string, number>;
+    invoices: number;
+    payingContacts: number;
+  };
+  const money = (w: World) =>
+    inTenant(w, (tx) =>
+      readRevenueBySource(
+        tx,
+        accessFor(tx, w.admin),
+        { from: '2026-01-01', to: '2026-12-01' },
+        { revenueVisible: true },
+      ),
+    );
+  // its own clock, fixed: other tests in this file move the shared one, and the cohort's age is read off it
+  const ltvClock = new TestClock('2026-06-15T09:00:00Z');
+  const ltv = (w: World) =>
+    inTenant(w, (tx) =>
+      readContactLtv(
+        tx,
+        accessFor(tx, w.admin),
+        { from: '2026-01-01', to: '2026-12-01' },
+        { revenueVisible: true, clock: ltvClock },
+      ),
+    );
+  const bill = (w: World, ref: string, bookingId: string, amountMinor: number, iso = '2026-06-03') =>
+    inTenant(w, (tx) =>
+      upsertInvoice(tx, src(), {
+        externalRef: ref,
+        amountMinor,
+        currency: 'AED',
+        issuedAt: noon(iso),
+        bookingId,
+      }),
+    );
+
+  it('an attended visit on one Attendee puts its invoice on the first-touch source, with the link method', async () => {
+    const w = await world('rev-source');
+    const j = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-06-02',
+      attend: true,
+      source: 'meta_ads',
+    });
+    await bill(w, 'INV-M1', j.bookingId as string, 25_000);
+    await drain();
+    const r = await money(w);
+    const cell = r.rows.find((x) => x.period === '2026-06-01' && x.sourceCategory === 'meta_ads');
+    expect(cell, JSON.stringify(r.rows)).toBeDefined();
+    expect({
+      revenue: cell?.revenue,
+      invoices: cell?.invoices,
+      linkMethods: cell?.linkMethods,
+      unattributed: cell?.unattributed,
+      groupBooking: cell?.groupBooking,
+    }).toEqual({
+      revenue: { AED: 25_000 },
+      invoices: 1,
+      linkMethods: { exact: 1 }, // journey() links with method 'exact'
+      unattributed: false,
+      groupBooking: 0,
+    });
+  });
+
+  it('a group Booking is unattributed revenue, never split, and every row adds up to the money the views see', async () => {
+    const w = await world('rev-group');
+    const solo = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-06-02',
+      attend: true,
+      source: 'meta_ads',
+    });
+    await bill(w, 'INV-G1', solo.bookingId as string, 10_000);
+    // A second journey, whose Attendee IS linked to an Inquiry with a source of its own - and then a second person
+    // on that same Booking. One invoice now covers two people. The link to 'website' is right there to be followed,
+    // and the report must still refuse to follow it: this platform does not divide an invoice between people.
+    const shared = await journey(w, {
+      createdIso: '2026-05-06',
+      visitIso: '2026-06-04',
+      attend: true,
+      source: 'website',
+    });
+    await inTenant(w, (tx) =>
+      tx.db
+        .insertInto('platform.booking_attendee')
+        .values({
+          booking_id: shared.bookingId as string,
+          contact_id: uuidv7(),
+          status: 'booked',
+          updated_at: noon('2026-06-04'),
+        })
+        .execute(),
+    );
+    await bill(w, 'INV-G2', shared.bookingId as string, 30_000, '2026-06-04');
+    await drain();
+    const r = await money(w);
+    // nothing landed on 'website': the money went to the unattributed row instead
+    expect(r.rows.find((x) => x.sourceCategory === 'website')).toBeUndefined();
+    const un = r.rows.find((x) => x.unattributed);
+    expect(un?.revenue).toEqual({ AED: 30_000 });
+    expect({ groupBooking: un?.groupBooking, sourceCategory: un?.sourceCategory }).toEqual({
+      groupBooking: 1,
+      sourceCategory: null,
+    });
+    // nothing is split and nothing is lost: the rows add up to the invoices the views can see
+    const total = r.rows.reduce((n, x) => n + (x.revenue.AED ?? 0), 0);
+    const seen = await inTenant(w, async ({ db }) => {
+      const q = await sql<{ n: string }>`select coalesce(sum(amount_minor), 0)::text as n
+        from platform.rv_contact_invoice where currency = 'AED'`.execute(db);
+      return Number(q.rows[0]?.n ?? 0);
+    });
+    expect(total).toBe(seen);
+    expect(total).toBe(40_000);
+  });
+
+  it('a visit nobody linked to an Inquiry is unattributed; a linked Inquiry with no first touch is its own null row', async () => {
+    const w = await world('rev-unlinked');
+    const loose = await newBooking(w, noon('2026-07-02'));
+    await bill(w, 'INV-U1', loose.bookingId, 7_000, '2026-07-02');
+    await drain();
+    const r = await money(w);
+    const un = r.rows.find((x) => x.period === '2026-07-01' && x.unattributed);
+    expect(un?.revenue).toEqual({ AED: 7_000 });
+    expect(un?.linkMethods).toEqual({}); // there is no attendee link to have a method
+  });
+
+  it('lifetime value counts every invoice a cohort ever has, with the cohort age beside it', async () => {
+    const w = await world('rev-ltv');
+    const j = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-06-02',
+      attend: true,
+      source: 'google_ads',
+    });
+    await bill(w, 'INV-L1', j.bookingId as string, 12_000);
+    // the same Contact comes back in August: lifetime value counts it in the MAY cohort, the funnel never would
+    const again = await newBooking(w, noon('2026-08-10'), w.location, j.contactId);
+    await bill(w, 'INV-L2', again.bookingId, 8_000, '2026-08-10');
+    await drain();
+    const r = await ltv(w);
+    const cell = r.rows.find((x) => x.period === '2026-05-01' && x.sourceCategory === 'google_ads');
+    expect(cell, JSON.stringify(r.rows)).toBeDefined();
+    expect({
+      contacts: cell?.contacts,
+      payingContacts: cell?.payingContacts,
+      invoices: cell?.invoices,
+      revenue: cell?.revenue,
+    }).toEqual({ contacts: 1, payingContacts: 1, invoices: 2, revenue: { AED: 20_000 } });
+    // 2026-06-15 is one whole month after the May acquisition month
+    expect(cell?.ageMonths).toBe(1);
+    expect(ageInMonths('2026-06-01', ltvClock.now())).toBe(0); // 0 in its own month
+    expect(ageInMonths('2026-09-01', ltvClock.now())).toBe(0); // and never negative
+  });
+
+  it('a rebuild from state alone reproduces both reports, with no events at all', async () => {
+    const w = await world('rev-rebuild');
+    const j = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-06-02',
+      attend: true,
+      source: 'website',
+    });
+    await bill(w, 'INV-R1', j.bookingId as string, 5_500);
+    await drain();
+    const before = (await snapshot(w)).filter((x) => x.kind === 'revenue_source' || x.kind === 'contact_ltv');
+    expect(before.length).toBeGreaterThan(0);
+    await inTenant(w, ({ db }) => sql`delete from platform.rollup`.execute(db));
+    await inTenant(w, (tx) => reporting.enqueueRebuild(tx, 'all', uuidv7()));
+    await drain();
+    const after = (await snapshot(w)).filter((x) => x.kind === 'revenue_source' || x.kind === 'contact_ltv');
+    expect(after.map((x) => ({ ...x, values: x.values as RevVals | LtvVals }))).toEqual(
+      before.map((x) => ({ ...x, values: x.values as RevVals | LtvVals })),
+    );
+  });
+
+  it('another tenant sees none of this money', async () => {
+    const w = await world('rev-iso-a');
+    const other = await world('rev-iso-b');
+    const j = await journey(w, {
+      createdIso: '2026-05-04',
+      visitIso: '2026-06-02',
+      attend: true,
+      source: 'phone',
+    });
+    await bill(w, 'INV-I1', j.bookingId as string, 99_000);
+    await drain();
+    expect((await money(w)).rows.length).toBeGreaterThan(0);
+    expect((await money(other)).rows).toEqual([]);
+    expect((await ltv(other)).rows).toEqual([]);
   });
 });
