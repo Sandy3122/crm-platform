@@ -13,6 +13,7 @@ import { registerContactPermissions, registerContactRoutes } from '../src/module
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../src/modules/scheduling/index.ts';
 import { reservationExpireKind } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
@@ -1137,5 +1138,202 @@ describe('audit follow-ups (isolation-auditor, M2-06)', () => {
       await post(front, `/v1/bookings/${b.id}/reschedule`, { starts_at: at(day, '10:00') }),
       'slot_not_available',
     );
+  });
+});
+
+describe('who cancelled: the attendee cancellation reason (M6-04a)', () => {
+  const urlOf = (bookingId: string, attendeeId: string) =>
+    `/v1/bookings/${bookingId}/attendees/${attendeeId}/cancel`;
+  const seat = (b: Json, id: string): Json => b.attendees.find((a: Json) => a.id === id);
+
+  it('an attendee cancel with a reason_code stores it on that attendee; the read returns it, and a caller who cannot see the Contact reads null', async () => {
+    const c = await chair();
+    const [p1, p2] = [await contact(), await contact()] as string[];
+    const b = await made({
+      starts_at: at('2027-01-05', '09:00'),
+      resource_ids: [c],
+      service_id: groupSvc,
+      contact_ids: [p1, p2],
+    });
+    const [a1, a2] = b.attendees.map((a: Json) => a.id) as string[];
+    const gone = await ok(await post(front, urlOf(b.id, a1 as string), { reason_code: 'clinic' }), 200);
+    validate('BookingAttendance', gone);
+    const detail = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    validate('BookingDetail', detail);
+    expect(seat(detail, a1 as string)).toMatchObject({ status: 'cancelled', cancel_reason_code: 'clinic' });
+    expect(seat(detail, a2 as string)).toMatchObject({ status: 'booked', cancel_reason_code: null });
+    expect(detail.status).toBe('booked');
+    // the reason belongs to a person: a caller without the right to see Contacts sees the seat, not why it was given up
+    const noContacts = await member(A.tenantId, ['bookings.view'], 'reason-blind');
+    const blind = await ok(await get(noContacts, `/v1/bookings/${b.id}`), 200);
+    expect(seat(blind, a1 as string)).toMatchObject({
+      contact_id: null,
+      status: 'cancelled',
+      cancel_reason_code: null,
+    });
+    // the audit row carries no reason text and no code beyond what the action says
+    const audits = await t.db.withTenant(A.tenantId, ({ db }) =>
+      db.selectFrom('platform.audit_log').select('data').where('entity_id', '=', b.id).execute(),
+    );
+    expect(JSON.stringify(audits)).not.toContain('clinic');
+  });
+
+  it('cancelling the whole booking with a reason_code gives it to the seats that cancel; no code leaves them null', async () => {
+    const c = await chair();
+    const p = await contact();
+    const withCode = await made({
+      starts_at: at('2027-01-06', '09:00'),
+      resource_ids: [c],
+      contact_ids: [p],
+    });
+    const done = await ok(
+      await post(front, `/v1/bookings/${withCode.id}/cancel`, {
+        reason: 'Synthetic: closed',
+        reason_code: 'patient',
+      }),
+      200,
+    );
+    validate('Booking', done);
+    const after = await ok(await get(front, `/v1/bookings/${withCode.id}`), 200);
+    expect(after.attendees.map((a: Json) => a.cancel_reason_code)).toEqual(['patient']);
+    const plain = await made({
+      starts_at: at('2027-01-06', '11:00'),
+      resource_ids: [c],
+      contact_ids: [await contact()],
+    });
+    await ok(await post(front, `/v1/bookings/${plain.id}/cancel`, { reason: 'Synthetic: closed' }), 200);
+    const plainAfter = await ok(await get(front, `/v1/bookings/${plain.id}`), 200);
+    expect(plainAfter.attendees.map((a: Json) => a.cancel_reason_code)).toEqual([null]);
+  });
+
+  it('an unknown code is a 400 and stores nothing; `rebooked` is not a code a caller may send', async () => {
+    const c = await chair();
+    const [p1, p2] = [await contact(), await contact()] as string[];
+    const b = await made({
+      starts_at: at('2027-01-07', '09:00'),
+      resource_ids: [c],
+      service_id: groupSvc,
+      contact_ids: [p1, p2],
+    });
+    const a1 = b.attendees[0].id as string;
+    for (const bad of ['rebooked', 'whim', '', 7]) {
+      await problem(await post(front, urlOf(b.id, a1), { reason_code: bad }), 'bad_request');
+      await problem(
+        await post(front, `/v1/bookings/${b.id}/cancel`, { reason: 'Synthetic', reason_code: bad }),
+        'bad_request',
+      );
+    }
+    const detail = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    expect(detail.status).toBe('booked');
+    expect(detail.attendees.map((a: Json) => [a.status, a.cancel_reason_code])).toEqual([
+      ['booked', null],
+      ['booked', null],
+    ]);
+  });
+
+  it('a seat that is no longer cancelled never shows a leftover code; a cancelled seat in the same booking still does', async () => {
+    const c = await chair();
+    const [p1, p2] = [await contact(), await contact()] as string[];
+    const b = await made({
+      starts_at: at('2027-01-09', '09:00'),
+      resource_ids: [c],
+      service_id: groupSvc,
+      contact_ids: [p1, p2],
+    });
+    const [a1, a2] = b.attendees.map((a: Json) => a.id) as string[];
+    await ok(await post(front, urlOf(b.id, a1 as string), { reason_code: 'patient' }), 200);
+    // The stale state is written directly: an older release's writer brings a person back without touching the code.
+    await t.db.withTenant(A.tenantId, async (tx) => {
+      await sql`update platform.booking_attendee set status = 'booked', cancel_reason_code = 'patient' where id = ${a1}`.execute(
+        tx.db,
+      );
+    });
+    await ok(await post(front, urlOf(b.id, a2 as string), { reason_code: 'clinic' }), 200);
+    const detail = await ok(await get(front, `/v1/bookings/${b.id}`), 200);
+    validate('BookingDetail', detail);
+    expect(seat(detail, a1 as string)).toMatchObject({ status: 'booked', cancel_reason_code: null });
+    expect(seat(detail, a2 as string)).toMatchObject({ status: 'cancelled', cancel_reason_code: 'clinic' });
+  });
+
+  it("another tenant's attendee answers 404 and is not changed; the other tenant can still cancel its own with a code", async () => {
+    const c = await chair();
+    const [p1, p2] = [await contact(), await contact()] as string[];
+    const mine = await made({
+      starts_at: at('2027-01-08', '09:00'),
+      resource_ids: [c],
+      service_id: groupSvc,
+      contact_ids: [p1, p2],
+    });
+    const mineSeat = mine.attendees[0].id as string;
+    // tenant B's own group booking, written directly (B has no chairs or hours of its own in this file)
+    const theirs = await t.db.withTenant(B.tenantId, async ({ db }) => {
+      const loc = B.locationIds[0] as string;
+      const s = await db
+        .insertInto('platform.booking_service')
+        .values({ name: 'B Group', duration_minutes: 30, group_capacity: 2, updated_at: new Date() })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const b = await db
+        .insertInto('platform.booking')
+        .values({
+          location_id: loc,
+          service_id: s.id,
+          starts_at: new Date(utc('2027-01-08', '09:00')),
+          ends_at: new Date(utc('2027-01-08', '09:30')),
+          capacity: 2,
+          updated_at: new Date(),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const ids: string[] = [];
+      for (const n of ['One', 'Two']) {
+        const ct = await db
+          .insertInto('contact.contact')
+          .values({
+            name: `Synthetic B ${n}`,
+            location_id: loc,
+            created_at: new Date(),
+            updated_at: new Date(),
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        const a = await db
+          .insertInto('platform.booking_attendee')
+          .values({ booking_id: b.id, contact_id: ct.id, updated_at: new Date() })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        ids.push(a.id);
+      }
+      return { bookingId: b.id, seats: ids };
+    });
+    // B cannot reach A's attendee, whatever the booking id it names: one 404, the same as an unknown id
+    const bodies = new Set<string>();
+    for (const [bookingId, attendeeId] of [
+      [mine.id, mineSeat],
+      [theirs.bookingId, mineSeat],
+      [mine.id, uuidv7()],
+    ] as const) {
+      const res = await post(adminB, urlOf(bookingId, attendeeId), { reason_code: 'patient' });
+      expect(res.status).toBe(404);
+      bodies.add(await res.text());
+    }
+    expect(bodies.size).toBe(1);
+    const untouched = await ok(await get(front, `/v1/bookings/${mine.id}`), 200);
+    expect(seat(untouched, mineSeat)).toMatchObject({ status: 'booked', cancel_reason_code: null });
+    // the control: B's own attendee works for B, with its code, and A cannot touch it
+    expect(
+      (await post(front, urlOf(theirs.bookingId, theirs.seats[0] as string), { reason_code: 'patient' }))
+        .status,
+    ).toBe(404);
+    const own = await ok(
+      await post(adminB, urlOf(theirs.bookingId, theirs.seats[0] as string), { reason_code: 'clinic' }),
+      200,
+    );
+    expect(own.status).toBe('cancelled');
+    const ownDetail = await ok(await get(adminB, `/v1/bookings/${theirs.bookingId}`), 200);
+    expect(seat(ownDetail, theirs.seats[0] as string)).toMatchObject({
+      status: 'cancelled',
+      cancel_reason_code: 'clinic',
+    });
   });
 });
