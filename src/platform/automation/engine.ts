@@ -1031,6 +1031,21 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               run: { id: run.id, workflowId: wf.id, correlationId: run.correlation_id },
             });
             await recordStep(tx, run.id, step.id, code);
+            // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
+            // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
+            // missing marketing consent must not cost the patient every later reminder of the same run.
+            const transactionalStep = automation
+              .actions()
+              .filter((a) => a.kind === step.action)
+              .some((a) =>
+                typeof a.transactional === 'function'
+                  ? a.transactional(step.params ?? {})
+                  : a.transactional === true,
+              );
+            if (mod?.actions !== undefined && !transactionalStep) {
+              deps.log?.info('automation.step_skipped', { reason_code: code, ref_id: wf.id });
+              continue;
+            }
             await finish(tx, run.id, 'exited', code);
             return done();
           }
@@ -1298,9 +1313,13 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
     if (!step || step.type !== 'action') return false;
-    // the guards the timer checked when it handed the send off, again, right before the call
+    // the guards the timer checked when it handed the send off, again, right before the call. NOT the message guards
+    // (those that judge only some actions: `consent`, `template_usable`): the send path re-checks the template and the
+    // consent itself, per attendee, at this very moment, and fails LOUDLY (a staff Task, an alert) where a guard here
+    // would only drop the send quietly as "no longer valid".
+    const deliveryGuards = (step.guards ?? []).filter((g) => automation.guard(g)?.actions === undefined);
     if (
-      (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [], {
+      (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, deliveryGuards, {
         action: step.action,
         params: step.params ?? {},
       })) !== null
