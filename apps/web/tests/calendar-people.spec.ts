@@ -121,7 +121,7 @@ async function lastPersonRefused(browser: Browser, opts: PeopleOptions & { schem
   await set.sheet.getByRole('button', { name: 'Remove, Test Contact 1' }).click();
   // M6-04a: Remove asks who cancelled first; the API then refuses the last person and the banner takes over
   const ask = set.page.getByRole('alertdialog');
-  await pick(ask, 'Patient');
+  await pick(ask, 'Contact');
   await ask.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(set.sheet.getByRole('alert')).toBeFocused();
   return set;
@@ -222,7 +222,7 @@ test.describe('an action on a person', () => {
           // the choice is required: Remove with no answer sends nothing, then the answer is sent as a code
           await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click();
           expect(server.calls, 'nothing is sent without who cancelled').toHaveLength(0);
-          await pick(page.getByRole('alertdialog'), 'Patient');
+          await pick(page.getByRole('alertdialog'), 'Contact');
         }
         await page.getByRole('alertdialog').getByRole('button', { name: a.name, exact: true }).click();
       } else {
@@ -356,7 +356,7 @@ test.describe('refusals of an action', () => {
     await expect(form.getByLabel('Reason')).toBeFocused();
     expect(server.calls, 'nothing sent without a reason').toHaveLength(1);
     await form.getByLabel('Reason').fill('The family cannot come');
-    await pick(form, 'Patient');
+    await pick(form, 'Contact');
     await form.getByRole('button', { name: 'Cancel booking' }).click();
     await expect.poll(() => server.calls.length).toBe(2);
     const call = server.calls[1] as Call;
@@ -380,7 +380,7 @@ test.describe('refusals of an action', () => {
     await sheet.getByRole('alert').getByRole('button', { name: 'Cancel the booking instead' }).click();
     const form = page.getByRole('dialog', { name: 'Cancel booking' });
     const who = form.getByRole('radiogroup', { name: 'Who cancelled' });
-    await expect(who.getByRole('radio', { name: 'Patient' })).toBeVisible();
+    await expect(who.getByRole('radio', { name: 'Contact' })).toBeVisible();
     await expect(who.getByRole('radio', { name: 'Clinic' })).toBeVisible();
     await form.getByLabel('Reason').fill('The family cannot come');
     await form.getByRole('button', { name: 'Cancel booking' }).click(); // a reason, but nobody chosen
@@ -819,7 +819,7 @@ test.describe('Remove is not offered when it can only fail; Cancel booking is in
     const form = page.getByRole('dialog', { name: 'Cancel booking' });
     await expect(form.getByLabel('Reason')).toBeFocused();
     await form.getByLabel('Reason').fill('Test reason');
-    await pick(form, 'Patient');
+    await pick(form, 'Contact');
     await form.getByRole('button', { name: 'Cancel booking' }).click();
     await expect.poll(() => server.calls.length).toBe(1);
     expect(server.calls[0]?.action).toBe('cancel-booking');
