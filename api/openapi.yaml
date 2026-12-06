@@ -6216,7 +6216,13 @@ paths:
       tags: [Bookings]
       summary: Take one attendee out of a booking
       description: >
-        Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. The last person on a booking cannot be taken out: 400 `bad_request` (`last_attendee`). A person taken out can be added again. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+        Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. The last person on a booking cannot be taken out: 400 `bad_request` (`last_attendee`). A person taken out can be added again (the recorded reason is then cleared). `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+        The optional body says who cancelled the seat: `reason_code` `patient` or `clinic`. No body, or no `reason_code`, records no reason. Any other value (including `rebooked`, which only the platform sets) is 400 `bad_request` and nothing is stored.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingAttendeeCancel' }
       parameters:
         - name: id
           in: path
@@ -10551,7 +10557,7 @@ components:
           enum: [waiting_for_unite, needs_attention, missing_in_external, in_sync, null]
     BookingAttendee:
       type: object
-      required: [id, contact_id, status, overbooked, attended_at]
+      required: [id, contact_id, status, overbooked, attended_at, cancel_reason_code]
       additionalProperties: false
       properties:
         id: { type: string }
@@ -10559,6 +10565,14 @@ components:
         status: { type: string, enum: [booked, confirmed, attended, no_show, cancelled] }
         overbooked: { type: boolean }
         attended_at: { type: [string, 'null'], format: date-time }
+        cancel_reason_code:
+          description: >
+            Who cancelled this seat: `patient` or `clinic` (recorded by staff), `rebooked` (set by the platform when
+            the person moved to the booking that replaced this one). null when no reason was recorded (an external
+            system such as Unite sends none), when the seat is not cancelled, and when the caller may not see the
+            attendee's Contact (as `contact_id`).
+          type: [string, 'null']
+          enum: [patient, clinic, rebooked, null]
     BookingDetail:
       type: object
       required: [id, location_id, service_id, starts_at, ends_at, status, capacity, version, resource_ids, attendee_count, created_at, updated_at, sync_state, cancel_reason, attendees]
@@ -10617,6 +10631,20 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, minLength: 1, maxLength: 300 }
+        reason_code:
+          description: >
+            Optional: who cancelled, given to every attendee this cancel cancels (an attendee cancelled earlier keeps
+            its own). `rebooked` is set only by the platform and is refused here (400 `bad_request`).
+          type: string
+          enum: [patient, clinic]
+    BookingAttendeeCancel:
+      type: object
+      additionalProperties: false
+      properties:
+        reason_code:
+          description: Who cancelled this seat. `rebooked` is set only by the platform and is refused here.
+          type: string
+          enum: [patient, clinic]
     BookingAttendeeCreate:
       type: object
       required: [contact_id]

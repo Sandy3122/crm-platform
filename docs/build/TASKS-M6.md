@@ -314,13 +314,31 @@ Isolation cases: a condition reads the run's own tenant only. Evidence: another 
 Found by my own new test, not the review: PostgreSQL's `date` reached Node as a local-midnight `Date`, so a date comparison was off by a day on a server east of UTC (this machine is IST). Now read as text in SQL; the conditions tests pass under four process time zones.
 Nits taken: whole-response equality of the unreadable and the missing answers, the tenant-wide read (a Location-only grant is refused), run-time comparisons for every field type, no value in the log or audit row. Nits left, named: the extra query for an unreadable field (not a secret: definition metadata); a condition before a `wait_anchor` is evaluated once, at the start, not again after the wait (put conditions after the wait, before the action); **when a run-history route is built, hide `condition_false` and `blocked_*` reasons and record ids from a viewer who cannot read the field** (a `workflows.view` holder could otherwise learn a field value by looking at which records ended).
 
+**2026-12-06, owner (via `/orchestrate`): the rest of M6-04 is built in five slices, one branch and pull request each,
+in this order:** M6-04a the attendee-level cancellation reason (A4 (i)) — **built 2026-12-06 (branch `m6-04a-cancel-reason`)**; M6-04b related-record conditions and exits through published views; M6-04c the guards
+`consent`, `contact_not_erased`, `missing_in_external`, `template_usable`; M6-04d anchors beyond `booking.starts_at` and
+"wait until an event, with a timeout"; M6-04e the trigger events no module emits yet. For this backlog only the owner
+approved (a) one plan sign-off for all slices (each plan still goes through `plan-approver`; the run stops only for a
+new or changed decision, an open high or medium finding, or an owner-only fact) and (b) `npm run db:commit` once
+`migration-reviewer` and `isolation-auditor` report no high or medium finding.
+
 **Not built (still M6-04, named so it cannot be mistaken for done).** Re-checked 2026-12-05: the first item is now
 closed; the rest are genuinely open and are A4's gaps (a) and (i) under PADR-073.
 - ~~the real `blocked` state and the owner notice~~ **both built** (the state by migration 000042, the notice by M6-07);
 - **related-record conditions and exits** ("has an upcoming booking", "days since last attended visit", "new booking for this Contact"): no published read view answers them, so they need new views in `000042`;
 - **guards** `consent`, `contact_not_erased`, `missing_in_external`, `template_usable`: `contact_not_erased` is partly covered by the Task action's own "active contact" rule; `missing_in_external` is an inline hold in the engine, not a guard; `consent` and `template_usable` belong to messaging (M6-10);
 - **anchors beyond `booking.starts_at`**, **waits** "until an event with a timeout", and the **trigger events** that no module emits as business events today (contact and Task events, field changed, Task overdue, time relative to a date field);
-- the attendee-level cancellation reason (A4 (i)): not found as a column; to be added through the Scheduling module's interface.
+- ~~the attendee-level cancellation reason (A4 (i))~~ **BUILT by M6-04a (2026-12-06, branch `m6-04a-cancel-reason`, migration
+  000047, committed on the owner's backlog approval after `migration-reviewer` COMMIT and `isolation-auditor` SAFE):**
+  `booking_attendee.cancel_reason_code` with a value-list CHECK only (the status CHECK broke the previous release's
+  writers during a rolling deploy, so readers check the seat status and the table check waits for a contract
+  migration); commands, the Unite apply, the engine's per-seat `not_rebooked` drop, the routes and the "Who cancelled"
+  choice in the cancel form and on Remove. Tests: `test/booking-cancel-reason.test.ts` (11), `test/booking-api.test.ts`
+  (+5), `test/proofs/a4-workflow.test.ts` (+3), one browser test. **Not built (named):** a staff-recorded `rebooked`
+  for a group seat moved to another session (needs a staff-confirmed link); recording a reason later on a
+  Unite-cancelled seat; the funnel reading the attendee code (it still counts `booking.rebooked`); the same Unite PIN
+  on a different Contact leaves the moved seat unstamped (isolation-auditor L1; the run guard still stops the message);
+  the reason code is not in the cancel audit row (L3).
 
 ## M6-05 Pause, resume, archive, re-publish and the version compare
 Status: done on branch `m6-05-pause-resume-versions` (built before M6-04: the dependency on M6-04's catalogue is nominal, confirmed by the M6-04 brief; M6-05 needs no migration) · Depends on: M6-03 · Migration: no · Decisions: PADR-051 (`05d` 83-90)

@@ -225,6 +225,8 @@ export async function addAttendee(
     .set({
       status: 'booked',
       attended_at: null,
+      // a reason belongs to a cancelled seat (readers count it only there): the seat coming back drops it
+      cancel_reason_code: null,
       overbooked: beyond,
       overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
       updated_at: deps.clock.now(),
@@ -327,12 +329,13 @@ export async function rescheduleBooking(
 export async function cancelBooking(
   tx: TenantTx,
   deps: { clock: Clock; events: BookingEvents },
-  input: { bookingId: string; reason: string },
+  input: { bookingId: string; reason: string; reasonCode?: StaffCancelReasonCode },
 ): Promise<void> {
   if (input.reason.trim().length === 0)
     throw new ProblemError('bad_request', {
       errors: [{ field: 'reason', code: 'required' }],
     });
+  const reasonCode = staffReasonCode(input.reasonCode);
   const b = await lockBooking(tx, input.bookingId);
   if (b.status === 'cancelled') return; // cancelling twice is not an error: the slot is already free
   await tx.db
@@ -350,7 +353,8 @@ export async function cancelBooking(
   await freeBooking(tx, b.id);
   await tx.db
     .updateTable('platform.booking_attendee')
-    .set({ status: 'cancelled', updated_at: deps.clock.now() })
+    // the code goes to the seats THIS cancel cancels; a seat cancelled earlier keeps its own (M6-04a)
+    .set({ status: 'cancelled', cancel_reason_code: reasonCode, updated_at: deps.clock.now() })
     .where('booking_id', '=', b.id)
     // an attendee who already attended (or did not come) keeps that: the visit happened, and the table's check ties
     // `attended` to its time. Only attendees still waiting are cancelled.
@@ -391,9 +395,35 @@ export async function linkRebooking(
     .executeTakeFirstOrThrow()
     // reporting marks the old and the new period dirty (PADR-018 late link)
     .then((r) => emitBooking(tx, deps.events, 'booking.rebooked', old.id, r.version));
+  // M6-04a: `rebooked` on the attendees who MOVED, i.e. whose Contact is in the new booking too. A person who gave
+  // up their seat and is not in the new visit keeps their own reason (05b:272: never invented).
+  await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({ cancel_reason_code: REBOOKED, updated_at: deps.clock.now() })
+    .where('booking_id', '=', old.id)
+    .where('status', '=', 'cancelled')
+    .where('contact_id', 'in', (eb) =>
+      eb
+        .selectFrom('platform.booking_attendee as moved')
+        .select('moved.contact_id')
+        .where('moved.booking_id', '=', input.newBookingId)
+        .where('moved.status', '<>', 'cancelled'),
+    )
+    .execute();
 }
 
 export const REBOOKED = 'rebooked';
+
+/** the cancellation reasons a caller may record (05b:266); `rebooked` is set only by the platform (linkRebooking) */
+export const STAFF_CANCEL_REASON_CODES = ['patient', 'clinic'] as const;
+export type StaffCancelReasonCode = (typeof STAFF_CANCEL_REASON_CODES)[number];
+
+/** undefined -> null ("not recorded"); anything outside the staff list -> 400, before anything is written */
+function staffReasonCode(code: unknown): StaffCancelReasonCode | null {
+  if (code === undefined || code === null) return null;
+  if ((STAFF_CANCEL_REASON_CODES as readonly unknown[]).includes(code)) return code as StaffCancelReasonCode;
+  throw new ProblemError('bad_request', { errors: [{ field: 'reason_code', code: 'invalid' }] });
+}
 
 export type AttendanceAction = 'confirm' | 'attended' | 'no_show' | 'cancel';
 
@@ -425,8 +455,17 @@ const NEXT: Record<
 export async function recordAttendance(
   tx: TenantTx,
   deps: { clock: Clock; sourceOf: (locationId: string) => BookingSource; events: BookingEvents },
-  input: { bookingId: string; attendeeId: string; action: AttendanceAction },
+  input: {
+    bookingId: string;
+    attendeeId: string;
+    action: AttendanceAction;
+    /** only with `cancel`: who cancelled this seat (M6-04a) */
+    reasonCode?: StaffCancelReasonCode;
+  },
 ): Promise<void> {
+  const reasonCode = staffReasonCode(input.reasonCode);
+  if (reasonCode !== null && input.action !== 'cancel')
+    throw new ProblemError('bad_request', { errors: [{ field: 'reason_code', code: 'invalid' }] });
   const b = await lockBooking(tx, input.bookingId);
   // the system of record is the booking's own Location, never an answer the caller supplies
   assertFieldWritable(deps.sourceOf(b.location_id), true);
@@ -438,6 +477,7 @@ export async function recordAttendance(
     .set({
       status: rule.to,
       attended_at: rule.to === 'attended' ? now : null,
+      cancel_reason_code: rule.to === 'cancelled' ? reasonCode : null,
       updated_at: now,
     })
     .where('id', '=', input.attendeeId)

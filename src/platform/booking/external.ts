@@ -218,6 +218,10 @@ export async function updateExternalBooking(
       .set({
         status: want.attendeeStatus,
         attended_at: want.attendeeStatus === 'attended' ? want.startsAt : null,
+        // M6-04a: the external system sends no cancellation reason, so a status it sets never carries one. A seat
+        // it reinstates drops any code recorded on the cancelled seat (readers count a code on a cancelled seat only;
+        // the table check for that comes later in a contract migration); a seat it cancels had none, so null is no change.
+        cancel_reason_code: null,
         updated_at: now,
       })
       .where('id', '=', cur.attendee_id)

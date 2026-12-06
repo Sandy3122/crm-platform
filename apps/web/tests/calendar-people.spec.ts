@@ -98,6 +98,8 @@ async function openSheet(
   return { page, server, list, sheet };
 }
 
+/** Chooses a radio by pressing its label (the round mark sits over the hidden input, so the input itself is not clickable). */
+const pick = (scope: Locator, name: string) => scope.locator('label').filter({ hasText: new RegExp(`^${name}$`) }).click();
 const row = (sheet: Locator, n: number) => sheet.getByRole('listitem').filter({ hasText: `Test Contact ${n}` });
 const live = (sheet: Locator) => sheet.getByRole('status').filter({ hasText: /\S/ });
 /** React Aria announces a pressed pending button in a live log and removes it a moment later; when that button has left the page by then (Remove on the person who is now the last one) the leftover has no name, so axe waits for it to go. */
@@ -117,6 +119,10 @@ async function lastPersonRefused(browser: Browser, opts: PeopleOptions & { schem
   const other = set.server.detail.attendees[1];
   if (other) other.status = 'cancelled'; // removed elsewhere
   await set.sheet.getByRole('button', { name: 'Remove, Test Contact 1' }).click();
+  // M6-04a: Remove asks who cancelled first; the API then refuses the last person and the banner takes over
+  const ask = set.page.getByRole('alertdialog');
+  await pick(ask, 'Patient');
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(set.sheet.getByRole('alert')).toBeFocused();
   return set;
 }
@@ -198,13 +204,13 @@ const ACTIONS = [
   { name: 'Remove', path: 'cancel', done: 'Test Contact 1 removed from the booking', status: 'Removed', from: 'booked' as const },
 ];
 
-/** The two actions that ask first: attended moves the funnel and neither can be undone here. */
-const ASKS = ['Mark attended', 'Mark no-show'];
+/** The actions that ask first: attended and no-show move the funnel and cannot be undone here; Remove asks who cancelled (M6-04a). */
+const ASKS = ['Mark attended', 'Mark no-show', 'Remove'];
 const ask = (page: Page) => page.getByRole('alertdialog');
 
 test.describe('an action on a person', () => {
   for (const a of ACTIONS) {
-    test(`${a.name}: one POST to /attendees/{id}/${a.path} with no body and a key, the list and the block read again, announced`, async ({ browser }) => {
+    test(`${a.name}: one POST to /attendees/{id}/${a.path} with ${a.path === 'cancel' ? 'who cancelled' : 'no body'} and a key, the list and the block read again, announced`, async ({ browser }) => {
       const { page, server, sheet } = await openSheet(browser, [person(1, a.from), person(2, 'booked')]);
       const block = page.getByRole('button', { name: /Test group class, 10:00.*2 of 4/ });
       await expect(block).toBeVisible();
@@ -212,15 +218,22 @@ test.describe('an action on a person', () => {
       if (ASKS.includes(a.name)) {
         // these two ask first (DESIGN_SYSTEM.md): nothing is sent until the dialog's main button is pressed
         expect(server.calls, 'nothing is sent before the answer').toHaveLength(0);
+        if (a.path === 'cancel') {
+          // the choice is required: Remove with no answer sends nothing, then the answer is sent as a code
+          await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click();
+          expect(server.calls, 'nothing is sent without who cancelled').toHaveLength(0);
+          await pick(page.getByRole('alertdialog'), 'Patient');
+        }
         await page.getByRole('alertdialog').getByRole('button', { name: a.name, exact: true }).click();
       } else {
-        await expect(page.getByRole('alertdialog'), 'Confirm and Remove run at once').toHaveCount(0);
+        await expect(page.getByRole('alertdialog'), 'Confirm runs at once').toHaveCount(0);
       }
       await expect(live(sheet)).toHaveText(new RegExp(a.done));
       const call = only(server.calls);
       expect(call.action).toBe(a.path);
       expect(call.attendeeId).toBe(server.detail.attendees[0]?.id);
-      expect(call.body, 'nothing is sent in the body').toBeUndefined();
+      if (a.path === 'cancel') expect(call.body, 'who cancelled, as a code').toEqual({ reason_code: 'patient' });
+      else expect(call.body, 'nothing is sent in the body').toBeUndefined();
       expect(call.key).toMatch(KEY);
       expect(call.ifMatch).toBeNull();
       await expect(row(sheet, 1)).toContainText(a.status);
@@ -343,11 +356,12 @@ test.describe('refusals of an action', () => {
     await expect(form.getByLabel('Reason')).toBeFocused();
     expect(server.calls, 'nothing sent without a reason').toHaveLength(1);
     await form.getByLabel('Reason').fill('The family cannot come');
+    await pick(form, 'Patient');
     await form.getByRole('button', { name: 'Cancel booking' }).click();
     await expect.poll(() => server.calls.length).toBe(2);
     const call = server.calls[1] as Call;
     expect(call.action).toBe('cancel-booking');
-    expect(call.body).toEqual({ reason: 'The family cannot come' });
+    expect(call.body).toEqual({ reason: 'The family cannot come', reason_code: 'patient' });
     expect(call.key).toMatch(KEY);
     expect(call.key).not.toBe(server.calls[0]?.key);
     await expect(form).toHaveCount(0);
@@ -357,6 +371,26 @@ test.describe('refusals of an action', () => {
     await expect(sheet.getByText('Cancelled').first()).toBeVisible();
     await expect(live(sheet)).toHaveText(/Booking cancelled/);
     await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused();
+  });
+
+  // M6-04a: who cancelled is a required choice (patient or clinic) and travels as a code, never as text. One test: the
+  // choice is asked for, nothing is sent without it, and the POST carries the chosen code next to the reason.
+  test('the cancel form asks who cancelled, sends nothing without an answer, and posts the chosen code', async ({ browser }) => {
+    const { page, server, sheet } = await lastPersonRefused(browser);
+    await sheet.getByRole('alert').getByRole('button', { name: 'Cancel the booking instead' }).click();
+    const form = page.getByRole('dialog', { name: 'Cancel booking' });
+    const who = form.getByRole('radiogroup', { name: 'Who cancelled' });
+    await expect(who.getByRole('radio', { name: 'Patient' })).toBeVisible();
+    await expect(who.getByRole('radio', { name: 'Clinic' })).toBeVisible();
+    await form.getByLabel('Reason').fill('The family cannot come');
+    await form.getByRole('button', { name: 'Cancel booking' }).click(); // a reason, but nobody chosen
+    expect(server.calls, 'nothing is sent without the choice').toHaveLength(1);
+    await pick(form, 'Clinic');
+    await form.getByRole('button', { name: 'Cancel booking' }).click();
+    await expect.poll(() => server.calls.length).toBe(2);
+    const call = server.calls[1] as Call;
+    expect(call.action).toBe('cancel-booking');
+    expect(call.body).toEqual({ reason: 'The family cannot come', reason_code: 'clinic' });
   });
 
   test('the cancel form: "Keep booking" closes it and sends nothing; Escape too; a refusal shows in the form', async ({ browser }) => {
@@ -374,6 +408,7 @@ test.describe('refusals of an action', () => {
     await expect(sheet).toBeVisible();
     await sheet.getByRole('alert').getByRole('button', { name: 'Cancel the booking instead' }).click();
     await form.getByLabel('Reason').fill('Test reason');
+    await pick(form, 'Clinic');
     await form.getByRole('button', { name: 'Cancel booking' }).click();
     await expect(form.getByRole('alert')).toContainText('kept in another system');
     await expect(form.getByRole('alert')).toBeFocused();
@@ -784,6 +819,7 @@ test.describe('Remove is not offered when it can only fail; Cancel booking is in
     const form = page.getByRole('dialog', { name: 'Cancel booking' });
     await expect(form.getByLabel('Reason')).toBeFocused();
     await form.getByLabel('Reason').fill('Test reason');
+    await pick(form, 'Patient');
     await form.getByRole('button', { name: 'Cancel booking' }).click();
     await expect.poll(() => server.calls.length).toBe(1);
     expect(server.calls[0]?.action).toBe('cancel-booking');
@@ -981,6 +1017,17 @@ for (const [name, scheme, rtl] of [
       expect(await axe(page)).toEqual([]);
       await page.mouse.move(0, 0);
       await page.screenshot({ path: `${SHOTS}/calendar-people-overbook-${name}.png` });
+    });
+
+    test('the Remove dialog with "Choose who cancelled."', async ({ browser }) => {
+      const { page, sheet } = await openSheet(browser, [person(1, 'booked'), person(2, 'booked')], { scheme, rtl });
+      await sheet.getByRole('button', { name: 'Remove, Test Contact 1' }).click();
+      const ask = page.getByRole('alertdialog');
+      await ask.getByRole('button', { name: 'Remove', exact: true }).click(); // nobody chosen
+      await expect(ask.getByText('Choose who cancelled.', { exact: true })).toBeVisible();
+      expect(await axe(page)).toEqual([]);
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: `${SHOTS}/calendar-people-remove-${name}.png` });
     });
 
     test('the cancel form open', async ({ browser }) => {

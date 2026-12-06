@@ -28,10 +28,16 @@ function useRefusal() {
   return { last, keep };
 }
 
-/** Confirm, mark attended, mark no-show, or take one person off the booking. Nothing is sent in the body. */
+/** Who cancelled, as the API's code. `rebooked` is set by the platform only and is never offered. */
+export type CancelCode = components['schemas']['BookingCancel']['reason_code'] & string;
+
+/** Confirm, mark attended, mark no-show (nothing in the body), or take one person off the booking (who cancelled). */
 export function useAttendeeAction(bookingId: string) {
   const { last, keep } = useRefusal();
-  const write = useWrite<{ id: string; attendeeId: string; action: AttendeeAction }, Attendance>({
+  const write = useWrite<
+    { id: string; attendeeId: string; action: AttendeeAction; reasonCode?: CancelCode },
+    Attendance
+  >({
     resource: 'bookings',
     precondition: 'none',
     place: () => null,
@@ -49,7 +55,12 @@ export function useAttendeeAction(bookingId: string) {
         case 'no_show':
           return keep(await api().POST('/v1/bookings/{id}/attendees/{attendeeId}/no-show', { params }));
         case 'cancel':
-          return keep(await api().POST('/v1/bookings/{id}/attendees/{attendeeId}/cancel', { params }));
+          return keep(
+            await api().POST('/v1/bookings/{id}/attendees/{attendeeId}/cancel', {
+              params,
+              body: body.reasonCode ? { reason_code: body.reasonCode } : undefined,
+            }),
+          );
       }
     },
   });
@@ -76,10 +87,10 @@ export function useAddAttendee(bookingId: string) {
   return { write, refusal: last };
 }
 
-/** Cancel the booking, with the reason (1 to 300 characters). */
+/** Cancel the booking, with the reason (1 to 300 characters) and who cancelled. */
 export function useCancelBooking(bookingId: string) {
   const { last, keep } = useRefusal();
-  const write = useWrite<{ id: string; reason: string }, Booking>({
+  const write = useWrite<{ id: string; reason: string; reasonCode: CancelCode }, Booking>({
     resource: 'bookings',
     precondition: 'none',
     place: () => null,
@@ -88,7 +99,7 @@ export function useCancelBooking(bookingId: string) {
       return keep(
         await api().POST('/v1/bookings/{id}/cancel', {
           params: { path: { id: bookingId }, header: { 'Idempotency-Key': headers.idempotencyKey } },
-          body: { reason: body.reason },
+          body: { reason: body.reason, reason_code: body.reasonCode },
         }),
       );
     },

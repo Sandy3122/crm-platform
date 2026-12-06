@@ -1,9 +1,10 @@
 // The People section of the booking sheet (M2-10 read, M2-12 write): who is on the booking, and what can be done with
 // each person, by their status. A booked person is offered Confirm, Mark attended, Mark no-show and Remove; a
 // confirmed one the last three; a person marked attended, marked no-show or removed none. Each is a button on the row,
-// never a menu. Confirm and Remove run at once (Remove is undone by adding the person again). Mark attended and Mark
-// no-show ask first (M3-13, DESIGN_SYSTEM.md "Confirming an action"): attended moves the funnel and neither can be
-// undone here, so the shared confirm dialog names the person and the action, and its safe button has the focus.
+// never a menu. Confirm runs at once. Remove asks who cancelled (patient or clinic, M6-04a; it is undone by adding the
+// person again). Mark attended and Mark no-show ask first (M3-13, DESIGN_SYSTEM.md "Confirming an action"): attended
+// moves the funnel and neither can be undone here, so the shared confirm dialog names the person and the action, and
+// its safe button has the focus.
 //
 // After a press the booking is read again (attendees, and the calendar's block with its "n of capacity"), a screen
 // reader hears the result in the sheet's own live region, and focus goes to the person's next action, or to their row
@@ -37,8 +38,9 @@ import {
   isLastAttendee,
   RESULT_STATUS,
 } from './attendee-rules';
-import { refusalText, useAttendeeAction } from './attendee-writes';
+import { type CancelCode, refusalText, useAttendeeAction } from './attendee-writes';
 import type { BookingDetail } from './data';
+import { cancelledByWord, WhoCancelled, whoRequired } from './who-cancelled';
 import { attendeeStatusWord, bookingWord } from './words';
 
 /** How many people are named; the rest are counted. */
@@ -88,6 +90,7 @@ function Row({
   }
   const actions = editable ? actionsFor(attendee.status, sole) : [];
   const called = name ?? hidden();
+  const cancelledBy = removed ? cancelledByWord(attendee.cancel_reason_code) : null;
   return (
     <li
       ref={rowRef}
@@ -104,6 +107,9 @@ function Row({
           {attendeeStatusWord(attendee.status, !editable)}
         </span>
       </div>
+      {cancelledBy ? (
+        <p className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">{cancelledBy}</p>
+      ) : null}
       {actions.length > 0 ? (
         <div className="flex flex-wrap gap-2.5">
           {actions.map((action) => (
@@ -155,6 +161,11 @@ export function People({
   const [showAll, setShowAll] = useState(false);
   /** the person and action waiting for a yes (Mark attended, Mark no-show) */
   const [ask, setAsk] = useState<{ attendee: Attendee; action: AttendeeAction; name: string } | null>(null);
+  /** Remove: who cancelled (a required choice), and the message when it is missing */
+  const [who, setWho] = useState<CancelCode | null>(null);
+  const [whoError, setWhoError] = useState<string | null>(null);
+  const [whoChecks, setWhoChecks] = useState(0);
+  const [bannerFocus, setBannerFocus] = useState(false);
   const asking = useRef(false);
   asking.current = ask !== null;
   const lastAsked = useRef<string | null>(null);
@@ -196,6 +207,18 @@ export function People({
     if (write.failures > 0 && !asking.current) bannerRef.current?.focus();
   }, [write.failures]);
 
+  // the dialog has closed on a refusal: the banner takes focus once the dialog's own focus return is done. The
+  // setTimeout is on purpose: the dialog returns focus to its opener in its own cleanup after this effect, so focusing
+  // the banner at once would be undone; one task later it wins.
+  useEffect(() => {
+    if (!bannerFocus || ask) return;
+    const id = window.setTimeout(() => {
+      bannerRef.current?.focus();
+      setBannerFocus(false);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [bannerFocus, ask]);
+
   // "the last person" no longer holds once someone else is on the booking: the banner goes away
   useEffect(() => {
     if (active > 1 && isLastAttendee(refusal.current)) resetRef.current();
@@ -218,8 +241,8 @@ export function People({
     if (showAll && firstExtra) rows.current.get(firstExtra)?.focus();
   }, [showAll, firstExtra]);
 
-  const act = async (attendee: Attendee, action: AttendeeAction, name: string) => {
-    const done = await write.submit({ id: bookingId, attendeeId: attendee.id, action });
+  const act = async (attendee: Attendee, action: AttendeeAction, name: string, reasonCode?: CancelCode) => {
+    const done = await write.submit({ id: bookingId, attendeeId: attendee.id, action, reasonCode });
     if (!done) {
       // the person's state moved on elsewhere (someone else marked or removed them): read the booking again, so the buttons are the real ones
       if (
@@ -234,11 +257,13 @@ export function People({
     return true;
   };
 
-  /** The two actions that ask first; the others run at once. */
+  /** Mark attended, Mark no-show and Remove ask first; Confirm runs at once. */
   const press = (attendee: Attendee, action: AttendeeAction, name: string) => {
-    if (action === 'attended' || action === 'no_show') {
+    if (action === 'attended' || action === 'no_show' || action === 'cancel') {
       lastAsked.current = attendee.id;
       write.reset();
+      setWho(null);
+      setWhoError(null);
       setAsk({ attendee, action, name });
       return;
     }
@@ -308,20 +333,30 @@ export function People({
           setAsk(null);
         }}
         title={
-          ask?.action === 'no_show'
-            ? t('calendar.people.confirmNoShow.title', 'Mark {name} as no-show?', { name: ask.name })
-            : t('calendar.people.confirmAttended.title', 'Mark {name} as attended?', {
-                name: ask?.name ?? '',
-              })
+          ask?.action === 'cancel'
+            ? t('calendar.people.confirmRemove.title', 'Remove {name}?', { name: ask.name })
+            : ask?.action === 'no_show'
+              ? t('calendar.people.confirmNoShow.title', 'Mark {name} as no-show?', { name: ask.name })
+              : t('calendar.people.confirmAttended.title', 'Mark {name} as attended?', {
+                  name: ask?.name ?? '',
+                })
         }
         description={
-          ask?.action === 'no_show'
-            ? t('calendar.people.confirmNoShow.description', 'This cannot be undone here.')
-            : t(
-                'calendar.people.confirmAttended.description',
-                'If the person has an open {lead}, it moves to the next stage. This cannot be undone here.',
-                { lead: lower(entityLabel('inquiry', 'one')) },
+          ask?.action === 'cancel'
+            ? t(
+                'calendar.people.confirmRemove.description',
+                'They are taken off the {booking}. You can add them again.',
+                {
+                  booking: lower(word),
+                },
               )
+            : ask?.action === 'no_show'
+              ? t('calendar.people.confirmNoShow.description', 'This cannot be undone here.')
+              : t(
+                  'calendar.people.confirmAttended.description',
+                  'If the person has an open {lead}, it moves to the next stage. This cannot be undone here.',
+                  { lead: lower(entityLabel('inquiry', 'one')) },
+                )
         }
         confirmLabel={ask ? actionLabel(ask.action) : ''}
         pendingLabel={t('calendar.people.saving', 'Saving…')}
@@ -330,13 +365,40 @@ export function People({
         fallbackFocus={() =>
           (lastAsked.current ? (rows.current.get(lastAsked.current) ?? null) : null) ?? addRef.current
         }
+        checks={whoChecks}
         onConfirm={() => {
           if (!ask) return;
-          void act(ask.attendee, ask.action, ask.name).then((done) => {
+          if (ask.action === 'cancel' && !who) {
+            setWhoError(whoRequired());
+            setWhoChecks((n) => n + 1);
+            return;
+          }
+          void act(
+            ask.attendee,
+            ask.action,
+            ask.name,
+            ask.action === 'cancel' ? (who ?? undefined) : undefined,
+          ).then((done) => {
             if (done) setAsk(null);
+            else if (isLastAttendee(refusal.current)) {
+              // the last person: the dialog gives way to the banner, which offers "Cancel the booking instead"
+              setAsk(null);
+              setBannerFocus(true);
+            }
           });
         }}
-      />
+      >
+        {ask?.action === 'cancel' ? (
+          <WhoCancelled
+            value={who}
+            error={whoError}
+            onChange={(code) => {
+              setWho(code);
+              setWhoError(null);
+            }}
+          />
+        ) : null}
+      </ConfirmDialog>
       <AddPersonDialog
         open={addOpen}
         bookingId={bookingId}

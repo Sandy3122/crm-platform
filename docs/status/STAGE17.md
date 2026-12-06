@@ -73,6 +73,15 @@ axe case that timed out under load before.
 
 **The pending migration now carries one more block.** `migrations/current.sql` becomes 000046 and holds M6-10's Contact tags, M6-12's notification types, M7-15's `rollup_served`, M6-02's `work_item.deliver_location_id` and now M7-16's three views. It is still the owner's `npm run db:commit`, and `main` is not deployable until then. The M7-16 block needs its own `migration-reviewer` pass before that commit, because it was added after the reviewer's COMMIT verdict on the earlier blocks.
 
+**2026-12-06 (`/orchestrate`, owner: "all implementation till M8").** PR #141 merged with migration 000046 committed
+(owner approved). Backlog approved by the owner (order in `docs/build/TASKS-M6.md` under M6-04; one plan sign-off and
+`db:commit` on a clean review, for this backlog only). Built and reviewed the same day, each on its own branch and pull
+request, none merged yet because GitHub Actions is down and a full local `npm run ci` could not run while five agents
+shared the test database: M6-04a (attendee cancellation reason, migration 000047 committed), M6-04c guards (PR #144),
+M6-04e Contact and Task triggers with enforced trigger guards (PR #145), M7-12 breakdown ETag/304 and 503 (PR #142),
+M8 gaps 2 and 5 (PR #143). Still open: M6-04b and M6-04d (migrations), M7-15 ad names and the custom-field view,
+M8 gaps 3 and 7, the closes M6-19, M6-21, M7-17, M8-12, and the milestone releases.
+
 **Active task file: `docs/build/TASKS-M6.md`** (M6 Workflows and templates; plan approved by the owner 2026-11-28;
 PADR-082 drafted the same day (`05f` §16, PROPOSED). M5 is done (merged, `prod` not released); its history is
 below. **M6-02 (the A2-F delivery fence) built PARTIAL on `m6-slice-a-foundation` 2026-11-28:** the Membership
