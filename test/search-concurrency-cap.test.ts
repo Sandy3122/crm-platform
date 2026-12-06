@@ -21,6 +21,7 @@ import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS, ProblemError } from '../src/platform/http/problems.ts';
 import { MAX_CONCURRENT_SEARCHES_PER_TENANT, RateLimiter } from '../src/platform/http/rate-limit.ts';
+import { DEFAULT_SEARCH_PER_USER_PER_MINUTE } from '../src/platform/limits/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
@@ -171,7 +172,6 @@ describe('the per-tenant concurrent-search cap over HTTP', () => {
     api = await startApi(t.db, httpClock, {
       registry,
       permissions,
-      rateLimit: { searchPerUserPerMinute: 10_000 }, // out of the way: this is about the concurrency cap
       configure: (server) => {
         registerContactRoutes(server.app, server.pipeline, {
           clock: httpClock,
@@ -186,6 +186,11 @@ describe('the per-tenant concurrent-search cap over HTTP', () => {
       },
     });
     A = await makeTenant(t.db, 'Cap over HTTP', 'AE');
+    // The per-minute bucket cannot be raised from here: `searchPerUserPerMinute` is the limiter's own option and
+    // not part of the server's rate-limit config, so the default of 60 a minute applies. The four tests below make
+    // 24 searches as one user, and the clock never advances, so they all fall in one window and stay well under
+    // it - but a new round would not, which is why `searchesMade` is counted and asserted at the end.
+
     session = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, httpClock.now(), [
       'contacts.view',
       'locations.view',
@@ -196,12 +201,15 @@ describe('the per-tenant concurrent-search cap over HTTP', () => {
     await t?.dispose();
   });
 
-  const search = () =>
-    fetch(`${api.base}/v1/search`, {
+  let searchesMade = 0;
+  const search = () => {
+    searchesMade += 1;
+    return fetch(`${api.base}/v1/search`, {
       method: 'POST',
       ...withSession(session, { 'content-type': 'application/json' }),
       body: JSON.stringify({ entity_type: 'contact', name: 'nobodyhere' }),
     });
+  };
 
   /** Holds the table every search reads, so a search that starts cannot finish until `release` is called. */
   async function holdSearchTable() {
@@ -271,4 +279,8 @@ describe('the per-tenant concurrent-search cap over HTTP', () => {
     // nothing is stuck: four failures released four slots, so a whole clinic is not locked out of searching
     expect((await search()).status).toBe(200);
   }, 60_000);
+
+  it('these tests stay inside the per-minute bucket, so no 429 above came from the wrong limit', () => {
+    expect(searchesMade).toBeLessThan(DEFAULT_SEARCH_PER_USER_PER_MINUTE);
+  });
 });
