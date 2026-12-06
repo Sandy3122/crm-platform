@@ -11,6 +11,39 @@ Scope: `docs/knowledge/claude/10b_CRM_STAGE_STATUS_STAGE15-.md` "Stage 17". Proo
 2. **M7-16 is done** (the last M7 task that was both unblocked and buildable): revenue by first-touch source with unattributed revenue as its own row, the link-method split, and lifetime value by acquisition cohort. **Views only in the pending migration** - `rv_inquiry_attendee` gains `method` and `linked_at`, `rv_invoice_visit` gains `link_method` and `source_booking_id`, and `rv_contact_invoice` is new - so nothing is backfilled and a running release keeps reading the same columns. Two rollup kinds (`revenue_source`, `contact_ltv`), two routes, OpenAPI and types. **Both routes answer 403 rather than a report with the amounts removed**: these two are only about money, and a row with its amounts stripped would read as "no revenue from this source". While the owner's switch is off (PADR-087) every caller gets 403, which is what "build it behind the switch that is off" asks for. Evidence: A6.14 (6 tests through the real engine and a real rebuild), `test/reports-money-api.test.ts` (5), the view-column test in `test/inquiry-reporting.test.ts`. **Running the whole A6 file rather than the new block found two real gaps, both fixed**: an event about an Inquiry (`inquiry.linked`) mapped to no revenue cell, so money would have stayed in the unattributed row for good once staff linked a visit; and the cell a rebooked Booking LEAVES was looked up in the views, which no longer show it, so a stale number survived there. Known gaps named in the task file, not hidden: an invoice with no Booking reaches neither report (no visit, so no month and no Location), group-booking revenue is reported rather than divided (dividing it needs a rule from the owner), the cohort age is whole UTC months, and there is no screen.
 3. **Status files made to match git**: `docs/status/M2-CLOSE.md` and `docs/status/M3-CLOSE.md` had said "NOT merged into `main`" for three weeks, while `git log main --merges` shows pull request #81 for M2 (2026-11-14) and #82/#83 for M3 (2026-11-14/15), and both branches are retired to archive tags. Neither is released to `prod`, and M3's go-live readiness is unchanged.
 
+**2026-12-06, same branch: the three reviewers were run on that close-out work, and their findings are fixed.**
+The work above was written after M8's milestone review, so `isolation-auditor`, `migration-reviewer` and
+`ui-reviewer` were run on it. Nothing high; six findings were real and all are now closed, each with a test that
+fails without the fix. The detail is in `docs/build/TASKS-M8.md` (M8-12) and `docs/build/TASKS-M7.md` (M7-16);
+in short:
+1. **A privacy hole in the erasure review's own promise** (isolation M-1). `review_limited` counted visible TIERS,
+   but the health tier opens on `health_data.view` OR `clinical_record.view`, while each protected word is stored
+   under one of them. An eraser holding sensitive + health_data reached all three tiers, so the review list was
+   called complete, while every clinical note naming the person stayed invisible to them. It now counts the text
+   PERMISSIONS the words are stored under.
+2. **A money bug in a view added yesterday** (migration L1). `rv_contact_invoice` counted a CANCELLED Attendee, so
+   a single patient's invoice was reported as unattributed group revenue. A `no_show` is still counted: the
+   appointment and the money were theirs.
+3. **The migration's lock order** (migration M1): the view replaces now run first, while the transaction holds
+   nothing, and `platform.work_item` stays last.
+4. **A browser-proved privacy defect in the staff UI.** `queryClient.clear()` empties the cache but tells no screen
+   that is already drawn: a second tab went on showing an erased person's name and phone until somebody navigated.
+   The erasure now drops what nobody watches, cancels what the screens on display have in flight (a read that left
+   before the erasure would otherwise land the erased name afterwards, and nothing would read again for 30 s) and
+   asks those screens to read again. Not `resetQueries()`: that blanks the screen and unmounts open sheets.
+5. **Three A1 report-route cases could not fail** (isolation M-2, M-3): `/lost-reasons`, `/workflows` and `/queues`
+   answered tenant A an empty list, and an empty answer contains no leak; and the coverage list was built with a
+   regular expression over one route file, so it never knew the three report routes the modules register. The list
+   now comes from `api/openapi.yaml` (16 paths), every route asserts tenant A's own marker, and each answer is
+   compared against the one A got before tenant B had any data at all. A planted leak fails 12 of 12 routes.
+6. **The search cap had no test where searches really overlap** (isolation L-3, and PADR-057 requires one). Four
+   searches are now held in flight by an ACCESS EXCLUSIVE lock on `platform.search_entry`, the fifth is 429, three
+   rounds, and the failing path is covered too (the four time out and their slots still come back).
+
+Written down honestly rather than fixed (isolation L-2): the 4-per-tenant search cap is per API COPY, so with N
+copies one tenant can have 4 x N searches against the one database. It stops one clinic draining a single copy's
+pool; it is not database-wide admission control, and a shared counter waits for a measured trigger under PADR-053.
+
 **The pending migration now carries one more block.** `migrations/current.sql` becomes 000046 and holds M6-10's Contact tags, M6-12's notification types, M7-15's `rollup_served`, M6-02's `work_item.deliver_location_id` and now M7-16's three views. It is still the owner's `npm run db:commit`, and `main` is not deployable until then. The M7-16 block needs its own `migration-reviewer` pass before that commit, because it was added after the reviewer's COMMIT verdict on the earlier blocks.
 
 **Active task file: `docs/build/TASKS-M6.md`** (M6 Workflows and templates; plan approved by the owner 2026-11-28;

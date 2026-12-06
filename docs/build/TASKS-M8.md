@@ -157,6 +157,32 @@ checks named below. Ten mutations were run; each killed a named test.
 | low: the held search records no telemetry | `held` added to `SEARCH_QUERY_KINDS` (a fixed code, so no caller's text can reach a label through it) and the held route shares the ONE telemetry, in `compose.ts` and in the tests. | `test/search-suggest-rate.test.ts`: `kind=held,result=1-9` and `kind=held,outcome=ok`, with no search text in the metric. Mutations: the route recording nothing, and `held` not being a fixed label - two fails. |
 | low: the web erase cleared only `['contacts', id]` | `forgetCachedRecords()`: every cached answer goes, in this tab and in the others, because an erased person's name can be in any of them (the Leads list, a thread, a search page, a report's drill-down). The session and the registered stores stay - an erasure is not a sign-out, and one of those stores is the review list the screen is about to show. | `apps/web/src/api/clear.test.ts` (2 new). Mutations: clearing nothing, and the other tab signing out on an erasure - two fails. |
 
+**The three reviewers run on the close-out itself (2026-12-06).** `isolation-auditor`, `migration-reviewer` and
+`ui-reviewer` were run on the work in the table above, because that work was written after the milestone review.
+Nothing high. What they found and what was done:
+
+| Finding | What was wrong | What was done |
+|---|---|---|
+| isolation M-1, medium | `review_limited` counted TIERS, but the health tier opens on `health_data.view` OR `clinical_record.view`, while each protected word is stored under ONE of them. An eraser holding sensitive + health_data reached all three tiers, so the list was called complete, while every clinical note naming the person stayed invisible to them. | `src/platform/search/index.ts` counts the text PERMISSIONS the words are stored under, not the tiers. `test/search-held-api.test.ts`: both mirror cases; the test fails on the old condition. |
+| isolation M-2, medium | Three A1 route cases could not fail: `/lost-reasons`, `/workflows` and `/queues` answered tenant A an empty list, and an empty answer contains no leak. | `test/proofs/a1-m7-routes.test.ts`: per-kind dimensions (`reason:<key>` for `inquiry_lost`), workflow runs and dead work items seeded, `integrations.view` in the catalogue, A's own marker asserted per route, and every answer compared against the one A got before B had any data. Five mutations, each killing the right case; a planted leak fails 12 of 12 routes. |
+| isolation M-3, medium | The coverage list was built with a regular expression over one route file, so it never knew the three report routes the modules register. | The list is read from `api/openapi.yaml` (16 paths). Each path is either checked in the proof or named with the file that holds its case, and the proof opens that file. |
+| isolation L-3, low | The cap had the limiter's own rules and a source check, but no test where searches really overlap (PADR-057). | `test/search-concurrency-cap.test.ts`: four searches held in flight by an ACCESS EXCLUSIVE lock on `platform.search_entry`, the fifth 429, three rounds, plus the failing path (the four time out and their slots still come back). Mutations: no `release()`, and a cap of 100 - both fail. |
+| isolation L-4, low | The portfolio case checked only the list of tenant ids. | B's markers are now checked in the whole body and inside each per-tenant entry, both ways round. |
+| isolation L-2, low | The cap's limit was not written down. | Below. |
+| migration M1, medium | Lock order: the view replaces could WAIT behind a report reader while the transaction already held locks. | `migrations/current.sql`: the view block runs first, with a LOCK ORDER comment; `platform.work_item` stays last. |
+| migration L1, low | `rv_contact_invoice` counted a CANCELLED Attendee, so one patient's invoice became unattributed group revenue. | The lateral excludes `status = 'cancelled'`; a `no_show` is still counted (the appointment and the money were theirs). `test/proofs/a6-reporting.test.ts`: a money test that fails on the old view. |
+| migration M2, low | The new Contact-level invoice view had no cross-tenant test. | Added to A6's isolation list: it is a new read of tenant data and reaches `booking_attendee` through a lateral join. |
+| ui, browser-proved | `queryClient.clear()` empties the cache but tells no screen already drawn: a second tab went on showing an erased person's name and phone until somebody navigated. | `apps/web/src/api/clear.ts`: drop what nobody watches, cancel what the screens on display have in flight (a read that left before the erasure would otherwise land the name afterwards and nothing would read again), then refetch. Not `resetQueries()`: that blanks the screen and unmounts open sheets. Four unit tests and one browser test (two tabs in one context); four mutations, the `clear()` one failing both. |
+| ui, review screen | The limited note asked for a review nobody else can run; an empty list claimed nothing mentions the person when the reader saw only part of it; focus landed on `<body>` after an erase; "Done reviewing" was described only by its heading. | New wording naming the one useful action, a second key `settings.erasure.noneLimited`, focus to the page heading on arrival, and `aria-describedby` covering the notes. |
+
+**The cap's real limit, written down plainly (isolation L-2).** `MAX_CONCURRENT_SEARCHES_PER_TENANT = 4` is per API
+COPY and is deliberately not divided by `copies`, because the pool each slot protects is that copy's own. So with
+N copies one tenant can have 4 x N searches against the one database at the same moment: at two copies, eight. The
+cap stops one clinic from draining a single copy's pool; it is not a database-wide admission control and must not
+be described as one. A database-wide limit needs a shared counter (PgBouncer or Redis), which PADR-053 and the
+"scale features only on measured triggers" rule leave until a measured trigger exists. Nothing measured so far
+asks for it: the route p95 above is 1.5 s to 2.6 s against a 4 s budget, on one copy.
+
 Still open on M8-12 after this, and none of it is code: a Lead's Location lags a Contact move until the hourly
 rebuild (accepted, gap 2); rows written before 000037 have an empty `name_text` until the startup rebuild has run
 (expected); the clinic's review of `SEARCH-VARIANT-SEED.md`; B8 at 3x peak and the word-character proof on the
