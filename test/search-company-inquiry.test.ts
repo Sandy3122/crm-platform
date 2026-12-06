@@ -360,6 +360,27 @@ describe('Leads', () => {
     expect(await found(adminB, { entity_type: 'inquiry', name: 'sunmoor' })).toEqual([]);
   });
 
+  it('a Contact move alone (same name) puts its new Location on the Lead row at once (M8 gap 2)', async () => {
+    const p = await person(A, 'Stayname Orrick', loc1);
+    const i = await lead(A, p.id, loc1);
+    const atLoc2 = await member(['inquiries.view', 'contacts.view'], loc2);
+    clock.advance(60_000);
+    await run(A, (c) =>
+      updateContact(c as ContactCtx, p.id, { locationId: loc2 }, { changeHooks: [inquiryContactChangeHook] }),
+    );
+    const marker = await t.db.withTenant(A.tenantId, async (tx) =>
+      (
+        await sql<{ field_values: string[] }>`select field_values from platform.search_entry
+          where entity_type = 'inquiry' and record_id = ${i.id}`.execute(tx.db)
+      ).rows.flatMap((r) => r.field_values),
+    );
+    expect(marker).toEqual([`contact_location=${loc2}`]);
+    expect(await t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500))).not.toContain(i.id);
+    // the Lead stays at loc1, so the loc2 caller still lacks inquiries.view there; the admin finds it by the same name
+    expect(await found(atLoc2, { entity_type: 'inquiry', name: 'stayname' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'stayname' })).toEqual([i.id]);
+  });
+
   it('a Lead of a held Contact is absent from the ordinary search', async () => {
     const p = await person(A, 'Heldrin Oskarby', loc1);
     const i = await lead(A, p.id, loc1);
