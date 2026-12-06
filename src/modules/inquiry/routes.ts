@@ -293,7 +293,8 @@ export function registerInquiryRoutes(
   const { clock, registry, permissions } = deps;
   // checked now: a template range outside the platform bounds stops the start
   const inactivity = deps.inactivity ?? inactivityConfig();
-  const breakdownTimeout = `${Math.max(1, Math.floor(deps.breakdownTimeoutMs ?? 10_000))}ms`;
+  // capped at 10 s: the option can only ever lower the limit, never raise or remove it
+  const breakdownTimeout = `${Math.min(10_000, Math.max(1, Math.floor(deps.breakdownTimeoutMs ?? 10_000)))}ms`;
 
   const actorOf = (req: FastifyRequest, p: PipelineContext) => ({
     actorType: p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
