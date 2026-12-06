@@ -8,6 +8,7 @@ import { isMembershipActive } from '../identity/index.ts';
 import {
   type ClaimedItem,
   FencedOut,
+  FenceRequired,
   type Outcome,
   type Pool,
   type WorkContext,
@@ -36,6 +37,13 @@ export interface EnqueueInput {
   dropAfter?: Date;
   membershipId?: string;
   /**
+   * The Location whose scope the ROUTE checked when the person started this work (PADR-074 Decision 3). Give it
+   * whenever the route's own permission check was Location-scoped, so the delivery fence can re-ask the same
+   * question it answered. Left out means tenant-wide, which is what every item written before this column
+   * existed means too.
+   */
+  deliverLocationId?: string;
+  /**
    * With a dedupe key: when a ready item with the key already exists, keep the EARLIER of the two `notBefore` times
    * instead of ignoring the new one. For self-arming maintenance work whose next due time can only get sooner.
    */
@@ -59,10 +67,11 @@ export async function enqueue(
   const r = await sql<{ id: string }>`
     insert into platform.work_item
       (kind, pool, priority, ordering_key, dedupe_key, runs_in_maintenance, runs_when_suspended,
-       not_before, drop_after, ref_type, ref_id, membership_id, correlation_id)
+       not_before, drop_after, ref_type, ref_id, membership_id, deliver_location_id, correlation_id)
     values (${k.name}, ${k.pool}, ${k.priority}, ${input.orderingKey ?? null}, ${input.dedupeKey ?? null},
             ${k.pause.maintenance === 'run'}, ${k.pause.suspended === 'run'}, ${notBefore}, ${dropAfter},
-            ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null}, ${input.correlationId})
+            ${input.refType ?? null}, ${input.refId ?? null}, ${input.membershipId ?? null},
+            ${input.deliverLocationId ?? null}, ${input.correlationId})
     on conflict (tenant_id, kind, dedupe_key) where state = 'ready' and dedupe_key is not null
     ${
       input.keepEarliest
@@ -222,7 +231,13 @@ export async function claim(db: Database, o: ClaimOptions): Promise<ClaimedItem[
  * (`createAccess(...).can`) bound to that deployment's permission catalogue, so the work queue never reads roles or
  * grants itself. Not wired, a kind that declares `deliverPermission` withholds its result rather than delivering it.
  */
-export type PermissionAtFence = (tx: TenantTx, membershipId: string, permission: string) => Promise<boolean>;
+export type PermissionAtFence = (
+  tx: TenantTx,
+  membershipId: string,
+  permission: string,
+  /** the Location the route checked, or null for a tenant-wide check (PADR-074 Decision 3) */
+  locationId: string | null,
+) => Promise<boolean>;
 
 export interface WorkerPoolOptions {
   pool: Pool;
@@ -359,6 +374,9 @@ export class WorkerPool {
       details: () => this.#details(item),
       inTenant: (fn) => this.#db.withTenant(item.tenantId, fn),
       completeIn: async (tx) => {
+        // A kind that declares deliverPermission asked for the fence; it does not get to go around it
+        // (PADR-074 Decision 3). Thrown before anything is written, so the handler's transaction rolls back.
+        if (kind.deliverPermission !== undefined) throw new FenceRequired(kind.name);
         const r = await tx.db
           .updateTable('platform.work_item')
           .set({ state: 'done', finished_at: this.#clock.now(), lease_until: null, last_error_code: null })
@@ -376,7 +394,7 @@ export class WorkerPool {
         // item, or it is no longer 'claimed') throws here, so a stale worker never hands anything over.
         const locked = await tx.db
           .selectFrom('platform.work_item')
-          .select('membership_id')
+          .select(['membership_id', 'deliver_location_id'])
           .where('id', '=', item.id)
           .where('attempt', '=', item.attempt)
           .where('state', '=', 'claimed')
@@ -400,7 +418,9 @@ export class WorkerPool {
           if (this.#o.holdsPermission === undefined) {
             permissionOk = false;
             withheldBecause = 'permission_check_missing';
-          } else if (!(await this.#o.holdsPermission(tx, locked.membership_id, permission))) {
+          } else if (
+            !(await this.#o.holdsPermission(tx, locked.membership_id, permission, locked.deliver_location_id))
+          ) {
             permissionOk = false;
             withheldBecause = 'permission_removed';
           }
@@ -420,6 +440,10 @@ export class WorkerPool {
         } else {
           // Nothing is handed over: `deliver()` is never called. The item still ends with its work
           // recorded (PADR-074 Decision 3): terminal state `withheld`, audited `membership_removed`.
+          // Before that, the result itself goes (Decision 3, last part): a report or file the handler
+          // built must not outlive the fence that refused to hand it over. Same transaction, same locks,
+          // so it is deleted exactly when the withholding is recorded, or not at all.
+          if (kind.deleteWithheldResult !== undefined) await kind.deleteWithheldResult(tx, item);
           const u = await tx.db
             .updateTable('platform.work_item')
             .set({
@@ -473,12 +497,24 @@ export class WorkerPool {
         this.#o.onOutcome?.(item, { status: 'fenced' });
         return;
       }
-      const code = ac.signal.aborted ? 'timeout' : ((e as { code?: string }).code ?? 'handler_error');
-      outcome = { status: 'retry', errorCode: code };
+      if (e instanceof FenceRequired) {
+        // A code defect: retrying runs the same wrong path again, so it goes straight to the
+        // dead-letter owner instead of looping (PADR-074 Decision 3).
+        outcome = { status: 'dead', errorCode: e.code };
+      } else {
+        const code = ac.signal.aborted ? 'timeout' : ((e as { code?: string }).code ?? 'handler_error');
+        outcome = { status: 'retry', errorCode: code };
+      }
     } finally {
       clearTimeout(timer);
     }
     if (this.#abandoned) return; // the process "died": nothing is recorded
+    if (outcome.status === 'done' && !completed && kind.deliverPermission !== undefined) {
+      // The handler of a declaring kind returned done without going through the fence at all (it called
+      // neither completeIn, which now refuses, nor deliverIn). The permission was never re-checked, so this
+      // is not a delivery we can record as done: dead, for the dead-letter owner (PADR-074 Decision 3).
+      outcome = { status: 'dead', errorCode: 'fence_bypassed' };
+    }
     if (outcome.status === 'done' && completed) {
       // The handler's own return value is always {status: 'done'}; completedAs carries what
       // completeIn/deliverIn actually recorded, so a withheld result is not reported as delivered.
@@ -508,6 +544,20 @@ export class WorkerPool {
     const now = this.#clock.now();
     let deadCode: string | undefined;
     const fenced = await this.#db.withTenant(item.tenantId, async (tx) => {
+      // PADR-074 Decision 3: a withheld result is deleted. `deliverIn` does that for the result it refuses to hand
+      // over, but an item can reach a terminal state WITHOUT ever reaching the fence - dropped before its handler
+      // ran (a removed Membership, an expired drop_after), dead after its retries, or the two fence-bypass codes -
+      // and the result an earlier attempt built would then outlive every one of those. So the deleter runs for
+      // every terminal state that is not a delivery (isolation-auditor, 2026-12-05, medium M1).
+      //
+      // A throw here rolls this recording back with it: the item stays claimed, its lease expires and it is tried
+      // again. That is deliberate and it is the same direction the fence takes - a result that cannot be deleted
+      // must not be written off as finished - but it means a deleter that ALWAYS throws keeps the item out of a
+      // terminal state. Its dead-letter owner sees the item sitting there, which is the right place for it.
+      const terminalWithoutDelivery =
+        outcome.status === 'withheld' || outcome.status === 'dropped' || outcome.status === 'dead';
+      if (terminalWithoutDelivery && kind.deleteWithheldResult !== undefined)
+        await kind.deleteWithheldResult(tx, item);
       let set: Updateable<WorkItemTable>;
       switch (outcome.status) {
         case 'done':

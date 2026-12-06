@@ -509,9 +509,9 @@ export interface Engine {
    * Is the step that handed this send off (a pool-a action, PADR-082 point 6) still worth running, right before the
    * provider is called? `key` is the step's execution key. The timer checked the step's guards when it handed the send
    * off; pool a may run it much later (a held pool, a retry delay), by which time the visit may be cancelled, rebooked
-   * or moved. False: the guards of the step no longer hold, or the anchor it was made for has moved, or the booking
-   * is held as missing; the send is then dropped, never sent. A key that is not a workflow step's answers true (the
-   * send is not a workflow's to judge).
+   * or moved. False: the guards of the step no longer hold; the send is then dropped, never sent. `'held'`: the
+   * booking is held by a sync attention item — the send waits and asks again, and its own `drop_after` stops it
+   * being sent late. A key that is not a workflow step's answers true (the send is not a workflow's to judge).
    */
   stepStillValid(tx: TenantTx, key: string): Promise<boolean | 'visit_moved' | 'held'>;
 }
@@ -1297,7 +1297,13 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const startsAt = ISO((await bookingOf(tx, run.entity_id)).startsAt);
       if ((anchorIso !== '-' && startsAt !== anchorIso) || (visitIso !== undefined && startsAt !== visitIso))
         return 'visit_moved';
-      if (await attentionHeld(tx, run.entity_id)) return false;
+      // A sync attention item on this booking HOLDS the send; it does not kill it (independent review of M6-06,
+      // 2026-12-05). `false` here dropped the message for good, with no Task and no alert, and the run was already
+      // `completed`, so nothing tried again: a transient `missing` from a Unite poll, or an `operation_unknown`
+      // from one of our own writes, meant a patient silently never got their reminder. The timer treats the very
+      // same hold as a wait (`held_attention`), so pool a does too: it waits 15 minutes and looks again, and the
+      // item's own `drop_after` (the visit start) still stops it ever being sent late.
+      if (await attentionHeld(tx, run.entity_id)) return 'held';
     }
     return true;
   };

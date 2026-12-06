@@ -15,6 +15,7 @@ import {
   registerRetentionRoutes,
 } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -43,6 +44,7 @@ const registry = new WorkRegistry();
 const keys = fingerprintKeys(Buffer.alloc(32, 7));
 const permissions = registerContactPermissions(platformPermissions());
 const CONTACTS = ['locations.view', 'contacts.view', 'contacts.manage'];
+const logLines: string[] = [];
 
 const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
   components: { schemas: Record<string, Record<string, unknown>> };
@@ -80,6 +82,7 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
+    logSink: (line) => logLines.push(line),
     configure: (server) => {
       registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions });
       registerMergeRoutes(server.app, server.pipeline, { clock, registry });
@@ -159,6 +162,42 @@ describe('erasure over HTTP', () => {
     expect(list).not.toContain('Zyvrane');
 
     erasedId = id;
+  });
+
+  it('the erasure route writes no name, phone or e-mail of the erased person to a log line or an audit row', async () => {
+    // M8-12 review, low: there was a log-capture test for the held search and none for the erasure route. The
+    // erasure sweep is the one place that holds an erased person's NAME in memory on purpose, to find the free
+    // text that mentions them; if that name reached a log line, an audit row or a metric, the erasure would have
+    // left the very data it removed in the telemetry, which A7 and A11 forbid and which no later erasure can undo.
+    const words = ['Loggarth', 'Veilmonde', '0509998877', 'loggarth.veilmonde@example.invalid'];
+    const id = await contact(staffA, A, 'Loggarth Veilmonde');
+    expect(
+      (await post(staffA, `/v1/contacts/${id}`, {}, uuidv7())).status, // a write that will not be made: the id only
+    ).toBeGreaterThan(0);
+    const res = await post(records, `/v1/contacts/${id}/erasure`);
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(validate('ContactErasure', body), JSON.stringify(ajv.errors)).toBe(true);
+    // the answer itself carries ids and flags only, never the name it searched for
+    expect(JSON.stringify(body).toLowerCase()).not.toMatch(/loggarth|veilmonde|9998877/);
+    // a refused attempt on the same person too: a refusal is the other path that could name the person
+    expect((await post(managerNoView, `/v1/contacts/${id}/erasure`)).status).toBe(403);
+    // The capture is live: the server's own start line is in it. It has to be checked, because this route writes
+    // NO log line of its own on either path - and "no line contains the name" would otherwise pass just as well
+    // on a sink that was never connected. That the erasure logs nothing at all is the result, not a missing test.
+    expect(logLines.some((l) => l.includes('http.listening'))).toBe(true);
+    const lines = logLines.join('\n').toLowerCase();
+    for (const word of words) expect(lines, word).not.toContain(word.toLowerCase());
+    // and the audit rows the erasure wrote name the record, not the person
+    const audits = await t.db.withTenant(A.tenantId, async (tx) =>
+      JSON.stringify(
+        (
+          await sql<{ action: string; data: unknown }>`
+            select action, data from platform.audit_log order by id desc limit 50`.execute(tx.db)
+        ).rows,
+      ),
+    );
+    for (const word of words) expect(audits.toLowerCase(), word).not.toContain(word.toLowerCase());
   });
 
   it('refuses a held Contact (409 record_held) and needs retention_hold.view as well', async () => {

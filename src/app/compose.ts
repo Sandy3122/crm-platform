@@ -405,7 +405,11 @@ export function composeApi(deps: {
     telemetry: searchMetrics,
   });
   // POST /v1/search/held (M8-07): held Contacts, only for retention_hold.view, audited per use
-  registerContactHeldSearchRoutes(server.app, server.pipeline, { clock, limiter: server.limiter });
+  registerContactHeldSearchRoutes(server.app, server.pipeline, {
+    clock,
+    limiter: server.limiter,
+    telemetry: searchMetrics,
+  });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });
   // Inquiry commands emit business events (reporting, automations) and mark old rollup keys when an Inquiry moves

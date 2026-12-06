@@ -45,6 +45,10 @@ export interface WorkContext {
    * instead, which re-checks the Membership (and so stays correct even for a handler that was
    * already running when the Membership was removed — PADR-074). Plain `completeIn` is for internal
    * effects nobody is handed (Tasks, field changes, platform housekeeping) and for system work.
+   *
+   * A kind that declares `deliverPermission` has told the platform its result needs the fence, so this throws
+   * `FenceRequired` for such a kind rather than completing it: the choice of path stops being the handler's to
+   * make. See `deliverPermission`.
    */
   completeIn(tx: TenantTx): Promise<void>;
   /**
@@ -108,14 +112,45 @@ export interface WorkKind {
    * report built, a file written) is still recorded. A kind that declares one and runs in a deployment that wired no
    * permission check withholds rather than delivers (`permission_check_missing`): the fence fails closed.
    *
-   * NOT YET USABLE BY A KIND WHOSE PERMISSION IS LIMITED TO A LOCATION. The fence asks the enforcement point
-   * without a Location, and `Grants.has(permission)` then counts tenant-wide grants only. So a person who holds
-   * this right for one Location and not the whole tenant is read as no longer holding it: the result is withheld
-   * with `permission_removed`, silently, although nothing was taken away. Until the work item carries the scope
-   * its route checked (see TASKS-M6.md M6-02, open), declare this ONLY for a permission your routes grant
-   * tenant-wide. No kind declares one yet.
+   * A Location-scoped permission works too (closed 2026-12-05). Pass `deliverLocationId` to `enqueue` with the
+   * Location the ROUTE checked, and the fence re-asks the enforcement point about that same Location. Leave it
+   * out and the question stays tenant-wide, which is what items written before that column existed mean.
+   *
+   * Declaring it also makes the fence MANDATORY for the kind: `completeIn` throws `FenceRequired`, and a handler
+   * that returns `{status:'done'}` without having gone through `deliverIn` ends `dead` with `fence_bypassed`
+   * rather than `done`. A kind cannot ask for the check and then take a path around it.
+   *
+   * Two rules a declaring kind must follow (isolation-auditor, 2026-12-05, lows L2 and L3):
+   * - **One Location, or none.** `deliverLocationId` must be the Location the route actually CHECKED, not one
+   *   taken from the request body. A result that spans several Locations must enqueue no Location at all: null is
+   *   tenant-wide, which fails closed for Location-scoped staff, where a single Location would wrongly pass for
+   *   the whole result.
+   * - **Dedupe by the person too.** A `dedupeKey` must include the Membership and the Location, or a second
+   *   person's request merges into the first item and the fence then answers for the FIRST person's scope.
    */
   deliverPermission?: string;
+  /**
+   * PADR-074 Decision 3, last part: "a result holding patient data is deleted". Declare it on a kind that stores
+   * its result anywhere a person could later reach (a file row, an export table, a cached answer); leave it unset
+   * for a kind whose result exists only in the delivery the fence just skipped.
+   *
+   * WHEN IT RUNS: on every terminal state that is not a delivery. The fence calls it when it WITHHOLDS, inside the
+   * same transaction and behind the same locks, so the result cannot outlive the refusal to hand it over; and the
+   * recorder calls it when the item ends `withheld`, `dropped` (a removed Membership before the handler ran, an
+   * expired `drop_after`) or `dead` (retries exhausted, a timeout, `fence_required`, `fence_bypassed`), because a
+   * result an earlier attempt built would otherwise survive all of those.
+   *
+   * A throw rolls that transaction back, so the item stays claimed, its lease expires and it is tried again: a
+   * result that cannot be deleted must not be written off as finished. A deleter that always throws therefore
+   * keeps its item out of a terminal state, where its dead-letter owner can see it.
+   *
+   * WHAT IT MAY DO: delete or tombstone database rows through the transaction it is given, and nothing else. It
+   * runs while the fence holds the work item `FOR UPDATE` and the Membership row `FOR SHARE`, so a long deleter
+   * queues every other change to that person's Membership behind it; and an outside call (a file or object store)
+   * can neither be rolled back with the transaction nor be undone if it later aborts. Queue a file removal through
+   * the file helper instead (isolation-auditor, 2026-12-05, low L1).
+   */
+  deleteWithheldResult?: (tx: TenantTx, item: ClaimedItem) => Promise<void>;
   /**
    * Optional: called once an item of this kind is committed as dead (the handler said so, or its retries ran out),
    * never for a lost claim. For an alert to the dead-letter owner; ids and codes only. A throw is ignored.
@@ -127,6 +162,20 @@ export interface WorkKind {
 export class FencedOut extends Error {
   constructor(itemId: string, attempt: number) {
     super(`work item ${itemId} attempt ${attempt} lost its claim; its effects were rolled back`);
+  }
+}
+
+/**
+ * A kind that declares `deliverPermission` called `completeIn` instead of `deliverIn` (PADR-074 Decision 3). A
+ * code defect, not a transient fault: the item ends `dead` so the dead-letter owner sees it, because retrying
+ * would only run the same wrong path again.
+ */
+export class FenceRequired extends Error {
+  readonly code = 'fence_required';
+  constructor(kindName: string) {
+    super(
+      `work kind ${kindName} declares deliverPermission, so its result must be handed over with deliverIn`,
+    );
   }
 }
 

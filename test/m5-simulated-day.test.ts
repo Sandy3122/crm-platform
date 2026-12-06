@@ -87,10 +87,11 @@ import {
   registerPageRequestKinds,
 } from '../src/platform/leadads/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
+import { createAccess } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { provisionTenant } from '../src/platform/tenancy/index.ts';
-import { WorkerPool } from '../src/platform/work/index.ts';
+import { type PermissionAtFence, WorkerPool } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,
   type Captured,
@@ -474,8 +475,28 @@ beforeAll(async () => {
   sessions.adminB = await staff(B, 'day-admin-b', PERMS);
   await makeServiceClient(t.db, A.tenantId, 'website-a', ['forms.submit']);
   await makeServiceClient(t.db, B.tenantId, 'website-b', ['forms.submit']);
-  poolA = new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'w-m5-a', concurrency: 2 });
-  poolB = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'w-m5-b', concurrency: 2 });
+  // The delivery fence re-asks for the kind's permission at the hand-over (M6-02, PADR-074 Decision 3). Wired
+  // exactly as src/app/worker.ts wires it, because this file's whole point is to run what production runs.
+  const fencePermissions = buildPermissionCatalogue();
+  const holdsPermission: PermissionAtFence = (tx, membershipId, permission, locationId) =>
+    createAccess({
+      tx,
+      catalogue: fencePermissions,
+      actor: { kind: 'membership', id: membershipId },
+      clock,
+    }).can(permission, locationId ?? undefined);
+  poolA = new WorkerPool(t.db, registry, clock, {
+    pool: 'a',
+    workerId: 'w-m5-a',
+    concurrency: 2,
+    holdsPermission,
+  });
+  poolB = new WorkerPool(t.db, registry, clock, {
+    pool: 'b',
+    workerId: 'w-m5-b',
+    concurrency: 2,
+    holdsPermission,
+  });
 
   // what Meta has: Tenant A's Page and form with its questions
   seed.seedForm({

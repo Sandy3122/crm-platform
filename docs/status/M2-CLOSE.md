@@ -1,6 +1,8 @@
 # M2 close — Scheduling and calendar (2026-11-14)
 
-**Status: M2 is built on the branch `m2-02-scheduling-config` (all tasks M2-01 to M2-15 have code, tests and reviews). It is NOT merged into `main` and NOT released to `prod`.** What stands between the branch and `main` is the owner's list in section 6 (the gate-file approval, the three proposed decisions) and a green GitHub check run (GitHub Actions has been blocked by a billing problem since 2026-11-02, so the checks that exist are the local ones in section 1).
+**Status: M2 is built, and it IS merged into `main` — pull request #81, merge commit `1c4820b`, 2026-11-14; the branch `m2-02-scheduling-config` was retired to the tag `archive/m2-02-scheduling-config`. It is NOT released to `prod`.** All tasks M2-01 to M2-15 have code, tests and reviews. The owner's list in section 6 (the gate-file approval, the three proposed decisions) is still open, and `prod` does not exist yet, so M2 has no release tag.
+
+*Corrected 2026-12-05: this line used to say "NOT merged into `main`", which `git log main --merges` had already contradicted since 2026-11-14. The rest of the file was written before the merge and is unchanged.*
 
 Written by the main session (Claude Code). Facts come from `git log`, `docs/build/TASKS-M2.md`, `docs/status/PROOFS.md` and the runs named below, all on 2026-11-14. The independent milestone review (an Opus reviewer that had not seen the work) said **"may close after five fixes"**; the fixes and where they are:
 

@@ -42,6 +42,13 @@ export const MAX_PINNED_BUCKETS = 50_000;
 const PINNED_IDLE_MS = 60_000;
 
 /**
+ * How many searches of ONE tenant one API copy runs at the same time (M8-12 review, medium M1). Four, because a
+ * search may hold a connection for up to 4 s and this copy's pool serves every other tenant too; it is a guard
+ * against one clinic's burst, not a product limit, and no plan raises it.
+ */
+export const MAX_CONCURRENT_SEARCHES_PER_TENANT = 4;
+
+/**
  * The bucket key of a source address: an IPv6 address by its /64 (one subscriber's whole network), an IPv4 address
  * (also written as an IPv4-mapped IPv6 address) whole. Anything that is not an address is kept as it is.
  */
@@ -71,6 +78,8 @@ export class RateLimiter {
   readonly #clock: Clock;
   readonly #cfg: RateLimitConfig;
   #lastSweep = 0;
+  /** searches in flight per tenant, this copy only; an entry exists only while a search is running */
+  readonly #running = new Map<string, number>();
 
   constructor(clock: Clock, cfg: RateLimitConfig) {
     this.#clock = clock;
@@ -168,6 +177,50 @@ export class RateLimiter {
         this.#cfg.searchPerUserPerMinute ?? DEFAULT_SEARCH_PER_USER_PER_MINUTE,
       ],
     ]);
+  }
+
+  /**
+   * One of the tenant's concurrent-search slots (M8-12 milestone review, medium M1). The per-minute bucket above
+   * limits how OFTEN a user searches; it does nothing about how many searches of one tenant are in the database at
+   * the same moment. A search reads candidate batches in a loop, each with its own 5 s statement timeout and up to
+   * 4 s for the whole page, so a handful of slow searches from one busy clinic could hold a large share of this
+   * copy's database pool while every other tenant waited for a connection.
+   *
+   * Counted PER API COPY and deliberately not divided by `copies`: the pool it protects is this copy's own, so each
+   * copy allows the same small number. Returns the release, which the caller must run in a `finally` — a search
+   * that throws has to give its slot back, or the tenant would lose slots one request at a time until nobody could
+   * search at all. Releasing twice is harmless and never frees somebody else's slot.
+   *
+   * Refusal is the ordinary 429 `rate_limited` with `Retry-After: 1`: the slots free themselves in well under a
+   * second, so there is nothing to apologise for and nothing for a client to back off from for long.
+   */
+  searchSlot(tenantId: string): () => void {
+    const running = this.#running.get(tenantId) ?? 0;
+    if (running >= MAX_CONCURRENT_SEARCHES_PER_TENANT) throw new ProblemError('rate_limited', undefined, 1);
+    this.#running.set(tenantId, running + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.#running.get(tenantId) ?? 1) - 1;
+      if (left > 0) this.#running.set(tenantId, left);
+      else this.#running.delete(tenantId); // an idle tenant keeps no entry, so the map cannot grow without bound
+    };
+  }
+
+  /** How many searches of this tenant this copy is running right now (tests and the operations view). */
+  runningSearches(tenantId: string): number {
+    return this.#running.get(tenantId) ?? 0;
+  }
+
+  /**
+   * How many tenants are searching right now. Unlike the token buckets, this map has no cap and no eviction, and
+   * it does not need them BECAUSE a finished search removes its tenant's entry: the map's size is the number of
+   * searches in flight, never the number of tenants that have ever searched. This read is what holds that promise
+   * to a test, and it is also the number an operations view would show.
+   */
+  get searchingTenants(): number {
+    return this.#running.size;
   }
 
   /**

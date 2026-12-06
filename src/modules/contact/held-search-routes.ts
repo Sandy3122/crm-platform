@@ -15,6 +15,7 @@ import {
   findHeld,
   MAX_PAGE,
   SearchQueryRejected,
+  type SearchTelemetry,
   viewerFor,
 } from '../../platform/search/index.ts';
 import { getContacts, listContactPointsFor } from './commands.ts';
@@ -25,8 +26,8 @@ import {
   pageOfShown,
   rejected,
   resultSchema,
+  runSearch,
   searchResultOf,
-  spendSearch,
 } from './search-routes.ts';
 
 interface HeldSearchBody {
@@ -40,6 +41,11 @@ export interface HeldSearchRouteDeps {
   clock: Clock;
   /** the server's rate limiter: the held search spends from the same per-user search bucket (M8-08) */
   limiter?: RateLimiter;
+  /**
+   * The one search telemetry, shared with the other search routes (M8-12 review, low: the held search recorded
+   * none, so a held search that timed out or capped left no trace anywhere). Measured under its own `held` kind.
+   */
+  telemetry?: SearchTelemetry;
 }
 
 export function registerContactHeldSearchRoutes(
@@ -78,8 +84,8 @@ export function registerContactHeldSearchRoutes(
       const body = req.body;
       const limit = body.limit ?? MAX_PAGE;
       // inside the pipeline: an unauthenticated caller learns nothing from the body's checks
-      return pipeline.run(req, async (p) => {
-        spendSearch(deps.limiter, p.principal);
+      return runSearch(pipeline, deps.limiter, req, async (p) => {
+        // runSearch charges the per-minute bucket and takes one of the tenant's concurrent-search slots
         const grants = await p.access.grants();
         const scope = grants.locations('contacts.view');
         // staff only: the audit row names a Membership. The search layer's held reach is the tenant-wide grant.
@@ -93,6 +99,7 @@ export function registerContactHeldSearchRoutes(
           limit,
           after,
           clock: deps.clock,
+          ...(deps.telemetry ? { observe: { telemetry: deps.telemetry, kind: 'held' as const } } : {}),
           // held results are in id order: rank 0 and the record id make the cursor
           fetch: async (cursor): Promise<Candidate[]> => {
             try {

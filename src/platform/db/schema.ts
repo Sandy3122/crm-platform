@@ -359,6 +359,8 @@ export interface WorkItemTable {
   ref_type: string | null;
   ref_id: string | null;
   membership_id: string | null;
+  /** the Location the route checked when the person started it; null means tenant-wide (PADR-074) */
+  deliver_location_id: string | null;
   correlation_id: string;
   last_error_code: string | null;
   created_at: Generated<Date>;

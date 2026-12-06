@@ -36,6 +36,8 @@ let A: Awaited<ReturnType<typeof makeTenant>>;
 let B: Awaited<ReturnType<typeof makeTenant>>;
 const registry = new WorkRegistry();
 const delivered: string[] = [];
+const resultsDeleted: string[] = [];
+const deleterFailedOnce = new Set<string>();
 let slowStarted: (() => void) | undefined;
 let slowProceed: (() => void) | undefined;
 let lockGateStarted: (() => void) | undefined;
@@ -83,6 +85,119 @@ beforeAll(async () => {
     timeoutMs: 10_000,
     deadLetterOwner: 'tenant_admin',
     deliverPermission: 'export.run',
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
+        return { status: 'done' } as const;
+      });
+    },
+  });
+  // A declaring kind that tries to finish through plain completeIn. The platform must refuse the path, not
+  // trust the handler to pick the right one (M6-02 open limit 2, closed 2026-12-05).
+  registry.register({
+    name: 'test.bypass_complete',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.completeIn(tx); // the wrong path for a declaring kind
+        delivered.push(String(refId));
+        return { status: 'done' } as const;
+      });
+    },
+  });
+  // A declaring kind that returns done without going through the fence at all.
+  registry.register({
+    name: 'test.bypass_done',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      delivered.push(String(refId));
+      return { status: 'done' } as const;
+    },
+  });
+  // A declaring kind whose deleter fails the first time it is asked: proves a result that cannot be deleted is
+  // not written off as finished (isolation-auditor, 2026-12-05, medium M1).
+  registry.register({
+    name: 'test.stubborn_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
+    deleteWithheldResult: async (tx, item) => {
+      const r = await tx.db
+        .selectFrom('platform.work_item')
+        .select('ref_id')
+        .where('id', '=', item.id)
+        .executeTakeFirstOrThrow();
+      const ref = String(r.ref_id);
+      if (!deleterFailedOnce.has(ref)) {
+        deleterFailedOnce.add(ref);
+        throw new Error('the result store is unreachable');
+      }
+      resultsDeleted.push(ref);
+    },
+    handler: async (ctx) => {
+      const { refId } = await ctx.details();
+      return ctx.inTenant(async (tx) => {
+        await ctx.deliverIn(tx, () => {
+          delivered.push(String(refId));
+        });
+        return { status: 'done' } as const;
+      });
+    },
+  });
+  // A declaring kind that stores its result, so the fence has something to delete when it withholds
+  // (PADR-074 Decision 3, "a result holding patient data is deleted").
+  registry.register({
+    name: 'test.deleting_export',
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'after', ms: 3_600_000 },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 1, baseDelayMs: 1000, maxDelayMs: 10_000 },
+    leaseMs: 30_000,
+    timeoutMs: 10_000,
+    deadLetterOwner: 'tenant_admin',
+    deliverPermission: 'export.run',
+    // A real deleter removes the stored result through this very transaction; here it records that it ran,
+    // reading the item's own row so the test also proves the deleter is given a usable tenant transaction.
+    deleteWithheldResult: async (tx, item) => {
+      const r = await tx.db
+        .selectFrom('platform.work_item')
+        .select('ref_id')
+        .where('id', '=', item.id)
+        .executeTakeFirstOrThrow();
+      resultsDeleted.push(String(r.ref_id));
+    },
     handler: async (ctx) => {
       const { refId } = await ctx.details();
       return ctx.inTenant(async (tx) => {
@@ -535,8 +650,13 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
   // The real enforcement point, bound to the real permission catalogue: these tests prove the wiring the worker
   // uses (src/app/worker.ts), not a stand-in. The work queue never reads grants itself.
   const catalogue = buildPermissionCatalogue();
-  const realCheck: PermissionAtFence = (tx, membershipId, permission) =>
-    createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(permission);
+  // Exactly what src/app/worker.ts wires, the Location included: the fence asks about the scope the route
+  // checked, so a right held at one Location answers for an item scoped to that Location.
+  const realCheck: PermissionAtFence = (tx, membershipId, permission, locationId) =>
+    createAccess({ tx, catalogue, actor: { kind: 'membership', id: membershipId }, clock }).can(
+      permission,
+      locationId ?? undefined,
+    );
 
   const arm = async (tenantId: string, membershipId: string, ref: string) => {
     await t.db.withTenant(tenantId, (tx) =>
@@ -656,6 +776,181 @@ describe('A2 C2 the fence re-checks the permission too, not only the Membership 
     );
     await run(ref, realCheck); // the member holds nothing, and it still delivers
     expect(delivered).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  // The two ways a declaring kind could once go around its own fence (M6-02's open limit 2, closed 2026-12-05).
+  // Both are now refused by the platform, so a kind cannot ask for the check and then take another path. These
+  // matter because the handler, not the fence, used to decide: one wrong call and a result reached a person whose
+  // right had been taken away.
+  const armKind = async (
+    kind: string,
+    tenantId: string,
+    membershipId: string,
+    ref: string,
+    deliverLocationId?: string,
+  ) => {
+    await t.db.withTenant(tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind,
+        correlationId: ref,
+        refId: ref,
+        membershipId,
+        ...(deliverLocationId ? { deliverLocationId } : {}),
+      }),
+    );
+  };
+
+  it('a declaring kind that calls completeIn is refused: nothing is handed over and the item is dead, not done', async () => {
+    const m = await newMember(A.tenantId);
+    // The person DOES hold the right: the point is the path, not the permission.
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await armKind('test.bypass_complete', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref); // completeIn threw before the push
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'dead', last_error_code: 'fence_required' });
+  });
+
+  it('a declaring kind that returns done without the fence ends dead with fence_bypassed, never done', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await armKind('test.bypass_done', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    // The handler did push (we cannot un-run a handler), but the item is NOT recorded as a delivery:
+    // the permission was never re-checked, so the dead-letter owner is told instead.
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'dead', last_error_code: 'fence_bypassed' });
+  });
+
+  // PADR-074 Decision 3, last part: "a result holding patient data is deleted".
+  it('a withheld result is deleted in the same transaction as the withholding', async () => {
+    const m = await newMember(A.tenantId); // holds nothing: the fence will withhold
+    const ref = uuidv7();
+    await armKind('test.deleting_export', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(resultsDeleted).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  // The scope the route checked, carried on the item (M6-02's open limit 1, closed 2026-12-05). Before this, the
+  // fence asked tenant-wide, so clinic staff who hold a right at ONE Location - the usual setup - had their own
+  // results withheld as if the right had been taken away. That is the case this pair pins down.
+  it('a Location-scoped grant delivers when the item carries that Location', async () => {
+    const m = await newMember(A.tenantId);
+    const locationId = A.locationIds[0] as string;
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      locationId,
+    );
+    const ref = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, ref, locationId);
+    await run(ref, realCheck);
+    expect(delivered).toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
+  });
+
+  it('the same grant does NOT deliver an item scoped to another Location, nor one asking tenant-wide', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      A.locationIds[0] as string,
+    );
+    // A Location this grant does not cover. It is also a Location that does not exist, which is the second
+    // thing worth pinning: the column carries no foreign key, and an ID that leads nowhere must fail CLOSED.
+    const other = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, other, other);
+    await run(other, realCheck);
+    expect(delivered).not.toContain(other);
+    expect(await itemOf(A.tenantId, other)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+    // and no Location at all still means tenant-wide, which this person does not hold
+    const wide = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, wide);
+    await run(wide, realCheck);
+    expect(delivered).not.toContain(wide);
+    expect(await itemOf(A.tenantId, wide)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  // The composite foreign key on iam.role_assignment means a tenant-A grant can never name a tenant-B Location,
+  // so B's real Location id on an A item can only make the check false. Pinned here rather than argued
+  // (isolation-auditor, 2026-12-05, low L5).
+  it("tenant B's REAL Location id on one of A's items delivers nothing", async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: m.membershipId },
+      ['export.run'],
+      A.locationIds[0] as string,
+    );
+    const ref = uuidv7();
+    await armKind('test.permissioned_export', A.tenantId, m.membershipId, ref, B.locationIds[0] as string);
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'withheld',
+      last_error_code: 'permission_removed',
+    });
+  });
+
+  it('a result that cannot be deleted leaves the item unfinished, and it is deleted on the next try', async () => {
+    const m = await newMember(A.tenantId); // holds nothing, so the fence withholds
+    const ref = uuidv7();
+    await armKind('test.stubborn_export', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck); // the deleter throws: nothing recorded, nothing deleted
+    expect(resultsDeleted).not.toContain(ref);
+    const afterFirst = await itemOf(A.tenantId, ref);
+    // not finished: neither handed over nor written off while its result is still there
+    expect(['ready', 'claimed']).toContain(afterFirst.state);
+    // the lease runs out and the item is tried again; this time the deleter works
+    clock.advance(60_000);
+    await run(ref, realCheck);
+    expect(resultsDeleted).toContain(ref);
+    expect(delivered).not.toContain(ref);
+  });
+
+  // The hole the medium finding named: an item can reach a terminal state without ever reaching the fence, and a
+  // result an earlier attempt built would then outlive it. Here the Membership is removed BEFORE the handler runs,
+  // so the platform drops the item and the fence is never entered.
+  it('a result is deleted even when the item is DROPPED before its handler runs', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await armKind('test.deleting_export', A.tenantId, m.membershipId, ref);
+    await remove(A.tenantId, m.membershipId); // gone before the worker gets to it
+    await run(ref, realCheck);
+    expect(delivered).not.toContain(ref);
+    expect(resultsDeleted).toContain(ref); // the result does not survive the drop
+    expect(await itemOf(A.tenantId, ref)).toEqual({
+      state: 'dropped',
+      last_error_code: 'membership_removed',
+    });
+  });
+
+  it('a result that IS delivered is never deleted', async () => {
+    const m = await newMember(A.tenantId);
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: m.membershipId }, ['export.run']);
+    const ref = uuidv7();
+    await armKind('test.deleting_export', A.tenantId, m.membershipId, ref);
+    await run(ref, realCheck);
+    expect(delivered).toContain(ref);
+    expect(resultsDeleted).not.toContain(ref);
     expect(await itemOf(A.tenantId, ref)).toEqual({ state: 'done', last_error_code: null });
   });
 });

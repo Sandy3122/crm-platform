@@ -277,7 +277,29 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
       'outcome_workflow_id',
       'outcome_workflow_version',
     ]);
-    expect(await cols('rv_inquiry_attendee')).toEqual(['tenant_id', 'inquiry_id', 'booking_attendee_id']);
+    expect(await cols('rv_inquiry_attendee')).toEqual([
+      'tenant_id',
+      'inquiry_id',
+      'booking_attendee_id',
+      // appended in migration 000046 (M7-16): a revenue figure resting on an auto-matched link is weaker
+      // evidence than one resting on an exact link, and a report could not tell the difference before
+      'method',
+      'linked_at',
+    ]);
+    expect(await cols('rv_contact_invoice')).toEqual([
+      'tenant_id',
+      'invoice_id',
+      'amount_minor',
+      'currency',
+      'booking_id',
+      'location_id',
+      'visit_at',
+      'visit_month',
+      'attendee_count',
+      'link_method',
+      'contact_id',
+      'booking_attendee_id',
+    ]);
   });
 
   it('every event a kind declares yields rollup keys for a real Inquiry (inquiry_outcome included)', async () => {
@@ -290,6 +312,25 @@ describe('A6.8 still holds: new events are mapped or ignored, inquiry_outcome is
     await run(w, (c) => moveStage(c, i.id, { stageId: contacted }));
     const keysRef = await referrer(w, 'Keys Referrer');
     await run(w, (c) => setReferrer(c, i.id, { referrerId: keysRef }));
+    // M7-16's revenue_source and contact_ltv only have a cell where there is money: an attended visit nobody
+    // billed has no revenue to move, so the fixture bills this one
+    await inTenant(w, async ({ db }) => {
+      const b = await db
+        .selectFrom('platform.booking_attendee')
+        .select('booking_id')
+        .where('id', '=', att)
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto('platform.invoice')
+        .values({
+          external_ref: `INV-KEYS-${++seq}`,
+          amount_minor: 15_000,
+          currency: 'AED',
+          issued_at: new Date('2026-01-08T08:00:00Z'),
+          booking_id: b.booking_id,
+        })
+        .execute();
+    });
     const entity: Record<string, { entityType: string; entityId: string }> = {
       'inquiry.created': { entityType: 'inquiry', entityId: i.id },
       'inquiry.linked': { entityType: 'inquiry', entityId: i.id },

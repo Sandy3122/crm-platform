@@ -45,10 +45,14 @@ export function Component() {
   const { groups, opened } = useReviews();
   const heading = useRef<HTMLHeadingElement>(null);
   const [cleared, setCleared] = useState(0);
-  // after "Done reviewing" focus goes to the page heading, never back to the page
+  const arrived = groups.length > 0;
+  // Focus goes to the page heading on arrival from an erase, and again after "Done reviewing" (UI review
+  // 2026-12-06). The dialog that sent the person here is gone with the screen it was on, so without this the focus
+  // is on <body>: somebody reading with the keyboard or a screen reader lands at the top of the window with no
+  // word of where they are, and has to tab through the whole navigation to reach the list they were sent to read.
   useEffect(() => {
-    if (cleared > 0) heading.current?.focus();
-  }, [cleared]);
+    if (arrived || cleared > 0) heading.current?.focus();
+  }, [arrived, cleared]);
   const total = groups.reduce((n, g) => n + g.rows.length, 0);
   return (
     <SettingsPage
@@ -109,22 +113,47 @@ function Group({
   onDone: () => void;
 }) {
   const label = `erasure-${group.id}`;
+  // The notes are part of what "Done reviewing" means: a person who presses it has finished only the part of the
+  // list they can see. So the button is described by them as well as by the heading (UI review 2026-12-06).
+  const describedBy = [
+    label,
+    ...(group.truncated ? [`${label}-truncated`] : []),
+    ...(group.limited ? [`${label}-limited`] : []),
+  ].join(' ');
   return (
     <section aria-labelledby={label} className="flex flex-col gap-3">
       <h2 id={label} className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)]">
         {erasedWords(group.erased)}
       </h2>
       {group.truncated ? (
-        <p role="note" className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+        <p
+          id={`${label}-truncated`}
+          role="note"
+          className="text-[length:var(--text-sm)] text-[var(--color-ink)]"
+        >
           {t(
             'settings.erasure.truncated',
             'Only the first 50 are listed. More records may mention this person: search for them before you finish.',
           )}
         </p>
       ) : null}
+      {group.limited ? (
+        <p
+          id={`${label}-limited`}
+          role="note"
+          className="text-[length:var(--text-sm)] text-[var(--color-ink)]"
+        >
+          {t(
+            'settings.erasure.limited',
+            'This list covers only what you can read, so it may be incomplete. Ask someone who can read sensitive and health notes in every Location to search for the name as well.',
+          )}
+        </p>
+      ) : null}
       {group.rows.length === 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-          {t('settings.erasure.none', 'No other record was found that may mention the erased person.')}
+          {group.limited
+            ? t('settings.erasure.noneLimited', 'No record you can read mentions the erased person.')
+            : t('settings.erasure.none', 'No other record was found that may mention the erased person.')}
         </p>
       ) : (
         <ol className="m-0 flex list-none flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-0">
@@ -159,7 +188,7 @@ function Group({
         </ol>
       )}
       <div>
-        <Button variant="outline" onPress={onDone} aria-describedby={label}>
+        <Button variant="outline" onPress={onDone} aria-describedby={describedBy}>
           {t('settings.erasure.done', 'Done reviewing')}
         </Button>
       </div>

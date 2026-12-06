@@ -30,6 +30,9 @@ const TIER_PERMISSIONS: Record<Exclude<Classification, 'normal'>, string[]> = {
   health: ['health_data.view', 'clinical_record.view'],
 };
 
+/** Every tier there is, so a caller can ask whether a viewer's reach is narrower than the whole of it. */
+export const ALL_TIERS: readonly Classification[] = ['normal', 'sensitive', 'health'];
+
 /** The tiers a viewer may see (one search row per record and tier). */
 export function visibleTiers(grants: Grants): Classification[] {
   const tiers: Classification[] = ['normal'];
