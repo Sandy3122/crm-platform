@@ -1200,10 +1200,12 @@ paths:
       summary: Search held records by name (audited)
       description: >
         Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs
-        `retention_hold.view` tenant-wide and `contacts.view` (a Location grant); a signed-in staff member only. Without
-        them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`) with the result count
-        only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results
-        are active held Contacts inside the caller's Locations, as the same references as `POST /v1/search`. `name` is
+        `retention_hold.view` and `contacts.view` (each tenant-wide or for Locations); a staff member or a service
+        client. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`, under
+        the staff member or the service client) with the result count only, never the search text. The text travels in
+        the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts in the Locations where
+        the caller holds both permissions (a Contact without a Location needs both tenant-wide), as the same references
+        as `POST /v1/search`. `name` is
         required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`,
         `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page,
         in id order, with an opaque cursor and no totals.
