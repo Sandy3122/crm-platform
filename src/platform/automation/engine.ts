@@ -999,11 +999,15 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
           }
-          const failed = await failedGuard(
-            tx,
-            { type: run.entity_type, id: run.entity_id },
-            (step.guards ?? []) as string[],
-          );
+          // The trigger's own guards hold for every step of its runs, checked first, with the same stop and code.
+          // `record_state` is the declaration-only label for "every step re-reads the record" (never a runnable
+          // guard; a step naming it is refused at publish); any other name a process does not know fails closed.
+          const triggerGuards = (
+            automation.triggers().find((x) => x.eventType === wf.trigger_event)?.guards ?? []
+          ).filter((g) => g !== 'record_state');
+          const failed = await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, [
+            ...new Set([...triggerGuards, ...((step.guards ?? []) as string[])]),
+          ]);
           if (failed !== null) {
             const code = failed === 'not_rebooked' ? 'rebooked' : 'guard_failed';
             await recordStep(tx, run.id, step.id, code);
