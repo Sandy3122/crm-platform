@@ -2886,7 +2886,7 @@ export interface paths {
         put?: never;
         /**
          * Take one attendee out of a booking
-         * @description Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. The last person on a booking cannot be taken out: 400 `bad_request` (`last_attendee`). A person taken out can be added again. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         * @description Needs `bookings.manage`. Allowed for a booked or confirmed attendee; the seat is free again. An attendee who attended or did not come stays as they are: 400 `bad_request` (`not_allowed_now`). The booking itself stays; cancel the booking to free the slot. The last person on a booking cannot be taken out: 400 `bad_request` (`last_attendee`). A person taken out can be added again (the recorded reason is then cleared). `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored). The optional body says who cancelled the seat: `reason_code` `patient` or `clinic`. No body, or no `reason_code`, records no reason. Any other value (including `rebooked`, which only the platform sets) is 400 `bad_request` and nothing is stored.
          */
         post: operations["cancelBookingAttendee"];
         delete?: never;
@@ -5589,6 +5589,11 @@ export interface components {
             overbooked: boolean;
             /** Format: date-time */
             attended_at: string | null;
+            /**
+             * @description Who cancelled this seat: `patient` or `clinic` (recorded by staff), `rebooked` (set by the platform when the person moved to the booking that replaced this one). null when no reason was recorded (an external system such as Unite sends none), when the seat is not cancelled, and when the caller may not see the attendee's Contact (as `contact_id`).
+             * @enum {string|null}
+             */
+            cancel_reason_code: "patient" | "clinic" | "rebooked" | null;
         };
         BookingDetail: {
             id: string;
@@ -5637,6 +5642,18 @@ export interface components {
         };
         BookingCancel: {
             reason: string;
+            /**
+             * @description Optional: who cancelled, given to every attendee this cancel cancels (an attendee cancelled earlier keeps its own). `rebooked` is set only by the platform and is refused here (400 `bad_request`).
+             * @enum {string}
+             */
+            reason_code?: "patient" | "clinic";
+        };
+        BookingAttendeeCancel: {
+            /**
+             * @description Who cancelled this seat. `rebooked` is set only by the platform and is refused here.
+             * @enum {string}
+             */
+            reason_code?: "patient" | "clinic";
         };
         BookingAttendeeCreate: {
             contact_id: string;
@@ -13366,7 +13383,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingAttendeeCancel"];
+            };
+        };
         responses: {
             /** @description The attendee’s state and the booking’s version. */
             200: {
