@@ -1282,11 +1282,23 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const trigger = (vr.rows[0] ?? live)?.trigger_event;
       const wanted =
         automation.triggers().find((t) => t.eventType === trigger)?.seatStates ?? SEAT_STATES_BOOKED;
-      const at = await sql<{ status: string }>`
-        select status from platform.booking_attendee
+      const at = await sql<{ status: string; cancel_reason_code: string | null }>`
+        select status, cancel_reason_code from platform.booking_attendee
          where id = ${attendeeId} and booking_id = ${run.entity_id}`.execute(tx.db);
       const seat = at.rows[0]?.status;
       if (seat === undefined || !wanted.includes(seat)) return false;
+      // M6-04a (PADR-027 Stage 06, 05b:275): the guard reads the ATTENDEE's reason. A seat whose person moved to
+      // another booking (`rebooked`) gets no "you cancelled" message, even when the run itself goes on for the other
+      // seats; `patient`, `clinic` and "not recorded" never stop a send. The run-level end stays on the booking's
+      // own rebook link (`not_rebooked` above).
+      // A code counts only on a cancelled seat: schema 47 has no status check yet, so an older release that put the
+      // seat back may have left a stale one (migration review 2026-12-06).
+      if (
+        (step.guards ?? []).includes('not_rebooked') &&
+        seat === 'cancelled' &&
+        at.rows[0]?.cancel_reason_code === 'rebooked'
+      )
+        return false;
     }
     if (run.entity_type === 'booking') {
       // the anchor the step was made for (the visit time the wait counted from): a moved visit means the message is
