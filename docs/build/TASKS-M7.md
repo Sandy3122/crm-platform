@@ -176,7 +176,7 @@ Still open from the original scope of this task (named, not built): ad NAMES; a 
 
 
 ## M7-16 (migration-bound) Link-method split, unattributed row and lifetime value, hidden
-Status: **done 2026-12-05** (Claude Code, branch `m6-02-fence-and-m6-status`) · Was: UNBLOCKED 2026-11-30 (the owner answered Q-018: revenue hidden until the finance link is verified, PADR-087); built behind the switch that is off · Migration: yes — in the pending `migrations/current.sql` (becomes 000046), **views only** · Decisions: PADR-018, 052 (`05d` 187-198), 087
+Status: done 2026-12-05 (Claude Code, branch `m6-02-fence-and-m6-status`; merged in PR #141 2026-12-06 with migration 000046) · Was: UNBLOCKED 2026-11-30 (the owner answered Q-018: revenue hidden until the finance link is verified, PADR-087); built behind the switch that is off · Migration: yes — committed as `000046` (2026-12-06), **views only** · Decisions: PADR-018, 052 (`05d` 187-198), 087
 Acceptance: unattributed revenue is its own row; LTV by first-touch source and acquisition month with age in months, never mixed with funnel; all of it behind the M7-02 gate.
 
 What was built:
