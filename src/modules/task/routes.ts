@@ -9,6 +9,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -161,6 +162,8 @@ export interface TaskRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   permissions: PermissionCatalogue;
+  /** where a created or completed Task publishes its event (M6-04); without it, no event and no workflow run */
+  bus?: EventBus;
 }
 
 export function registerTaskRoutes(app: FastifyInstance, pipeline: Pipeline, deps: TaskRouteDeps): void {
@@ -178,6 +181,7 @@ export function registerTaskRoutes(app: FastifyInstance, pipeline: Pipeline, dep
     registry,
     actor: actorOf(req, p),
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+    ...(deps.bus ? { events: { bus: deps.bus } } : {}),
   });
 
   /** A task the caller may see; anything else answers like an unknown one. A holder's read is audited. */

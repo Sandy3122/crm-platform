@@ -219,7 +219,9 @@ async function contactsOf(tx: TenantTx, entity: { type: string; id: string }): P
       .select('contact_id')
       .where('id', '=', entity.id)
       .executeTakeFirst();
-    return r?.contact_id ? [r.contact_id] : undefined;
+    // a missing Task fails closed; a Task about no Contact has no one to check (a staff to-do, not a patient's)
+    if (!r) return undefined;
+    return r.contact_id ? [r.contact_id] : [];
   }
   return undefined;
 }
@@ -294,6 +296,8 @@ export function registerTaskAutomation(
     // A4 (e): a Task write records a change-feed entry, never a business event, so a created Task starts no run.
     emits: [],
     noEmitReason: 'a Task write records a change-feed entry only; no business event is published',
+    // the records `subjectOf` can make a Task about; a Task trigger is refused at publish, not dead-lettered per run
+    entityTypes: ['booking', 'contact', 'inquiry'],
     checkParams: checkCreateTaskParams,
   });
   automation.registerActionImpl('create_task', createTaskAction(deps));

@@ -26,6 +26,8 @@ const DAY = 86_400_000;
 const BOOKING_DROP_MS = 97 * DAY;
 /** Nothing about a brand-new Contact is worth doing a year later; a welcome message a week late is already odd. */
 const CONTACT_DROP_MS = 30 * DAY;
+/** A step about a staff Task is worth a fortnight; after that the Task itself is long overdue or done. */
+const TASK_DROP_MS = 14 * DAY;
 /** An enquiry nobody answered for a month is a lost enquiry, not one to chase. */
 const INQUIRY_DROP_MS = 30 * DAY;
 /**
@@ -118,5 +120,42 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
       onLateEvent: 'skip',
     });
   }
+  // ---- Contact and Task events beyond `contact.created` (M6-04) ------------------------------------------------
+  // Published by the owning module's command in the business transaction, with ids and a version only. A Task made by
+  // a workflow step or an engine notice publishes none (no bus is passed there), so no chain starts from it.
+  automation.registerTrigger({
+    name: 'contact_updated',
+    module: 'contacts',
+    eventType: 'contact.updated',
+    entityType: 'contact',
+    guards: ['contact_not_merging'],
+    expiry: { dropAfterMs: CONTACT_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    // a transition: a newer change already exists, so acting on the older one would act on stale data
+    onLateEvent: 'skip',
+  });
+  automation.registerTrigger({
+    name: 'task_created',
+    module: 'tasks',
+    eventType: 'task.created',
+    entityType: 'task',
+    // knows a Task's Contact; a Task without one fails closed, so a step on it must not name this guard
+    guards: ['contact_not_held'],
+    expiry: { dropAfterMs: TASK_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    // a creator: the Task exists and still wants handling (assigning it), so a late event must still start the run
+    onLateEvent: 'start',
+  });
+  automation.registerTrigger({
+    name: 'task_completed',
+    module: 'tasks',
+    eventType: 'task.completed',
+    entityType: 'task',
+    guards: ['contact_not_held'],
+    expiry: { dropAfterMs: TASK_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    // a transition: a Task reopened since then has moved on
+    onLateEvent: 'skip',
+  });
   return automation;
 }

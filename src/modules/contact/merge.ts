@@ -527,7 +527,13 @@ export function registerContactGuards(automation: AutomationRegistry): Automatio
     async check(tx, entity) {
       let ids: string[];
       if (entity.type === 'contact') ids = [entity.id];
-      else if (entity.type === 'booking') {
+      else if (entity.type === 'inquiry') {
+        // the Inquiry's Contact (the `inquiry_created` trigger declares this guard); a missing Inquiry fails closed
+        const r = await sql<{ contact_id: string }>`
+          select contact_id from inquiry.inquiry where id = ${entity.id}`.execute(tx.db);
+        if (r.rows.length === 0) return false;
+        ids = r.rows.map((x) => x.contact_id);
+      } else if (entity.type === 'booking') {
         const r = await tx.db
           .selectFrom('platform.booking_attendee')
           .select('contact_id')

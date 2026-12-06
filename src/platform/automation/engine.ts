@@ -41,6 +41,9 @@ import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomatio
 export const MAX_CHAIN_DEPTH = 3;
 /** How soon a message step held by an open attention item looks again. */
 const HELD_RECHECK_MS = 5 * 60_000;
+/** The Contact module's guard for an open merge proposal: a hold, not an end (see the timer). */
+const MERGE_GUARD = 'contact_not_merging';
+const MERGE_BLOCKED = 'blocked_merge_pending';
 /** How soon a step held by an exhausted plan allowance looks again (a new month, or a bigger plan, frees it). */
 const ALLOWANCE_RECHECK_MS = 60 * 60_000;
 /** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
@@ -603,6 +606,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     }
     return null;
   };
+  /**
+   * The guards a step of a run must pass: its trigger's own (they hold for every step of its runs) and the step's.
+   * One list for the timer and for `stepStillValid`. `record_state` is the declaration-only label for "every step
+   * re-reads the record" (never a runnable guard; a step naming it is refused at publish); any other name a process
+   * does not know fails closed in `failedGuard`.
+   */
+  const guardsOf = (triggerEvent: string, stepGuards: readonly string[] | undefined): string[] => [
+    ...new Set([
+      ...(automation.triggers().find((x) => x.eventType === triggerEvent)?.guards ?? []).filter(
+        (g) => g !== 'record_state',
+      ),
+      ...(stepGuards ?? []),
+    ]),
+  ];
   /** PADR-046: an open "missing" or "needs attention" item holds a booking that came from an external system. */
   const attentionHeld = async (tx: TenantTx, bookingId: string): Promise<boolean> =>
     (
@@ -1009,7 +1026,30 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               : runDeadline
                 ? new Date(runDeadline)
                 : ownEnd;
+          // A run that was holding for a merge and reaches its deadline (also when the worker came back late) is
+          // blocked with a notice, never dropped silently.
+          const mergeBlock = async () => {
+            await recordStep(tx, run.id, step.id, MERGE_BLOCKED);
+            await finish(tx, run.id, 'blocked', MERGE_BLOCKED);
+            deps.log?.warn('automation.run_blocked', { reason_code: MERGE_BLOCKED, ref_id: wf.id, count: i });
+            await deps.notify?.(tx, {
+              code: 'automation.run_blocked',
+              workflowId: wf.id,
+              runId: run.id,
+              correlationId: run.correlation_id,
+              // one notice per run: each held run is about its own Contact
+              key: `wf_run_blocked:${run.id}:${MERGE_BLOCKED}`,
+              data: { reason: MERGE_BLOCKED },
+            });
+            return done();
+          };
           if (deadline && now >= deadline) {
+            const heldForMerge = await sql`
+              select 1 from platform.workflow_run_step
+               where run_id = ${run.id} and step_id = ${step.id} and outcome_code = 'held_merge'`.execute(
+              tx.db,
+            );
+            if (heldForMerge.rows.length > 0) return mergeBlock();
             await recordStep(tx, run.id, step.id, 'expired');
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
@@ -1018,9 +1058,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           const failed = await failedGuard(
             tx,
             { type: run.entity_type, id: run.entity_id },
-            (step.guards ?? []) as string[],
+            guardsOf(wf.trigger_event, step.guards),
             guardStep,
           );
+          // An open merge proposal is not the end of the matter: it is resolved in days, and a run it ended would
+          // silently lose the staff Task its workflow exists for. The run waits and looks again, like an attention
+          // hold, until its deadline; still merging at the last look, it is blocked and staff get one notice.
+          if (failed === MERGE_GUARD) {
+            const next = new Date(now.getTime() + HELD_RECHECK_MS);
+            if (!deadline || next < deadline) {
+              await recordStep(tx, run.id, step.id, 'held_merge');
+              return { status: 'reschedule' as const, notBefore: next };
+            }
+            return mergeBlock();
+          }
           if (failed !== null) {
             const mod = GUARDS.includes(failed) ? undefined : automation.guard(failed);
             const code = failed === 'not_rebooked' ? 'rebooked' : (mod?.failCode ?? 'guard_failed');
@@ -1313,11 +1364,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
     if (!step || step.type !== 'action') return false;
-    // the guards the timer checked when it handed the send off, again, right before the call. NOT the message guards
-    // (those that judge only some actions: `consent`, `template_usable`): the send path re-checks the template and the
-    // consent itself, per attendee, at this very moment, and fails LOUDLY (a staff Task, an alert) where a guard here
-    // would only drop the send quietly as "no longer valid".
-    const deliveryGuards = (step.guards ?? []).filter((g) => automation.guard(g)?.actions === undefined);
+    // the guards the timer checked when it handed the send off (the trigger's and the step's), again, right before
+    // the call. NOT the message guards (those that judge only some actions: `consent`, `template_usable`): the send
+    // path re-checks the template and the consent itself, per attendee, at this very moment, and fails LOUDLY (a staff
+    // Task, an alert) where a guard here would only drop the send quietly as "no longer valid".
+    const trigger = (vr.rows[0] ?? live)?.trigger_event ?? '';
+    const deliveryGuards = guardsOf(trigger, step.guards).filter((g) => automation.guard(g)?.actions === undefined);
     if (
       (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, deliveryGuards, {
         action: step.action,
@@ -1331,7 +1383,6 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // a review request is only ever right for a seat that attended, and a cancellation notice only for one that
       // was cancelled. A single list of "booked, confirmed" refused exactly the messages a patient is owed after
       // the visit, and the cancellation notice itself (found twice over by the M6-12 and M6-20 tests, 2026-12-04).
-      const trigger = (vr.rows[0] ?? live)?.trigger_event;
       const wanted =
         automation.triggers().find((t) => t.eventType === trigger)?.seatStates ?? SEAT_STATES_BOOKED;
       const at = await sql<{ status: string; cancel_reason_code: string | null }>`
