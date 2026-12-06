@@ -119,7 +119,138 @@ export function registerWorkflowMessaging(
     entityTypes: ['booking'],
   });
   automation.registerActionImpl('send_message', sendMessageAction(deps));
+  registerMessagingGuards(automation, deps);
   return automation;
+}
+
+/**
+ * The message guards of the catalogue (M6-04; PADR-051 `05d` 100): `template_usable` and `consent`. A step names them
+ * and the engine checks them when the step runs and again right before pool a calls the provider. They hold NO rule
+ * of their own: `template_usable` is the action's own template resolution (`stepTemplate`), and `consent` asks the one
+ * send path (`SendPath.checkSend`, the very checks `requestSend` makes). A failing guard ends the run with its code
+ * and nothing is sent. They judge a `send_message` step only (the template and the purpose are its params).
+ */
+function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowMessagingDeps): void {
+  automation.registerGuard({
+    name: 'template_usable',
+    module: 'messaging',
+    failCode: 'template_not_usable',
+    actions: ['send_message'],
+    async check(tx, entity, step) {
+      if (entity.type !== 'booking' || !step) return false; // fail closed: nothing to judge it on
+      const booking = await bookingOf(tx, entity.id);
+      return 'template' in (await stepTemplate(tx, booking.location_id, step.params));
+    },
+    // the visit still needs its transactional message: staff get the same one Task the action would have made
+    async onFail(tx, a) {
+      if (a.entity.type !== 'booking' || a.step.params.category !== 'transactional') return;
+      const booking = await bookingOf(tx, a.entity.id);
+      await visitDeadlineTask(deps, tx, booking, { key: a.key, reason: '', run: a.run });
+    },
+  });
+  automation.registerGuard({
+    name: 'consent',
+    module: 'messaging',
+    failCode: 'consent_missing',
+    actions: ['send_message'],
+    async check(tx, entity, step) {
+      const send = deps.sendPath();
+      // loud, as the action is: a worker without the send path must retry, never record a false consent_missing
+      if (!send) throw new Error('consent guard: no send path wired');
+      if (entity.type !== 'booking' || !step) return false; // fail closed
+      const { template, language, category } = step.params;
+      if (!template || !language || !category) return false;
+      const booking = await bookingOf(tx, entity.id);
+      const { recipients } = await recipientsOf(tx, entity.id, recipientSetOf(step.params.recipients));
+      // nobody to ask about: the action ends the run `no_recipient` and tells staff; that is not a consent question
+      if (recipients.length === 0) return true;
+      for (const r of recipients) {
+        const res = await send.checkSend(tx, {
+          category: category === 'transactional' ? 'transactional' : 'deferrable',
+          locationId: booking.location_id,
+          senderKey: r.digits,
+          to: { kind: 'phone', digits: r.digits },
+          contactId: r.contactId,
+          contactPointId: r.pointId,
+          content: { kind: 'template', templateName: template, language, bodyValues: {} },
+        });
+        // one person who may be written to is enough (the send path still skips the others, one by one); a refusal
+        // that is not about consent (a template, a connection) is for the action and the other guards to answer
+        if (res.ok || (res.code !== 'consent_missing' && res.code !== 'opted_out')) return true;
+      }
+      return false; // every attendee refused on consent or opt-out: nothing would go
+    },
+    // one behaviour with the action: a transactional step nobody may receive still gets the visit's one staff Task
+    async onFail(tx, a) {
+      if (a.entity.type !== 'booking' || a.step.params.category !== 'transactional') return;
+      const booking = await bookingOf(tx, a.entity.id);
+      await visitDeadlineTask(deps, tx, booking, { key: a.key, reason: '', run: a.run });
+    },
+  });
+}
+
+async function bookingOf(tx: TenantTx, id: string) {
+  const b = await tx.db
+    .selectFrom('platform.booking')
+    .select(['id', 'location_id', 'starts_at'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!b) throw new Error('booking_not_found'); // PADR-019: a missing record is an error
+  return b;
+}
+
+const recipientSetOf = (asked: string | undefined): RecipientSet =>
+  (RECIPIENT_SETS as readonly string[]).includes(asked ?? '') ? (asked as RecipientSet) : 'active';
+
+/**
+ * The template a `send_message` step names, on the connection that serves the Location, or the code it cannot be
+ * used with. One function for the action and the `template_usable` guard, so the two can never disagree.
+ */
+async function stepTemplate(
+  tx: TenantTx,
+  locationId: string,
+  params: Readonly<Record<string, string>>,
+): Promise<{ template: NonNullable<Awaited<ReturnType<typeof getTemplate>>> } | { code: string }> {
+  const { template, language, category } = params;
+  if (!template || !language || !category) return { code: 'template_unknown' };
+  const connection = (
+    await sql<{ connection_id: string }>`
+      select connection_id from inbound.connection_location where location_id = ${locationId}`.execute(tx.db)
+  ).rows[0]?.connection_id;
+  if (!connection) return { code: 'no_connection' };
+  const t = await getTemplate(tx, connection, template, language);
+  if (!t) return { code: 'template_unknown' };
+  if (!canSendTemplate(t).allowed) return { code: 'template_not_sendable' };
+  // the step's purpose and the template's effective category must agree: never relabelled to get a message through
+  if ((category === 'transactional') !== (t.effectiveCategory === 'transactional'))
+    return { code: 'template_category_mismatch' };
+  return { template: t };
+}
+
+/** The one staff Task a visit gets when its transactional message cannot be sent (keyed by the step, once per reason). */
+async function visitDeadlineTask(
+  deps: WorkflowMessagingDeps,
+  tx: TenantTx,
+  booking: { id: string; location_id: string; starts_at: Date | string },
+  a: { key: string; reason: string; run: { id: string; workflowId: string; correlationId: string } },
+): Promise<void> {
+  const startsAt = new Date(booking.starts_at);
+  const c: TaskCtx = {
+    tx,
+    clock: deps.clock,
+    registry: deps.registry,
+    actor: { actorType: 'automation', actorId: a.run.workflowId, correlationId: a.run.correlationId },
+    origin: 'automation',
+  };
+  await createTask(c, {
+    typeCode: DEADLINE_TASK_TYPE,
+    title: 'visit message could not be sent: check the visit',
+    bookingId: booking.id,
+    locationId: booking.location_id,
+    dueAt: new Date(Math.max(startsAt.getTime() - DEADLINE_LEAD_MS, deps.clock.now().getTime())),
+    executionKey: `wf_blocked:${a.key}${a.reason}`,
+    workflowRunId: a.run.id,
+  });
 }
 
 interface Recipient {
@@ -219,25 +350,8 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
         ? visitStart
         : req.dropAfter;
     // The visit still needs its message when a transactional step cannot send it: one staff Task, once per reason.
-    const visitTask = async (reason: string): Promise<void> => {
-      const startsAt = new Date(booking.starts_at);
-      const c: TaskCtx = {
-        tx,
-        clock: deps.clock,
-        registry: deps.registry,
-        actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
-        origin: 'automation',
-      };
-      await createTask(c, {
-        typeCode: DEADLINE_TASK_TYPE,
-        title: 'visit message could not be sent: check the visit',
-        bookingId: booking.id,
-        locationId: booking.location_id,
-        dueAt: new Date(Math.max(startsAt.getTime() - DEADLINE_LEAD_MS, deps.clock.now().getTime())),
-        executionKey: `wf_blocked:${req.key}${reason}`,
-        workflowRunId: req.run.id,
-      });
-    };
+    const visitTask = (reason: string): Promise<void> =>
+      visitDeadlineTask(deps, tx, booking, { key: req.key, reason, run: req.run });
     // A transactional step that cannot act ENDS the run (the visit owes its message, and staff are told). A marketing
     // step that cannot act is skipped and the run goes on: missing marketing consent is the normal case, and it must
     // not take a later reminder with it.
@@ -247,26 +361,13 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
       return { stopped: code };
     };
 
-    const connection = (
-      await sql<{ connection_id: string }>`
-        select connection_id from inbound.connection_location where location_id = ${booking.location_id}`.execute(
-        tx.db,
-      )
-    ).rows[0]?.connection_id;
-    if (!connection) return stop('no_connection');
+    const resolved = await stepTemplate(tx, booking.location_id, req.params);
+    if ('code' in resolved) return stop(resolved.code);
 
-    const t = await getTemplate(tx, connection, template, language);
-    if (!t) return stop('template_unknown');
-    if (!canSendTemplate(t).allowed) return stop('template_not_sendable');
-    // the step's purpose and the template's effective category must agree: never relabelled to get a message through
-    if (transactional !== (t.effectiveCategory === 'transactional'))
-      return stop('template_category_mismatch');
-
-    const asked = req.params.recipients;
     const { recipients, unreachable } = await recipientsOf(
       tx,
       booking.id,
-      (RECIPIENT_SETS as readonly string[]).includes(asked ?? '') ? (asked as RecipientSet) : 'active',
+      recipientSetOf(req.params.recipients),
     );
     if (recipients.length === 0) return stop('no_recipient');
 

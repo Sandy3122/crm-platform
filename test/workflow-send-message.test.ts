@@ -16,6 +16,7 @@ import {
   type ContactCtx,
   createContact,
   listContactPoints,
+  registerContactGuards,
 } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
 import {
@@ -174,6 +175,7 @@ for (const [name, eventType, seat] of [
     onLateEvent: 'start',
   });
 registerWorkflowMessaging(automation, { clock, registry, sendPath: () => send });
+registerContactGuards(automation); // contact_not_erased (M6-04)
 
 interface World {
   tenantId: string;
@@ -1428,5 +1430,212 @@ describe('M6-07 the per-conversation cap', () => {
       expect(res.ok).toBe(true);
     }
     expect((await flag(w, conv.id))?.automation_flag_code).toBeNull();
+  });
+});
+
+// ====================================================================================================================
+// M6-04 guards: `consent`, `contact_not_erased`, `missing_in_external` and `template_usable` are catalogue guards a
+// step names. Each is checked again when the step runs, before anything is sent; a failing one ends the run with its
+// own code and sends nothing. The messaging guards reuse the send path's own consent and template rules (no copy).
+describe('M6-04 guards: consent, contact_not_erased, missing_in_external, template_usable', () => {
+  const ALL = ['booking_active', 'consent', 'contact_not_erased', 'missing_in_external', 'template_usable'];
+  const guarded = (guards: string[], params: Record<string, string> = REMINDER): WorkflowDefinition => ({
+    steps: [
+      { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -2 * HOUR },
+      { id: 'send', type: 'action', action: 'send_message', guards, params },
+    ],
+  });
+  const ended = async (w: World) => (await runs(w)).map((r) => `${r.state}:${r.reason}`);
+  const erase = async (contactId: string) => {
+    const pg = await t.raw('postgres');
+    await pg.query(`update contact.contact set status = 'erased' where id = $1`, [contactId]);
+  };
+
+  it('the catalogue lists all four, publish accepts a step naming them, and with all holding the reminder goes once', async () => {
+    for (const g of ALL) expect(automation.guardNames(), g).toContain(g);
+    const w = await world('guards-pass');
+    const a = await person(w, 'Hiba Guard');
+    const { due } = await setup(w, guarded(ALL), [a]);
+    await runStep(w, due);
+    expect(await ended(w)).toEqual(['completed:null']);
+    expect(w.sim.controls.messages).toHaveLength(1);
+  });
+
+  it('consent: the only attendee opted out of reminders - nothing is sent, the run ends consent_missing', async () => {
+    const w = await world('guard-consent');
+    const a = await person(w, 'Iman Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'consent']), [a]);
+    optedOut.add(`${a}|transactional`);
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await attempts(w)).toHaveLength(0);
+    expect(await ended(w)).toEqual(['exited:consent_missing']);
+    expect(await lines(w)).toContain('consent_missing');
+    expect(await actionLog(w)).toBe(0);
+    // one behaviour for "everyone refused on consent": the guard makes the same one visit Task the action makes
+    const ts = await tasks(w);
+    expect(ts.map((x) => x.type_code)).toEqual(['deadline']);
+    expect(await lines(w)).not.toContain('handed_off');
+  });
+
+  it('consent on a MARKETING step nobody consented to skips that step; the reminder after it still goes', async () => {
+    const w = await world('guard-offer-then-reminder', {
+      templates: [
+        { name: 'appointment_reminder', meta: 'UTILITY', platform: 'transactional' },
+        { name: 'spring_offer', meta: 'MARKETING', platform: 'marketing' },
+      ],
+    });
+    const a = await person(w, 'Pari Guard'); // no marketing consent
+    const def: WorkflowDefinition = {
+      steps: [
+        { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -2 * HOUR },
+        {
+          id: 'offer',
+          type: 'action',
+          action: 'send_message',
+          guards: ['booking_active', 'consent', 'template_usable'],
+          params: { template: 'spring_offer', language: 'en', category: 'marketing' },
+        },
+        { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'], params: REMINDER },
+      ],
+    };
+    const { due } = await setup(w, def, [a]);
+    await runStep(w, due);
+    expect(await ended(w)).toEqual(['completed:null']);
+    expect(await lines(w)).toEqual(expect.arrayContaining(['consent_missing', 'handed_off']));
+    const names = w.sim.controls.messages.map((m) =>
+      m.request.content.kind === 'template' ? m.request.content.templateName : '',
+    );
+    expect(names).toEqual(['appointment_reminder']);
+    expect(await tasks(w)).toHaveLength(0); // a marketing message owes nothing
+  });
+
+  it('consent with no send path wired fails loudly (a retry), never a false consent_missing', async () => {
+    const w = await world('guard-no-send-path');
+    const a = await person(w, 'Qamar Guard');
+    const bookingId = await book(w, [a]);
+    const bare = new AutomationRegistry();
+    registerWorkflowMessaging(bare, { clock, registry, sendPath: () => undefined });
+    const guard = bare.guard('consent');
+    await expect(
+      t.db.withTenant(w.tenantId, (tx) =>
+        (guard as NonNullable<typeof guard>).check(
+          tx,
+          { type: 'booking', id: bookingId },
+          { action: 'send_message', params: REMINDER },
+        ),
+      ),
+    ).rejects.toThrow(/send path/);
+  });
+
+  it('template_usable is not re-judged at delivery: a template paused after the hand-off fails loudly with ONE staff Task, as before', async () => {
+    const w = await world('guard-template-late');
+    const a = await person(w, 'Rana Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'consent', 'template_usable']), [a]);
+    clock.set(due);
+    await drain(poolB); // handed off to pool a
+    expect(await lines(w)).toContain('handed_off');
+    const pg = await t.raw('postgres');
+    await pg.query(`update inbound.whatsapp_template set meta_status = 'PAUSED' where connection_id = $1`, [
+      w.connection,
+    ]);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(staffTaskCalls).toHaveLength(1);
+    const codes = (await attempts(w)).map((x) => x.status);
+    expect(codes).toEqual(['failed']);
+  });
+
+  it('contact_not_erased: an erased attendee beside a merged one leaves nobody active - the run ends contact_erased', async () => {
+    const w = await world('guard-erased-merged');
+    const a = await person(w, 'Sana Guard');
+    const b = await person(w, 'Tala Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'contact_not_erased']), [a, b]);
+    await erase(a);
+    const pg = await t.raw('postgres');
+    await pg.query(`update contact.contact set status = 'merged', merged_into = $2 where id = $1`, [b, a]);
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await ended(w)).toEqual(['exited:contact_erased']);
+  });
+
+  it('consent: one of two attendees opted out - the guard holds and only the other is messaged', async () => {
+    const w = await world('guard-consent-some');
+    const a = await person(w, 'Jana Guard');
+    const b = await person(w, 'Kamal Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'consent']), [a, b]);
+    optedOut.add(`${a}|transactional`);
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(1);
+    expect(await ended(w)).toEqual(['completed:null']);
+  });
+
+  it('template_usable: a paused template - nothing is sent, the run ends template_not_usable, the visit gets its one Task', async () => {
+    const w = await world('guard-template', {
+      templates: [
+        { name: 'appointment_reminder', meta: 'UTILITY', platform: 'transactional', status: 'PAUSED' },
+      ],
+    });
+    const a = await person(w, 'Lina Guard');
+    const { due, bookingId } = await setup(w, guarded(['booking_active', 'template_usable']), [a]);
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await attempts(w)).toHaveLength(0);
+    expect(await ended(w)).toEqual(['exited:template_not_usable']);
+    expect(await lines(w)).toContain('template_not_usable');
+    // a transactional message the visit is owed: staff are told, once, exactly as the action itself would
+    const ts = await tasks(w);
+    expect(ts.map((x) => `${x.type_code}:${x.booking_id}`)).toEqual([`deadline:${bookingId}`]);
+  });
+
+  it('contact_not_erased: the attendee is erased while the run waits - nothing is sent, the run ends contact_erased', async () => {
+    const w = await world('guard-erased');
+    const a = await person(w, 'Maha Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'contact_not_erased']), [a]);
+    await erase(a);
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await attempts(w)).toHaveLength(0);
+    expect(await ended(w)).toEqual(['exited:contact_erased']);
+    expect(await lines(w)).toContain('contact_erased');
+  });
+
+  it('contact_not_erased is checked again before pool a calls the provider: erased after the hand-off, nothing goes', async () => {
+    const w = await world('guard-erased-late');
+    const a = await person(w, 'Nada Guard');
+    const { due } = await setup(w, guarded(['booking_active', 'contact_not_erased']), [a]);
+    clock.set(due);
+    await drain(poolB); // handed off to pool a
+    expect(await lines(w)).toContain('handed_off');
+    await erase(a);
+    await drain(poolA);
+    expect(w.sim.controls.messages).toHaveLength(0);
+  });
+
+  it('missing_in_external: an open "missing" item from Unite holds the step (nothing sent, held_attention), as before', async () => {
+    const w = await world('guard-missing');
+    const a = await person(w, 'Omar Guard');
+    const { due, bookingId } = await setup(w, guarded(['booking_active', 'missing_in_external']), [a]);
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      const conn = await tx.db
+        .insertInto('platform.unite_connection')
+        .values({ name: `Guard link ${++seq}`, credential_ref: 'ref' })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await tx.db
+        .insertInto('platform.sync_attention_item')
+        .values({
+          unite_connection_id: conn.id,
+          location_id: w.locationId,
+          kind: 'missing',
+          appointment_id: `appt-${++seq}`,
+          booking_id: bookingId,
+        })
+        .execute();
+    });
+    await runStep(w, due);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await lines(w)).toContain('held_attention');
+    expect(await ended(w)).toEqual(['waiting:null']);
   });
 });

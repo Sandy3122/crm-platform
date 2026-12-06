@@ -33,6 +33,7 @@ import {
   type ActionResult,
   type AutomationRegistry,
   BUILT_IN_GUARDS,
+  type GuardStep,
 } from './registry.ts';
 import { armHistoryPrune, historyPruneKind, STEP_RETENTION_DAYS } from './retention.ts';
 import { AUTOMATION_ACTIONS, checkAutomationAllowance, periodOf, recordAutomationAction } from './usage.ts';
@@ -54,7 +55,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** The engine's own guards; modules add more through `AutomationRegistry.registerGuard` (A4 (a)). */
-export type Guard = 'booking_active' | 'not_rebooked';
+export type Guard = 'booking_active' | 'not_rebooked' | 'missing_in_external';
 export type Step =
   | { id: string; type: 'wait_anchor'; anchor: 'booking.starts_at'; offsetMs: number }
   | {
@@ -295,6 +296,14 @@ export function validateDefinition(
       if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
       if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
         bad('steps.guards', 'unknown');
+      // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere
+      if (
+        (s.guards ?? []).some((g) => {
+          const only = automation.guard(g)?.actions;
+          return only !== undefined && !only.includes(s.action);
+        })
+      )
+        bad('steps.guards', 'not_applicable');
       if (
         s.dropAfterMs !== undefined &&
         !(
@@ -567,6 +576,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     tx: TenantTx,
     entity: { type: string; id: string },
     guards: readonly string[],
+    step?: GuardStep,
   ): Promise<string | null> => {
     // B1: a booking run reads its booking before every action as before (a missing one is an error); any other run (a
     // Contact, an Inquiry) reads one only when a guard of the step needs it, so it acts without one.
@@ -576,14 +586,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         : undefined;
     for (const g of guards) {
       const mod = GUARDS.includes(g) ? undefined : automation.guard(g);
+      // `missing_in_external` (PADR-046) never ends a run: it HOLDS the step while an open sync attention item is on
+      // the booking (the step waits and looks again). The hold itself is applied after the guards, by the timer and by
+      // `stepStillValid`, for every message step on a booking and for any step that names this guard.
       const ok =
         g === 'booking_active'
           ? b?.status === 'booked'
           : g === 'not_rebooked'
             ? b !== undefined && !b.rebooked
-            : mod
-              ? await mod.check(tx, entity)
-              : false;
+            : g === 'missing_in_external'
+              ? true
+              : mod
+                ? await mod.check(tx, entity, step)
+                : false;
       if (!ok) return g;
     }
     return null;
@@ -999,21 +1014,49 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             await finish(tx, run.id, 'dropped', 'expired');
             return done();
           }
+          const guardStep: GuardStep = { action: step.action, params: step.params ?? {} };
           const failed = await failedGuard(
             tx,
             { type: run.entity_type, id: run.entity_id },
             (step.guards ?? []) as string[],
+            guardStep,
           );
           if (failed !== null) {
-            const code = failed === 'not_rebooked' ? 'rebooked' : 'guard_failed';
+            const mod = GUARDS.includes(failed) ? undefined : automation.guard(failed);
+            const code = failed === 'not_rebooked' ? 'rebooked' : (mod?.failCode ?? 'guard_failed');
+            await mod?.onFail?.(tx, {
+              entity: { type: run.entity_type, id: run.entity_id },
+              step: guardStep,
+              key: `${run.id}|${step.id}|${anchor ? ISO(anchor) : '-'}`,
+              run: { id: run.id, workflowId: wf.id, correlationId: run.correlation_id },
+            });
             await recordStep(tx, run.id, step.id, code);
+            // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
+            // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
+            // missing marketing consent must not cost the patient every later reminder of the same run.
+            const transactionalStep = automation
+              .actions()
+              .filter((a) => a.kind === step.action)
+              .some((a) =>
+                typeof a.transactional === 'function'
+                  ? a.transactional(step.params ?? {})
+                  : a.transactional === true,
+              );
+            if (mod?.actions !== undefined && !transactionalStep) {
+              deps.log?.info('automation.step_skipped', { reason_code: code, ref_id: wf.id });
+              continue;
+            }
             await finish(tx, run.id, 'exited', code);
             return done();
           }
           // PADR-046 (absence handling): while an open "missing" or "needs attention" item holds a booking that came from
           // an external system, a MESSAGE step waits (the appointment may be gone in Unite, and the patient must not be
           // reminded of a visit nobody has confirmed). The run keeps its deadline: if nobody looks in time it expires.
-          if (run.entity_type === 'booking' && step.type === 'action' && step.action.startsWith('send_')) {
+          if (
+            run.entity_type === 'booking' &&
+            step.type === 'action' &&
+            (step.action.startsWith('send_') || (step.guards ?? []).includes('missing_in_external'))
+          ) {
             if (await attentionHeld(tx, run.entity_id)) {
               await recordStep(tx, run.id, step.id, 'held_attention');
               return { status: 'reschedule' as const, notBefore: new Date(now.getTime() + HELD_RECHECK_MS) };
@@ -1270,8 +1313,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         ).rows[0];
     const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
     if (!step || step.type !== 'action') return false;
-    // the guards the timer checked when it handed the send off, again, right before the call
-    if ((await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, step.guards ?? [])) !== null)
+    // the guards the timer checked when it handed the send off, again, right before the call. NOT the message guards
+    // (those that judge only some actions: `consent`, `template_usable`): the send path re-checks the template and the
+    // consent itself, per attendee, at this very moment, and fails LOUDLY (a staff Task, an alert) where a guard here
+    // would only drop the send quietly as "no longer valid".
+    const deliveryGuards = (step.guards ?? []).filter((g) => automation.guard(g)?.actions === undefined);
+    if (
+      (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, deliveryGuards, {
+        action: step.action,
+        params: step.params ?? {},
+      })) !== null
+    )
       return false;
     if (run.entity_type === 'booking' && attendeeId) {
       // One send per attendee, and only while the seat is still in the state THIS RUN IS ABOUT. The states a

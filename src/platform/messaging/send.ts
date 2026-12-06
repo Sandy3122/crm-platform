@@ -244,6 +244,19 @@ export interface SendDeps {
 
 export interface SendPath {
   requestSend(tx: TenantTx, req: OutboundSend): Promise<SendResult>;
+  /**
+   * Would `requestSend` refuse this send on its checks (M6-04 guards)? The SAME checks, in the same order: the
+   * Location's connection, the recipient, the template, the window, the opt-out and the consent on the effective
+   * category. Writes nothing, enqueues nothing, counts nothing and raises no alert: a workflow guard asks this before a
+   * step acts, and the send path still checks again when the send is requested and when it runs.
+   */
+  checkSend(
+    tx: TenantTx,
+    req: Pick<
+      OutboundSend,
+      'category' | 'locationId' | 'senderKey' | 'to' | 'contactId' | 'contactPointId' | 'content'
+    >,
+  ): Promise<{ ok: true } | { ok: false; code: SendRefusal }>;
   applyDeliveryStatus(
     tx: TenantTx,
     ev: {
@@ -549,6 +562,24 @@ async function flagConversation(
 export function createSendPath(deps: SendDeps): SendPath {
   const counter = sendCounter(deps.metrics);
   return {
+    async checkSend(tx, req) {
+      if (req.senderKey !== keyOfRecipient(req.to)) return { ok: false, code: 'recipient_mismatch' };
+      const connectionId = isUuid(req.locationId)
+        ? await deps.locations.connectionForLocation(tx, req.locationId)
+        : undefined;
+      if (connectionId === undefined || (await connectionUsable(tx, connectionId)) === undefined)
+        return { ok: false, code: 'no_connection' };
+      const checked = await check(deps, tx, {
+        category: req.category,
+        connectionId,
+        senderKey: req.senderKey,
+        to: req.to,
+        contactPointId: req.contactPointId,
+        contactId: req.contactId,
+        content: req.content,
+      });
+      return checked.ok ? { ok: true } : { ok: false, code: checked.code };
+    },
     async requestSend(tx, req) {
       if (!['reply', 'transactional', 'deferrable'].includes(req.category))
         throw new SendError('bad_category');
