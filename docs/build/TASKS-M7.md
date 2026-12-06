@@ -224,6 +224,21 @@ Known gaps (named, not hidden):
   zone. One month of coarseness either way, never more.
 - **No UI.** Both reports are API only; a screen waits for the owner to turn revenue on.
 
+**The migration review of this block, 2026-12-06 (the views were added after the reviewer's earlier COMMIT).**
+No high. Two findings, both fixed:
+1. **A money bug (L1).** `rv_contact_invoice` counted every Attendee of the Booking, including a CANCELLED one, so
+   a Booking with one real patient and one cancelled Attendee read as `attendee_count = 2` and
+   `link_method = group_booking` - and that patient's invoice was reported as unattributed GROUP revenue instead of
+   being attributed to their source. The lateral now excludes `status = 'cancelled'`. A `no_show` is still counted
+   on purpose: the appointment was theirs and so is the money. `test/proofs/a6-reporting.test.ts` has a money test
+   that fails on the old view (`revenue` undefined where `{ AED: 15000 }` is expected).
+2. **Lock order (M1).** The view replaces can WAIT behind a report reader, and in a single-transaction migration
+   every lock is held to commit, so they now run FIRST, while the transaction holds nothing; the hot table
+   (`platform.work_item`) stays last. A LOCK ORDER comment in `migrations/current.sql` says why.
+3. **A missing cross-tenant test (M2).** `rv_contact_invoice` is a NEW read of tenant data and reaches
+   `booking_attendee` through a lateral join, which is its own chance to cross a tenant. It is now in A6's
+   isolation list.
+
 ## M7-17 A6 re-run and exit verification
 Status: todo · Depends on: M7-02 to M7-14; M7-16 done 2026-12-05, M7-15 still needs live Meta · Migration: no
 Steps: re-run A6 five times; `independent-reviewer`; update PROOFS.md A6 row with what changed; `docs/status/M7-CLOSE.md` (readiness, gaps, owner list); `/stage-close M7`.

@@ -94,5 +94,32 @@ place, and proves the capture is live before claiming the name is absent from it
 Nothing in section 5 was decided by this work. Items 1 to 11 and 13 are unchanged; item 12's notice is built and
 only the named reviewer is left.
 
-Current session: M8 close (M8-11 proof re-runs, M8-12 exit)
-Next session: merge `m8-close` and release M8 (owner decisions 2, 3, 13), then the next milestone
+## 9. The reviewers on that close-out work, 2026-12-06
+
+The work in section 8 was written AFTER the milestone review, so it had not been reviewed by anybody. The three
+reviewers the changed files need were run on it: `isolation-auditor`, `migration-reviewer` and `ui-reviewer`.
+**Nothing high.** Six findings were real; all six are closed, each with a test that fails without the fix, and the
+per-item table is in `docs/build/TASKS-M8.md` under M8-12. The two that matter to a person, said plainly:
+
+1. **The erasure review list could call itself complete when it was not.** `review_limited` counted the TIERS the
+   eraser can see, but the health tier opens on `health_data.view` OR `clinical_record.view`, while each protected
+   word is stored under exactly one of them. So an eraser holding sensitive + health_data reached all three tiers
+   and got no warning, while every clinical note naming the erased person stayed invisible to them. It now counts
+   the text PERMISSIONS the words are stored under. This is the same class of mistake as the M8 audit's H1.
+2. **A second tab went on showing an erased person.** Proved in a browser: `queryClient.clear()` empties the cache
+   but tells no screen that is already drawn, so another tab's Leads list still showed the name and phone number
+   2.5 s after the erasure and would have until somebody navigated. The erasure now also cancels what the screens
+   on display have in flight - a read that left before the erasure would otherwise land the erased name afterwards
+   and nothing would read again - and asks them to read again. One browser test with two tabs in one context holds
+   it in place.
+
+Also fixed: a CANCELLED Attendee counted as group revenue in `rv_contact_invoice` (a money bug in a view written
+the day before), the pending migration's lock order, three A1 report-route cases that could not fail, and the
+search cap's missing concurrent test. Written down rather than fixed: the cap is per API COPY, so with N copies one
+tenant can have 4 x N searches against the one database; it stops one clinic draining a single copy's pool and is
+not database-wide admission control. A shared counter waits for a measured trigger (PADR-053).
+
+Nothing here changes section 5. No new owner decision came out of it.
+
+Current session: M8-12 exit - the three reviewers on the close-out work, and their findings fixed
+Next session: merge this branch, then M8's owner decisions (section 5) and the M8 release
