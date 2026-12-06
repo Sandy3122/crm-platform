@@ -34,6 +34,7 @@ import {
   cancelBooking,
   createBooking,
   linkRebooking,
+  recordAttendance,
   rescheduleBooking,
 } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
@@ -87,6 +88,8 @@ for (const eventType of TRIGGER_EVENTS)
     // creates or reports something to look after, so a late one still starts (M6-05).
     entityType: 'booking',
     onLateEvent: eventType === 'booking.rescheduled' ? 'skip' : 'start',
+    // a cancellation notice is about a seat that IS cancelled; the seat check in `stepStillValid` needs to know that
+    ...(eventType === 'booking.cancelled' ? { seatStates: ['cancelled'] } : {}),
   });
 
 for (const [name, kind] of [
@@ -173,6 +176,7 @@ const executor: ActionExecutor = async (tx, req) => {
 
 let t: TestDb;
 let api: ApiHarness;
+let engine: ReturnType<typeof createWorkflowEngine>;
 let seq = 0;
 const logLines: string[] = [];
 const engineLog = createLogger({
@@ -187,7 +191,7 @@ const engineLog = createLogger({
 
 beforeAll(async () => {
   t = await createTestDb({ appPoolSize: 8 });
-  createWorkflowEngine({
+  engine = createWorkflowEngine({
     clock,
     registry,
     bus,
@@ -1882,5 +1886,198 @@ describe("A4.10 — a business-hours condition reads the booking's own Location 
     );
     expect(blocked).toHaveLength(1);
     expect(Object.keys(blocked[0]?.data ?? {}).sort()).toEqual(['reason', 'step']);
+  });
+});
+
+// ---- 11. the attendee-level cancellation reason (A4 (i), M6-04a) ------------------------------------------------------
+
+describe('A4.(i) — the attendee-level cancellation reason decides a patient message (M6-04a)', () => {
+  const GRACE = 15 * MIN;
+  // a cancellation notice that must not go to a person whose cancelled seat was a move to another booking
+  const notice: WorkflowDefinition = {
+    syncGraceMs: GRACE,
+    steps: [{ id: 'send', type: 'action', action: 'send_message', guards: ['not_rebooked'] }],
+  };
+  const owner = () => t.raw('postgres');
+
+  async function groupBook(
+    fx: Fx,
+    contactIds: string[],
+    startsAt: Date,
+    origin: BookingEvents['origin'] = 'user',
+  ): Promise<{ id: string; seats: string[] }> {
+    const res = await resource(fx);
+    const id = await inTenant(fx, async (tx, access) => {
+      const service = await tx.db
+        .insertInto('platform.booking_service')
+        .values({ name: `Group ${++seq}`, duration_minutes: 30, group_capacity: 4 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return (
+        await createBooking(
+          tx,
+          { clock, access, events: events(origin) },
+          { locationId: fx.location, serviceId: service.id, startsAt, resourceIds: [res], contactIds },
+        )
+      ).id;
+    });
+    const seats = await t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
+      (
+        await db
+          .selectFrom('platform.booking_attendee')
+          .select(['id', 'contact_id'])
+          .where('booking_id', '=', id)
+          .execute()
+      ).map((r) => ({ id: r.id, contact: r.contact_id })),
+    );
+    const order = new Map(seats.map((s) => [s.contact, s.id]));
+    return { id, seats: contactIds.map((c) => order.get(c) as string) };
+  }
+  const newContact = (fx: Fx, name: string) =>
+    t.db.withTenant(
+      fx.tenant.tenantId,
+      async ({ db }) =>
+        (
+          await db
+            .insertInto('contact.contact')
+            .values({ name, location_id: fx.location, created_at: new Date(), updated_at: new Date() })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        ).id,
+    );
+  const codeOf = (fx: Fx, seat: string) =>
+    t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      const r = await sql<{ code: string | null }>`
+        select cancel_reason_code as code from platform.booking_attendee where id = ${seat}`.execute(tx.db);
+      return r.rows[0]?.code ?? null;
+    });
+  /** the key pool a hands to `stepStillValid` for ONE seat: run, step, no anchor, seat and the visit's start */
+  async function keyFor(fx: Fx, bookingId: string, seat: string): Promise<string> {
+    const { runId, startsAt } = await t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      const run = await sql<{ id: string }>`
+        select id from platform.workflow_run where entity_id = ${bookingId}`.execute(tx.db);
+      const b = await tx.db
+        .selectFrom('platform.booking')
+        .select('starts_at')
+        .where('id', '=', bookingId)
+        .executeTakeFirstOrThrow();
+      return { runId: run.rows[0]?.id as string, startsAt: new Date(b.starts_at) };
+    });
+    return `${runId}|send|-|${seat}@${startsAt.toISOString()}`;
+  }
+  const stillValid = (fx: Fx, key: string) =>
+    t.db.withTenant(fx.tenant.tenantId, (tx) => engine.stepStillValid(tx, key));
+
+  it('a whole-booking cancel gives each cancelled seat the code; the seat of a person who moved is dropped from the notice, the others still get theirs', async () => {
+    const fx = await fixture('seat-reason');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', notice);
+    const [x, y, z] = [
+      await newContact(fx, 'Reason X'),
+      await newContact(fx, 'Reason Y'),
+      await newContact(fx, 'Reason Z'),
+    ] as [string, string, string];
+    const g = await groupBook(fx, [x, y, z], at(50));
+    await inTenant(fx, (tx) =>
+      cancelBooking(tx, { clock, events: events('user') }, {
+        bookingId: g.id,
+        reason: 'patient asked',
+        reasonCode: 'patient',
+      } as never),
+    );
+    await drain();
+    expect(await Promise.all(g.seats.map((s) => codeOf(fx, s)))).toEqual(['patient', 'patient', 'patient']);
+    const [kx, ky, kz] = (await Promise.all(g.seats.map((s) => keyFor(fx, g.id, s)))) as [
+      string,
+      string,
+      string,
+    ];
+    // control: a seat cancelled by the patient is still owed its notice, whatever the code (null, patient or clinic)
+    for (const code of [null, 'patient', 'clinic']) {
+      await (await owner()).query(
+        'update platform.booking_attendee set cancel_reason_code = $2 where id = $1',
+        [g.seats[1], code],
+      );
+      expect(await stillValid(fx, ky), `code ${code}: notice goes`).toBe(true);
+    }
+    // The seat of a person who moved to another booking. No real path sets `rebooked` on a seat of a visit that goes
+    // on today, so the seat state is WRITTEN DIRECTLY here, standing in for a future attendee-level link; this proves
+    // what the send does with the state, not how the state is reached.
+    await (await owner()).query(
+      `update platform.booking_attendee set cancel_reason_code = 'rebooked' where id = $1`,
+      [g.seats[0]],
+    );
+    expect(await stillValid(fx, kx), 'the moved seat: no notice').toBe(false);
+    expect(await stillValid(fx, ky), 'another seat: notice goes').toBe(true);
+    expect(await stillValid(fx, kz), 'a seat that never moved: notice goes').toBe(true);
+  });
+
+  it('a seat that is booked again but still carries `rebooked` (an older release left it) is not dropped: it gets its send', async () => {
+    const fx = await fixture('seat-stale-code');
+    // a confirmation-style run: it is about a seat that is coming, so a booked seat is the state it wants
+    await publish(fx, 'stale-notice', 'booking.created', {
+      steps: [{ id: 'send', type: 'action', action: 'send_message', guards: ['not_rebooked'] }],
+    });
+    const [x, y] = [await newContact(fx, 'Reason Stale X'), await newContact(fx, 'Reason Stale Y')] as [
+      string,
+      string,
+    ];
+    const g = await groupBook(fx, [x, y], at(53));
+    await drain();
+    // The stale state is written directly, standing in for an older release's writer: the seat is booked again and
+    // the code was left behind. The database no longer ties the code to the status, so the reader must.
+    await (await owner()).query(
+      `update platform.booking_attendee set cancel_reason_code = 'rebooked' where id = $1`,
+      [g.seats[0]],
+    );
+    expect(await codeOf(fx, g.seats[0] as string)).toBe('rebooked');
+    expect(await stillValid(fx, await keyFor(fx, g.id, g.seats[0] as string))).toBe(true);
+    expect(await stillValid(fx, await keyFor(fx, g.id, g.seats[1] as string))).toBe(true);
+  });
+
+  it('a whole-booking rebook link stamps the person who moved, the run ends `rebooked`, nothing is sent; a person who did not move keeps their code', async () => {
+    const fx = await fixture('seat-rebook');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', notice);
+    const [moved, stayed] = [await newContact(fx, 'Reason Moved'), await newContact(fx, 'Reason Stayed')] as [
+      string,
+      string,
+    ];
+    const old = await groupBook(fx, [moved, stayed], at(51), 'sync');
+    await inTenant(fx, (tx) =>
+      recordAttendance(
+        tx,
+        { clock, sourceOf: () => ({ kind: 'scheduling' }) as never, events: events('user') },
+        {
+          bookingId: old.id,
+          attendeeId: old.seats[1] as string,
+          action: 'cancel',
+          reasonCode: 'patient',
+        } as never,
+      ),
+    );
+    await inTenant(fx, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: events('sync') },
+        { bookingId: old.id, reason: 'removed in external system' },
+      ),
+    );
+    await drain();
+    expect(await runsOf(fx)).toMatchObject([{ state: 'waiting', origin: 'sync' }]); // held by the grace
+    const neu = await groupBook(fx, [moved], at(52), 'sync');
+    await inTenant(fx, (tx) =>
+      linkRebooking(
+        tx,
+        { events: testEvents(), clock },
+        { cancelledBookingId: old.id, newBookingId: neu.id },
+      ),
+    );
+    await advanceTo(new Date(clock.now().getTime() + GRACE + MIN));
+    expect(await codeOf(fx, old.seats[0] as string)).toBe('rebooked');
+    expect(await codeOf(fx, old.seats[1] as string)).toBe('patient');
+    expect(deliveredFor(old.id)).toHaveLength(0);
+    expect((await runsOf(fx)).find((r) => r.entity_id === old.id)).toMatchObject({
+      state: 'exited',
+      reason: 'rebooked',
+    });
   });
 });
