@@ -725,10 +725,11 @@ export async function findHeld(
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
   }
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  // the request is checked before the reach: an empty reach never turns a bad name or cursor into a 200
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   if (name === undefined || name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(

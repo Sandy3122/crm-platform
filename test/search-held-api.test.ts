@@ -237,6 +237,24 @@ describe('POST /v1/search/held', () => {
       const res = await post(split, '/v1/search/held', { entity_type: 'contact', name: 'heldora' });
       expect(res.status).toBe(200);
       expect((await res.json()).data).toEqual([]);
+      // the request is still checked first: an empty reach does not turn a bad name into a 200
+      const short = await post(split, '/v1/search/held', { entity_type: 'contact', name: 'h' });
+      expect(short.status).toBe(400);
+      expect((await short.json()).errors).toEqual([{ field: 'name', code: 'too_short' }]);
+    });
+
+    it('a held Contact with no Location is found only with both permissions tenant-wide', async () => {
+      const loc1 = A.locationIds[0] as string;
+      const nowhere = await newContact(holderA, { name: 'Heldora Nowhereby' });
+      await hold(A.tenantId, A.adminMembershipId as string, nowhere);
+      const scoped = await memberWith([], [{ locationId: loc1, perms: HOLDER }]);
+      const mixed = await memberWith(BASE, [{ locationId: loc1, perms: ['retention_hold.view'] }]);
+      for (const cookie of [scoped, mixed]) {
+        const res = await post(cookie, '/v1/search/held', { entity_type: 'contact', name: 'nowhereby' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).data).toEqual([]);
+      }
+      expect(await held(holderA, 'nowhereby')).toEqual(['Heldora Nowhereby']);
     });
 
     it('a service client with retention_hold.view finds held Contacts, audited under the service client', async () => {
