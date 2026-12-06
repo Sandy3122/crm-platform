@@ -1374,6 +1374,9 @@ describe('A6 isolation — another tenant sees none of it', () => {
       adjustment: await db.selectFrom('platform.referral_adjustment').select('id').execute(),
       view: (await sql`select 1 from platform.rv_funnel_inquiry`.execute(db)).rows,
       invoiceView: (await sql`select 1 from platform.rv_invoice_visit`.execute(db)).rows,
+      // the Contact-level invoice view too (migration review 2026-12-06, M2): it is a NEW read of tenant data,
+      // and it reaches booking_attendee through a lateral join, which is its own chance to cross a tenant
+      contactInvoiceView: (await sql`select 1 from platform.rv_contact_invoice`.execute(db)).rows,
     }));
     for (const [k, v] of Object.entries(seen)) expect(v, k).toEqual([]);
     expect(
@@ -2097,6 +2100,46 @@ describe('A6.14 — revenue by source, with unattributed revenue as its own row,
       unattributed: false,
       groupBooking: 0,
     });
+  });
+
+  it("a cancelled Attendee does not turn one patient's invoice into unattributed group revenue", async () => {
+    // Migration review 2026-12-06 (L1). The Contact-level invoice view counted every Attendee row, cancelled ones
+    // included, so a Booking of one real patient plus one cancellation read as a group Booking: that patient's
+    // money was reported as unattributed, their source got nothing, and the `groupBooking` count was too high.
+    // A cancellation is not one of the people the money is for. A no-show IS: the appointment was theirs.
+    const w = await world('rev-cancelled');
+    const one = await journey(w, {
+      createdIso: '2026-05-08',
+      visitIso: '2026-06-06',
+      attend: true,
+      source: 'meta_ads',
+    });
+    await inTenant(w, (tx) =>
+      tx.db
+        .insertInto('platform.booking_attendee')
+        .values({
+          booking_id: one.bookingId as string,
+          contact_id: uuidv7(),
+          status: 'cancelled', // somebody who was booked on this appointment and then cancelled
+          updated_at: noon('2026-06-06'),
+        })
+        .execute(),
+    );
+    await bill(w, 'INV-C1', one.bookingId as string, 15_000, '2026-06-06');
+    await drain();
+    const r = await money(w);
+    // the money belongs to the one patient who was really booked, under THEIR source
+    const meta = r.rows.find((x) => x.sourceCategory === 'meta_ads');
+    expect(meta?.revenue).toEqual({ AED: 15_000 });
+    expect(meta?.groupBooking).toBe(0);
+    expect(r.rows.find((x) => x.unattributed)).toBeUndefined();
+    // and the view says what it is, rather than calling a single patient a group
+    const labels = await inTenant(w, async ({ db }) => {
+      const q = await sql<{ link_method: string; attendee_count: number }>`
+        select link_method, attendee_count from platform.rv_contact_invoice`.execute(db);
+      return q.rows;
+    });
+    expect(labels).toEqual([{ link_method: 'single_attendee', attendee_count: 1 }]);
   });
 
   it('a group Booking is unattributed revenue, never split, and every row adds up to the money the views see', async () => {

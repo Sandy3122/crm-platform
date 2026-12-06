@@ -5,10 +5,112 @@
 set local lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------------------------------------------
--- M6-12 part 1: the two changes to `platform.workflow`, taken FIRST (migration review, 2026-12-04). They need
--- ACCESS EXCLUSIVE on that table; the tag block below takes SHARE ROW EXCLUSIVE on `contact.contact` when it
--- creates its foreign key, and holding that while waiting here would stall every write to Contacts for the whole
--- lock timeout. `platform.workflow` holds configuration only, so the lock itself is cheap.
+-- LOCK ORDER (migration review 2026-12-06, M1). Everything here runs in ONE transaction, so every lock taken is
+-- held until commit. The view replaces below are catalog-only and take milliseconds of their own, but each one
+-- must WAIT for readers to finish: `rv_invoice_visit` is read by report routes (10 s limit) and rollup recomputes
+-- (30 s statement timeout), either of which can hold it for longer than this file's 5 s lock_timeout.
+--
+-- So they go FIRST, while this transaction holds nothing else. Taking them last, after the `platform.work_item`
+-- block had ACCESS EXCLUSIVE on the work queue, meant up to 5 s of waiting with the hottest table in the system
+-- locked - and every enqueue happens inside a business transaction, so that is stalled writes across the whole
+-- application. The `work_item` block is therefore LAST, immediately before `schema_version()`, and the cheap
+-- configuration tables sit in between.
+-- ---------------------------------------------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M7-16: the link method on the two revenue read views, and a Contact-level invoice view for lifetime value.
+--
+-- Views only. Nothing is added to a table and nothing is backfilled: all three columns are already in the tables
+-- underneath and were simply not published (PADR-034: a module reads another's data only through a published read
+-- view, so a reader that cannot see HOW a row was linked cannot judge the number it is shown).
+--
+-- `create or replace view` can only APPEND columns, which is all this does, so a running release keeps reading the
+-- same columns in the same places and no reader has to be switched over. The views carry `security_invoker = true`
+-- as before: row level security applies as the caller, never as the view's owner.
+--
+-- 1. `rv_inquiry_attendee` publishes `method` ('exact', 'auto_matched', 'staff_confirmed') and `linked_at`. A
+--    revenue figure that rests on an auto-matched link is worth less than one that rests on an exact link, and
+--    until now a report could not tell the difference.
+-- 2. `rv_invoice_visit` publishes `link_method`: 'direct' when the invoice's own Booking is the visit it counts in,
+--    'rebooked' when a cancelled Booking handed its invoices to the Booking that replaced it (the `coalesce` that
+--    was already here, now visible). `source_booking_id` is the Booking the invoice is actually filed against, so
+--    a reader can see the hand-over rather than guess at it.
+-- 3. `rv_contact_invoice` is new: one row per invoice, with the Contact it belongs to when that can be said
+--    WITHOUT inventing anything. A Booking with exactly one Attendee has one Contact, so the invoice is that
+--    Contact's. A group Booking's invoice belongs to several people and this platform does not know how to divide
+--    money between them, so `contact_id` is null and `link_method` says 'group_booking'. Lifetime value counts the
+--    first kind; the second is reported as unattributed revenue instead of being split or dropped in silence.
+--    `attendee_count` is published so a reader can see how much revenue is in that second kind, and
+--    `booking_attendee_id` so a report can follow the single Attendee to the Inquiry its attendance is linked to
+--    (`rv_inquiry_attendee`) without joining a table it does not own.
+--
+--    An invoice with no Booking at all never appears here, exactly as it never appears in `rv_invoice_visit`: it
+--    has no visit, so it has no month and no Location to be counted in. That revenue is invisible to every report
+--    keyed by (month, Location); it is named as a known gap in `docs/build/TASKS-M7.md` rather than placed in a
+--    cell it does not belong to.
+--
+-- Repeatable as written, and outside a guard on purpose (as the view blocks of 000009 and 000023 are), so a
+-- database that has already run the blocks above gets these too.
+-- ---------------------------------------------------------------------------------------------------------------
+create or replace view platform.rv_inquiry_attendee with (security_invoker = true) as
+select tenant_id, inquiry_id, booking_attendee_id, method, linked_at from inquiry.attendee_link;
+grant select on platform.rv_inquiry_attendee to crm_app;
+
+create or replace view platform.rv_invoice_visit with (security_invoker = true) as
+select v.tenant_id,
+       v.id as invoice_id,
+       v.amount_minor,
+       v.currency,
+       eb.id as booking_id,
+       eb.location_id,
+       eb.starts_at as visit_at,
+       date_trunc('month', eb.starts_at at time zone loc.time_zone)::date as visit_month,
+       case when ob.rebooked_booking_id is null then 'direct' else 'rebooked' end as link_method,
+       ob.id as source_booking_id
+from platform.invoice v
+join platform.booking ob on ob.tenant_id = v.tenant_id and ob.id = v.booking_id
+join platform.booking eb on eb.tenant_id = ob.tenant_id and eb.id = coalesce(ob.rebooked_booking_id, ob.id)
+join platform.location loc on loc.tenant_id = eb.tenant_id and loc.id = eb.location_id;
+grant select on platform.rv_invoice_visit to crm_app;
+
+create or replace view platform.rv_contact_invoice with (security_invoker = true) as
+select v.tenant_id,
+       v.invoice_id,
+       v.amount_minor,
+       v.currency,
+       v.booking_id,
+       v.location_id,
+       v.visit_at,
+       v.visit_month,
+       a.n as attendee_count,
+       case when a.n = 1 then 'single_attendee'
+            when a.n = 0 then 'no_attendee'
+            else 'group_booking' end as link_method,
+       case when a.n = 1 then a.contact_id end as contact_id,
+       case when a.n = 1 then a.booking_attendee_id end as booking_attendee_id
+from platform.rv_invoice_visit v
+join lateral (
+  -- A CANCELLED Attendee is not one of the people this money is for (migration review 2026-12-06, L1). Counting
+  -- them made a Booking of one real patient plus one cancellation read as a group Booking, so that invoice was
+  -- reported as unattributed revenue and the `groupBooking` count was too high. A `no_show` IS counted: the
+  -- appointment was theirs and the money is theirs. `n = 0` gets its own label rather than being called a group,
+  -- because no group exists: there is nobody to divide the money between.
+  --
+  -- Ordered, so the single-attendee case is one deterministic Contact and not "whichever row came back first".
+  select count(*)::int as n,
+         (array_agg(ba.contact_id order by ba.contact_id))[1] as contact_id,
+         (array_agg(ba.id order by ba.contact_id))[1] as booking_attendee_id
+  from platform.booking_attendee ba
+  where ba.tenant_id = v.tenant_id and ba.booking_id = v.booking_id
+    and ba.status <> 'cancelled') a on true;
+grant select on platform.rv_contact_invoice to crm_app;
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- M6-12 part 1: the two changes to `platform.workflow`, taken before the TABLE blocks (migration review,
+-- 2026-12-04; the view block above went ahead of it on 2026-12-06, see LOCK ORDER). They need ACCESS EXCLUSIVE on
+-- that table; the tag block below takes SHARE ROW EXCLUSIVE on `contact.contact` when it creates its foreign key,
+-- and holding that while waiting here would stall every write to Contacts for the whole lock timeout.
+-- `platform.workflow` holds configuration only, so the lock itself is cheap.
 -- ---------------------------------------------------------------------------------------------------------------
 do $m612workflow$
 begin
@@ -220,85 +322,6 @@ begin
   alter table platform.work_item add column if not exists deliver_location_id uuid;
 end
 $m602scope$;
-
--- ---------------------------------------------------------------------------------------------------------------
--- M7-16: the link method on the two revenue read views, and a Contact-level invoice view for lifetime value.
---
--- Views only. Nothing is added to a table and nothing is backfilled: all three columns are already in the tables
--- underneath and were simply not published (PADR-034: a module reads another's data only through a published read
--- view, so a reader that cannot see HOW a row was linked cannot judge the number it is shown).
---
--- `create or replace view` can only APPEND columns, which is all this does, so a running release keeps reading the
--- same columns in the same places and no reader has to be switched over. The views carry `security_invoker = true`
--- as before: row level security applies as the caller, never as the view's owner.
---
--- 1. `rv_inquiry_attendee` publishes `method` ('exact', 'auto_matched', 'staff_confirmed') and `linked_at`. A
---    revenue figure that rests on an auto-matched link is worth less than one that rests on an exact link, and
---    until now a report could not tell the difference.
--- 2. `rv_invoice_visit` publishes `link_method`: 'direct' when the invoice's own Booking is the visit it counts in,
---    'rebooked' when a cancelled Booking handed its invoices to the Booking that replaced it (the `coalesce` that
---    was already here, now visible). `source_booking_id` is the Booking the invoice is actually filed against, so
---    a reader can see the hand-over rather than guess at it.
--- 3. `rv_contact_invoice` is new: one row per invoice, with the Contact it belongs to when that can be said
---    WITHOUT inventing anything. A Booking with exactly one Attendee has one Contact, so the invoice is that
---    Contact's. A group Booking's invoice belongs to several people and this platform does not know how to divide
---    money between them, so `contact_id` is null and `link_method` says 'group_booking'. Lifetime value counts the
---    first kind; the second is reported as unattributed revenue instead of being split or dropped in silence.
---    `attendee_count` is published so a reader can see how much revenue is in that second kind, and
---    `booking_attendee_id` so a report can follow the single Attendee to the Inquiry its attendance is linked to
---    (`rv_inquiry_attendee`) without joining a table it does not own.
---
---    An invoice with no Booking at all never appears here, exactly as it never appears in `rv_invoice_visit`: it
---    has no visit, so it has no month and no Location to be counted in. That revenue is invisible to every report
---    keyed by (month, Location); it is named as a known gap in `docs/build/TASKS-M7.md` rather than placed in a
---    cell it does not belong to.
---
--- Repeatable as written, and outside a guard on purpose (as the view blocks of 000009 and 000023 are), so a
--- database that has already run the blocks above gets these too.
--- ---------------------------------------------------------------------------------------------------------------
-create or replace view platform.rv_inquiry_attendee with (security_invoker = true) as
-select tenant_id, inquiry_id, booking_attendee_id, method, linked_at from inquiry.attendee_link;
-grant select on platform.rv_inquiry_attendee to crm_app;
-
-create or replace view platform.rv_invoice_visit with (security_invoker = true) as
-select v.tenant_id,
-       v.id as invoice_id,
-       v.amount_minor,
-       v.currency,
-       eb.id as booking_id,
-       eb.location_id,
-       eb.starts_at as visit_at,
-       date_trunc('month', eb.starts_at at time zone loc.time_zone)::date as visit_month,
-       case when ob.rebooked_booking_id is null then 'direct' else 'rebooked' end as link_method,
-       ob.id as source_booking_id
-from platform.invoice v
-join platform.booking ob on ob.tenant_id = v.tenant_id and ob.id = v.booking_id
-join platform.booking eb on eb.tenant_id = ob.tenant_id and eb.id = coalesce(ob.rebooked_booking_id, ob.id)
-join platform.location loc on loc.tenant_id = eb.tenant_id and loc.id = eb.location_id;
-grant select on platform.rv_invoice_visit to crm_app;
-
-create or replace view platform.rv_contact_invoice with (security_invoker = true) as
-select v.tenant_id,
-       v.invoice_id,
-       v.amount_minor,
-       v.currency,
-       v.booking_id,
-       v.location_id,
-       v.visit_at,
-       v.visit_month,
-       a.n as attendee_count,
-       case when a.n = 1 then 'single_attendee' else 'group_booking' end as link_method,
-       case when a.n = 1 then a.contact_id end as contact_id,
-       case when a.n = 1 then a.booking_attendee_id end as booking_attendee_id
-from platform.rv_invoice_visit v
-join lateral (
-  -- ordered, so the single-attendee case is one deterministic Contact and not "whichever row came back first"
-  select count(*)::int as n,
-         (array_agg(ba.contact_id order by ba.contact_id))[1] as contact_id,
-         (array_agg(ba.id order by ba.contact_id))[1] as booking_attendee_id
-  from platform.booking_attendee ba
-  where ba.tenant_id = v.tenant_id and ba.booking_id = v.booking_id) a on true;
-grant select on platform.rv_contact_invoice to crm_app;
 
 -- The schema this migration leaves behind. EVERY block above is ONE migration (graphile-migrate commits the whole
 -- of current.sql as one file), so they all share one number: the next after the newest committed one, 000045.
