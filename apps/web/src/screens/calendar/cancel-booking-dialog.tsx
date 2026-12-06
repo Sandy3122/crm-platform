@@ -1,8 +1,8 @@
 // "Cancel booking" (M2-12): a form with a required reason, not a confirm dialog (DESIGN_SYSTEM.md allows three confirm
 // dialogs and this is not one). It opens from the sheet, mostly from the refusal that the last person on a booking
-// cannot be removed ("Cancel the booking instead"). POST /v1/bookings/{id}/cancel with `{reason}` (1 to 300
-// characters) through the shared write. The reason is staff text and is never shown back or logged. A refusal shows in
-// the form and takes focus. The safe button says what is kept ("Keep booking") and sends nothing.
+// cannot be removed ("Cancel the booking instead"). POST /v1/bookings/{id}/cancel with `{reason, reason_code}` (reason
+// 1 to 300 characters; reason_code patient or clinic, a required choice, M6-04a) through the shared write. The reason
+// is staff text and is never shown back or logged. A refusal shows in the form and takes focus. The safe button says what is kept ("Keep booking") and sends nothing.
 import { useEffect, useRef, useState } from 'react';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
@@ -17,9 +17,11 @@ import { Field } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { useFallbackFocus } from '@/records/focus';
+import { firstInvalid } from '@/records/form-sheet';
 import { lower, t } from '@/records/t';
-import { refusalText, useCancelBooking } from './attendee-writes';
+import { type CancelCode, refusalText, useCancelBooking } from './attendee-writes';
 import { useFocusFirst } from './focus-first';
+import { WhoCancelled, whoRequired } from './who-cancelled';
 import { bookingWord } from './words';
 
 export const REASON_MAX = 300;
@@ -41,6 +43,8 @@ function CancelForm({
 }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [who, setWho] = useState<CancelCode | null>(null);
+  const [whoError, setWhoError] = useState<string | null>(null);
   const [checks, setChecks] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
@@ -51,18 +55,21 @@ function CancelForm({
 
   useEffect(() => {
     if (write.failures === failuresAtOpen.current && checks === 0) return;
-    (formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? alertRef.current)?.focus();
+    (firstInvalid(formRef.current) ?? alertRef.current)?.focus();
   }, [write.failures, checks]);
 
   const submit = async () => {
     const trimmed = reason.trim();
-    if (trimmed.length === 0) {
-      setError(t('calendar.cancel.reasonRequired', 'Give a reason.'));
+    const missingReason = trimmed.length === 0;
+    if (missingReason || !who) {
+      setError(missingReason ? t('calendar.cancel.reasonRequired', 'Give a reason.') : null);
+      setWhoError(who ? null : whoRequired());
       setChecks((n) => n + 1);
       return;
     }
     setError(null);
-    if (await write.submit({ id: bookingId, reason: trimmed })) onCancelled();
+    setWhoError(null);
+    if (await write.submit({ id: bookingId, reason: trimmed, reasonCode: who })) onCancelled();
   };
 
   return (
@@ -80,7 +87,7 @@ function CancelForm({
         <DialogDescription>
           {t(
             'calendar.cancel.description',
-            'Everyone still booked is cancelled and the time is free again. Give a reason.',
+            'Everyone still booked is cancelled and the time is free again. Give a reason and say who cancelled.',
           )}
         </DialogDescription>
       </DialogHeader>
@@ -98,6 +105,14 @@ function CancelForm({
         >
           <Textarea maxLength={REASON_MAX} />
         </Field>
+        <WhoCancelled
+          value={who}
+          error={whoError}
+          onChange={(code) => {
+            setWho(code);
+            setWhoError(null);
+          }}
+        />
       </div>
       <DialogFooter>
         <Button variant="outline" onPress={onClose} isDisabled={write.pending}>
