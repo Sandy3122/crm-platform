@@ -421,7 +421,7 @@ export function composeApi(deps: {
     reporting,
     inactivity,
   });
-  registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
   // registerSendPath set above, so the API's attempts are the kind the worker runs)
   registerConversationRoutes(server.app, server.pipeline, {
