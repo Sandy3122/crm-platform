@@ -6868,7 +6868,9 @@ paths:
         cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another
         tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an
         archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit:
-        `data_as_of` is the moment of the read.
+        `data_as_of` is the moment of the read. Carries an `ETag` (per tenant, the caller's access and Locations, the field
+        and the months); `If-None-Match` answers 304 while the counts are unchanged. A read stopped at the 10 s limit answers
+        503 `database_unavailable` with Retry-After: try again later.
       parameters:
         - name: field_id
           in: query
@@ -6888,11 +6890,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FieldBreakdown' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/integrations/unite/connections:
     get:
       operationId: listUniteConnections
