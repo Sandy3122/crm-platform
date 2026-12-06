@@ -96,7 +96,9 @@ motion. No entrance animations, parallax or decorative motion.
   neither can be undone here), disconnect a Location from Unite, remove a WhatsApp number (M4-10), and "It is gone in Unite" in the Needs attention queue
   (it cancels the booking in the CRM), and "Close a month of the referral report" (M7-14: the month is frozen and cannot
   be reopened; later changes appear as lines in the next open month; the main button is the red one; **owner decision
-  to confirm**: it is added here by the M7-14 build, not yet decided by the owner). Nothing else does (complete, reopen, change stage, archive and restore are
+  to confirm**: it is added here by the M7-14 build, not yet decided by the owner), and "remove a person from a group
+  booking" (M6-04a: it asks who cancelled, patient or clinic, a required choice; **owner decision to confirm**: added
+  by the M6-04a build, not yet decided by the owner). Nothing else does (complete, reopen, change stage, archive and restore are
   undoable; complete and change stage open a sheet only for a note or a choice). One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
   - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same

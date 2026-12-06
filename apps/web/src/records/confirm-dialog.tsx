@@ -1,6 +1,7 @@
 // The one confirm dialog (M1-18c2, owner decision 2026-11-12; list extended in M3-13). Used for the actions on the
 // list in docs/ui/DESIGN_SYSTEM.md ("Confirming an action"): unlink a company, close a deal, cancel an activity, mark
-// attended, mark no-show, disconnect a Location from Unite, remove a WhatsApp number and "It is gone in Unite" (which cancels a booking).
+// attended, mark no-show, disconnect a Location from Unite, remove a WhatsApp number, "It is gone in Unite" (which
+// cancels a booking) and remove a person from a group booking (it asks who cancelled; M6-04a, owner decision to confirm).
 // - It names the exact action and the record in its title and its main button ("Unlink company", "Close deal").
 // - Cancel has the initial focus, so Enter on opening never confirms. Escape and Cancel close it without sending.
 // - It owns its pending and error state: while sending, the main button says "Closing…" and keeps focus (a pending
