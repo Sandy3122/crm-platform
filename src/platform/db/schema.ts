@@ -1022,9 +1022,14 @@ export interface BookingAttendeeTable {
   overbooked: Generated<boolean>;
   overbook_reason: string | null;
   attended_at: Timestamp | null;
+  /** M6-04a: why this seat was cancelled; null = not recorded (a Unite cancellation). Only on a cancelled seat. */
+  cancel_reason_code: ColumnType<CancelReasonCode | null, CancelReasonCode | null | undefined>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
 }
+
+/** platform-defined (05b:266): `patient` and `clinic` are recorded by staff, `rebooked` only by the platform */
+export type CancelReasonCode = 'patient' | 'clinic' | 'rebooked';
 
 export interface SlotReservationTable {
   tenant_id: TenantId;
