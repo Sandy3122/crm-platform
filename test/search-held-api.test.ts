@@ -36,7 +36,14 @@ import {
   writeSearchRow,
 } from '../src/platform/search/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
-import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
+import {
+  type ApiHarness,
+  grantPermissions,
+  makeServiceClient,
+  makeSession,
+  startApi,
+  withSession,
+} from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 declare global {
@@ -180,6 +187,110 @@ describe('POST /v1/search/held', () => {
     expect(res.status).toBe(403);
     expect((await res.json()).code).toBe('forbidden');
     expect(await heldAudits(A.tenantId)).toHaveLength(before);
+  });
+
+  // M8 gap 5: a Location-scoped `retention_hold.view` holder and a service client were refused outright
+  describe('Location-scoped holders and service clients (M8 gap 5)', () => {
+    let loc2: string;
+    let farside: string;
+    beforeAll(async () => {
+      loc2 = (
+        await t.db.withTenant(A.tenantId, (tx) =>
+          tx.db
+            .insertInto('platform.location')
+            .values({ name: 'Far side', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+            .returning('id')
+            .executeTakeFirstOrThrow(),
+        )
+      ).id;
+      farside = await newContact(holderA, { name: 'Heldora Farside', location_id: loc2 });
+      await hold(A.tenantId, A.adminMembershipId as string, farside);
+    });
+
+    it('a holder in one Location finds the held Contact there and never one held at another Location', async () => {
+      const loc1 = A.locationIds[0] as string;
+      const scoped = await memberWith([], [{ locationId: loc1, perms: HOLDER }]);
+      // contacts.view everywhere, but retention_hold.view only at loc1: the held reach is loc1 alone
+      const mixed = await memberWith(BASE, [{ locationId: loc1, perms: ['retention_hold.view'] }]);
+      const before = (await heldAudits(A.tenantId)).length;
+      for (const cookie of [scoped, mixed]) {
+        const res = await post(cookie, '/v1/search/held', { entity_type: 'contact', name: 'heldora' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).data.map((r: { id: string }) => r.id)).toEqual([ids.held]);
+      }
+      // the tenant-wide holder still sees both
+      expect(await held(holderA, 'heldora')).toEqual(['Heldora Farside', 'Heldora Quillfen']);
+      const audits = (await heldAudits(A.tenantId)).slice(before);
+      expect(audits.slice(0, 2).map((a) => a.data)).toEqual([{ results: 1 }, { results: 1 }]);
+    });
+
+    it('a holder at the other Location only, without contacts.view there, finds nothing held', async () => {
+      const loc1 = A.locationIds[0] as string;
+      // contacts.view at loc1, retention_hold.view at loc2: no Location has both
+      const split = await memberWith(
+        [],
+        [
+          { locationId: loc1, perms: BASE },
+          { locationId: loc2, perms: ['retention_hold.view'] },
+        ],
+      );
+      const res = await post(split, '/v1/search/held', { entity_type: 'contact', name: 'heldora' });
+      expect(res.status).toBe(200);
+      expect((await res.json()).data).toEqual([]);
+      // the request is still checked first: an empty reach does not turn a bad name into a 200
+      const short = await post(split, '/v1/search/held', { entity_type: 'contact', name: 'h' });
+      expect(short.status).toBe(400);
+      expect((await short.json()).errors).toEqual([{ field: 'name', code: 'too_short' }]);
+    });
+
+    it('a held Contact with no Location is found only with both permissions tenant-wide', async () => {
+      const loc1 = A.locationIds[0] as string;
+      const nowhere = await newContact(holderA, { name: 'Heldora Nowhereby' });
+      await hold(A.tenantId, A.adminMembershipId as string, nowhere);
+      const scoped = await memberWith([], [{ locationId: loc1, perms: HOLDER }]);
+      const mixed = await memberWith(BASE, [{ locationId: loc1, perms: ['retention_hold.view'] }]);
+      for (const cookie of [scoped, mixed]) {
+        const res = await post(cookie, '/v1/search/held', { entity_type: 'contact', name: 'nowhereby' });
+        expect(res.status).toBe(200);
+        expect((await res.json()).data).toEqual([]);
+      }
+      expect(await held(holderA, 'nowhereby')).toEqual(['Heldora Nowhereby']);
+    });
+
+    it('a service client with retention_hold.view finds held Contacts, audited under the service client', async () => {
+      await makeServiceClient(t.db, A.tenantId, 'svc-held', HOLDER);
+      const token = await api.token({ tenantId: A.tenantId, clientId: 'svc-held' });
+      const res = await fetch(url('/v1/search/held'), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ entity_type: 'contact', name: 'quillfen' }),
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).data.map((r: { id: string }) => r.id)).toEqual([ids.held]);
+      const last = await t.db.withTenant(
+        A.tenantId,
+        async (tx) =>
+          (
+            await sql<{ actor_type: string; data: Record<string, unknown> }>`
+            select actor_type, data from platform.audit_log where action = 'search.held_read'
+            order by id desc limit 1`.execute(tx.db)
+          ).rows[0],
+      );
+      expect(last).toEqual({ actor_type: 'service_client', data: { results: 1 } });
+    });
+
+    it('a service client without retention_hold.view is still 403 and writes no audit row', async () => {
+      await makeServiceClient(t.db, A.tenantId, 'svc-plain', BASE);
+      const token = await api.token({ tenantId: A.tenantId, clientId: 'svc-plain' });
+      const before = (await heldAudits(A.tenantId)).length;
+      const res = await fetch(url('/v1/search/held'), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ entity_type: 'contact', name: 'quillfen' }),
+      });
+      expect(res.status).toBe(403);
+      expect(await heldAudits(A.tenantId)).toHaveLength(before);
+    });
   });
 
   it('the audit count is what was shown after the re-check, not what the index offered (isolation audit L1)', async () => {
@@ -499,7 +610,11 @@ describe('the erasure review list does not spend its slots on the erased chain i
   });
 });
 
-async function memberWith(perms: string[]): Promise<string> {
+/** a Membership whose grants are tenant-wide (`perms`) and/or in given Locations (`at`) */
+async function memberWith(
+  perms: string[],
+  at: { locationId: string; perms: string[] }[] = [],
+): Promise<string> {
   const identityId = uuidv7();
   await t.db.withPlatform(async (tx) => {
     await tx.db
@@ -515,5 +630,7 @@ async function memberWith(perms: string[]): Promise<string> {
       .executeTakeFirstOrThrow();
     return row.id;
   });
+  for (const g of at)
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: membershipId }, g.perms, g.locationId);
   return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), perms);
 }

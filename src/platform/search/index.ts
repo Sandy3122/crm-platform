@@ -279,6 +279,27 @@ export function viewerFor(
 }
 
 /**
+ * The viewer of the held-records search (M8 gap 5): the record reach of `locationPermission` cut down to the Locations
+ * where the caller also holds `retention_hold.view` - the same per-Location rule a single held record's read applies
+ * (`grants.has('retention_hold.view', locationId)`). A Contact without a Location needs both tenant-wide. Held reach is
+ * open when the permission is held in any scope; the query then stays inside the cut-down Locations.
+ */
+export function heldViewerFor(grants: Grants, locationPermission: string): Viewer {
+  const base = viewerFor(grants, locationPermission);
+  const hold = grants.locations('retention_hold.view');
+  const reach = base.locations;
+  let locations: LocationFilter;
+  if (hold === 'none' || reach === 'none') locations = 'none';
+  else if (hold === 'all') locations = reach;
+  else if (reach === 'all') locations = hold;
+  else {
+    const ids = reach.locationIds.filter((id) => hold.locationIds.includes(id));
+    locations = ids.length > 0 ? { locationIds: ids } : 'none';
+  }
+  return { ...base, locations, canViewHeld: hold !== 'none', treating: null } as Viewer;
+}
+
+/**
  * The viewer of a tenant-wide entity type (M8-09): a Company has no Location, and the Company list lets every holder of
  * the permission in any scope see every Company. A Location-scoped viewer would never match a row without Locations,
  * so the reach is all or nothing here; tiers and held come from the grants as for every viewer.
@@ -666,6 +687,8 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
 /** Audited held-records search, only for retention_hold.view holders. */
 /** Who is searching held records; recorded in the audit log with the result count, never the search text. */
 export interface HeldSearchActor {
+  /** a staff Membership unless said otherwise; a service client's search is recorded as its own (M8 gap 5) */
+  actorType?: 'membership' | 'service_client';
   actorId: string;
   correlationId: string;
 }
@@ -682,7 +705,7 @@ export async function auditHeldRead(
   results: number,
 ): Promise<void> {
   await audit(tx, {
-    actorType: 'membership',
+    actorType: actor.actorType ?? 'membership',
     actorId: actor.actorId,
     action: 'search.held_read',
     entityType,
@@ -702,10 +725,11 @@ export async function findHeld(
   if (!viewer.canViewHeld) {
     throw new ProblemError('forbidden', { detail: 'retention_hold.view required' });
   }
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  // the request is checked before the reach: an empty reach never turns a bad name or cursor into a 200
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   if (name === undefined || name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
+  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(

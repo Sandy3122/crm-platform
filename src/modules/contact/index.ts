@@ -7,6 +7,7 @@ export {
   type AddContactPointInput,
   addContactPoint,
   type ConsentState,
+  type ContactChangeHook,
   type ContactCtx,
   type ContactPointView,
   type ContactRecord,

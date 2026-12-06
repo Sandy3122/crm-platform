@@ -1,5 +1,5 @@
 // Held-records search (M8-07; PADR-042, 029, 053): POST /v1/search/held. Only a caller with `retention_hold.view`
-// finds held Contacts, and only here: the ordinary POST /v1/search never returns them. Every use writes one audit row
+// finds held Contacts (only at Locations where they also hold `contacts.view`; M8 gap 5), and only here: the ordinary POST /v1/search never returns them. Every use writes one audit row
 // (`search.held_read`) with the result count only, never the search text, in the same transaction as the read. The text
 // travels in the JSON body only and is never echoed; read-only, so no Idempotency-Key. Each candidate is re-checked
 // against the Contact and its hold: only active Contacts with an open hold, inside the caller's Locations, are shown.
@@ -13,10 +13,10 @@ import {
   auditHeldRead,
   type Candidate,
   findHeld,
+  heldViewerFor,
   MAX_PAGE,
   SearchQueryRejected,
   type SearchTelemetry,
-  viewerFor,
 } from '../../platform/search/index.ts';
 import { getContacts, listContactPointsFor } from './commands.ts';
 import {
@@ -87,14 +87,21 @@ export function registerContactHeldSearchRoutes(
       return runSearch(pipeline, deps.limiter, req, async (p) => {
         // runSearch charges the per-minute bucket and takes one of the tenant's concurrent-search slots
         const grants = await p.access.grants();
-        const scope = grants.locations('contacts.view');
-        // staff only: the audit row names a Membership. The search layer's held reach is the tenant-wide grant.
-        if (p.principal.kind !== 'membership' || scope === 'none' || !grants.has('retention_hold.view'))
+        // `contacts.view` and `retention_hold.view` in some scope each; a staff member or a service client, as the read
+        // of one held Contact allows (M8 gap 5). The audit row names which of the two searched.
+        if (!grants.hasAny('contacts.view') || !grants.hasAny('retention_hold.view'))
           throw new ProblemError('forbidden');
         if (body.entity_type !== 'contact') bad('entity_type', 'unsupported');
         const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
-        const viewer = viewerFor(grants, 'contacts.view');
-        const actor = { actorId: p.principal.id, correlationId: String(req.id) };
+        // the held reach: only Locations where the caller holds BOTH permissions (inside the query and the re-check)
+        const viewer = heldViewerFor(grants, 'contacts.view');
+        const scope = viewer.locations;
+        const actor = {
+          actorType:
+            p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
+          actorId: p.principal.id,
+          correlationId: String(req.id),
+        };
         const { shown, next } = await pageOfShown({
           limit,
           after,
@@ -127,7 +134,8 @@ export function registerContactHeldSearchRoutes(
             // the hold is the truth, not the index row: a released hold whose row still says held is not shown here
             const held = await heldAmong(p.tx, 'contact', ids);
             const inScope = (locationId: string | null) =>
-              scope === 'all' || (locationId !== null && scope.locationIds.includes(locationId));
+              scope === 'all' ||
+              (scope !== 'none' && locationId !== null && scope.locationIds.includes(locationId));
             return ids.flatMap((id) => {
               const r = records.get(id);
               return r?.status === 'active' && held.has(r.id) && inScope(r.locationId) ? [r] : [];

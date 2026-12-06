@@ -3,8 +3,9 @@
 // derived data written in the SAME transaction as every change that alters it: create, a Location change, a Contact
 // merge (the Lead moves to the survivor and takes the survivor's name) and a Contact erasure (the row goes, it held the
 // erased person's name). Closing a Lead changes neither, so closed Leads stay searchable (the result says the outcome).
-// A Contact rename cannot reach this module (the Contact module never imports it): the rebuild treats a row older than
-// its Contact as stale, and the worker's hourly check rewrites it.
+// A Contact rename or Location change reaches this module through `inquiryContactChangeHook`, which the composition
+// root hands to the Contact update (the Contact module never imports this one), in the same transaction (M8 gap 2).
+// The rebuild still treats a row older than its Contact as stale, as the backstop the worker's hourly check runs.
 //
 // Held: retention holds are on Contacts. The row's held flag is not mirrored from the Contact (a released hold would
 // leave the Lead hidden until a rebuild); instead the result re-checks the Contact's hold, as the Lead list does.
@@ -19,7 +20,13 @@ import {
   viewerFor,
   writeSearchRow,
 } from '../../platform/search/index.ts';
-import { getContact, getContacts, type SearchEntity, type SearchHit } from '../contact/index.ts';
+import {
+  type ContactChangeHook,
+  getContact,
+  getContacts,
+  type SearchEntity,
+  type SearchHit,
+} from '../contact/index.ts';
 
 export const INQUIRY_ENTITY = 'inquiry';
 const VIEW = 'inquiries.view';
@@ -54,6 +61,17 @@ export async function indexInquiry(tx: TenantTx, clock: Clock, inquiryId: string
     fieldValues: { [CONTACT_LOCATION]: contact.locationId ?? 'none' },
   });
 }
+
+/** A Contact's name or Location changed: rewrite the rows of all its Leads now, in the Contact update's transaction. */
+export const inquiryContactChangeHook: ContactChangeHook = async (c, contactId) => {
+  const leads = await c.tx.db
+    .selectFrom('inquiry.inquiry')
+    .select('id')
+    .where('contact_id', '=', contactId)
+    .orderBy('id')
+    .execute();
+  for (const l of leads) await indexInquiry(c.tx, c.clock, l.id);
+};
 
 /**
  * Leads in POST /v1/search: the door of GET /v1/inquiries (`inquiries.view`; 403 without it), the Inquiry's own
