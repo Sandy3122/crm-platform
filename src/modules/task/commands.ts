@@ -16,6 +16,7 @@
 import { audit } from '../../platform/audit/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { FeedOrigin, TaskState } from '../../platform/db/schema.ts';
+import { isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
@@ -129,6 +130,26 @@ async function log(
     correlationId: c.actor.correlationId,
   });
   await audit(c.tx, { ...c.actor, action, entityType: 'task', entityId: id, data: { version, ...data } });
+}
+
+/**
+ * The business event a workflow trigger starts from (M6-04; PADR-051 `05d` 81-83), in the command's own transaction:
+ * the task's id and version only, never its title or note. Only a caller that passes a bus publishes (the staff
+ * routes); a Task an automation step or an engine notice makes passes none, so no workflow chain starts from it
+ * (`emits: []` on `create_task` and `notify_staff`, A4 (e)). An import, restore, migration or parameter_change
+ * publishes nothing.
+ */
+async function publish(c: TaskCtx, type: string, id: string, version: number): Promise<void> {
+  if (!c.events || !isEventOrigin(c.origin)) return;
+  await c.events.bus.emit(c.tx, {
+    type,
+    origin: c.origin,
+    entityType: 'task',
+    entityId: id,
+    entityVersion: version,
+    correlationId: c.actor.correlationId,
+    chainDepth: c.events.chainDepth ?? 0,
+  });
 }
 
 /** Another tenant's id, an unknown id and a malformed id are the same: undefined (RLS hides the other tenant's row). */
@@ -296,6 +317,7 @@ export async function createTask(c: TaskCtx, input: CreateTaskInput): Promise<Ta
     return found;
   }
   await log(c, 'task.created', id, 1, 'created', { type_code: input.typeCode });
+  await publish(c, 'task.created', id, 1);
   return (await getTask(c.tx, id)) as TaskRecord;
 }
 
@@ -382,6 +404,7 @@ export async function completeTask(
     .where('id', '=', cur.id)
     .execute();
   await log(c, 'task.completed', cur.id, version, 'updated');
+  await publish(c, 'task.completed', cur.id, version);
   return (await getTask(c.tx, cur.id)) as TaskRecord;
 }
 

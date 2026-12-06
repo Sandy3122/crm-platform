@@ -377,6 +377,18 @@ export async function updateContact(
     .execute();
   await indexContact(c.tx, c.clock, id);
   await logWrite(c, 'contact.updated', 'contact', id, version, 'updated');
+  // the trigger "a Contact was changed" (M6-04): ids and the new version only, never a name or a field value. In the
+  // same transaction as the write; an import or a restore writes the feed entry and no event.
+  if (c.events && isEventOrigin(c.origin))
+    await c.events.bus.emit(c.tx, {
+      type: 'contact.updated',
+      origin: c.origin,
+      entityType: 'contact',
+      entityId: id,
+      entityVersion: version,
+      correlationId: c.actor.correlationId,
+      chainDepth: c.events.chainDepth ?? 0,
+    });
   return (await getContact(c.tx, id)) as ContactRecord;
 }
 
