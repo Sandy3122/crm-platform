@@ -476,6 +476,46 @@ test.describe('erase a contact and review', () => {
     await expect(page.getByRole('heading', { name: 'Erasure review', level: 1 })).toBeFocused();
   });
 
+  // UI review 2026-12-06. The privacy case a single page cannot show: a SECOND tab, already drawn, holding the
+  // erased person's name in a list it is not going to read again on its own. `queryClient.clear()` emptied that
+  // tab's cache and told its screen nothing, so the name stayed on it. This is privacy, not wording, so it gets
+  // its test (the project's test rule). One test, both tabs, the real BroadcastChannel.
+  test('a second tab stops showing the erased person without anybody navigating', async ({ browser }) => {
+    const context = await browser.newContext();
+    const { mockSignedIn } = await import('./fixtures');
+    await mockSignedIn(context);
+    let erased = false;
+    const handlers = {
+      '/v1/contacts': (route: import('@playwright/test').Route) =>
+        json({ data: erased ? [] : [contact(1)], next_cursor: null })(route),
+      '/v1/contacts/:id': (route: import('@playwright/test').Route) =>
+        (erased ? erasedAnswer : json(contact(1)))(route),
+      '/v1/contacts/:id/erasure': (route: import('@playwright/test').Route) => {
+        erased = true;
+        return json({ erased_ids: [id('contact', 1)], review_record_ids: [] }, 202)(route);
+      },
+    };
+
+    // tab B: the Contacts list, on display, with the person's name on it
+    const watching = await context.newPage();
+    await mockApi(watching, handlers);
+    await watching.goto('/contacts', { waitUntil: 'networkidle' });
+    await expect(watching.getByRole('link', { name: 'Test Contact One' })).toBeVisible();
+
+    // tab A: erase the same person
+    const erasing = await context.newPage();
+    await mockApi(erasing, handlers);
+    await erasing.goto(`/contacts/${id('contact', 1)}`, { waitUntil: 'networkidle' });
+    await erasing.getByRole('button', { name: 'Erase contact' }).click();
+    await erasing.getByRole('alertdialog').getByRole('button', { name: 'Erase contact' }).click();
+    await expect(erasing).toHaveURL(new RegExp(`${REVIEW}$`));
+
+    // tab B was never touched: no reload, no navigation, no click, not even focus
+    await expect(watching.getByRole('link', { name: 'Test Contact One' })).toHaveCount(0, { timeout: 10_000 });
+    await expect(watching).toHaveURL(/\/contacts$/); // and it is still on the same screen, still signed in
+    await context.close();
+  });
+
   test('sign-out empties the review list', async ({ page }) => {
     await erase(page, json({ erased_ids: [id('contact', 1)], review_record_ids: REVIEW_ROWS }, 202));
     await page.getByRole('alertdialog').getByRole('button', { name: 'Erase contact' }).click();

@@ -2,9 +2,10 @@
 // tenant's and cannot be undone, so it goes through the one confirm dialog (Cancel has the focus). On success the
 // "records to review" list (never changed automatically) is kept in memory (records/erasure-review.ts) and the person is
 // taken to the review page; nothing about it goes into the address or browser storage. The write uses its own resource
-// key so its success does not re-read the Contact (which now answers 410) under the open dialog. Before the move every
-// cached read of the erased Contacts (the record and its tabs) is dropped, so Back shows no name or date of birth from
-// the cache; the lists are then read again.
+// key so its success does not re-read the Contact (which now answers 410) under the open dialog. Before the move EVERY
+// cached answer is forgotten, here and in the other open tabs, because the erased person's name can be in any of them
+// and not only in their own record (api/clear.ts). So Back shows no name or date of birth from the cache, and the
+// screens that are on display - including a list in another tab that nobody is touching - read again at once.
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { forgetCachedRecords } from '@/api/clear';
@@ -87,7 +88,7 @@ export default function EraseDialog({
     });
     // Every cached answer goes, in this tab and the others: an erased person's name can be in a Lead, a thread, a
     // booking's people or a search page, not only in their own record (M8-12 review, low).
-    forgetCachedRecords();
+    void forgetCachedRecords();
     toast(erasedWords(done.erased_ids.length));
     await navigate('/settings/data/erasure-review');
   };
