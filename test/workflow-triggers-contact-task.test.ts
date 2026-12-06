@@ -8,7 +8,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue, composeApi, composeRuntime } from '../src/app/compose.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
-import { createContact, placeContactHold, updateContact } from '../src/modules/contact/index.ts';
+import {
+  cancelMerge,
+  createContact,
+  placeContactHold,
+  proposeMerge,
+  updateContact,
+} from '../src/modules/contact/index.ts';
+import { cancelBooking, createBooking } from '../src/platform/booking/index.ts';
 import { completeTask, createTask, createTaskAction, type TaskCtx } from '../src/modules/task/index.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -378,7 +385,177 @@ describe('fix 3: the staff route POST /v1/tasks, through composeApi, publishes t
       ]);
       expect(JSON.stringify(events)).not.toContain('Quillon');
     } finally {
-      await app.server.shutdown();
+      // the HTTP side only: `shutdown` would also close this file's shared database pool
+      await app.server.app.close();
     }
+  });
+});
+
+// ---- isolation-auditor fix round 2 (2026-12-06). Kept LAST: these tests move the shared clock forward. ------------
+
+describe('fix round 2: a booking run stops on cancel, at the timer and right before the provider call', () => {
+  const DAY = 86_400_000;
+  /** A real visit in tenant A, its booking.created event consumed: the run is waiting, its step not yet taken. */
+  async function waitingRun(wf: string) {
+    const { location, service, resourceId } = await t.db.withTenant(A.tenantId, async ({ db }) => {
+      const l = await db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
+      const sv = await db
+        .insertInto('platform.booking_service')
+        .values({ name: `Check-up ${++seq}`, duration_minutes: 30 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const r = await db
+        .insertInto('platform.bookable_resource')
+        .values({ location_id: l.id, name: `Chair ${++seq}` })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return { location: l.id, service: sv.id, resourceId: r.id };
+    });
+    const startsAt = new Date(clock.now().getTime() + 3 * DAY);
+    startsAt.setUTCHours(10, 0, 0, 0);
+    const booking = await inTenant(A, adminA, (tx, access) =>
+      createBooking(
+        tx,
+        { clock, access, events: { bus: api.bus, origin: 'user', correlationId: uuidv7() } },
+        { locationId: location, serviceId: service, startsAt, resourceIds: [resourceId] },
+      ),
+    );
+    const ev = (await eventsOf(A, booking.id)).find((e) => e.type === 'booking.created');
+    await consume(A, ev?.id as string);
+    const run = (await runsOf(A, wf)).find((r) => r.entity_id === booking.id);
+    return { bookingId: booking.id, runId: run?.id as string };
+  }
+  const cancel = (bookingId: string) =>
+    t.db.withTenant(A.tenantId, (tx) =>
+      cancelBooking(
+        tx,
+        { clock, events: { bus: api.bus, origin: 'user', correlationId: uuidv7() } },
+        { bookingId, reason: 'asked' },
+      ),
+    );
+  const runState = (runId: string) =>
+    t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select(['state', 'reason'])
+        .where('id', '=', runId)
+        .executeTakeFirst(),
+    );
+  const noticesOf = (runId: string) =>
+    t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('task.task')
+        .select(['type_code', 'title'])
+        .where('workflow_run_id', '=', runId)
+        .execute(),
+    );
+  const drainAll = async () => {
+    for (let i = 0; i < 6; i++)
+      for (const pool of ['a', 'b'] as const)
+        await new WorkerPool(t.db, worker.registry, clock, {
+          pool,
+          workerId: `wf-ct2-${pool}`,
+          concurrency: 4,
+        }).runOnce();
+  };
+
+  it('booking_created (guard booking_active): a visit cancelled before the step exits the run, and the step never acts', async () => {
+    const wf = await publish(A, adminA, 'booking.created', {
+      id: 's1',
+      type: 'action',
+      action: 'notify_staff',
+      params: { notice: 'visit_alert' },
+    });
+    const kept = await waitingRun(wf);
+    const gone = await waitingRun(wf);
+    await cancel(gone.bookingId);
+    await drainAll();
+    expect(await runState(gone.runId)).toEqual({ state: 'exited', reason: 'guard_failed' });
+    expect(await noticesOf(gone.runId)).toEqual([]);
+    // control: the visit still booked runs its step
+    expect(await runState(kept.runId)).toEqual({ state: 'completed', reason: null });
+    expect(await noticesOf(kept.runId)).toHaveLength(1);
+  });
+
+  it('stepStillValid checks the trigger guards too: a visit cancelled between the timer and the provider call is not sent', async () => {
+    const wf = await publish(A, adminA, 'booking.created', {
+      id: 's1',
+      type: 'action',
+      action: 'notify_staff',
+      params: { notice: 'visit_alert' },
+    });
+    const { bookingId, runId } = await waitingRun(wf);
+    const still = () =>
+      t.db.withTenant(A.tenantId, (tx) => worker.workflow.stepStillValid(tx, `${runId}|s1|-`));
+    expect(await still()).toBe(true); // control: the visit is booked
+    await cancel(bookingId);
+    expect(await still()).toBe(false);
+  });
+});
+
+describe('fix round 2: a Contact in an open merge holds the run; it does not end it silently', () => {
+  const runOf = (wf: string, contactId: string) =>
+    t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select(['id', 'state', 'reason'])
+        .where('workflow_id', '=', wf)
+        .where('entity_id', '=', contactId)
+        .executeTakeFirstOrThrow(),
+    );
+  const tasksOfRun = (runId: string) =>
+    t.db.withTenant(A.tenantId, ({ db }) =>
+      db
+        .selectFrom('task.task')
+        .select(['type_code', 'title'])
+        .where('workflow_run_id', '=', runId)
+        .execute(),
+    );
+  const drainAll = async () => {
+    for (let i = 0; i < 6; i++)
+      for (const pool of ['a', 'b'] as const)
+        await new WorkerPool(t.db, worker.registry, clock, {
+          pool,
+          workerId: `wf-ct3-${pool}`,
+          concurrency: 4,
+        }).runOnce();
+  };
+  /** A contact.created run on a Contact that has an open merge proposal (proposed after it was created). */
+  async function mergingRun() {
+    const wf = await publish(A, adminA, 'contact.created');
+    const contact = await t.db.withTenant(A.tenantId, (tx) =>
+      createContact(ctx(tx, adminA, 'user'), { name: NAME }),
+    );
+    const other = await newContact(A, adminA);
+    const merge = await t.db.withTenant(A.tenantId, (tx) =>
+      proposeMerge(ctx(tx, adminA, 'user', false), { loserId: other.id, survivorId: contact.id }),
+    );
+    const ev = (await eventsOf(A, contact.id)).find((e) => e.type === 'contact.created');
+    await consume(A, ev?.id as string);
+    await drainAll();
+    return { wf, contactId: contact.id, mergeId: merge.id };
+  }
+
+  it('the run waits while the merge is open, then takes its step once the merge is resolved', async () => {
+    const { wf, contactId, mergeId } = await mergingRun();
+    const held = await runOf(wf, contactId);
+    expect(held.state).toBe('waiting');
+    expect(await tasksOfRun(held.id)).toEqual([]);
+    await t.db.withTenant(A.tenantId, (tx) => cancelMerge(ctx(tx, adminA, 'user', false), mergeId));
+    clock.advance(6 * 60_000);
+    await drainAll();
+    expect(await runOf(wf, contactId)).toMatchObject({ state: 'completed', reason: null });
+    expect((await tasksOfRun(held.id)).map((x) => x.title)).toEqual(['changed_alert']);
+  });
+
+  it('a run still held at its deadline is blocked and makes ONE staff notice, never a silent exit', async () => {
+    const { wf, contactId } = await mergingRun();
+    const { id } = await runOf(wf, contactId);
+    for (let i = 0; i < 3; i++) {
+      clock.advance(31 * 86_400_000); // past the contact trigger's 30-day window
+      await drainAll();
+    }
+    expect(await runOf(wf, contactId)).toMatchObject({ state: 'blocked', reason: 'blocked_merge_pending' });
+    expect(await tasksOfRun(id)).toEqual([{ type_code: 'admin_alert', title: 'automation.run_blocked' }]);
   });
 });
