@@ -138,17 +138,41 @@ export type ActionPool = 'a' | 'b';
  * live here, beside the registered ones, because two places that list guards drift apart: `validateDefinition`
  * refused a guard the catalogue route offered, and the builder's guard picker showed guards no step could use.
  */
-export const BUILT_IN_GUARDS: readonly string[] = ['booking_active', 'not_rebooked'];
+export const BUILT_IN_GUARDS: readonly string[] = ['booking_active', 'not_rebooked', 'missing_in_external'];
+
+/** The step a guard is judged for: its action and its params (codes only, checked at publish). */
+export interface GuardStep {
+  action: string;
+  params: Readonly<Record<string, string>>;
+}
 
 /**
  * A guard a module adds to the catalogue (A4 (a)): checked again just before a step's action runs, inside the run's
- * transaction. `true` lets the step run; `false` exits the run with reason `guard_failed`. The engine passes the
- * run's own record (for example a booking); the guard reads what it needs through its module.
+ * transaction (by the timer, and again by `stepStillValid` right before pool a calls the provider). `true` lets the
+ * step run; `false` exits the run with `failCode` (default `guard_failed`) and nothing is done. The engine passes the
+ * run's own record (for example a booking) and the step; the guard reads what it needs through its module.
  */
 export interface GuardDef {
   name: string;
   module: string;
-  check(tx: TenantTx, entity: { type: string; id: string }): Promise<boolean>;
+  /** the run's end reason and the step line when this guard fails (a code; default `guard_failed`) */
+  failCode?: string;
+  /** the actions this guard can judge (a message guard needs the step's template); absent: any. Checked at publish. */
+  actions?: readonly string[];
+  check(tx: TenantTx, entity: { type: string; id: string }, step?: GuardStep): Promise<boolean>;
+  /**
+   * Called once by the timer after this guard failed a step, in the same transaction, before the run ends: a guard
+   * that stops a message the visit is owed tells staff here, exactly as the action itself would have.
+   */
+  onFail?(
+    tx: TenantTx,
+    a: {
+      entity: { type: string; id: string };
+      step: GuardStep;
+      key: string;
+      run: { id: string; workflowId: string; correlationId: string };
+    },
+  ): Promise<void>;
 }
 
 /**
@@ -216,6 +240,9 @@ export class AutomationRegistry {
   registerGuard(def: GuardDef): this {
     if (!/^[a-z][a-z0-9_.]*$/.test(def.name)) throw new Error(`guard name "${def.name}" must be a code`);
     if (!def.module) throw new Error(`guard "${def.name}" needs an owning module`);
+    if (def.failCode !== undefined && !/^[a-z][a-z0-9_]{0,63}$/.test(def.failCode))
+      throw new Error(`guard "${def.name}" fail code must be a code`);
+    if (BUILT_IN_GUARDS.includes(def.name)) throw new Error(`guard "${def.name}" is the engine's own`);
     if (this.#guards.has(def.name)) throw new Error(`guard "${def.name}" is already registered`);
     this.#guards.set(def.name, def);
     return this;
