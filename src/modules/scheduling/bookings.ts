@@ -28,6 +28,8 @@ import {
   recordAttendance,
   releaseReservation,
   rescheduleBooking,
+  STAFF_CANCEL_REASON_CODES,
+  type StaffCancelReasonCode,
 } from '../../platform/booking/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -56,16 +58,29 @@ const OVERBOOK = {
   properties: { reason: REASON },
 } as const;
 const STATUSES = ['booked', 'cancelled'] as const;
+// who cancelled a seat (M6-04a, 05b:266): a caller records `patient` or `clinic`; `rebooked` is the platform's own
+const REASON_CODE = { type: 'string', enum: [...STAFF_CANCEL_REASON_CODES] } as const;
+
+/** the attendee cancel's optional body; `null` lets a call with no body at all through (it records no reason) */
+const ATTENDEE_CANCEL = {
+  type: ['object', 'null'],
+  additionalProperties: NOTHING,
+  properties: { reason_code: REASON_CODE },
+} as const;
 
 const obj = (required: string[], properties: Record<string, object>) =>
   ({ type: 'object', required, properties }) as const;
-const attendeeSchema = obj(['id', 'contact_id', 'status', 'overbooked', 'attended_at'], {
-  id: { type: 'string' },
-  contact_id: { type: ['string', 'null'] },
-  status: { type: 'string' },
-  overbooked: { type: 'boolean' },
-  attended_at: { type: ['string', 'null'] },
-});
+const attendeeSchema = obj(
+  ['id', 'contact_id', 'status', 'overbooked', 'attended_at', 'cancel_reason_code'],
+  {
+    id: { type: 'string' },
+    contact_id: { type: ['string', 'null'] },
+    status: { type: 'string' },
+    overbooked: { type: 'boolean' },
+    attended_at: { type: ['string', 'null'] },
+    cancel_reason_code: { type: ['string', 'null'] },
+  },
+);
 const summaryProps = {
   id: { type: 'string' },
   location_id: { type: 'string' },
@@ -339,7 +354,7 @@ export function registerBookingRoutes(
     const [summary] = await summaries(p.tx, [b]);
     const attendees = await p.tx.db
       .selectFrom('platform.booking_attendee')
-      .select(['id', 'contact_id', 'status', 'overbooked', 'attended_at'])
+      .select(['id', 'contact_id', 'status', 'overbooked', 'attended_at', 'cancel_reason_code'])
       .where('booking_id', '=', b.id)
       .orderBy('id')
       .execute();
@@ -359,6 +374,10 @@ export function registerBookingRoutes(
         status: a.status,
         overbooked: a.overbooked,
         attended_at: a.attended_at ? iso(a.attended_at) : null,
+        // why the seat was given up says something about that person: shown with the Contact, or not at all; and
+        // only on a cancelled seat (an older release putting a seat back may have left a stale code: no status check
+        // until the contract migration)
+        cancel_reason_code: shown && a.status === 'cancelled' ? a.cancel_reason_code : null,
       });
     }
     return { ...summary, cancel_reason: b.cancel_reason, attendees: out };
@@ -651,7 +670,7 @@ export function registerBookingRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { reason: string } }>(
+  app.post<{ Params: { id: string }; Body: { reason: string; reason_code?: StaffCancelReasonCode } }>(
     '/v1/bookings/:id/cancel',
     {
       attachValidation: true,
@@ -660,7 +679,7 @@ export function registerBookingRoutes(
           type: 'object',
           required: ['reason'],
           additionalProperties: NOTHING,
-          properties: { reason: REASON },
+          properties: { reason: REASON, reason_code: REASON_CODE },
         },
         response: { 200: summarySchema },
       },
@@ -674,7 +693,11 @@ export function registerBookingRoutes(
         await cancelBooking(
           p.tx,
           { clock, events: eventsOf(req, p) },
-          { bookingId: cur.id, reason: req.body.reason },
+          {
+            bookingId: cur.id,
+            reason: req.body.reason,
+            ...(req.body.reason_code === undefined ? {} : { reasonCode: req.body.reason_code }),
+          },
         );
         // cancelling twice is allowed and changes nothing: no second feed entry or audit row
         if (was !== 'cancelled') await wrote(req, p, cur.id, 'booking.cancelled', 'updated');
@@ -740,12 +763,23 @@ export function registerBookingRoutes(
     ['no-show', 'no_show'],
     ['cancel', 'cancel'],
   ] as const) {
-    app.post<{ Params: { id: string; attendeeId: string } }>(
+    app.post<{
+      Params: { id: string; attendeeId: string };
+      Body: { reason_code?: StaffCancelReasonCode } | null;
+    }>(
       `/v1/bookings/:id/attendees/:attendeeId/${segment}`,
-      { schema: { response: { 200: attendanceSchema } } },
+      {
+        // only `cancel` takes a body, and it is optional: who cancelled the seat (M6-04a). No body is "not recorded".
+        ...(action === 'cancel' ? { attachValidation: true } : {}),
+        schema: {
+          ...(action === 'cancel' ? { body: ATTENDEE_CANCEL } : {}),
+          response: { 200: attendanceSchema },
+        },
+      },
       async (req, rep) => {
         const r = await pipeline.runWrite(req, async (p) => {
           await anyManage(p);
+          if (req.validationError) throw invalid(req.validationError);
           const cur = await manageableBooking(p, req.params.id);
           const attendeeId = idOr404(req.params.attendeeId);
           // the system of record is the booking's own Location (already known Scheduling-owned by manageableBooking)
@@ -753,7 +787,14 @@ export function registerBookingRoutes(
           await recordAttendance(
             p.tx,
             { clock, sourceOf: () => source, events: eventsOf(req, p) },
-            { bookingId: cur.id, attendeeId, action },
+            {
+              bookingId: cur.id,
+              attendeeId,
+              action,
+              ...(action === 'cancel' && req.body?.reason_code !== undefined
+                ? { reasonCode: req.body.reason_code }
+                : {}),
+            },
           );
           await wrote(req, p, cur.id, `booking.attendance_${action}`, 'updated', { attendee_id: attendeeId });
           const a = await p.tx.db
