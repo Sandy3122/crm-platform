@@ -44,6 +44,24 @@ Written down honestly rather than fixed (isolation L-2): the 4-per-tenant search
 copies one tenant can have 4 x N searches against the one database. It stops one clinic draining a single copy's
 pool; it is not database-wide admission control, and a shared counter waits for a measured trigger under PADR-053.
 
+**Full local gates re-run after those fixes, 2026-12-06 on a quiet machine (`.local/ci/1206b-*`, git-ignored).**
+The earlier evidence on this branch predates the M-1 search fix and the M7-16 view changes, so every gate was run
+again. GREEN: lint (0 errors, 51 warnings, 1 info), typecheck, boundaries, repo rules, the knowledge index
+(unchanged), migrations and catalog built from empty (`db-catalog: OK`, `current.sql` unchanged), the backend
+suite **275 files, 4,717 tests, 0 failures in 135 s**, the web build, all three bundle limits (all JavaScript
+528.47 of 550 kB, CSS 13.43 of 50 kB), the telemetry privacy scan with `PRIVACY_SCAN_REQUIRE=postgres` (app-log,
+metrics, traces, errors and postgres covered; keycloak NOT COVERED, as always), and the OpenAPI lint. The
+dependency audit reports 6 moderate and **no high**, so the picomatch red stays fixed.
+
+The browser gate ran in three shards at `--workers=2`: **2,181 passed, 2 failed**, and both pass alone -
+`forms-activities.spec.ts:226` (2.6 s alone; under load the Locations arrived before the "Due is disabled while
+they load" assertion ran, so the assertion lost a race it is meant to win) and `nav.spec.ts:35` (1.7 s alone; a
+`page.goto` that hit the 30 s timeout). Neither file is one this branch changed: `git diff origin/main..HEAD --
+apps/web` is seven files, all about the erasure path and the generated schema. The two failures are also not the
+three the previous run reported, which is itself the signal - a different pair of load flakes each time.
+`held-and-erasure.spec.ts`, the one browser spec this branch edits, passes whole: 28 tests, including the `:370`
+axe case that timed out under load before.
+
 **The pending migration now carries one more block.** `migrations/current.sql` becomes 000046 and holds M6-10's Contact tags, M6-12's notification types, M7-15's `rollup_served`, M6-02's `work_item.deliver_location_id` and now M7-16's three views. It is still the owner's `npm run db:commit`, and `main` is not deployable until then. The M7-16 block needs its own `migration-reviewer` pass before that commit, because it was added after the reviewer's COMMIT verdict on the earlier blocks.
 
 **Active task file: `docs/build/TASKS-M6.md`** (M6 Workflows and templates; plan approved by the owner 2026-11-28;
