@@ -8,13 +8,30 @@
 // values that appear nowhere else. A reader of tenant A then calls every report route, and B's numbers, Location
 // ids and tenant id must appear in none of the answers.
 //
-// The coverage list is read from the route file itself, so a report route added without a case here fails this
-// proof rather than passing unseen. Synthetic data only.
+// The coverage list is read from `api/openapi.yaml`, the contract, NOT from one route file: the first version of this
+// proof read `routes/reports.ts` with a regular expression and so never knew about the three report routes that
+// modules register (isolation audit 2026-12-06, M-3). Every declared report path must now appear either in ROUTES
+// (checked here) or in ELSEWHERE (checked by a named test file, which this proof opens and reads), so a report route
+// added to the contract without a cross-tenant case fails this proof rather than passing unseen.
+//
+// Every case must be able to FAIL (isolation audit 2026-12-06, M-2). Three of the routes answered tenant A with an
+// empty list, so "B's number is not in the answer" was true of an empty answer and proved nothing: `/lost-reasons`
+// because its rollup dimension must read `reason:<key>` and the proof wrote `meta_ads`, `/workflows` because it reads
+// workflow runs and not rollups, and `/queues` because its counts come from dead work items and need
+// `integrations.view`. All three are now seeded, every route asserts tenant A's OWN marker, and each answer is
+// compared byte for byte against the one tenant A got BEFORE tenant B had any data at all.
+// Synthetic data only.
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerIntegrationPermissions } from '../../src/modules/integration/index.ts';
+import { reservationExpireKind } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
+import { sql } from '../../src/platform/db/index.ts';
+import { feedSequencerKind } from '../../src/platform/feed/index.ts';
+import { idempotencyExpireKind } from '../../src/platform/http/idempotency.ts';
 import { addStaffMember, type IdentityKeys } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { platformPermissions } from '../../src/platform/policy/index.ts';
 import type { RollupKind } from '../../src/platform/reporting/index.ts';
 import {
   ACTIVITY_ORIGIN,
@@ -27,6 +44,7 @@ import {
   REFERRAL_COUNTS,
   REVENUE_SOURCE,
 } from '../../src/platform/reporting/index.ts';
+import { WorkRegistry } from '../../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
@@ -66,10 +84,37 @@ const KINDS: RollupKind[] = [
  * marker too, because a dimension is a label the answer prints (a source, an origin, a referrer, a lost reason).
  */
 const B_MARK = 918_273;
-const B_DIMENSION = 'b-leak-918273';
-const A_VALUE = 11;
+const B_DIMENSION = 'b_leak_918273';
+/**
+ * Tenant A's own marker, equally unique. Every route must show it: a route that answers A with nothing cannot leak
+ * B's numbers either, so without this the case passes on an empty answer and proves nothing (audit M-2).
+ */
+const A_MARK = 314_159;
+const A_DIMENSION = 'a_own_314159';
+/** Dead work items per tenant. A leak would give A five or eight, never exactly three. */
+const A_DEAD = 3;
+const B_DEAD = 5;
+
+/** Each route's answer to tenant A taken while tenant B held no data at all, with the clock's own fields masked. */
+const alone: Record<string, string> = {};
+
+/** `data_as_of` and `retained_from` move with the clock, not with the data: they are not evidence of a leak. */
+const mask = (body: string) =>
+  body
+    .replace(/"data_as_of":"[^"]*"/g, '"data_as_of":"<masked>"')
+    .replace(/"retained_from":"[^"]*"/g, '"retained_from":"<masked>"');
 
 const steps = (n: number) => ({ inquiries: n, booked: n, attended: n });
+
+/**
+ * The dimension each kind's reader can actually parse. `inquiry_lost` keys its cell `reason:<key>` and drops a cell
+ * it cannot parse without a word (`parseLostKey`), which is how `/lost-reasons` came to answer an empty list in the
+ * first version of this proof and pass every leak check on it.
+ */
+function dimensionFor(kind: RollupKind, marker: string): string {
+  if ((kind.dimensions?.length ?? 0) === 0) return '';
+  return kind.name === 'inquiry_lost' ? `reason:${marker}` : marker;
+}
 
 /** Each kind's own value shape, as its reader expects it: a wrong shape would 500 and prove nothing. */
 function valuesFor(kind: RollupKind, n: number): Json {
@@ -139,27 +184,86 @@ const PERMS = [
   'workflows.view',
   'inquiries.view',
   'contacts.view',
+  // without these two the dead-item queues return [] and `/v1/reports/queues` has no count to leak (audit M-2)
+  'integrations.view',
+  'integrations.manage',
 ];
+
+/** Workflow runs and dead work items: what `/v1/reports/workflows` and `/v1/reports/queues` actually read. */
+const WORKFLOW_IDS = { a: uuidv7(), b: uuidv7() };
+const RUN_AT = new Date('2026-06-14T10:00:00Z'); // inside MONTH, and inside the retained window of `clock`
+
+async function putWorkflowRun(tenant: Tenant, workflowId: string, reason: string) {
+  await t.db.withTenant(tenant.tenantId, async ({ db }) => {
+    // the run points at a workflow of its own tenant, and its NAME is the marker the report prints
+    await sql`
+      insert into platform.workflow (id, name, trigger_event, definition, created_at)
+      values (${workflowId}, ${`wf ${reason}`}, 'inquiry.created', '{}'::jsonb, ${RUN_AT})`.execute(db);
+    await sql`
+      insert into platform.workflow_run (workflow_id, workflow_version, entity_type, entity_id, trigger_event_id,
+                                         trigger_entity_version, origin, chain_depth, state, reason,
+                                         correlation_id, created_at, updated_at)
+      values (${workflowId}, 1, 'inquiry', ${uuidv7()}, ${uuidv7()}, 1, 'automation', 0, 'completed',
+              ${reason}, ${uuidv7()}, ${RUN_AT}, ${RUN_AT})`.execute(db);
+  });
+}
+
+async function putDeadItems(tenant: Tenant, howMany: number) {
+  await t.db.withTenant(tenant.tenantId, async ({ db }) => {
+    for (let i = 0; i < howMany; i++)
+      await sql`
+        insert into platform.work_item (kind, pool, priority, not_before, state, correlation_id, created_at)
+        values (${reservationExpireKind(clock).name}, 'b', 1, ${RUN_AT}, 'dead', ${uuidv7()}, ${RUN_AT})`.execute(
+        db,
+      );
+  });
+}
 
 beforeAll(async () => {
   t = await createTestDb();
   keys = testKeys();
-  api = await startApi(t.db, clock, { reports: { revenueVisible: true } });
+  const registry = new WorkRegistry();
+  // the two the server itself needs, then the one this proof counts: `reservationExpireKind`'s dead-letter owner is
+  // the clinic, so a dead item of that kind is a number `/v1/reports/queues` must keep to its own tenant
+  registry.register(idempotencyExpireKind(clock, () => registry));
+  registry.register(feedSequencerKind(clock, () => registry));
+  registry.register(reservationExpireKind(clock));
+  // `integrations.view` belongs to the integration module, and a permission outside the catalogue grants NOTHING
+  // (loadGrants drops it without a word), which is why the dead-item queues answered with no count at all
+  api = await startApi(t.db, clock, {
+    reports: { revenueVisible: true },
+    registry,
+    permissions: registerIntegrationPermissions(platformPermissions()),
+  });
   A = await makeTenant(t.db, 'A1 M7 routes A', 'AE');
   B = await makeTenant(t.db, 'A1 M7 routes B', 'IN');
   const locA = A.locationIds[0] as string;
   const locB = B.locationIds[0] as string;
-  // the same period, the same dimension, every kind: only the numbers and the tenant differ
+  // TENANT A ONLY, to begin with: every route is read now, while tenant B holds nothing at all, and those answers
+  // are the ones every later answer is compared against (audit M-2). A check that B's number is absent cannot tell
+  // an isolated answer from a broken one; a check that the answer did not CHANGE when B's data arrived can.
   for (const kind of KINDS) {
-    const dimensioned = (kind.dimensions?.length ?? 0) > 0;
-    await putRollup(A, kind, locA, dimensioned ? 'meta_ads' : '', valuesFor(kind, A_VALUE));
-    await putRollup(B, kind, locB, dimensioned ? B_DIMENSION : '', valuesFor(kind, B_MARK));
+    await putRollup(A, kind, locA, dimensionFor(kind, A_DIMENSION), valuesFor(kind, A_MARK));
   }
+  await putWorkflowRun(A, WORKFLOW_IDS.a, A_DIMENSION);
+  await putDeadItems(A, A_DEAD);
   const reader = await addStaffMember(t.db, keys, {
     tenantId: A.tenantId,
     email: 'a1m7-reader@example.invalid',
   });
   readerA = await makeSession(t.db, A.tenantId, reader.membershipId, clock.now(), PERMS);
+  for (const r of ROUTES) {
+    if (r.method === 'POST') continue;
+    const res = await get(readerA, r.path, r.query);
+    expect(res.status, `${r.path} before B exists: ${await res.clone().text()}`).toBe(200);
+    alone[r.path] = mask(await res.text());
+  }
+  // NOW tenant B exists, with the same kinds, the same period and its own markers
+  for (const kind of KINDS) {
+    await putRollup(B, kind, locB, dimensionFor(kind, B_DIMENSION), valuesFor(kind, B_MARK));
+  }
+  await putWorkflowRun(B, WORKFLOW_IDS.b, B_DIMENSION);
+  await putDeadItems(B, B_DEAD);
   // the control for the portfolio report: ONE identity with a usable Membership in both tenants
   const inA = await addStaffMember(t.db, keys, {
     tenantId: A.tenantId,
@@ -183,69 +287,180 @@ afterAll(async () => {
 });
 
 const RANGE = `from=${MONTH}&to=${MONTH}`;
-/** Every report route of `src/platform/http/routes/reports.ts`, with the query it needs. */
-const ROUTES: { path: string; query?: string; method?: 'POST' }[] = [
+
+/**
+ * Every report route this proof reads itself, with the query it needs and - the part the audit added - what tenant
+ * A's OWN data must look like in the answer. `mine` is not a nicety: it is what makes the leak check next to it
+ * able to fail. Three of these routes used to answer an empty list, and an empty list contains no leak.
+ */
+const ROUTES: {
+  path: string;
+  query?: string;
+  method?: 'POST';
+  mine?: (body: Json, raw: string) => void;
+}[] = [
   { path: '/v1/reports/funnel', query: RANGE },
-  { path: '/v1/reports/referrals', query: `month=${MONTH}` },
+  {
+    path: '/v1/reports/referrals',
+    query: `month=${MONTH}`,
+    // the referral rollup stores ids, not numbers, so A's marker here is the referrer the cell is keyed by
+    mine: (b) => expect(b.data.map((r: Json) => r.referrer_id)).toContain(A_DIMENSION),
+  },
   { path: '/v1/reports/referrals/:month/close', method: 'POST' },
   { path: '/v1/reports/portfolio', query: RANGE },
   { path: '/v1/reports/outcomes', query: RANGE },
   { path: '/v1/reports/funnel-by-source', query: RANGE },
-  { path: '/v1/reports/workflows', query: RANGE },
-  { path: '/v1/reports/queues' },
+  {
+    path: '/v1/reports/workflows',
+    query: RANGE,
+    // runs are counted, so A's marker is its own workflow id, its name and the reason it stored
+    mine: (b) => {
+      expect(b.data.map((r: Json) => r.workflow_id)).toEqual([WORKFLOW_IDS.a]);
+      expect(b.data.map((r: Json) => r.reason)).toEqual([A_DIMENSION]);
+      expect(b.data.map((r: Json) => r.workflow_name)).toEqual([`wf ${A_DIMENSION}`]);
+    },
+  },
+  {
+    path: '/v1/reports/queues',
+    // counts, and a leak would make this A_DEAD + B_DEAD; the exact number is the check
+    mine: (b) => {
+      const dead = b.data.find((q: Json) => q.key === 'dead_clinic_needs_attention');
+      expect(dead, `the dead-item queue is in the answer: ${JSON.stringify(b.data)}`).toBeTruthy();
+      expect(b.data.map((q: Json) => q.key)).toContain('dead_tenant_admin');
+      expect(dead.count).toBe(A_DEAD);
+    },
+  },
   { path: '/v1/reports/attribution', query: RANGE },
-  { path: '/v1/reports/lost-reasons', query: RANGE },
+  {
+    path: '/v1/reports/lost-reasons',
+    query: RANGE,
+    mine: (b) => {
+      expect(b.data.map((r: Json) => r.reason_key)).toEqual([A_DIMENSION]);
+      expect(b.data.map((r: Json) => r.lost)).toEqual([A_MARK]);
+    },
+  },
   { path: '/v1/reports/activity-by-origin', query: RANGE },
   { path: '/v1/reports/revenue-by-source', query: RANGE },
   { path: '/v1/reports/lifetime-value', query: RANGE },
 ];
 
+/**
+ * The report routes whose cross-tenant case lives in another file. Each is named with the file that holds it, and
+ * the coverage test below OPENS that file and checks it really reads the path with two tenants - a comment would
+ * not have caught the three routes this proof never knew about (audit M-3).
+ */
+const ELSEWHERE: { path: string; file: string }[] = [
+  // scheduling, not reporting: M2 added it and proof A1's M2 coverage list holds its byte-for-byte cases
+  { path: '/v1/reports/overbooking', file: 'test/proofs/a1-m2-coverage.test.ts' },
+  { path: '/v1/reports/funnel/cells', file: 'test/reports-drilldown-api.test.ts' },
+  { path: '/v1/reports/breakdown/inquiries', file: 'test/reports-breakdown-api.test.ts' },
+];
+
 const get = (cookie: string, path: string, query?: string) =>
   fetch(`${api.base}${path}${query ? `?${query}` : ''}`, withSession(cookie));
 
+/** The report paths the CONTRACT declares, which is the only list that cannot quietly fall behind the server. */
+function declaredReportPaths(): string[] {
+  const spec = readFileSync('api/openapi.yaml', 'utf8');
+  return [...spec.matchAll(/^ {2}(\/v1\/reports[^:]*):/gm)]
+    .map((m) => (m[1] as string).replace(/\{(\w+)\}/g, ':$1'))
+    .sort();
+}
+
 describe('A1, M7 report routes: the coverage list', () => {
-  it('names every report route the server registers, so a new one cannot be added uncovered', () => {
-    const src = readFileSync('src/platform/http/routes/reports.ts', 'utf8');
-    const registered = [...src.matchAll(/'(\/v1\/reports[^']*)'/g)].map((m) => m[1] as string).sort();
-    expect([...new Set(registered)]).toEqual([...new Set(ROUTES.map((r) => r.path))].sort());
+  it('names every report route the contract declares, so a new one cannot be added uncovered', () => {
+    const declared = declaredReportPaths();
+    expect(declared.length).toBeGreaterThanOrEqual(16); // it only ever grows; a drop means the regex broke
+    const covered = [...ROUTES.map((r) => r.path), ...ELSEWHERE.map((r) => r.path)].sort();
+    expect(covered).toEqual(declared);
+  });
+
+  // This is a staleness check on the pointer, not a second proof of the case: it catches a named file that no
+  // longer reads the path (renamed, deleted, or the route moved), which is how a coverage list rots. What the case
+  // actually proves is proved in that file, by its own assertions.
+  it.each(ELSEWHERE)('$path is still read, across tenants, in $file', ({ path, file }) => {
+    const src = readFileSync(file, 'utf8');
+    expect(src, `${file} does not read ${path}`).toContain(path.replace(/:(\w+)/g, ''));
+    expect(src, `${file} makes a second tenant`).toMatch(/makeTenant/);
+    // it is a two-tenant file, not a single-tenant one that happens to touch the path
+    expect(src, `${file} says nothing about another tenant`).toMatch(
+      /tenant B|another tenant|other tenant|two tenants|cross-tenant/i,
+    );
   });
 });
 
 describe("A1, M7 report routes: tenant B's numbers never reach tenant A", () => {
   it.each(ROUTES.filter((r) => r.method !== 'POST' && r.path !== '/v1/reports/portfolio'))(
     'GET $path',
-    async ({ path, query }) => {
+    async ({ path, query, mine }) => {
       const res = await get(readerA, path, query);
       // the body is in the message so a 500 says which shape the reader rejected, not just that it failed
       expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
-      const body = await res.text();
-      // B's tenant id, its Location and its numbers: none of them, anywhere in the answer
-      expect(body, path).not.toContain(B.tenantId);
-      expect(body, path).not.toContain(B.locationIds[0] as string);
-      expect(body, `${path}: B's number`).not.toContain(String(B_MARK));
-      expect(body, `${path}: B's dimension`).not.toContain(B_DIMENSION);
+      const raw = await res.text();
+      // B's tenant id, its Location, its workflow and its numbers: none of them, anywhere in the answer
+      expect(raw, path).not.toContain(B.tenantId);
+      expect(raw, path).not.toContain(B.locationIds[0] as string);
+      expect(raw, path).not.toContain(WORKFLOW_IDS.b);
+      expect(raw, `${path}: B's number`).not.toContain(String(B_MARK));
+      expect(raw, `${path}: B's dimension`).not.toContain(B_DIMENSION);
+      // A's own data IS in the answer, so none of the five checks above passed on nothing
+      const body = JSON.parse(raw) as Json;
+      if (mine) mine(body, raw);
+      else expect(raw, `${path}: A's own number`).toContain(String(A_MARK));
+      // and the answer is the one A got before B existed at all: B's arrival changed nothing A can see
+      expect(mask(raw), `${path}: the answer changed when tenant B got data`).toBe(alone[path]);
     },
   );
 
-  it("the control: A's own numbers DO come back, so the checks above are not passing on an empty answer", async () => {
-    const res = await get(readerA, '/v1/reports/funnel', RANGE);
-    const body = (await res.json()) as { data: { location_id: string; inquiries: number }[] };
-    expect(body.data.length).toBeGreaterThan(0);
-    expect(body.data.map((r) => r.location_id)).toContain(A.locationIds[0] as string);
+  it("the comparison can fail: one more row of A's own changes the answer it is compared against", async () => {
+    const path = '/v1/reports/funnel';
+    const before = mask(await (await get(readerA, path, RANGE)).text());
+    expect(before).toBe(alone[path]); // the state every other case is checked in
+    // one extra cell of A's OWN, under a second dimension: nothing about tenant B
+    await putRollup(
+      A,
+      FUNNEL_ACTIVITY,
+      A.locationIds[0] as string,
+      'a-falsify',
+      valuesFor(FUNNEL_ACTIVITY, 7),
+    );
+    const changed = mask(await (await get(readerA, path, RANGE)).text());
+    expect(changed, 'the comparison notices a changed answer').not.toBe(alone[path]);
+    await t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`delete from platform.rollup where dimension = 'a-falsify'`.execute(db);
+    });
+    expect(mask(await (await get(readerA, path, RANGE)).text())).toBe(alone[path]); // and back, for the rest
   });
 });
 
 describe('A1, M7 report routes: the cross-tenant ones', () => {
   it('the portfolio report shows only the tenants the reader has a Membership in', async () => {
-    const own = (await (await get(readerA, '/v1/reports/portfolio', RANGE)).json()) as {
-      tenants: { tenant_id: string }[];
-    };
+    const res = await get(readerA, '/v1/reports/portfolio', RANGE);
+    const raw = await res.text();
+    const own = JSON.parse(raw) as { tenants: { tenant_id: string; data: Json[] }[] };
     expect(own.tenants.map((x) => x.tenant_id)).toEqual([A.tenantId]);
+    // the only route that returns one tenant's numbers next to another's, so B's markers are checked in the body
+    // AND inside every per-tenant entry, not only in the list of tenant ids (audit L-4)
+    expect(raw).not.toContain(B.tenantId);
+    expect(raw).not.toContain(B.locationIds[0] as string);
+    expect(raw, "B's number in the portfolio").not.toContain(String(B_MARK));
+    expect(raw, "B's dimension in the portfolio").not.toContain(B_DIMENSION);
+    expect(JSON.stringify(own.tenants[0]?.data), "A's own numbers are there to compare").toContain(
+      String(A_MARK),
+    );
+    expect(mask(raw), 'the portfolio changed when tenant B got data').toBe(alone['/v1/reports/portfolio']);
+
     // the control: one identity in BOTH tenants sees both, so the answer above is scoped and not simply broken
-    const both = (await (await get(bothTenants.cookieA, '/v1/reports/portfolio', RANGE)).json()) as {
-      tenants: { tenant_id: string }[];
-    };
+    const bothRaw = await (await get(bothTenants.cookieA, '/v1/reports/portfolio', RANGE)).text();
+    const both = JSON.parse(bothRaw) as { tenants: { tenant_id: string; data: Json[] }[] };
     expect(both.tenants.map((x) => x.tenant_id).sort()).toEqual([A.tenantId, B.tenantId].sort());
+    // and when it IS allowed to see both, each tenant's numbers sit under that tenant and nowhere else
+    const entryB = both.tenants.find((x) => x.tenant_id === B.tenantId);
+    const entryA = both.tenants.find((x) => x.tenant_id === A.tenantId);
+    expect(JSON.stringify(entryB?.data)).toContain(String(B_MARK));
+    expect(JSON.stringify(entryB?.data), "A's number under tenant B").not.toContain(String(A_MARK));
+    expect(JSON.stringify(entryA?.data)).toContain(String(A_MARK));
+    expect(JSON.stringify(entryA?.data), "B's number under tenant A").not.toContain(String(B_MARK));
   });
 
   it("closing a month of A's referral report leaves B's month open", async () => {
