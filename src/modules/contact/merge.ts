@@ -490,6 +490,34 @@ export async function confirmMerge(
  * fail closed.
  */
 export function registerContactGuards(automation: AutomationRegistry): AutomationRegistry {
+  // M6-04 (`05d` 117): a step never acts for an erased person. A Contact run: the Contact exists and is not erased. A
+  // booking run: at least one attendee is not erased (an erased attendee among others is skipped by the send path,
+  // and must not cost the others their reminder). No Contact at all, or another record type: fail closed.
+  automation.registerGuard({
+    name: 'contact_not_erased',
+    module: 'contacts',
+    failCode: 'contact_erased',
+    async check(tx, entity) {
+      let ids: string[];
+      if (entity.type === 'contact') ids = [entity.id];
+      else if (entity.type === 'booking') {
+        const r = await tx.db
+          .selectFrom('platform.booking_attendee')
+          .select('contact_id')
+          .where('booking_id', '=', entity.id)
+          .execute();
+        ids = r.map((x) => x.contact_id);
+      } else return false;
+      if (ids.length === 0) return false;
+      const live = await tx.db
+        .selectFrom('contact.contact')
+        .select('id')
+        .where('id', 'in', ids)
+        .where('status', '!=', 'erased')
+        .executeTakeFirst();
+      return live !== undefined;
+    },
+  });
   return automation.registerGuard({
     name: 'contact_not_merging',
     module: 'contacts',
