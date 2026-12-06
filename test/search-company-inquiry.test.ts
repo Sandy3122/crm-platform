@@ -36,6 +36,7 @@ import {
   createInquiry,
   ensureInquirySearchCurrent,
   type InquiryCtx,
+  inquiryContactChangeHook,
   inquiryErasureHook,
   inquiryMergeMover,
   inquirySearchEntity,
@@ -331,6 +332,32 @@ describe('Leads', () => {
     );
     expect(await rowsOf(A, 'inquiry', i.id)).toBe(0);
     expect(await found(admin, { entity_type: 'inquiry', name: 'zennomar' })).toEqual([]);
+  });
+
+  it('a Contact rename and move reach its Lead rows in the same transaction, no rebuild (M8 gap 2)', async () => {
+    const p = await person(A, 'Ravenmoor Ilsk', loc1);
+    const i = await lead(A, p.id, loc2);
+    // the other tenant has a Lead of a Contact with the same name: the rename must not touch it
+    const pB = await person(B, 'Ravenmoor Ilsk', B.locationIds[0] as string);
+    const iB = await lead(B, pB.id, B.locationIds[0] as string);
+    const atLoc2 = await member(['inquiries.view', 'contacts.view'], loc2);
+    clock.advance(60_000);
+    await run(A, (c) =>
+      updateContact(
+        c as ContactCtx,
+        p.id,
+        { name: 'Sunmoor Ilsk', locationId: loc2 },
+        { changeHooks: [inquiryContactChangeHook] },
+      ),
+    );
+    // at once: no hourly check, no rebuild
+    expect(await t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500))).not.toContain(i.id);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'ravenmoor' })).toEqual([]);
+    expect(await found(admin, { entity_type: 'inquiry', name: 'sunmoor' })).toEqual([i.id]);
+    // the row carries the Contact's new Location, so the Location-scoped caller there finds it now
+    expect(await found(atLoc2, { entity_type: 'inquiry', name: 'sunmoor' })).toEqual([i.id]);
+    expect(await found(adminB, { entity_type: 'inquiry', name: 'ravenmoor' })).toEqual([iB.id]);
+    expect(await found(adminB, { entity_type: 'inquiry', name: 'sunmoor' })).toEqual([]);
   });
 
   it('a Lead of a held Contact is absent from the ordinary search', async () => {
