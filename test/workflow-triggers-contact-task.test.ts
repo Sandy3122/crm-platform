@@ -6,9 +6,9 @@
 // nothing; an automation-made Task publishes nothing (the `create_task` and `notify_staff` declarations say
 // `emits: []`, A4 (e), so no chain can start from them).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildPermissionCatalogue, composeRuntime } from '../src/app/compose.ts';
+import { buildPermissionCatalogue, composeApi, composeRuntime } from '../src/app/compose.ts';
 import { composeWorkerRuntime } from '../src/app/worker.ts';
-import { createContact, updateContact } from '../src/modules/contact/index.ts';
+import { createContact, placeContactHold, updateContact } from '../src/modules/contact/index.ts';
 import { completeTask, createTask, createTaskAction, type TaskCtx } from '../src/modules/task/index.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -21,7 +21,7 @@ import { createLogger } from '../src/platform/log/index.ts';
 import { createAccess } from '../src/platform/policy/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
-import { grantPermissions } from './support/api.ts';
+import { grantPermissions, makeSession, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 
@@ -73,12 +73,17 @@ const stepFor = (event: string) =>
         params: { notice: 'changed_alert' } as Record<string, string>,
       };
 
-async function publish(tenant: Tenant, actor: Actor, triggerEvent: string): Promise<string> {
+async function publish(
+  tenant: Tenant,
+  actor: Actor,
+  triggerEvent: string,
+  step: ReturnType<typeof stepFor> = stepFor(triggerEvent),
+): Promise<string> {
   const { id } = await inTenant(tenant, actor, (tx, access) =>
     createDraft(tx, { access, automation: api.automation }, clock, {
       name: `wf ${triggerEvent} ${++seq} ${uuidv7().slice(-6)}`,
       triggerEvent,
-      definition: { steps: [stepFor(triggerEvent)] },
+      definition: { steps: [step] },
     }),
   );
   await inTenant(tenant, actor, (tx, access) =>
@@ -272,5 +277,108 @@ describe('M6-04 Contact and Task triggers in the production wiring', () => {
     );
     expect(made).toHaveLength(1);
     expect(await eventsOf(A, made[0]?.id as string)).toEqual([]);
+  });
+});
+
+// ---- isolation-auditor fix round 1 (2026-12-06) -------------------------------------------------------------------
+
+describe('fix 1: an action that cannot serve a Task is refused at publish on a Task trigger', () => {
+  for (const event of ['task.created', 'task.completed'])
+    it(`${event}: a create_task step is refused (it would throw create_task_unsupported_record on every run)`, async () => {
+      await expect(
+        publish(A, adminA, event, {
+          id: 's1',
+          type: 'action',
+          action: 'create_task' as never,
+          params: { type_code: 'follow_up' },
+        }),
+      ).rejects.toThrow();
+    });
+});
+
+describe('fix 2: the trigger guards are checked before each step, like a step guard', () => {
+  const runsOfRecord = (tenant: Tenant, workflowId: string, entityId: string) =>
+    t.db.withTenant(tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.workflow_run')
+        .select(['state', 'reason'])
+        .where('workflow_id', '=', workflowId)
+        .where('entity_id', '=', entityId)
+        .execute(),
+    );
+  const drain = async () => {
+    for (let i = 0; i < 6; i++)
+      for (const pool of ['a', 'b'] as const)
+        await new WorkerPool(t.db, worker.registry, clock, {
+          pool,
+          workerId: `wf-ct-${pool}`,
+          concurrency: 4,
+        }).runOnce();
+  };
+  const taskFor = (contactId: string | undefined) =>
+    t.db.withTenant(A.tenantId, (tx) =>
+      createTask(ctx(tx, adminA, 'user'), { typeCode: 'follow_up', ...(contactId ? { contactId } : {}) }),
+    );
+
+  it("task_created (guard contact_not_held): a held Contact's Task run exits guard_failed and the step never acts; an unheld one and a Task with no Contact go on to the step", async () => {
+    const wf = await publish(A, adminA, 'task.created');
+    const held = await newContact(A, adminA);
+    const free = await newContact(A, adminA);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      placeContactHold(ctx(tx, adminA, 'user', false), held.id, {
+        reason: 'dispute',
+        reviewOn: '2027-06-01',
+      }),
+    );
+    const heldTask = await taskFor(held.id);
+    const freeTask = await taskFor(free.id);
+    const loneTask = await taskFor(undefined);
+    for (const id of [heldTask.id, freeTask.id, loneTask.id]) {
+      const ev = (await eventsOf(A, id)).find((e) => e.type === 'task.created');
+      await consume(A, ev?.id as string);
+    }
+    await drain();
+    expect(await runsOfRecord(A, wf, heldTask.id)).toEqual([{ state: 'exited', reason: 'guard_failed' }]);
+    // the step ran: the assign action looked at the Task (it has no Location, so it stops there), not the guard
+    for (const id of [freeTask.id, loneTask.id]) {
+      const runs = await runsOfRecord(A, wf, id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.reason, id).not.toBe('guard_failed');
+      expect(runs[0]?.state, id).not.toBe('waiting');
+    }
+  });
+});
+
+describe('fix 3: the staff route POST /v1/tasks, through composeApi, publishes task.created', () => {
+  it('a Task made over the API writes one task.created business event (ids and version only)', async () => {
+    const log = createLogger({ clock, destination: { write: () => true } as never }).with({
+      tenantId: 'platform',
+      correlationId: 'test',
+    });
+    const cfg = config();
+    cfg.http = { ...cfg.http, port: 0 };
+    const app = composeApi({ db: t.db, config: cfg, log, clock });
+    try {
+      const base = `http://127.0.0.1:${await app.server.listen()}`;
+      const cookie = await makeSession(t.db, A.tenantId, adminA.id, clock.now(), [
+        'tasks.view',
+        'tasks.manage',
+      ]);
+      const res = await fetch(`${base}/v1/tasks`, {
+        method: 'POST',
+        ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+        body: JSON.stringify({ type_code: 'follow_up', title: TITLE }),
+      });
+      const text = await res.text();
+      expect(res.status, text).toBe(201);
+      const id = JSON.parse(text).id as string;
+      const events = await eventsOf(A, id);
+      expect(events.map((e) => [e.type, e.entity_type, Number(e.entity_version), e.origin])).toEqual([
+        ['task.created', 'task', 1, 'user'],
+      ]);
+      expect(JSON.stringify(events)).not.toContain('Quillon');
+    } finally {
+      await app.server.shutdown();
+    }
   });
 });
