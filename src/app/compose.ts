@@ -40,6 +40,7 @@ import {
   registerDealRoutes,
 } from '../modules/deal/index.ts';
 import {
+  inquiryContactChangeHook,
   inquiryErasureHook,
   inquirySearchEntity,
   makeInquiryMergeMover,
@@ -380,6 +381,8 @@ export function composeApi(deps: {
     permissions,
     bus,
     breakGlassAlert: breakGlass,
+    // a rename or Location change rewrites the Contact's Lead search rows in the same transaction (M8 gap 2)
+    changeHooks: [inquiryContactChangeHook],
   });
   registerBreakGlassRoutes(server.app, server.pipeline, { clock, alert: breakGlass });
   // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
