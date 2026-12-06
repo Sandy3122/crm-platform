@@ -155,7 +155,9 @@ function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowM
     actions: ['send_message'],
     async check(tx, entity, step) {
       const send = deps.sendPath();
-      if (!send || entity.type !== 'booking' || !step) return false; // fail closed
+      // loud, as the action is: a worker without the send path must retry, never record a false consent_missing
+      if (!send) throw new Error('consent guard: no send path wired');
+      if (entity.type !== 'booking' || !step) return false; // fail closed
       const { template, language, category } = step.params;
       if (!template || !language || !category) return false;
       const booking = await bookingOf(tx, entity.id);
@@ -177,6 +179,12 @@ function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowM
         if (res.ok || (res.code !== 'consent_missing' && res.code !== 'opted_out')) return true;
       }
       return false; // every attendee refused on consent or opt-out: nothing would go
+    },
+    // one behaviour with the action: a transactional step nobody may receive still gets the visit's one staff Task
+    async onFail(tx, a) {
+      if (a.entity.type !== 'booking' || a.step.params.category !== 'transactional') return;
+      const booking = await bookingOf(tx, a.entity.id);
+      await visitDeadlineTask(deps, tx, booking, { key: a.key, reason: '', run: a.run });
     },
   });
 }

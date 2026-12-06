@@ -490,9 +490,12 @@ export async function confirmMerge(
  * fail closed.
  */
 export function registerContactGuards(automation: AutomationRegistry): AutomationRegistry {
-  // M6-04 (`05d` 117): a step never acts for an erased person. A Contact run: the Contact exists and is not erased. A
-  // booking run: at least one attendee is not erased (an erased attendee among others is skipped by the send path,
-  // and must not cost the others their reminder). No Contact at all, or another record type: fail closed.
+  // M6-04 (`05d` 117): a step never acts for an erased person. A Contact run: the Contact exists and is active. A
+  // booking run: at least one attendee's Contact is active (an erased or merged one among others is skipped by the
+  // send path, and must not cost the others their reminder). No Contact at all, or another record type: fail closed.
+  // Every seat counts, whatever its state: a cancellation notice is for cancelled seats and a review request for
+  // attended ones, so a seat-state filter here would refuse exactly those messages (the seat itself is judged by
+  // `stepStillValid` against the run's trigger).
   automation.registerGuard({
     name: 'contact_not_erased',
     module: 'contacts',
@@ -513,7 +516,7 @@ export function registerContactGuards(automation: AutomationRegistry): Automatio
         .selectFrom('contact.contact')
         .select('id')
         .where('id', 'in', ids)
-        .where('status', '!=', 'erased')
+        .where('status', '=', 'active')
         .executeTakeFirst();
       return live !== undefined;
     },
