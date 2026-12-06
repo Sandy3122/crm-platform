@@ -785,7 +785,16 @@ export async function nameSweepReview(
   // Whether this list can be complete FOR THIS READER (M8-12 review, medium M2: protected text the eraser may not
   // read was left out and nothing said so). Computed from the reader's own grants and from nothing in the data, so
   // it tells them only what they already know about themselves: it never says whether a hidden mention exists.
-  const limited = viewer.tiers.length < ALL_TIERS.length || viewer.locations !== 'all';
+  //
+  // The text permissions, not the tier count, are the question (isolation audit 2026-12-05, medium M-1). The health
+  // TIER opens on `health_data.view` OR `clinical_record.view`, but each protected word is stored under ONE of them
+  // (`protectedText`), so an eraser holding sensitive + health_data reaches all three tiers while every clinical
+  // note that names the person stays invisible to them. Counting tiers called that list complete. Counting the
+  // permissions the words are actually stored under does not.
+  const limited =
+    viewer.tiers.length < ALL_TIERS.length ||
+    viewer.textPermissions.length < TEXT_PERMISSIONS.length ||
+    viewer.locations !== 'all';
   if (viewer.locations === 'none' || viewer.tiers.length === 0)
     return { records: [], truncated: false, limited };
   if (names.length === 0) return { records: [], truncated: false, limited };

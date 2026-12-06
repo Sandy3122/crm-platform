@@ -408,6 +408,35 @@ describe('the erasure name sweep reads protected words only with the permission 
     expect({ limited: nothing.limited, records: nothing.records }).toEqual({ limited: false, records: [] });
   });
 
+  it('all three tiers open is NOT a complete list: the health tier opens on either health permission', async () => {
+    // Found by the isolation audit of 2026-12-05 (medium M-1), and it is the same "silently short list" the whole
+    // notice exists to prevent. `visibleTiers` opens the health tier on health_data.view OR clinical_record.view,
+    // but each health word is STORED under one of them, so an eraser holding sensitive + health_data has all three
+    // tiers and used to be told the list was complete, while every clinical note that named the person was left
+    // out of it without a word. The tier count is the wrong question; the permissions the words are stored under
+    // are the right one.
+    const clinical = await note(protectedText('clinical_record.view', 'Quentavia Marsh seen on Tuesday'));
+    const healthNote = await note(protectedText('health_data.view', 'Quentavia Marsh allergy'));
+
+    const noClinical = await sweep(grantsOf('sensitive_data.view', 'health_data.view'), ['Quentavia Marsh']);
+    expect(noClinical.records.map((r) => r.recordId)).not.toContain(clinical); // cannot read it
+    expect(noClinical.limited).toBe(true); // and is told so
+
+    // the mirror case: the other health permission, missing the first
+    const noHealth = await sweep(grantsOf('sensitive_data.view', 'clinical_record.view'), [
+      'Quentavia Marsh',
+    ]);
+    expect(noHealth.records.map((r) => r.recordId)).not.toContain(healthNote);
+    expect(noHealth.limited).toBe(true);
+
+    // and the full set is still the only one told the list is complete
+    const full = await sweep(grantsOf('sensitive_data.view', 'health_data.view', 'clinical_record.view'), [
+      'Quentavia Marsh',
+    ]);
+    expect(full.records.map((r) => r.recordId)).toEqual(expect.arrayContaining([clinical, healthNote]));
+    expect(full.limited).toBe(false);
+  });
+
   it('a Location-scoped eraser is told the same, because records at other Locations are out of reach', async () => {
     const scoped = new Grants([
       { permission: 'retention_hold.view', scope: { type: 'tenant' as const } },
