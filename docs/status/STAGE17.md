@@ -44,6 +44,15 @@ Written down honestly rather than fixed (isolation L-2): the 4-per-tenant search
 copies one tenant can have 4 x N searches against the one database. It stops one clinic draining a single copy's
 pool; it is not database-wide admission control, and a shared counter waits for a measured trigger under PADR-053.
 
+**Pushed and raised as PR #141 (2026-12-06):** `m6-02-fence-and-m6-status` -> `main`, 47 commits, author Seeram
+Sandeep. **NOT merged: it waits for the owner**, for two reasons that are both on the owner's list and neither of
+which an agent may decide. (1) The browser gate is not all-green: 2 of 2,183 failed, and although both pass alone
+and neither file is one this branch changes, a gate with failures in it is the owner's call, not a known red the
+owner has already accepted. (2) GitHub Actions is still dead, re-checked today: PR #141 carries exactly ONE check,
+GitGuardian (pass), and no `ci` check at all, so the auto-merge rule's "every GitHub check on the PR passed" has
+nothing to be true of. PR #139 was merged the same way, on the owner's explicit go-ahead. The PR is `MERGEABLE`
+and `CLEAN` against `main`, so the merge is one command when the owner says so.
+
 **Full local gates re-run after those fixes, 2026-12-06 on a quiet machine (`.local/ci/1206b-*`, git-ignored).**
 The earlier evidence on this branch predates the M-1 search fix and the M7-16 view changes, so every gate was run
 again. GREEN: lint (0 errors, 51 warnings, 1 info), typecheck, boundaries, repo rules, the knowledge index
