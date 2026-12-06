@@ -340,10 +340,18 @@ export async function createContact(c: ContactCtx, input: CreateContactInput): P
   return (await getContact(c.tx, id)) as ContactRecord;
 }
 
+/**
+ * Told, in the same transaction, after a Contact's name or Location changed (M8 gap 2): another module whose derived
+ * rows carry the Contact's name or Location (the Lead's search row) rewrites them at once. Registered by the composition
+ * root, as the merge movers and erasure hooks are: the Contact module never imports the modules that depend on it.
+ */
+export type ContactChangeHook = (c: ContactCtx, contactId: string) => Promise<void>;
+
 export async function updateContact(
   c: ContactCtx,
   id: string,
   input: UpdateContactInput,
+  opts: { changeHooks?: ContactChangeHook[] } = {},
 ): Promise<ContactRecord> {
   checkFields(input);
   const cur = await lockActive(c.tx, id);
@@ -376,6 +384,9 @@ export async function updateContact(
     .where('id', '=', id)
     .execute();
   await indexContact(c.tx, c.clock, id);
+  const renamed = input.name !== undefined && input.name.trim() !== cur.name;
+  const moved = input.locationId !== undefined && input.locationId !== cur.locationId;
+  if (renamed || moved) for (const hook of opts.changeHooks ?? []) await hook(c, id);
   await logWrite(c, 'contact.updated', 'contact', id, version, 'updated');
   return (await getContact(c.tx, id)) as ContactRecord;
 }

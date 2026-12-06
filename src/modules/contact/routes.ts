@@ -34,6 +34,7 @@ import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   addContactPoint,
+  type ContactChangeHook,
   type ContactCtx,
   type ContactPointView,
   type ContactRecord,
@@ -142,6 +143,8 @@ export interface ContactRouteDeps {
   bus?: EventBus;
   /** told (after commit) when a Contact is read through a break-glass grant; the composition root passes the real one */
   breakGlassAlert?: BreakGlassAlert;
+  /** run in the update's transaction after a rename or a Location change (the Lead search rows, M8 gap 2) */
+  changeHooks?: ContactChangeHook[];
 }
 
 export function registerContactRoutes(
@@ -557,14 +560,19 @@ export function registerContactRoutes(
           const catalogue = await catalogueFor(p.tx, permissions, 'contact');
           const changes = customByDefinition(defs, b.custom_fields);
           try {
-            await updateContact(ctxOf(req, p), cur.id, {
-              ...(b.name !== undefined ? { name: b.name } : {}),
-              ...(b.date_of_birth !== undefined ? { dateOfBirth: b.date_of_birth } : {}),
-              ...(b.preferred_language !== undefined ? { preferredLanguage: b.preferred_language } : {}),
-              ...(b.location_id !== undefined ? { locationId: b.location_id } : {}),
-              ...(b.custom_fields ? { custom: { changes, grants, catalogue } } : {}),
-              expectedVersion: Number(match[1]),
-            });
+            await updateContact(
+              ctxOf(req, p),
+              cur.id,
+              {
+                ...(b.name !== undefined ? { name: b.name } : {}),
+                ...(b.date_of_birth !== undefined ? { dateOfBirth: b.date_of_birth } : {}),
+                ...(b.preferred_language !== undefined ? { preferredLanguage: b.preferred_language } : {}),
+                ...(b.location_id !== undefined ? { locationId: b.location_id } : {}),
+                ...(b.custom_fields ? { custom: { changes, grants, catalogue } } : {}),
+                expectedVersion: Number(match[1]),
+              },
+              deps.changeHooks ? { changeHooks: deps.changeHooks } : {},
+            );
             const fresh = (await getContact(p.tx, cur.id)) as ContactRecord;
             return { status: 200, body: { id: fresh.id, version: fresh.version } };
           } catch (e) {
