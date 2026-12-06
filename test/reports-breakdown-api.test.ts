@@ -512,6 +512,123 @@ describe('GET /v1/reports/breakdown/inquiries', () => {
     expect((await breakdown(viewer, severity.id)).omitted).toBe(false);
   });
 
+  it('answers 304 to a repeated read while nothing changed, and a new ETag once a count moves', async () => {
+    const url = `/v1/reports/breakdown/inquiries?field_id=${severity.id}&${RANGE}`;
+    const first = await get(manager, url);
+    expect(first.status).toBe(200);
+    const tag = first.headers.get('etag') as string;
+    expect(tag).toMatch(/^"[A-Za-z0-9_-]{27}"$/);
+    // the validator is a hash: neither the tenant id, the field id nor a count shows in it
+    expect(tag).not.toContain(A.tenantId);
+    expect(tag).not.toContain(severity.id);
+    const again = await fetch(`${api.base}${url}`, { ...withSession(manager, { 'if-none-match': tag }) });
+    expect(again.status).toBe(304);
+    expect(again.headers.get('etag')).toBe(tag);
+    expect(await again.text()).toBe('');
+    // a new urgent lead moves the count: the old validator no longer matches
+    await lead(manager, loc2, { severity: severity.urgent });
+    const moved = await fetch(`${api.base}${url}`, { ...withSession(manager, { 'if-none-match': tag }) });
+    expect(moved.status).toBe(200);
+    expect(moved.headers.get('etag')).not.toBe(tag);
+  });
+
+  it("never answers 304 with another viewer's validator: another Location scope, or another tenant", async () => {
+    const url = (field: string) => `/v1/reports/breakdown/inquiries?field_id=${field}&${RANGE}`;
+    const loc1Only = await member(A.tenantId, ['health_data.view']);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: membershipOf(loc1Only) },
+      ['reports.view', 'inquiries.view', 'contacts.view'],
+      loc1,
+    );
+    const whole = await get(manager, url(severity.id));
+    const wholeTag = whole.headers.get('etag') as string;
+    const narrow = await fetch(`${api.base}${url(severity.id)}`, {
+      ...withSession(loc1Only, { 'if-none-match': wholeTag }),
+    });
+    expect(narrow.status).toBe(200);
+    expect(narrow.headers.get('etag')).not.toBe(wholeTag);
+    const narrowBody = await narrow.json();
+    expect(narrowBody.total).toBeLessThan((await whole.json()).total);
+    // same answer, different tenant: A's blind viewer and B's manager both get `omitted` for A's field, yet B never matches A's
+    const blind = await member(A.tenantId, [...CONTACTS, 'inquiries.view', 'reports.view']);
+    const blindRes = await get(blind, url(severity.id));
+    const blindTag = blindRes.headers.get('etag') as string;
+    expect((await blindRes.json()).omitted).toBe(true);
+    const otherTenant = await fetch(`${api.base}${url(severity.id)}`, {
+      ...withSession(managerB, { 'if-none-match': blindTag }),
+    });
+    expect(otherTenant.status).toBe(200);
+    expect((await otherTenant.json()).omitted).toBe(true);
+    expect(otherTenant.headers.get('etag')).not.toBe(blindTag);
+    // same tenant, same answer (`omitted`), another Location scope: the scope alone keeps the validators apart
+    const blindLoc1 = await member(A.tenantId, CONTACTS);
+    await grantPermissions(
+      t.db,
+      A.tenantId,
+      { kind: 'membership', id: membershipOf(blindLoc1) },
+      ['reports.view', 'inquiries.view'],
+      loc1,
+    );
+    const scoped = await fetch(`${api.base}${url(severity.id)}`, {
+      ...withSession(blindLoc1, { 'if-none-match': blindTag }),
+    });
+    expect(scoped.status).toBe(200);
+    expect((await scoped.json()).omitted).toBe(true);
+    expect(scoped.headers.get('etag')).not.toBe(blindTag);
+    // and B's manager's own field never matches A's manager's validator of A's field
+    const bTag = (await get(managerB, url(severityB.id))).headers.get('etag') as string;
+    expect(bTag).not.toBe(wholeTag);
+  });
+
+  it('a read stopped at the statement limit answers 503 database_unavailable with Retry-After, not 500', async () => {
+    const slow = await startApi(t.db, clock, {
+      registry,
+      permissions,
+      configure: (server) => {
+        registerInquiryRoutes(server.app, server.pipeline, {
+          clock,
+          registry,
+          permissions,
+          bus,
+          breakdownTimeoutMs: 300,
+        } as never);
+      },
+    });
+    let letGo!: () => void;
+    const until = new Promise<void>((r) => {
+      letGo = r;
+    });
+    let holding!: () => void;
+    const held = new Promise<void>((r) => {
+      holding = r;
+    });
+    // the table the count reads is held, so the count cannot finish inside its limit
+    const hold = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`lock table platform.field_value_index in access exclusive mode`.execute(db);
+      holding();
+      await until;
+    });
+    await held;
+    try {
+      const res = await fetch(
+        `${slow.base}/v1/reports/breakdown/inquiries?field_id=${severity.id}&${RANGE}`,
+        withSession(manager),
+      );
+      expect({ status: res.status, retry: res.headers.get('retry-after') }).toEqual({
+        status: 503,
+        retry: '5',
+      });
+      expect((await res.json()).code).toBe('database_unavailable');
+    } finally {
+      letGo();
+      await hold;
+      await slow.server.app.close(); // not shutdown(): that closes the shared database pools
+    }
+    expect((await breakdown(manager, severity.id)).omitted).toBe(false);
+  });
+
   it('keeps to the months asked for, and needs reports.view', async () => {
     const june = await breakdown(manager, severity.id, 'from=2026-06-01&to=2026-06-01');
     expect(june).toMatchObject({ omitted: false, total: 0, data: [] });

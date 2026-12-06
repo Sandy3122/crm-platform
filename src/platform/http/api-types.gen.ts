@@ -3248,7 +3248,7 @@ export interface paths {
         };
         /**
          * One custom field of the leads, counted by value
-         * @description Needs `reports.view`. Counts how many leads created in the months `from` to `to` (first-of-month dates, UTC, at most 36 months) hold each value of ONE choice or yes/no custom field, over the leads the caller may open (their Locations for both `reports.view` and `inquiries.view`; a held Contact's leads are left out without `retention_hold.view`). Only a field marked filterable (400 otherwise) and only a choice or yes/no field (400 for other types). A field the caller cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit: `data_as_of` is the moment of the read.
+         * @description Needs `reports.view`. Counts how many leads created in the months `from` to `to` (first-of-month dates, UTC, at most 36 months) hold each value of ONE choice or yes/no custom field, over the leads the caller may open (their Locations for both `reports.view` and `inquiries.view`; a held Contact's leads are left out without `retention_hold.view`). Only a field marked filterable (400 otherwise) and only a choice or yes/no field (400 for other types). A field the caller cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit: `data_as_of` is the moment of the read. Carries an `ETag` (per tenant, the caller's access and Locations, the field and the months); `If-None-Match` answers 304 while the counts are unchanged. A read stopped at the 10 s limit answers 503 `database_unavailable` with Retry-After: try again later.
          */
         get: operations["getInquiryFieldBreakdown"];
         put?: never;
@@ -13995,11 +13995,19 @@ export interface operations {
                     "application/json": components["schemas"]["FieldBreakdown"];
                 };
             };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listUniteConnections: {
