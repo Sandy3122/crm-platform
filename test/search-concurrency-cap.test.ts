@@ -4,14 +4,27 @@
 // so a handful of slow searches from one busy clinic could hold a large share of an API copy's database pool while
 // every other tenant waited for a connection. Four slots per tenant per copy; the slot is always given back.
 //
-// No database: these are the limiter's own rules. The route-level wiring (every search route goes through runSearch)
-// is asserted here too, by reading the source, because forgetting it is exactly the mistake that would reopen M1.
+// The first part needs no database: those are the limiter's own rules, and the route-level wiring (every search
+// route goes through runSearch) is asserted by reading the source, because forgetting it is exactly the mistake
+// that would reopen M1. The second part drives the cap over real HTTP with searches that really do overlap.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  registerContactPermissions,
+  registerContactRoutes,
+  registerContactSearchRoutes,
+} from '../src/modules/contact/index.ts';
 import { beginSearch } from '../src/modules/contact/search-routes.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { PROBLEMS, ProblemError } from '../src/platform/http/problems.ts';
 import { MAX_CONCURRENT_SEARCHES_PER_TENANT, RateLimiter } from '../src/platform/http/rate-limit.ts';
+import { platformPermissions } from '../src/platform/policy/index.ts';
+import { WorkRegistry } from '../src/platform/work/index.ts';
+import { type ApiHarness, makeSession, startApi, withSession } from './support/api.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const clock = new TestClock('2026-12-05T09:00:00Z');
 const limiter = (searchPerUserPerMinute = 10_000) =>
@@ -128,4 +141,134 @@ describe('the per-tenant concurrent-search cap', () => {
     expect(helper).toMatch(/release = beginSearch\(limiter, ctx\.principal\)/);
     expect(helper).toMatch(/} finally \{\n\s*release\(\);/); // the slot comes back however the handler ends
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The same cap over real HTTP, with searches that really are in flight at the same time (isolation audit
+// 2026-12-06, low L-3; PADR-057: "concurrency claims need tests that actually run concurrently"). The rules above
+// are the limiter's own; these are the route's. Four searches are made to overlap by holding the table they read
+// in ACCESS EXCLUSIVE mode, so each one blocks inside its transaction with its slot taken, and the fifth request
+// is refused by the cap and not by the database.
+//
+// The slot has to come back in BOTH endings, so both are here: the four searches finishing normally, and the four
+// failing (the lock is held past the search's own 5 s statement timeout, so each handler throws). A slot leaked on
+// the failing path would lock a whole clinic out of searching until the API copy restarted.
+describe('the per-tenant concurrent-search cap over HTTP', () => {
+  let t: TestDb;
+  let api: ApiHarness;
+  let A: Awaited<ReturnType<typeof makeTenant>>;
+  let session: string;
+  const httpClock = new TestClock('2026-12-06T09:00:00Z');
+  const registry = new WorkRegistry();
+  const permissions = registerContactPermissions(platformPermissions());
+
+  beforeAll(async () => {
+    // room for the lock holder, the four blocked searches and the request that must still be answered: a sixth
+    // connection is the whole point, because a cap that refuses only once the pool is empty protects nothing
+    t = await createTestDb({ appPoolSize: 12 });
+    registry.register(idempotencyExpireKind(httpClock, () => registry));
+    registry.register(feedSequencerKind(httpClock, () => registry));
+    api = await startApi(t.db, httpClock, {
+      registry,
+      permissions,
+      rateLimit: { searchPerUserPerMinute: 10_000 }, // out of the way: this is about the concurrency cap
+      configure: (server) => {
+        registerContactRoutes(server.app, server.pipeline, {
+          clock: httpClock,
+          registry,
+          permissions,
+        });
+        registerContactSearchRoutes(server.app, server.pipeline, {
+          clock: httpClock,
+          limiter: server.limiter,
+          permissions,
+        });
+      },
+    });
+    A = await makeTenant(t.db, 'Cap over HTTP', 'AE');
+    session = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, httpClock.now(), [
+      'contacts.view',
+      'locations.view',
+    ]);
+  }, 60_000);
+  afterAll(async () => {
+    await api?.stop();
+    await t?.dispose();
+  });
+
+  const search = () =>
+    fetch(`${api.base}/v1/search`, {
+      method: 'POST',
+      ...withSession(session, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ entity_type: 'contact', name: 'nobodyhere' }),
+    });
+
+  /** Holds the table every search reads, so a search that starts cannot finish until `release` is called. */
+  async function holdSearchTable() {
+    let letGo!: () => void;
+    const until = new Promise<void>((r) => {
+      letGo = r;
+    });
+    let holding!: () => void;
+    const held = new Promise<void>((r) => {
+      holding = r;
+    });
+    const transaction = t.db.withTenant(A.tenantId, async ({ db }) => {
+      await sql`lock table platform.search_entry in access exclusive mode`.execute(db);
+      holding();
+      await until;
+    });
+    await held;
+    return {
+      release: async () => {
+        letGo();
+        await transaction;
+      },
+    };
+  }
+
+  const inFlight = () => {
+    const calls = Array.from({ length: MAX_CONCURRENT_SEARCHES_PER_TENANT }, () => search());
+    return Promise.all(calls);
+  };
+
+  // three rounds, because one is luck and the project's rule on concurrency claims says so
+  it.each([1, 2, 3])(
+    'round %i: four searches in flight, the fifth refused, and every slot given back',
+    async () => {
+      const lock = await holdSearchTable();
+      const four = inFlight();
+      // they are all inside their transactions now, each holding a slot and waiting on the lock
+      await new Promise((r) => setTimeout(r, 400));
+
+      const fifth = await search();
+      expect(fifth.status, 'the fifth search of one tenant').toBe(429);
+      expect((await fifth.json()).code).toBe('rate_limited');
+      expect(Number(fifth.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+
+      await lock.release();
+      for (const res of await four) expect(res.status, 'a search that was waiting on the lock').toBe(200);
+      // the slots came back, so searching works again at once
+      expect((await search()).status).toBe(200);
+    },
+    30_000,
+  );
+
+  it('a search that FAILS gives its slot back too', async () => {
+    const lock = await holdSearchTable();
+    const four = inFlight();
+    await new Promise((r) => setTimeout(r, 400));
+    expect((await search()).status, 'the cap is full while the four wait').toBe(429);
+
+    // the lock is held past the search's 5 s statement timeout, so all four handlers throw instead of answering
+    const failed = await four;
+    expect(
+      failed.every((r) => r.status !== 200),
+      `statuses ${failed.map((r) => r.status)}`,
+    ).toBe(true);
+    await lock.release();
+
+    // nothing is stuck: four failures released four slots, so a whole clinic is not locked out of searching
+    expect((await search()).status).toBe(200);
+  }, 60_000);
 });
