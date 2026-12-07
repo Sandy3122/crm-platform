@@ -356,8 +356,15 @@ describe('send sweep case 2: a long-stale pending attempt becomes outcome_unknow
     });
     expect(sent(w)).toBe(0);
     expect(channelCalls.length, 'the simulator is not called again').toBe(callsBefore);
-    // not failed: no staff task for a failed delivery either (needs_reply only follows `failed`)
-    expect(staffTasks).toHaveLength(0);
+    // not failed (needs_reply only follows `failed`), but a transactional message that may not have reached the
+    // patient makes ONE staff Task asking a person to check (M6-12); it is never sent again
+    expect(staffTasks).toEqual([
+      expect.objectContaining({
+        reason: 'transactional_outcome_unknown',
+        attemptId: a.id,
+        locationId: w.locA,
+      }),
+    ]);
 
     // a second sweep run changes nothing
     const updatedAt = row?.updated_at.getTime();
@@ -370,6 +377,7 @@ describe('send sweep case 2: a long-stale pending attempt becomes outcome_unknow
     expect(again?.status).toBe('outcome_unknown');
     expect(again?.updated_at.getTime()).toBe(updatedAt);
     expect(alerts.length, 'no second alert').toBe(alertsBefore);
+    expect(staffTasks, 'no second staff Task').toHaveLength(1);
     expect(channelCalls.length).toBe(callsBefore);
   });
 

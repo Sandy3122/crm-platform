@@ -523,6 +523,44 @@ describe('M4-07 criterion: an unclear outcome is never sent twice by the platfor
     expect((await attempt(w, a))?.status).toBe('outcome_unknown');
   });
 
+  it('M6-12: a transactional message with an unknown outcome makes ONE staff Task; it is never sent again', async () => {
+    const w = await newWorld('Clinic Send 9b');
+    const r = req(w);
+    consent(r, 'transactional');
+    const a = ok(await request(w, r));
+    w.simA.controls.loseNextSend({ reached: true });
+    await drain();
+    const mine = () => staffTasks.filter((x) => x.attemptId === a);
+    expect(mine()).toEqual([
+      expect.objectContaining({ reason: 'transactional_outcome_unknown', attemptId: a, locationId: w.locA }),
+    ]);
+    // a re-run of the same item (lost lease, operator retry) neither sends nor makes a second Task
+    const pg = await t.raw('postgres');
+    for (let i = 0; i < 2; i++) {
+      clock.advance(HOUR);
+      await pg.query(
+        "update platform.work_item set state = 'ready', not_before = $2, claimed_by = null, lease_until = null where ref_id = $1",
+        [a, clock.now()],
+      );
+      await drain();
+    }
+    expect(w.simA.controls.messages).toHaveLength(1);
+    expect(mine()).toHaveLength(1);
+    // the staff Task carries ids and a fixed reason only: no phone, name or message text
+    expect(JSON.stringify(mine())).not.toContain(r.to.kind === 'phone' ? r.to.digits : 'x');
+  });
+
+  it('M6-12: a marketing (deferrable) message with an unknown outcome makes no staff Task', async () => {
+    const w = await newWorld('Clinic Send 9c');
+    const r = req(w, { category: 'deferrable', content: tmpl('spring_checkup_offer') });
+    consent(r, 'marketing');
+    const a = ok(await request(w, r));
+    w.simA.controls.loseNextSend({ reached: true });
+    await drain();
+    expect((await attempt(w, a))?.status).toBe('outcome_unknown');
+    expect(staffTasks.filter((x) => x.attemptId === a)).toEqual([]);
+  });
+
   it('a send that never left (unknown, not reached) is also not retried by the platform', async () => {
     const w = await newWorld('Clinic Send 10');
     const r = req(w);
