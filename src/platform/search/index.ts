@@ -53,6 +53,12 @@ export const CONTACT_LOCATION = 'contact_location';
 export const HELD_BY = 'held_by';
 export const heldByKey = (entityType: string, recordId: string) =>
   `${HELD_BY}=${entityType}:${recordId.toLowerCase()}`;
+/**
+ * The entity types whose rows follow another type's hold (isolation review M8 gap 3, medium): `setHeld` looks for
+ * followers only among these types, so the (tenant, entity type) index narrows the statement instead of a scan of every
+ * search row of the tenant. A type that writes `heldBy` must be named here.
+ */
+const HELD_FOLLOWERS: Readonly<Record<string, readonly string[]>> = { contact: ['inquiry'] };
 
 export interface SearchRow {
   entityType: string;
@@ -109,6 +115,10 @@ function normalizeNameKeys(keys: string[]): string[] {
 }
 
 export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow): Promise<void> {
+  // a follower setHeld would never look for is a row whose hold never moves: refuse it at once
+  if (row.heldBy && !(HELD_FOLLOWERS[row.heldBy.entityType] ?? []).includes(row.entityType)) {
+    throw new Error(`search: ${row.entityType} rows do not follow ${row.heldBy.entityType} holds`);
+  }
   const phone = row.phone ? digits(row.phone) : null;
   const nameKeys = normalizeNameKeys(row.nameKeys ?? []);
   const trigramText = normalizeForScript(row.text ?? '');
@@ -217,6 +227,11 @@ export async function markSearchStale(tx: TenantTx, entityType: string): Promise
  * a held Contact's Leads are left out by the row itself and come back when the hold is released. Only their flag
  * changes: their `updated_at` says when their content was written, and a rebuild reads it to find a row older than its
  * Contact (a Contact re-indexed after a rename must not make its Leads' old-name rows look fresh).
+ *
+ * The followers are looked for only when the record's own flag actually changed (a hold placed or released), and only
+ * among the follower types (HELD_FOLLOWERS): every re-index of a Contact calls this with an unchanged flag, and must not
+ * read the Lead rows of the whole tenant each time (isolation review, medium). A follower that drifted while its
+ * record's flag stood still is put right by the owning module's rebuild, which compares the flag with the hold.
  */
 export async function setHeld(
   tx: TenantTx,
@@ -225,15 +240,19 @@ export async function setHeld(
   recordId: string,
   held: boolean,
 ) {
-  await tx.db
+  const changed = await tx.db
     .updateTable('platform.search_entry')
     .set({ held, updated_at: clock.now() })
     .where('entity_type', '=', entityType)
     .where('record_id', '=', recordId)
-    .execute();
+    .where('held', '!=', held)
+    .executeTakeFirst();
+  const followers = HELD_FOLLOWERS[entityType] ?? [];
+  if (Number(changed.numUpdatedRows) === 0 || followers.length === 0) return;
   await tx.db
     .updateTable('platform.search_entry')
     .set({ held })
+    .where('entity_type', 'in', followers)
     .where(sql<boolean>`field_values @> array[${heldByKey(entityType, recordId)}]::text[]`)
     .where('held', '!=', held)
     .execute();

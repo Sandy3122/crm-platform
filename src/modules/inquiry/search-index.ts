@@ -65,7 +65,12 @@ export async function indexInquiry(tx: TenantTx, clock: Clock, inquiryId: string
     locationIds: [i.location_id],
     // the Contact's Location, so the query itself can require `contacts.view` there (isolation audit H1)
     fieldValues: { [CONTACT_LOCATION]: contact.locationId ?? 'none' },
-    // the Contact's hold, on the row (M8 gap 3)
+    // The Contact's hold, on the row (M8 gap 3). Known race, left on purpose: this reads the hold without locking the
+    // Contact row, so a Lead written while another transaction places a hold can commit `held = false` (neither sees
+    // the other's uncommitted row). Locking the Contact here (FOR SHARE) would close it but adds a Contact lock to
+    // every Inquiry write, in the opposite order to the erasure (Contact, then its Inquiries): a new deadlock path.
+    // What keeps it safe: the ordinary search still re-checks the Contact's hold on every result (`presentLeads`), so
+    // the Lead is never shown; the hourly rebuild sees the flag differ from the hold and rewrites the row.
     held: (await heldAmong(tx, 'contact', [contact.id])).has(contact.id),
     heldBy: { entityType: 'contact', recordId: contact.id },
   });

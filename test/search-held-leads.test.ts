@@ -29,7 +29,7 @@ import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import { findCandidates, findHeld } from '../src/platform/search/index.ts';
+import { findCandidates, findHeld, setHeld } from '../src/platform/search/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -158,6 +158,29 @@ async function member(perms: string[], locationId?: string): Promise<string> {
   return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), perms);
 }
 
+/** A Membership with each list of permissions granted at its own Location. */
+async function memberAt(grants: [string[], string][]): Promise<string> {
+  const identityId = uuidv7();
+  await t.db.withPlatform(async (tx) => {
+    await tx.db
+      .insertInto('iam.identity')
+      .values({ id: identityId, issuer: 'https://id.test.invalid/realms/crm', subject: `s-${identityId}` })
+      .execute();
+  });
+  const membershipId = await t.db.withTenant(A.tenantId, async (tx) => {
+    const row = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return row.id;
+  });
+  for (const [perms, locationId] of grants) {
+    await grantPermissions(t.db, A.tenantId, { kind: 'membership', id: membershipId }, perms, locationId);
+  }
+  return makeSession(t.db, A.tenantId, membershipId, api.clock.now(), []);
+}
+
 beforeAll(async () => {
   t = await createTestDb();
   api = await startApi(t.db, clock, {
@@ -233,11 +256,36 @@ describe('held Leads are left out by the row', () => {
           where entity_type = 'inquiry' and record_id = ${i.id}`.execute(tx.db),
     );
     expect(await ordinaryCandidates(A, 'perpetua')).toEqual([i.id]);
+    // until the rebuild, the route's re-check on the record still keeps the older row out of the ordinary search
+    expect(await ids(await post('/v1/search', admin, { entity_type: 'inquiry', name: 'perpetua' }))).toEqual(
+      [],
+    );
     expect(await t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 50))).toContain(i.id);
     await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 50));
     expect(await rowHeld(A, i.id)).toEqual([true]);
     expect(await ordinaryCandidates(A, 'perpetua')).toEqual([]);
     expect(await t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 50))).not.toContain(i.id);
+  });
+});
+
+describe('setHeld looks for followers only when the hold changes', () => {
+  it('a re-index with an unchanged hold leaves the Lead rows alone; a placed hold moves them', async () => {
+    const p = await person(A, 'Isadora Pelmanby', loc1);
+    const i = await lead(A, p.id, loc1);
+    // a drifted follower row: setHeld with the Contact's flag unchanged must not touch it (no tenant-wide scan)
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`update platform.search_entry set held = true where entity_type = 'inquiry' and record_id = ${i.id}`.execute(
+        tx.db,
+      ),
+    );
+    await t.db.withTenant(A.tenantId, (tx) => setHeld(tx, clock, 'contact', p.id, false));
+    expect(await rowHeld(A, i.id)).toEqual([true]);
+    // the hourly rebuild puts the drift right
+    await t.db.withTenant(A.tenantId, (tx) => rebuildInquirySearchBatch(tx, clock, 50));
+    expect(await rowHeld(A, i.id)).toEqual([false]);
+    // a changed flag moves the follower
+    await hold(A, p.id);
+    expect(await rowHeld(A, i.id)).toEqual([true]);
   });
 });
 
@@ -292,6 +340,23 @@ describe('POST /v1/search/held with entity_type inquiry', () => {
       { permission: 'retention_hold.view', scope: { type: 'location', locationId: loc2 } },
     ]);
     expect(await heldCandidates(A, 'cressida', grants)).toEqual([]);
+  });
+
+  it('the Lead at one Location and its Contact at another: allowed with retention_hold.view only at the Contact’s', async () => {
+    const p = await person(A, 'Belisama Corrowdale', loc2);
+    const i = await lead(A, p.id, loc1);
+    await hold(A, p.id);
+    const split = await memberAt([
+      [['inquiries.view'], loc1],
+      [['contacts.view', 'retention_hold.view'], loc2],
+    ]);
+    expect(
+      await ids(await post('/v1/search/held', split, { entity_type: 'inquiry', name: 'belisama' })),
+    ).toEqual([i.id]);
+    // the same caller never gets it from the ordinary search
+    expect(await ids(await post('/v1/search', split, { entity_type: 'inquiry', name: 'belisama' }))).toEqual(
+      [],
+    );
   });
 
   it('another tenant never sees A’s held Lead', async () => {
