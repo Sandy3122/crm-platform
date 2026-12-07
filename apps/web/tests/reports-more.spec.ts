@@ -13,6 +13,7 @@ import {
   RANGE,
   REF_A,
   REF_B,
+  REF_C_NAME,
   REF_MONTH,
   REF_URL,
   REVENUE,
@@ -233,7 +234,8 @@ test.describe('referral report', () => {
     await expect(table.getByRole('columnheader', { name: 'New' })).toHaveCount(3);
     await expect(table.getByRole('columnheader', { name: 'Existing' })).toHaveCount(3);
     const names = await table.locator('tbody th[scope="row"]').allInnerTexts();
-    expect(names.map((n) => n.trim())).toEqual(['Referrer 1', 'Referrer 2', 'No referrer']);
+    // the named referrer first, then the numbered ones, then "No referrer"
+    expect(names.map((n) => n.trim())).toEqual([REF_C_NAME, 'Referrer 1', 'Referrer 2', 'No referrer']);
     const values = async (name: string) =>
       (
         await table
@@ -244,7 +246,10 @@ test.describe('referral report', () => {
       ).map((x) => x.trim());
     expect(await values('Referrer 1')).toEqual(['5', '2', '3', '1', '2', '1']);
     expect(await values('No referrer')).toEqual(['9', '4', '4', '2', '1', '0']);
-    await expect(s.getByText('A referrer whose contact record you cannot open is shown by number.')).toBeVisible();
+    // named and numbered on one screen: the note says the numbers are for this report only
+    await expect(
+      s.getByText('Some referrers are shown by number. These numbers are for this report only.'),
+    ).toBeVisible();
     const text = await page.locator('body').innerText();
     expect(text).not.toContain(REF_A);
     expect(text).not.toContain(REF_B);
