@@ -28,6 +28,32 @@ import {
 import { runnableTenantIds } from '../tenancy/index.ts';
 import { type PermissionAtFence, type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
 
+/**
+ * Arms every tenant's nightly and weekly reporting rebuilds (the items re-arm themselves, so this only fills in new
+ * tenants). Each tenant is armed on its own: one tenant's failure neither undoes another's nor skips the tenants after
+ * it, and failures are counted in one warning with no tenant in it. Returns the number of tenants that failed.
+ */
+export async function armReportingSchedules(
+  db: Database,
+  reporting: Pick<Reporting, 'ensureNightlyRebuild' | 'ensureWeeklyRebuild'>,
+  log?: BoundLogger,
+): Promise<number> {
+  let failed = 0;
+  // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
+  for (const id of await runnableTenantIds(db)) {
+    try {
+      await db.withTenant(id, async (tx) => {
+        await reporting.ensureNightlyRebuild(tx, uuidv7());
+        await reporting.ensureWeeklyRebuild(tx, uuidv7());
+      });
+    } catch {
+      failed++;
+    }
+  }
+  if (failed > 0) log?.warn('reporting.schedule_arm_failed', { count: failed, reason_code: 'arm_error' });
+  return failed;
+}
+
 export interface Runtime {
   registry: WorkRegistry;
   bus: EventBus;
@@ -172,14 +198,7 @@ export function startWorkers(
   for (const p of pools) p.start();
   // Every tenant gets its nightly and weekly reporting rebuilds (the items re-arm themselves, so this only fills in new
   // tenants).
-  const ensureNightly = async () => {
-    // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
-    for (const id of await runnableTenantIds(db))
-      await db.withTenant(id, async (tx) => {
-        await runtime.reporting.ensureNightlyRebuild(tx, uuidv7());
-        await runtime.reporting.ensureWeeklyRebuild(tx, uuidv7());
-      });
-  };
+  const ensureNightly = () => armReportingSchedules(db, runtime.reporting, opts.log);
   const reportStaleness = reportingHealth(metrics, clock, opts.log);
   let lastEnsure = Number.NEGATIVE_INFINITY;
   const timer = setInterval(() => {

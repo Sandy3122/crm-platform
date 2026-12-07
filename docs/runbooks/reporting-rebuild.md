@@ -15,6 +15,7 @@ never runs beside the nightly. A week missed while the workers were down is made
 |---|---|---|
 | `reporting.dirty_stale` | the oldest waiting recompute is older than 15 minutes | pool (d) workers running? `work_oldest_due_age_ms{pool=d}`; `reporting_oldest_dirty_age_ms` |
 | `reporting.recompute_stalled` | a tenant has recomputes waiting 30+ minutes and none finished in 30 minutes | dead letters for `reporting.rollup_recompute` (owner `platform_operations`); a statement timeout (30 s) on a heavy key |
+| `reporting.schedule_arm_failed` | arming the nightly or weekly rebuild failed for `count` tenants this hour (the others were armed) | database reachable from the worker? the worker's own error log at that time; the next hourly pass retries |
 
 ## Steps
 
