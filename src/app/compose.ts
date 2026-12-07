@@ -113,6 +113,7 @@ import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
+import { registerWorkflowVisits } from './workflow-visits.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
@@ -294,6 +295,8 @@ export function composeRuntime(
   registerWorkflowAssign(automation, { clock, registry });
   // the workflow tag_or_list action (M6-10 slice 3, PADR-086): a Contact tag from the tenant's closed list
   registerWorkflowTags(automation, { clock, registry });
+  // the workflow `visit` condition (M6-04b): a person's visits, read from platform.rv_contact_visit; the worker the same
+  registerWorkflowVisits(automation);
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
   assertActionPools(automation, registry);
   return runtime;
