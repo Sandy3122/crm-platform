@@ -1,9 +1,10 @@
 // The referral report: one month, a row per referrer, the steps split new and existing. A finished month can be closed:
 // that freezes it, and later changes to it appear as +1 / -1 lines in the next open month (listed under the table).
 // The answer names a referrer only when the viewer may read that referrer's Contact; an id is never shown as a name, so
-// every other referrer is numbered within the table ("Referrer 2"). The Close button is shown for a finished, open month to everyone who can
-// read the report: the browser has no permissions source (see settings/unite.tsx), so a refusal is shown in the dialog
-// in words and the month stays open. No money appears here.
+// every other referrer is numbered within the report ("Referrer 2"). Named referrers come first, by name. The Close
+// button is shown for a finished, open month to everyone who can read the report: the browser has no permissions source
+// (see settings/unite.tsx), so a refusal is shown in the dialog in words and the month stays open. No money appears here.
+import { i18n } from '@lingui/core';
 import { Lock } from 'lucide-react';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
@@ -238,38 +239,44 @@ function MonthControl({
   );
 }
 
+/** How the table and the adjustment lines name a referrer: its name, else its number, else "No referrer". */
+type LabelOf = (id: string | null) => { text: string; named: boolean };
+
 function ReferralBody({ data }: { data: ReferralData }) {
-  const rows = useMemo(() => orderReferralRows(data.rows), [data.rows]);
-  // `numbers` orders the lines; the shown numbers count only the referrers without a name, so they run 1, 2, 3
-  const numbers = useMemo(() => referrerNumbers(rows, data.adjustments), [rows, data.adjustments]);
+  const locale = i18n.locale || undefined;
+  const rows = useMemo(() => orderReferralRows(data.rows, locale), [data.rows, locale]);
+  // every referrer's place in that order: the adjustment lines follow it
+  const places = useMemo(() => referrerNumbers(rows, data.adjustments), [rows, data.adjustments]);
   const names = useMemo(() => referrerNames(rows, data.adjustments), [rows, data.adjustments]);
+  // the shown numbers count only the referrers without a name, so they run 1, 2, 3 down the table
   const shownNumbers = useMemo(() => {
     const unnamed = (r: { referrerId: string | null }) => r.referrerId === null || !names.has(r.referrerId);
     return referrerNumbers(rows.filter(unnamed), data.adjustments.filter(unnamed));
   }, [rows, data.adjustments, names]);
-  const lines = useMemo(() => orderAdjustments(data.adjustments, numbers), [data.adjustments, numbers]);
-  const nameOf = (id: string | null): string =>
-    id === null ? noReferrerWord() : (names.get(id) ?? referrerWord(shownNumbers.get(id) ?? 0));
+  const lines = useMemo(() => orderAdjustments(data.adjustments, places), [data.adjustments, places]);
+  const labelOf: LabelOf = (id) => {
+    const name = id === null ? undefined : names.get(id);
+    if (name !== undefined) return { text: name, named: true };
+    return { text: id === null ? noReferrerWord() : referrerWord(shownNumbers.get(id) ?? 0), named: false };
+  };
   return (
     <div className="flex flex-col gap-6">
-      {rows.length > 0 ? (
-        <ReferralTable rows={rows} nameOf={nameOf} someUnnamed={shownNumbers.size > 0} />
+      {rows.length > 0 ? <ReferralTable rows={rows} labelOf={labelOf} /> : null}
+      {lines.length > 0 ? <Adjustments lines={lines} labelOf={labelOf} /> : null}
+      {/* once, under everything, whenever a label on screen is a number */}
+      {shownNumbers.size > 0 ? (
+        <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
+          {t(
+            'reports.referrals.numbering.note',
+            'Some referrers are shown by number. These numbers are for this report only.',
+          )}
+        </p>
       ) : null}
-      {lines.length > 0 ? <Adjustments lines={lines} nameOf={nameOf} /> : null}
     </div>
   );
 }
 
-function ReferralTable({
-  rows,
-  nameOf,
-  someUnnamed,
-}: {
-  rows: ReferralRowView[];
-  nameOf: (id: string | null) => string;
-  /** a referrer is shown by number: say why under the table */
-  someUnnamed: boolean;
-}) {
+function ReferralTable({ rows, labelOf }: { rows: ReferralRowView[]; labelOf: LabelOf }) {
   const caption = t('reports.referrals.caption', 'By referrer: steps for new and existing {contacts}', {
     contacts: lower(entityLabel('contact', 'many')),
   });
@@ -305,45 +312,44 @@ function ReferralTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row, i) => (
-            <TableRow key={row.referrerId ?? 'none'} data-referrer={row.referrerId === null ? 'none' : i + 1}>
-              <TableHead
-                scope="row"
-                className="h-auto max-w-64 whitespace-normal break-words py-2 font-normal text-[var(--color-ink)]"
+          {rows.map((row, i) => {
+            const label = labelOf(row.referrerId);
+            return (
+              <TableRow
+                key={row.referrerId ?? 'none'}
+                data-referrer={row.referrerId === null ? 'none' : i + 1}
               >
-                {/* a name may be in another script than the page: isolate it */}
-                <bdi>{nameOf(row.referrerId)}</bdi>
-              </TableHead>
-              {STEPS.flatMap((step) =>
-                PATIENT_KINDS.map((kind) => (
-                  <td
-                    key={`${step}-${kind}`}
-                    className={`${NUM} ${kind === 'new' ? 'border-s' : ''}`}
-                    data-step={step}
-                    data-kind={kind}
-                  >
-                    {num(stepCounts(row, step)[kind])}
-                  </td>
-                )),
-              )}
-            </TableRow>
-          ))}
+                <TableHead
+                  scope="row"
+                  className={`h-auto max-w-40 whitespace-normal py-2 font-normal wrap-anywhere sm:max-w-64 ${
+                    label.named ? 'text-[var(--color-ink)]' : 'text-[var(--color-muted)]'
+                  }`}
+                >
+                  {/* a name may be in another script than the page: isolate it */}
+                  <bdi>{label.text}</bdi>
+                </TableHead>
+                {STEPS.flatMap((step) =>
+                  PATIENT_KINDS.map((kind) => (
+                    <td
+                      key={`${step}-${kind}`}
+                      className={`${NUM} ${kind === 'new' ? 'border-s' : ''}`}
+                      data-step={step}
+                      data-kind={kind}
+                    >
+                      {num(stepCounts(row, step)[kind])}
+                    </td>
+                  )),
+                )}
+              </TableRow>
+            );
+          })}
         </TableBody>
       </TableRegion>
-      {someUnnamed ? (
-        <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
-          {t(
-            'reports.referrals.numbering.unnamed',
-            'A referrer whose {contact} record you cannot open is shown by number.',
-            { contact: lower(entityLabel('contact', 'one')) },
-          )}
-        </p>
-      ) : null}
     </div>
   );
 }
 
-function Adjustments({ lines, nameOf }: { lines: AdjustmentView[]; nameOf: (id: string | null) => string }) {
+function Adjustments({ lines, labelOf }: { lines: AdjustmentView[]; labelOf: LabelOf }) {
   return (
     <div>
       <h3 className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">
@@ -366,7 +372,7 @@ function Adjustments({ lines, nameOf }: { lines: AdjustmentView[]; nameOf: (id: 
               'reports.referrals.adjustments.line',
               '{referrer}: {change} {step} ({kind}), from {month}',
               {
-                referrer: nameOf(l.referrerId),
+                referrer: labelOf(l.referrerId).text,
                 change: changeWord(l.delta),
                 step: stepWord(l.step),
                 kind: kindWord(l.kind),

@@ -117,15 +117,26 @@ export function pickAdjustment(row: Record<string, unknown>): AdjustmentView | n
   };
 }
 
-/** The referrers of a month as the table lists them: the API's own order, "no referrer" last. */
-export function orderReferralRows(rows: readonly ReferralRowView[]): ReferralRowView[] {
-  return [...rows.filter((r) => r.referrerId !== null), ...rows.filter((r) => r.referrerId === null)];
+/**
+ * The referrers of a month as the table lists them: the named ones first, by name in the UI language; then the numbered
+ * ones in the API's order (so their numbers run 1, 2, 3 down the table); "no referrer" last.
+ */
+export function orderReferralRows(rows: readonly ReferralRowView[], locale?: string): ReferralRowView[] {
+  const collator = new Intl.Collator(locale);
+  const named = rows.filter((r) => r.referrerId !== null && r.referrerName !== undefined);
+  named.sort((a, b) => collator.compare(a.referrerName as string, b.referrerName as string));
+  return [
+    ...named,
+    ...rows.filter((r) => r.referrerId !== null && r.referrerName === undefined),
+    ...rows.filter((r) => r.referrerId === null),
+  ];
 }
 
 /**
- * An id is never shown as a name. A referrer the API names (the viewer may read its Contact) shows that name; the others
- * are numbered, once, in the order the table lists them (then any that only an adjustment line names): the table row
- * and the adjustment line of one referrer say the same "Referrer 2". "No referrer" has no number.
+ * Each referrer's place, counted from 1, in the order given: the table's rows first, then any referrer only an
+ * adjustment line has. An id is never shown as a name: given only the referrers WITHOUT a name, these are the shown
+ * numbers ("Referrer 2"), so a table row and an adjustment line of one referrer say the same number; given every
+ * referrer in table order, it is the order the adjustment lines follow. "No referrer" has no place here.
  */
 export function referrerNumbers(
   rows: readonly { referrerId: string | null }[],
@@ -138,7 +149,7 @@ export function referrerNumbers(
   return numbers;
 }
 
-/** Adjustment lines by the month they come from (oldest first), then by referrer number, "no referrer" last. */
+/** Adjustment lines by the month they come from (oldest first), then in the table's referrer order, "no referrer" last. */
 export function orderAdjustments(
   lines: readonly AdjustmentView[],
   numbers: ReadonlyMap<string, number>,
