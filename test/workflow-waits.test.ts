@@ -617,6 +617,36 @@ describe('a visit moved earlier, a lagging consumer, a chained event', () => {
     ]);
   });
 
+  it('re-review: a lagging timer never takes an event committed after the timeout (database clock); one inside still goes', async () => {
+    // No consumer sees these events (no work item): only the late timer's own look can find them. The ids carry the
+    // database time of the insert; `uuidv7(shift)` places one after the one-hour timeout and one inside it.
+    for (const [shift, expected] of [
+      ['2 hours', 0],
+      ['30 minutes', 1],
+    ] as const) {
+      const fx = await fixture(`late-timer-${expected}`);
+      await publish(fx, 'on-confirm', waitForConfirm('exit', HOUR));
+      const b = await book(fx, visitIn(6));
+      await drain();
+      await t.db.withTenant(fx.tenant.tenantId, (tx) =>
+        sql`insert into platform.business_event
+              (id, type, origin, entity_type, entity_id, entity_version, correlation_id, chain_depth)
+            values (uuidv7(${shift}::interval), 'booking.confirmed', 'user', 'booking', ${b}, 2, ${uuidv7()}, 0)`.execute(
+          tx.db,
+        ),
+      );
+      await advance(3 * HOUR); // the timer runs, late
+      expect(sentFor(b)).toHaveLength(expected);
+      const run = await runOf(fx);
+      expect(run).toMatchObject(
+        expected === 0 ? { state: 'exited', reason: 'wait_timeout' } : { state: 'completed' },
+      );
+      expect(await linesOf(fx, run.id)).toContain(
+        expected === 0 ? 'confirm:wait_timeout' : 'confirm:event_received',
+      );
+    }
+  });
+
   it('finding 4: a chained workflow woken by an automation event carries its chain depth on', async () => {
     const fx = await fixture('chain-depth', ['workflows.publish_chained']);
     await publish(fx, 'on-confirm', waitForConfirm('exit'), 'booking.created', true);
