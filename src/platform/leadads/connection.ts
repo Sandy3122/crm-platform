@@ -674,3 +674,32 @@ export function createPageResolver(deps: {
     return deps.openChannel(row.secret_ref);
   };
 }
+
+/**
+ * The channel a tenant's ad NAMES are read through at report time (M7-15): the channel of one ACTIVE Page connection
+ * of that tenant (the oldest, so the choice is stable), opened from that row's own secret reference. The tenant is the
+ * caller's (the session's), never taken from an ad id. null when the tenant has no active Page: the report then has
+ * no names to show, and that is not a failure. Ad names are not personal data, but nothing here logs them.
+ */
+export function createTenantAdChannel(deps: {
+  db: Database;
+  openChannel(secretRef: string): LeadAdsChannel;
+}): (tenantId: string) => Promise<LeadAdsChannel | null> {
+  return async (tenantId) => {
+    if (!isUuid(tenantId)) return null;
+    const row = await deps.db.withTenant(tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.meta_page_connection as c')
+        .innerJoin('inbound.route as r', 'r.id', 'c.route_id')
+        .select(['c.secret_ref'])
+        .where('c.status', '=', 'active')
+        .where('r.status', '=', 'active')
+        .where('r.system', '=', 'meta_leadgen')
+        .orderBy('c.created_at')
+        .orderBy('c.route_id')
+        .limit(1)
+        .executeTakeFirst(),
+    );
+    return row ? deps.openChannel(row.secret_ref) : null;
+  };
+}
