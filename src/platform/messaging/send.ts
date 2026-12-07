@@ -152,8 +152,12 @@ export type OutboxLoaded = {
 
 /** Ids and fixed codes only. A `type`, not an interface, so a port taking `Record<string, unknown>` fits. */
 export type StaffTaskRequest = {
-  /** `visit_moved`: the visit changed time after the message was queued; the patient must still be told the new time */
-  reason: 'transactional_message_failed' | 'visit_moved';
+  /**
+   * `visit_moved`: the visit changed time after the message was queued; the patient must still be told the new time.
+   * `transactional_outcome_unknown`: the call may or may not have reached the patient and is never repeated, so a
+   * person at the clinic checks (M6-12; the at-most-once rule of design decision 8 stays: nothing is sent again).
+   */
+  reason: 'transactional_message_failed' | 'visit_moved' | 'transactional_outcome_unknown';
   attemptId: string;
   connectionId: string;
   locationId: string | null;
@@ -874,6 +878,16 @@ const idsOf = (a: AttemptRow): AttemptIds => ({
 });
 
 /**
+ * Called once, right after an attempt moved from `pending` to `outcome_unknown`, in the same transaction: a
+ * transactional message (a reminder, a confirmation) that may not have reached the patient makes one staff Task, so
+ * the clinic - not only operations - learns of it. Nothing is ever sent again.
+ */
+async function unknownOutcomeTask(deps: SendDeps, tx: TenantTx, a: AttemptRow): Promise<void> {
+  if (a.category === 'transactional')
+    await deps.staffTask(tx, { reason: 'transactional_outcome_unknown', attemptId: a.id, ...idsOf(a) });
+}
+
+/**
  * Sets the attempt `failed` (only from one of `from`), deletes its outbox row and, for a transactional one, raises the
  * staff task, all in the caller's transaction. Returns the alert to raise once that transaction has committed, or
  * undefined when the attempt was no longer in one of `from` (nothing changed).
@@ -1000,6 +1014,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
           .where('id', '=', attemptId)
           .execute();
         await deps.outbox.discard?.(tx, attemptId);
+        await unknownOutcomeTask(deps, tx, a);
         counter.inc({ category: a.category, outcome: 'outcome_unknown' });
         return {
           go: false,
@@ -1118,6 +1133,8 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
   const unknownOutcome = !receipt && (!isMessagingError(error) || error.sent === 'unknown');
   const refusal = !receipt && isMessagingError(error) && error.sent === 'no' ? error : undefined;
   let failedAlert: SendAlert | undefined;
+  // set when THIS run moved the attempt out of `pending`: a re-claim that got there first already raised the alert
+  let unknownMoved = false;
   const outcome = await ctx.inTenant(async (tx): Promise<Outcome> => {
     const now = deps.clock.now();
     const claimed = await ctx.stillClaimedIn(tx);
@@ -1176,8 +1193,23 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       return { status: 'dead', errorCode: `send_refused_${refusal.code}` };
     }
     // unknown: the message may be with the patient. Never retried by the platform.
-    await update({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now });
+    const moved = await tx.db
+      .updateTable('inbound.message_attempt')
+      .set({ status: 'outcome_unknown', error_code: 'send_outcome_unknown', updated_at: now })
+      .where('id', '=', attemptId)
+      .where('status', '=', 'pending')
+      .executeTakeFirst();
     await deps.outbox.discard?.(tx, attemptId);
+    // only the move out of `pending` makes the Task: a re-claim that got there first made it already
+    unknownMoved = moved.numUpdatedRows === 1n;
+    if (unknownMoved)
+      await unknownOutcomeTask(deps, tx, {
+        id: attemptId,
+        category: prepared.category,
+        connection_id: prepared.connectionId,
+        location_id: prepared.locationId,
+        booking_id: prepared.bookingId,
+      });
     return { status: 'outcome_unknown', errorCode: 'send_outcome_unknown' };
   });
 
@@ -1197,7 +1229,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     attempt: ctx.item.attempt,
   });
   // told only after the record is stored
-  if (unknownOutcome) deps.alert(unknownAlert(ids));
+  if (unknownOutcome && unknownMoved) deps.alert(unknownAlert(ids));
   if (failedAlert) deps.alert(failedAlert);
   return outcome;
 }
@@ -1271,6 +1303,7 @@ async function runSweep(deps: SendDeps, ctx: WorkContext): Promise<Outcome> {
           .executeTakeFirst();
         if (moved.numUpdatedRows === 1n) {
           await deps.outbox.discard?.(tx, r.id);
+          await unknownOutcomeTask(deps, tx, r);
           alerts.push({
             event: 'outcome_unknown',
             tenantId: tx.tenantId,
