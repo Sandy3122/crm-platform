@@ -86,6 +86,7 @@ export {
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
 export { registerInquiryPermissions } from './permissions.ts';
+export { readableReferrerNames } from './referrer-names.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';
 export {
