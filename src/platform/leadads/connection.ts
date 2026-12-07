@@ -675,6 +675,20 @@ export function createPageResolver(deps: {
   };
 }
 
+/** Whether the transaction's tenant has an ACTIVE Page connection (M7-15: part of the attribution report's ETag). */
+export async function tenantHasActivePage(tx: TenantTx): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('inbound.meta_page_connection as c')
+    .innerJoin('inbound.route as r', 'r.id', 'c.route_id')
+    .select('c.route_id')
+    .where('c.status', '=', 'active')
+    .where('r.status', '=', 'active')
+    .where('r.system', '=', 'meta_leadgen')
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /**
  * The channel a tenant's ad NAMES are read through at report time (M7-15): the channel of one ACTIVE Page connection
  * of that tenant (the oldest, so the choice is stable), opened from that row's own secret reference. The tenant is the
