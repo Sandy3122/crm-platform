@@ -20,14 +20,22 @@
 // workflow runs and not rollups, and `/queues` because its counts come from dead work items and need
 // `integrations.view`. All three are now seeded, every route asserts tenant A's OWN marker, and each answer is
 // compared byte for byte against the one tenant A got BEFORE tenant B had any data at all.
+//
+// The custom-field breakdown (`/v1/reports/breakdown/inquiries`, M7-12) reads leads and their field values live, not
+// rollups, so both tenants also hold a filterable choice field with the same key and leads under it: A's option label
+// is A's marker, B's is B's. A counts its own leads only, and neither tenant's reader can count the other's field (the
+// answer is `omitted`, the same as a field that does not exist).
 // Synthetic data only.
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerContactPermissions, registerContactRoutes } from '../../src/modules/contact/index.ts';
+import { registerInquiryPermissions, registerInquiryRoutes } from '../../src/modules/inquiry/index.ts';
 import { registerIntegrationPermissions } from '../../src/modules/integration/index.ts';
 import { reservationExpireKind } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
 import { feedSequencerKind } from '../../src/platform/feed/index.ts';
+import { createFieldDefinition } from '../../src/platform/fields/index.ts';
 import { idempotencyExpireKind } from '../../src/platform/http/idempotency.ts';
 import { addStaffMember, type IdentityKeys } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
@@ -219,6 +227,58 @@ async function putDeadItems(tenant: Tenant, howMany: number) {
   });
 }
 
+/** The breakdown's field in each tenant: the same key, and an option whose label is that tenant's marker. */
+const FIELD: { a?: string; b?: string } = {};
+/** Leads under each tenant's field. A leak would give A five; a broken read would give it none. */
+const A_LEADS = 2;
+const B_LEADS = 3;
+/** The leads are created now, by the clock, so the breakdown asks for the clock's month (not MONTH, a rollup period). */
+const BREAKDOWN_MONTH = '2026-11-01';
+
+const catalogue = registerInquiryPermissions(
+  registerContactPermissions(registerIntegrationPermissions(platformPermissions())),
+);
+
+/** A filterable choice field of the tenant's own, and `howMany` leads holding its one option. */
+async function putFieldLeads(tenant: Tenant, marker: string, howMany: number): Promise<string> {
+  const actor = { actorType: 'system' as const, actorId: null, correlationId: uuidv7() };
+  const field = await t.db.withTenant(tenant.tenantId, (tx) =>
+    createFieldDefinition(tx, clock, catalogue, actor, {
+      entityType: 'inquiry',
+      permission: null,
+      key: 'a1_breakdown',
+      label: 'A1 breakdown',
+      type: 'choice',
+      filterable: true,
+      options: [{ label: marker }],
+    }),
+  );
+  const option = field.options[0]?.id as string;
+  const writer = await makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, clock.now(), [
+    'locations.view',
+    'contacts.view',
+    'contacts.manage',
+    'inquiries.view',
+    'inquiries.manage',
+  ]);
+  const locationId = tenant.locationIds[0] as string;
+  for (let i = 0; i < howMany; i++) {
+    const c = await post(writer, '/v1/contacts', {
+      name: `A1 Breakdown Person ${i}`,
+      location_id: locationId,
+    });
+    expect(c.status, await c.clone().text()).toBe(201);
+    const contactId = ((await c.json()) as Json).id as string;
+    const l = await post(writer, '/v1/inquiries', {
+      contact_id: contactId,
+      location_id: locationId,
+      custom_fields: { a1_breakdown: option },
+    });
+    expect(l.status, await l.clone().text()).toBe(201);
+  }
+  return field.id;
+}
+
 beforeAll(async () => {
   t = await createTestDb();
   keys = testKeys();
@@ -230,10 +290,15 @@ beforeAll(async () => {
   registry.register(reservationExpireKind(clock));
   // `integrations.view` belongs to the integration module, and a permission outside the catalogue grants NOTHING
   // (loadGrants drops it without a word), which is why the dead-item queues answered with no count at all
+  // the contact and inquiry routes too: the custom-field breakdown is an inquiry route, and its leads are made through the API
   api = await startApi(t.db, clock, {
     reports: { revenueVisible: true },
     registry,
-    permissions: registerIntegrationPermissions(platformPermissions()),
+    permissions: catalogue,
+    configure: (server) => {
+      registerContactRoutes(server.app, server.pipeline, { clock, registry, permissions: catalogue });
+      registerInquiryRoutes(server.app, server.pipeline, { clock, registry, permissions: catalogue });
+    },
   });
   A = await makeTenant(t.db, 'A1 M7 routes A', 'AE');
   B = await makeTenant(t.db, 'A1 M7 routes B', 'IN');
@@ -247,6 +312,7 @@ beforeAll(async () => {
   }
   await putWorkflowRun(A, WORKFLOW_IDS.a, A_DIMENSION);
   await putDeadItems(A, A_DEAD);
+  FIELD.a = await putFieldLeads(A, A_DIMENSION, A_LEADS);
   const reader = await addStaffMember(t.db, keys, {
     tenantId: A.tenantId,
     email: 'a1m7-reader@example.invalid',
@@ -254,7 +320,7 @@ beforeAll(async () => {
   readerA = await makeSession(t.db, A.tenantId, reader.membershipId, clock.now(), PERMS);
   for (const r of ROUTES) {
     if (r.method === 'POST') continue;
-    const res = await get(readerA, r.path, r.query);
+    const res = await get(readerA, r.path, queryOf(r));
     expect(res.status, `${r.path} before B exists: ${await res.clone().text()}`).toBe(200);
     alone[r.path] = mask(await res.text());
   }
@@ -264,6 +330,7 @@ beforeAll(async () => {
   }
   await putWorkflowRun(B, WORKFLOW_IDS.b, B_DIMENSION);
   await putDeadItems(B, B_DEAD);
+  FIELD.b = await putFieldLeads(B, B_DIMENSION, B_LEADS);
   // the control for the portfolio report: ONE identity with a usable Membership in both tenants
   const inA = await addStaffMember(t.db, keys, {
     tenantId: A.tenantId,
@@ -295,7 +362,8 @@ const RANGE = `from=${MONTH}&to=${MONTH}`;
  */
 const ROUTES: {
   path: string;
-  query?: string;
+  /** a function when the query needs something made in `beforeAll` (the breakdown's field id) */
+  query?: string | (() => string);
   method?: 'POST';
   mine?: (body: Json, raw: string) => void;
 }[] = [
@@ -342,7 +410,21 @@ const ROUTES: {
   { path: '/v1/reports/activity-by-origin', query: RANGE },
   { path: '/v1/reports/revenue-by-source', query: RANGE },
   { path: '/v1/reports/lifetime-value', query: RANGE },
+  {
+    path: '/v1/reports/breakdown/inquiries',
+    query: () => `field_id=${FIELD.a}&from=${BREAKDOWN_MONTH}&to=${BREAKDOWN_MONTH}`,
+    // leads, counted live: A's marker is its option's label, and the count is A's leads exactly (A + B would be five)
+    mine: (b) => {
+      expect(b.omitted).toBe(false);
+      expect(b.data.map((r: Json) => r.label)).toEqual([A_DIMENSION]);
+      expect(b.data.map((r: Json) => r.count)).toEqual([A_LEADS]);
+      expect(b.total).toBe(A_LEADS);
+    },
+  },
 ];
+
+const queryOf = (r: { query?: string | (() => string) }) =>
+  typeof r.query === 'function' ? r.query() : r.query;
 
 /**
  * The report routes whose cross-tenant case lives in another file. Each is named with the file that holds it, and
@@ -353,11 +435,16 @@ const ELSEWHERE: { path: string; file: string }[] = [
   // scheduling, not reporting: M2 added it and proof A1's M2 coverage list holds its byte-for-byte cases
   { path: '/v1/reports/overbooking', file: 'test/proofs/a1-m2-coverage.test.ts' },
   { path: '/v1/reports/funnel/cells', file: 'test/reports-drilldown-api.test.ts' },
-  { path: '/v1/reports/breakdown/inquiries', file: 'test/reports-breakdown-api.test.ts' },
 ];
 
 const get = (cookie: string, path: string, query?: string) =>
   fetch(`${api.base}${path}${query ? `?${query}` : ''}`, withSession(cookie));
+const post = (cookie: string, path: string, body: unknown) =>
+  fetch(`${api.base}${path}`, {
+    method: 'POST',
+    ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+    body: JSON.stringify(body),
+  });
 
 /** The report paths the CONTRACT declares, which is the only list that cannot quietly fall behind the server. */
 function declaredReportPaths(): string[] {
@@ -392,8 +479,9 @@ describe('A1, M7 report routes: the coverage list', () => {
 describe("A1, M7 report routes: tenant B's numbers never reach tenant A", () => {
   it.each(ROUTES.filter((r) => r.method !== 'POST' && r.path !== '/v1/reports/portfolio'))(
     'GET $path',
-    async ({ path, query, mine }) => {
-      const res = await get(readerA, path, query);
+    async (route) => {
+      const { path, mine } = route;
+      const res = await get(readerA, path, queryOf(route));
       // the body is in the message so a 500 says which shape the reader rejected, not just that it failed
       expect(res.status, `${path}: ${await res.clone().text()}`).toBe(200);
       const raw = await res.text();
@@ -461,6 +549,37 @@ describe('A1, M7 report routes: the cross-tenant ones', () => {
     expect(JSON.stringify(entryB?.data), "A's number under tenant B").not.toContain(String(A_MARK));
     expect(JSON.stringify(entryA?.data)).toContain(String(A_MARK));
     expect(JSON.stringify(entryA?.data), "B's number under tenant A").not.toContain(String(B_MARK));
+  });
+
+  it("the custom-field breakdown: neither tenant can count the other's field, each counts its own", async () => {
+    const range = `from=${BREAKDOWN_MONTH}&to=${BREAKDOWN_MONTH}`;
+    const ask = async (cookie: string, fieldId: string | undefined) => {
+      const res = await get(cookie, '/v1/reports/breakdown/inquiries', `field_id=${fieldId}&${range}`);
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    const omitted = { omitted: true, field: null, total: 0, with_value: 0, not_set: 0, data: [] };
+    // tenant B's reader asks for A's field: the same answer as a field that does not exist, and none of A's data
+    const bAsksA = await ask(bothTenants.cookieB, FIELD.a);
+    expect(JSON.parse(bAsksA)).toMatchObject(omitted);
+    expect(mask(bAsksA), "A's field answers B byte for byte like an unknown field").toBe(
+      mask(await ask(bothTenants.cookieB, uuidv7())),
+    );
+    expect(bAsksA).not.toContain(A_DIMENSION);
+    expect(bAsksA).not.toContain(A.tenantId);
+    // and the other way round
+    const aAsksB = await ask(readerA, FIELD.b);
+    expect(JSON.parse(aAsksB)).toMatchObject(omitted);
+    expect(mask(aAsksB), "B's field answers A byte for byte like an unknown field").toBe(
+      mask(await ask(readerA, uuidv7())),
+    );
+    expect(aAsksB).not.toContain(B_DIMENSION);
+    expect(aAsksB).not.toContain(B.tenantId);
+    // the control: B counts its own field, so the two answers above are scoped and not simply broken
+    const own = JSON.parse(await ask(bothTenants.cookieB, FIELD.b)) as Json;
+    expect(own.omitted).toBe(false);
+    expect(own.data.map((r: Json) => [r.label, r.count])).toEqual([[B_DIMENSION, B_LEADS]]);
+    expect(JSON.stringify(own)).not.toContain(A_DIMENSION);
   });
 
   it("closing a month of A's referral report leaves B's month open", async () => {

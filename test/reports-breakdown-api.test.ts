@@ -340,6 +340,64 @@ describe('GET /v1/reports/breakdown/inquiries', () => {
     expect(r.total).toBe(12);
   });
 
+  // a holder's count that took in a held Contact's lead is audited: one row, the field and the count, nothing else
+  const breakdownAudit = (actorId: string) =>
+    t.db.withTenant(A.tenantId, async (tx) => {
+      const rows = await sql<{
+        action: string;
+        entity_type: string | null;
+        entity_id: string | null;
+        data: Json;
+      }>`select action, entity_type, entity_id, data from platform.audit_log
+          where actor_id = ${actorId} and action like 'inquiry.held%'`.execute(tx.db);
+      return rows.rows;
+    });
+  const AUDIENCE = [...CONTACTS, 'inquiries.view', 'reports.view', 'health_data.view'];
+
+  it('writes one audit row, codes and the count only, when a holder counts held leads', async () => {
+    const holder = await member(A.tenantId, [...AUDIENCE, 'retention_hold.view']);
+    const r = await breakdown(holder, severity.id);
+    expect(countOf(r, severity.urgent)).toBe(6); // the held Contact's lead is in the count
+    const rows = await breakdownAudit(membershipOf(holder));
+    expect(rows).toEqual([
+      {
+        action: 'inquiry.held_breakdown_read',
+        entity_type: 'inquiry',
+        entity_id: null, // no lead or Contact id
+        data: { field_id: severity.id, held_count: 1 },
+      },
+    ]);
+    // a field with no held lead under it still counts the held lead in `not_set`, so it is audited too
+    await breakdown(holder, consent.id);
+    expect(await breakdownAudit(membershipOf(holder))).toHaveLength(2);
+  });
+
+  it('writes no audit row for a viewer without retention_hold.view, whose count leaves held leads out', async () => {
+    const noHold = await member(A.tenantId, AUDIENCE);
+    await breakdown(noHold, severity.id);
+    await breakdown(noHold, consent.id);
+    expect(await breakdownAudit(membershipOf(noHold))).toEqual([]);
+  });
+
+  it('writes no audit row for a holder whose field is omitted or refused (a row would show a hidden field exists)', async () => {
+    // holds retention_hold.view but not health_data.view: the health field and an unknown one are omitted
+    const holderBlind = await member(A.tenantId, [
+      ...CONTACTS,
+      'inquiries.view',
+      'reports.view',
+      'retention_hold.view',
+    ]);
+    expect((await breakdown(holderBlind, severity.id)).omitted).toBe(true);
+    expect((await breakdown(holderBlind, uuidv7())).omitted).toBe(true);
+    // a holder who may read everything, asking for a field that is not filterable or not a choice: 400, no row
+    const holder = await member(A.tenantId, [...AUDIENCE, 'retention_hold.view']);
+    for (const id of [plainChoice, freeNote]) {
+      expect((await get(holder, `/v1/reports/breakdown/inquiries?field_id=${id}&${RANGE}`)).status).toBe(400);
+    }
+    expect(await breakdownAudit(membershipOf(holderBlind))).toEqual([]);
+    expect(await breakdownAudit(membershipOf(holder))).toEqual([]);
+  });
+
   it('covers only the Locations the viewer may report on and open', async () => {
     // the field is a health field: its permission is the tenant's; the Location rights are for the second Location only
     const loc2Only = await member(A.tenantId, ['health_data.view']);
