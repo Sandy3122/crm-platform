@@ -7,7 +7,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { nextWeekly, ROLLUP_REBUILD_KIND, ROLLUP_WEEKLY_KIND } from '../src/platform/reporting/index.ts';
-import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { armReportingSchedules, buildRuntime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
@@ -148,5 +148,42 @@ describe('weekly full rebuild', () => {
     expect(after).toHaveLength(1);
     expect(new Date(after[0]?.not_before as Date).toISOString()).toBe('2026-08-16T01:00:00.000Z');
     expect(nextWeekly(new Date('2026-08-16T01:00:00Z')).toISOString()).toBe('2026-08-23T01:00:00.000Z');
+  });
+
+  it("two tenants each keep their own weekly item: A's live item and waiting rebuild do not stop B", async () => {
+    // A's weekly item is live (next Sunday) and B's old cell is still wrong from the first case
+    expect((await oldCell(b, locB))?.inquiries).toBe(99);
+    expect(await t.db.withTenant(b, (tx) => reporting.ensureWeeklyRebuild(tx, uuidv7()))).toBe(true);
+    const weeklyB = await itemsOf(b, ROLLUP_WEEKLY_KIND);
+    expect(weeklyB).toHaveLength(1);
+    expect(new Date(weeklyB[0]?.not_before as Date).toISOString()).toBe('2026-08-16T01:00:00.000Z');
+
+    clock.set('2026-08-16T01:00:01Z');
+    await drain();
+    expect((await itemsOf(b, ROLLUP_REBUILD_KIND)).map((r) => [r.state, r.ref_type])).toEqual([
+      ['done', 'rebuild_all'],
+    ]);
+    expect((await oldCell(b, locB))?.inquiries).toBe(1);
+    expect((await itemsOf(a, ROLLUP_REBUILD_KIND)).filter((r) => r.state === 'done')).toHaveLength(3);
+  });
+
+  it('one tenant that fails to arm neither stops the tenants after it nor fails silently', async () => {
+    let calls = 0;
+    const warnings: Array<[string, unknown]> = [];
+    const failing = {
+      ensureNightlyRebuild: async () => {
+        calls++;
+        if (calls === 1) throw new Error('arming failed');
+        return true;
+      },
+      ensureWeeklyRebuild: async () => true,
+    };
+    const log = {
+      warn: (code: string, fields: unknown) => warnings.push([code, fields]),
+    } as unknown as Parameters<typeof armReportingSchedules>[2];
+    const failed = await armReportingSchedules(t.db, failing, log);
+    expect(failed).toBe(1);
+    expect(calls).toBeGreaterThanOrEqual(2); // the tenants after the failing one were still armed
+    expect(warnings).toEqual([['reporting.schedule_arm_failed', { count: 1, reason_code: 'arm_error' }]]);
   });
 });
