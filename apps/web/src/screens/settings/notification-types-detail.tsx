@@ -327,22 +327,31 @@ function switchOnWords(ask: SwitchOnAsk | null): string {
   if (!ask) return '';
   const first = t(
     'notifications.switchOn.confirmDescription',
-    'From {when}, the CRM sends this message to {contacts}. A message that has gone out cannot be taken back. Switching off later stops the ones still waiting.',
-    { when: ask.when, contacts: lower(entityLabel('contact', 'many')) },
+    'From {when}, the CRM sends this message to {contacts}.',
+    {
+      when: ask.when,
+      contacts: lower(entityLabel('contact', 'many')),
+    },
   );
-  if (!ask.counts) return first;
-  const numbers = t(
-    'notifications.switchOn.confirmNumbers',
-    'About {due, plural, one {# message} other {# messages}} fall due in the first 7 days, to {people}.',
-    { due: ask.counts.due, people: peopleWords(ask.counts.people) },
-  );
+  // the numbers and the double-send risk come before the undo note, so they are read first
+  const numbers = ask.counts
+    ? t(
+        'notifications.switchOn.confirmNumbers',
+        'About {due, plural, one {# message is} other {# messages are}} due in the first 7 days, to {people}.',
+        { due: ask.counts.due, people: peopleWords(ask.counts.people) },
+      )
+    : '';
   const near =
-    ask.counts.near > 0
+    ask.counts && ask.counts.near > 0
       ? t('notifications.switchOn.confirmNear', '{bookings} near the start time may get it twice.', {
           bookings: bookingsCount(ask.counts.near),
         })
       : '';
-  return [first, numbers, near].filter(Boolean).join(' ');
+  const undo = t(
+    'notifications.switchOn.confirmUndo',
+    'A message that has gone out cannot be taken back. Switching off later stops the ones still waiting.',
+  );
+  return [first, numbers, near, undo].filter(Boolean).join(' ');
 }
 
 /* ---- 4 and 5. what it would mean, and switching on ---- */

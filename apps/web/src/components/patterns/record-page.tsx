@@ -198,10 +198,8 @@ export function RecordSection({
           <h2
             ref={headingRef}
             tabIndex={headingRef ? -1 : undefined}
-            className={cn(
-              'text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]',
-              headingRef && 'outline-none',
-            )}
+            // a heading that takes focus after an action keeps the global focus ring, so the reader sees where they are
+            className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]"
           >
             {title}
           </h2>
