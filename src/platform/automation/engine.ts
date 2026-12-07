@@ -972,6 +972,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                 locationId: async () =>
                   run.entity_type === 'booking' ? (await bookingOf(tx, run.entity_id)).locationId : null,
                 contactTags: automation.contactTags(),
+                visits: automation.visits(),
+                // a booking run's people are the seats its trigger is about: a no-show or a cancellation run asks
+                // about the person whose seat moved, not only the ones still coming
+                seatStates:
+                  automation.triggers().find((t) => t.eventType === wf.trigger_event)?.seatStates ??
+                  SEAT_STATES_BOOKED,
               },
             );
             if (verdict === 'true') {

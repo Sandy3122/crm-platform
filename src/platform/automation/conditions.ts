@@ -11,6 +11,15 @@
 //   is named by its id, never by its label, so no tenant text enters the definition. It is read through an injected
 //   port, because the platform engine may not import the Contact module; without that port, or when the tag is missing
 //   or retired, or when no contact can be resolved from the run's record, the run is `blocked`, never "false".
+// - `visit` (M6-04b; PADR-051 `05d` 97-100): what the person's VISITS say, read through an injected port from the
+//   published view `platform.rv_contact_visit`. Two tests, both platform parts only:
+//   * `upcoming_booking` `present` | `absent`: the person has another visit still to come (it starts after "now", the
+//     visit is not cancelled, their seat is booked or confirmed). The run's own booking never counts, so a reminder
+//     run does not see its own visit. `absent` placed after a wait is the exit "a new booking for this Contact".
+//   * `days_since_attended` `gte` | `lt` `days`: whole 24-hour periods from the START of their latest attended visit
+//     to "now" (instants, so no zone or daylight-saving question). Someone who never attended answers FALSE for both
+//     operators: a recall never goes to a person who never came.
+//   "Now" is the platform clock. No port, no Contact, an erased Contact, or a group whose people disagree BLOCKS the run.
 //
 // Free text never enters a definition (000008): a `text` field can only be asked whether it is set, because comparing
 // it to a typed-in word would put tenant text, possibly a person's name, into the definition.
@@ -42,7 +51,47 @@ export type ConditionStep =
       tag: string;
       /** true: the run goes on while the person CARRIES the tag; false: while they do not */
       has: boolean;
+    }
+  | { id: string; type: 'condition'; kind: 'visit'; test: 'upcoming_booking'; is: 'present' | 'absent' }
+  | {
+      id: string;
+      type: 'condition';
+      kind: 'visit';
+      test: 'days_since_attended';
+      op: 'gte' | 'lt';
+      /** whole days, 0..3650 */
+      days: number;
     };
+
+/** The longest "days since the last visit" a condition may name: ten years. */
+export const MAX_VISIT_DAYS = 3650;
+
+/** What one person's visits say, as of the "now" the engine passed in. */
+export interface VisitFacts {
+  /** another visit still to come: starts after now, visit not cancelled, seat booked or confirmed, not the run's own */
+  upcoming: boolean;
+  /** the start of the latest visit their seat ATTENDED, or null when they never attended one */
+  lastAttendedStartsAt: Date | null;
+}
+
+/**
+ * How the engine asks about a person's visits, without importing a module. The composition root wires it
+ * (src/app/workflow-visits.ts); left out, every `visit` condition blocks instead of guessing.
+ */
+export interface VisitPort {
+  /** the record types a Contact can be resolved from, for the publish check (`contact`, `inquiry`, `booking`) */
+  entityTypes: readonly string[];
+  /**
+   * The facts for each person the run is about, or a blocked code: `blocked_no_contact` when no Contact can be found
+   * (record type without one, record gone, a merged Contact), `blocked_record_gone` when one of them is erased.
+   * `seatStates`: for a booking run, the seats whose people the run is about (the trigger's own `seatStates`).
+   */
+  factsOf: (
+    tx: TenantTx,
+    run: { entityType: string; entityId: string },
+    q: { now: Date; seatStates: readonly string[] },
+  ) => Promise<VisitFacts[] | { blocked: 'blocked_no_contact' | 'blocked_record_gone' }>;
+}
 
 /**
  * How the engine asks the Contact module about tags, without importing it (`.dependency-cruiser.cjs`
@@ -141,9 +190,21 @@ export function conditionShapeError(s: Record<string, unknown>): string | null {
         ? ['id', 'type', 'kind', 'when']
         : s.kind === 'contact_tag'
           ? ['id', 'type', 'kind', 'tag', 'has']
-          : null;
+          : s.kind === 'visit'
+            ? s.test === 'upcoming_booking'
+              ? ['id', 'type', 'kind', 'test', 'is']
+              : ['id', 'type', 'kind', 'test', 'op', 'days']
+            : null;
   if (!allowed) return 'unknown_kind';
   if (Object.keys(s).some((k) => !allowed.includes(k))) return 'unknown_key';
+  if (s.kind === 'visit') {
+    if (s.test === 'upcoming_booking') return s.is === 'present' || s.is === 'absent' ? null : 'invalid';
+    if (s.test !== 'days_since_attended') return 'unknown_test';
+    if (s.op !== 'gte' && s.op !== 'lt') return 'unknown_operator';
+    return typeof s.days === 'number' && Number.isInteger(s.days) && s.days >= 0 && s.days <= MAX_VISIT_DAYS
+      ? null
+      : 'value_invalid';
+  }
   if (s.kind === 'business_hours') return s.when === 'open' || s.when === 'closed' ? null : 'invalid';
   if (s.kind === 'contact_tag') {
     // the id only: a label would put tenant text, and a tag can be named after a person's state, into the definition
@@ -267,8 +328,16 @@ export async function evaluateCondition(
   tx: TenantTx,
   step: ConditionStep,
   run: { entityType: string; entityId: string },
-  ctx: { clock: Clock; locationId: () => Promise<string | null>; contactTags?: ContactTagPort },
+  ctx: {
+    clock: Clock;
+    locationId: () => Promise<string | null>;
+    contactTags?: ContactTagPort;
+    visits?: VisitPort;
+    /** for a booking run: the seat states the run's trigger is about (default: booked, confirmed) */
+    seatStates?: readonly string[];
+  },
 ): Promise<ConditionResult> {
+  if (step.kind === 'visit') return evaluateVisit(tx, step, run, ctx);
   if (step.kind === 'business_hours') {
     const locationId = await ctx.locationId();
     if (!locationId) return { blocked: 'blocked_no_location' };
@@ -321,4 +390,44 @@ export async function evaluateCondition(
     .where('field_id', '=', def.id)
     .executeTakeFirst();
   return compare(def.type, found as IndexRow | undefined, step.op, step.value) ? 'true' : 'false';
+}
+
+const DAY_MS = 86_400_000;
+const SEATS_COMING: readonly string[] = ['booked', 'confirmed'];
+
+/**
+ * The `visit` condition. Fails closed: no port, no Contact, an erased one, or people who disagree is `blocked`, never
+ * "no visit". Each person's answer is worked out alone; a group whose people answer differently has no single answer,
+ * and the engine must not pick one for them (the same rule as `contact_tag`).
+ */
+async function evaluateVisit(
+  tx: TenantTx,
+  step: Extract<ConditionStep, { kind: 'visit' }>,
+  run: { entityType: string; entityId: string },
+  ctx: { clock: Clock; visits?: VisitPort; seatStates?: readonly string[] },
+): Promise<ConditionResult> {
+  // No port wired: block. Guessing "no upcoming visit" would send the recall to someone who has already booked.
+  if (!ctx.visits) return { blocked: 'blocked_no_contact' };
+  if (await isErased(tx, run)) return { blocked: 'blocked_record_gone' };
+  const now = ctx.clock.now();
+  const facts = await ctx.visits.factsOf(tx, run, { now, seatStates: ctx.seatStates ?? SEATS_COMING });
+  if (!Array.isArray(facts)) return { blocked: facts.blocked };
+  if (facts.length === 0) return { blocked: 'blocked_no_contact' };
+  const answers = new Set<boolean>();
+  for (const f of facts) {
+    if (step.test === 'upcoming_booking') {
+      answers.add(f.upcoming === (step.is === 'present'));
+      continue;
+    }
+    // never attended: false for both operators (a recall never goes to someone who never came)
+    if (f.lastAttendedStartsAt === null) {
+      answers.add(false);
+      continue;
+    }
+    // whole 24-hour periods; a seat checked in before its start counts as today, not as -1
+    const days = Math.max(0, Math.floor((now.getTime() - f.lastAttendedStartsAt.getTime()) / DAY_MS));
+    answers.add(step.op === 'gte' ? days >= step.days : days < step.days);
+  }
+  if (answers.size !== 1) return { blocked: 'blocked_no_contact' };
+  return [...answers][0] ? 'true' : 'false';
 }

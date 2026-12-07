@@ -830,6 +830,19 @@ export interface WorkflowRunStepTable {
   created_at: Timestamp;
 }
 
+/** `platform.rv_contact_visit` (M6-04b): one row per (booking, attendee); read by the workflow `visit` condition. */
+export interface ContactVisitView {
+  tenant_id: TenantId;
+  contact_id: string;
+  booking_id: string;
+  location_id: string;
+  booking_status: string;
+  attendee_status: string;
+  starts_at: Timestamp;
+  ends_at: Timestamp;
+  attended_at: Timestamp | null;
+}
+
 export interface WorkflowRunFactView {
   tenant_id: TenantId;
   id: string;
@@ -1859,6 +1872,7 @@ export interface DB {
   'platform.notification_type_location': NotificationTypeLocationTable;
   'platform.notification_duplicate_flag': NotificationDuplicateFlagTable;
   'platform.rv_workflow_run_fact': WorkflowRunFactView;
+  'platform.rv_contact_visit': ContactVisitView;
   'platform.referrer': ReferrerTable;
   'platform.inquiry': InquiryTable;
   'platform.inquiry_link': InquiryLinkTable;

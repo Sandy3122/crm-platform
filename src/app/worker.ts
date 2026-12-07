@@ -65,6 +65,7 @@ import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
+import { registerWorkflowVisits } from './workflow-visits.ts';
 
 /** What the worker process is built from; tests pass their own (a test clock, a test database, a dev secret store). */
 export interface WorkerDeps {
@@ -109,6 +110,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
   // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
   registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
+  // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
+  registerWorkflowVisits(runtime.automation);
   registerWorkflowMessaging(runtime.automation, {
     clock,
     registry: runtime.registry,
