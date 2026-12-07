@@ -92,7 +92,8 @@ motion. No entrance animations, parallax or decorative motion.
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
 - **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14 and 2026-12-07): only
-  these actions ask first:
+  these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
+  same change.
   - unlink a company, close a deal, cancel an activity;
   - mark a person attended, mark a person no-show (attended moves the funnel and neither can be undone here);
   - disconnect a Location from Unite, remove a WhatsApp number (M4-10);
@@ -102,12 +103,19 @@ motion. No entrance animations, parallax or decorative motion.
     the next open month; the main button is the red one);
   - erase a contact (the details are removed for good; the main button is the red one);
   - switch a standard message off (it stops every message of that kind at once; the main button is the red one);
-  - the two actions that send real messages to patients: "Switch on from this time" and "Cover these visits too" in
-    Settings > Standard messages (owner decision 2026-12-07). The dialog says in plain words that messages will be sent
-    to patients, and from when or for how many people; nothing is sent until the main button is pressed.
+  - archive an automation (it stops for good and its waiting runs end; the main button is the red one);
+  - archive a custom field (it cannot be turned back on; the main button is the red one);
+  - remove a lead-form mapping, remove a Facebook Page, delete a saved view (each the red button);
+  - deactivate a team member (access ends at their next request; the red button);
+  - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
+    Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
+    itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
+    people; nothing is sent until the main button is pressed. "Cover these {bookings} too" cannot be undone, so its
+    main button is the red one, and it names the count ("Cover 17 bookings"). The record word ({bookings}) is the
+    tenant's own word, never a fixed "visits" or "bookings".
 
-  Nothing else does (complete, reopen, change stage, archive and restore are undoable; complete and change stage open a
-  sheet only for a note or a choice). **Owner decision to confirm** for "close a month" (M7-14 build) and "remove a person
+  Nothing else does: complete, reopen, change stage and restore can be undone, and complete and change stage open a
+  sheet only for a note or a choice. **Owner decision to confirm** for "close a month" (M7-14 build) and "remove a person
   from a visit" (M6-04a build): they were added by those builds and are listed here so the list and the screens agree.
   One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
