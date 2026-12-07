@@ -597,6 +597,19 @@ export async function checkCatalog(databaseUrl: string): Promise<string[]> {
       [SKIP_SCHEMAS],
     );
     for (const r of secdef.rows) fail(`${r.f}: SECURITY DEFINER functions are not allowed`);
+
+    // Published read views (PADR-034) must run as the caller, so row level security of the tables beneath applies.
+    const readViews = await db.query<{ name: string; options: string[] | null }>(
+      `select n.nspname || '.' || c.relname as name, c.reloptions as options
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind = 'v' and n.nspname = 'platform' and c.relname like 'rv\\_%' order by 1`,
+    );
+    for (const v of readViews.rows) {
+      const invoker = (v.options ?? []).some((o) =>
+        ['security_invoker=true', 'security_invoker=on'].includes(o.toLowerCase()),
+      );
+      if (!invoker) fail(`${v.name}: published read view without security_invoker = true`);
+    }
   } finally {
     await db.end();
   }
