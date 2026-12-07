@@ -21,14 +21,21 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 ## 4. Gaps, critical first
 
 1. No critical gap for the A7 criteria on product code.
-2. A Contact rename reaches its Leads' search rows only through the hourly rebuild (up to an hour of the old name).
-3. Held Leads are hidden by the route check, not by the row; `findHeld` does not list them.
+2. ~~A Contact rename reaches its Leads' search rows only through the hourly rebuild (up to an hour of the old name).~~
+   **Closed 2026-12-07 (PR #143):** a rename or a Location move rewrites the Leads' rows in the same transaction.
+3. ~~Held Leads are hidden by the route check, not by the row; `findHeld` does not list them.~~ **Closed 2026-12-07
+   (PR #152):** the row carries the hold and the held search lists held Leads. Named: a Lead written at the same
+   moment as a hold can miss the held list until the hourly rebuild.
 4. Typo search misses three short-word misspellings (known, tested).
-5. Service accounts and Location-scoped `retention_hold.view` holders get 403 on the held search.
+5. ~~Service accounts and Location-scoped `retention_hold.view` holders get 403 on the held search.~~ **Closed
+   2026-12-07 (PR #143):** the held search works per Location (both permissions needed there); service clients are
+   allowed and audited as `service_client`, which the owner is asked to confirm (section 5, item 14).
 6. ~~The cap of 4 concurrent searches per tenant is not built (no primitive).~~ **Built 2026-12-05** on branch
    `m6-02-fence-and-m6-status`: four slots per tenant per API copy in the one rate limiter, taken and returned by
    `runSearch`, which is now the single path for both search limits on all three search routes.
-7. Free text of mixed scripts is normalised as one script.
+7. ~~Free text of mixed scripts is normalised as one script.~~ **Closed 2026-12-07 (PR #152):** text is split into
+   single-script runs (engine m8.2). Old rows where two scripts touch with no space are fixed when the rebuild
+   reaches them.
 8. ~~The erasure review list leaves out protected (clinical, health) text the eraser may not read, and does not say
    so (milestone review M2).~~ **The notice was built 2026-12-05**: the sweep returns `limited`, the 202 carries
    `review_limited`, and the review screen says the list may be short. `limited` is computed from the reader's own
@@ -54,6 +61,7 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 | 11 | Erase button placement and visibility (M5), "erase a contact" on the DESIGN_SYSTEM confirm list (M6) | Accept |
 | 12 | Erasure review: protected mentions (gap 8) | The notice is built (2026-12-05). What is left for you: NAME a person who holds the wider permission and reviews those mentions |
 | 13 | Merge `m8-close` into `main` by pull request, then retention and the `release/M8` tag and `prod` fast-forward (needs 1 to 3 settled) | After items 2 and 3 |
+| 14 | Service clients holding `retention_hold.view` may use the held search (added 2026-12-07, PR #143), as they may already read one held Contact | Confirm |
 
 ## 6. Next session
 
@@ -121,5 +129,12 @@ not database-wide admission control. A shared counter waits for a measured trigg
 
 Nothing here changes section 5. No new owner decision came out of it.
 
-Current session: M8-12 exit - the three reviewers on the close-out work, and their findings fixed
-Next session: merge this branch, then M8's owner decisions (section 5) and the M8 release
+## 10. Search gaps closed, 2026-12-07
+
+Gaps 2, 3, 5 and 7 of section 4 are built and merged into `main` (PRs #143 and #152; #143 reached `main` through
+the direct push recorded in `docs/status/STAGE17.md`). The table with tests and reviews is in
+`docs/build/TASKS-M8.md` under M8-12. One new owner item came out of it (section 5, item 14). Still open: the
+independent review of this close, the close itself (M8-12), and the `prod` release.
+
+Current session: status files for the merges of 2026-12-07
+Next session: M8-12 - the independent review and `/stage-close M8`

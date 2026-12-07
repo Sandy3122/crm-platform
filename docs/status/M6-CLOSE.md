@@ -13,7 +13,7 @@ Section 5 is filled in from the final `npm run ci`. Nothing here is called done 
 | M6-01 | The own-words check and PADR-082 (the M6 rules: notification types, allowance counting, confirm-by-reply, the attempt before the provider call, the `withheld` state, the 14-day duplicate watch) | done; PADR-082 accepted 2026-11-29, point 4.1 amended 2026-12-03 |
 | M6-02 | The delivery fence (A2-F) on product code: the Membership half | PARTIAL — the permission half of PADR-074 Decision 3 is not built, and no real product kind uses the fence yet |
 | M6-03 | Workflow versions and the lifecycle tables (draft, active, paused, archived; runs on their own version) | done |
-| M6-04 | The catalogue: the `condition` step on custom fields and on business hours across two DST packs, the publish-time field-read check, the registry sweep, and a real `blocked` run state | PARTIAL — related-record conditions, four guards, anchors beyond `booking.starts_at` and event waits are named as not built |
+| M6-04 | The catalogue: the `condition` step on custom fields and on business hours across two DST packs, the publish-time field-read check, the registry sweep, and a real `blocked` run state | done, with named gaps (2026-12-07) — the six slices M6-04a to M6-04f are merged (PRs #142 to #153): the cancellation reason, visit conditions, the four guards, the visit-end anchor and event waits, the Contact, Task, field-changed and Task-overdue triggers. What is still not built is named in `docs/build/TASKS-M6.md` under M6-04 |
 | M6-05 | Pause holds waiting runs, resume re-evaluates each one, archive exits them, re-publish keeps runs on their own version; a late event follows the trigger's declared policy (PADR-083) | done |
 | M6-06 | Every action declares its pool; a pool-a step is handed off with its execution key and deadline; a step has its own `drop_after`; a handed-off send is judged again right before the provider call | BUILT |
 | M6-07 | Loop protection: the publish-time cycle check no longer trusts the declared `emits`; the breaker warns once an hour at 0.8 of the cap and reaches a person; the `05e` §12.1 per-conversation caps live in the one send path (PADR-088) | BUILT, migration committed as `000045` |
@@ -61,18 +61,16 @@ readiness check until they are applied. See owner item 1.
 **Important.**
 - The delivery fence's permission half (M6-02, PADR-074 Decision 3) is not built, and no real product work kind
   uses the fence yet: only test kinds do.
-- A condition on a custom field whose `filterable` flag was switched on after values already existed can read a
-  missing or outdated value (M6-04 review item 3, the same root as the list filter's). Until it is closed, do not
-  switch `filterable` on for a field that already holds values.
+- ~~A condition on a custom field whose `filterable` flag was switched on after values already existed can read a
+  missing or outdated value.~~ **Closed 2026-12-07 (PR #150):** switching `filterable` on rebuilds the index, and a
+  condition blocks while it builds.
 
 **Named and deliberately not built in M6.**
-- Related-record conditions ("has an upcoming booking", "days since the last attended visit"): no published read
-  view answers them.
-- The guards `consent`, `contact_not_erased`, `missing_in_external`, `template_usable` as catalogue guards (the
-  first and the last are enforced inside messaging; the hold for a missing appointment is inline in the engine).
-- Anchors beyond `booking.starts_at`, waits "until an event with a timeout", and the trigger events no module
-  publishes as business events today.
-- The attendee-level cancellation reason (A4 gap (i)).
+- ~~Related-record conditions; the four guards as catalogue guards; the visit-end anchor and waits "until an event
+  with a timeout"; the Contact and Task trigger events; the attendee-level cancellation reason (A4 gap (i)).~~
+  **Built and merged 2026-12-07** (M6-04a to M6-04f). Still not built from that list: anchors on a date field,
+  "time relative to a date field" as a trigger, and the fast-path exit on a new booking event (full list in
+  `docs/build/TASKS-M6.md` under M6-04).
 - A starter automation for `attendance.seat_cancelled` — one person taken out of a visit that still goes ahead. T6
   moved to `booking.cancelled`, which is the only cancellation Unite can send; a visit with more than one attendee is
   not in the first customer's setup.
