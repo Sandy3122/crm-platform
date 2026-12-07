@@ -361,4 +361,34 @@ describe('ad names from Meta at read time', () => {
     await expect(graph(500).adNames(['900111', '900999'])).rejects.toMatchObject({ code: 'unavailable' });
     expect(urls).toHaveLength(1); // no per-id retry when Meta itself is down
   });
+
+  it('Graph: a token refused for ads stops at the first call, and the report has no names', async () => {
+    let calls = 0;
+    let tokenReads = 0;
+    const graph = createGraphLeadAds({
+      version: 'v27.0',
+      appId: '7770001',
+      clock,
+      token: async () => {
+        tokenReads += 1;
+        return 'EAAsynthetic-names-token-0002';
+      },
+      fetch: (async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ error: { code: 200 } }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as unknown as typeof fetch,
+    });
+    const refused = createAdNameLookup({
+      clock,
+      connected: async () => true,
+      sourceFor: async () => graph,
+    });
+    const ids = Array.from({ length: 120 }, (_, i) => `91${String(i).padStart(4, '0')}`);
+    expect(await refused(A.tenantId, ids)).toEqual({ names: new Map(), unavailable: true });
+    expect(calls).toBe(1); // the first of three batches, and no call per id
+    expect(tokenReads).toBe(1);
+  });
 });

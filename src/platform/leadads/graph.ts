@@ -112,6 +112,8 @@ interface CallOptions {
   readonly form?: Readonly<Record<string, string>>;
   /** no request starts after it, and none runs past it */
   readonly deadline?: Date | undefined;
+  /** a token already read for this operation (several calls, one read of the secret) */
+  readonly token?: string;
 }
 
 export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
@@ -131,6 +133,14 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
     return v;
   };
 
+  async function readToken(): Promise<string> {
+    try {
+      return await opts.token();
+    } catch {
+      throw new LeadAdsError('auth_failed'); // the stored token could not be read: nothing was asked
+    }
+  }
+
   /** One HTTP call. Returns the parsed JSON (never kept by the caller) or throws a LeadAdsError. */
   async function call(
     method: 'GET' | 'POST' | 'DELETE',
@@ -143,12 +153,7 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       budget = Math.min(timeoutMs, o.deadline.getTime() - opts.clock.now().getTime());
       if (budget <= 0) throw new LeadAdsError('unavailable');
     }
-    let token: string;
-    try {
-      token = await opts.token();
-    } catch {
-      throw new LeadAdsError('auth_failed'); // the stored token could not be read: nothing was asked
-    }
+    const token = o.token ?? (await readToken());
     const url = new URL(`${base}/${opts.version}/${path}`);
     for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v);
     const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: 'application/json' };
@@ -435,25 +440,28 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       const out = new Map<string, string>();
       if (ids.length === 0) return out;
       const deadline = o?.deadline;
-      // UNVERIFIED against live Meta: that a Page token may read an ad's name (`ads_read`). A refusal leaves ids only.
+      if (deadline && opts.clock.now().getTime() >= deadline.getTime()) throw new LeadAdsError('unavailable');
+      const token = await readToken(); // once for the whole operation, not once per id
+      // UNVERIFIED against live Meta: that a Page token may read an ad's name (`ads_read`). A token that may not is
+      // refused on the first call and nothing more is asked (the report shows ids; the lookup pauses the tenant), so it
+      // never spends Meta's rate budget, which lead intake shares.
       // The root node with `ids` answers an object keyed by id; only `name` is read, the rest is dropped here.
       let res: unknown;
       try {
-        res = await call('GET', '', { query: { ids: ids.join(','), fields: 'name' }, deadline });
+        res = await call('GET', '', { query: { ids: ids.join(','), fields: 'name' }, deadline, token });
       } catch (e) {
-        // Graph refuses the whole `ids` read when ONE id is unknown or not ours: ask one id at a time instead, so the
-        // others still get their names. A provider-wide failure (down, throttled, dead token, deadline) is not retried.
-        if (
-          !(e instanceof LeadAdsError) ||
-          !['not_found', 'permission_missing', 'invalid_request'].includes(e.code)
-        )
-          throw e;
-        for (const id of ids) {
+        // Graph refuses the whole `ids` read when ONE id is unknown: ask one id at a time instead, so the others still
+        // get their names. A refusal of the token (permission_missing) and a provider-wide failure (down, throttled,
+        // dead token, deadline) are not retried.
+        if (!(e instanceof LeadAdsError) || !['not_found', 'invalid_request'].includes(e.code)) throw e;
+        for (const [n, id] of ids.entries()) {
           try {
-            const one = await call('GET', id, { query: { fields: 'name' }, deadline });
+            const one = await call('GET', id, { query: { fields: 'name' }, deadline, token });
             const name = isObj(one) ? str(one.name, 400) : undefined;
             if (name !== undefined) out.set(id, name);
           } catch (err) {
+            // the first id refused for permission: the token cannot read ads at all, so stop here
+            if (err instanceof LeadAdsError && err.code === 'permission_missing' && n === 0) throw err;
             if (
               err instanceof LeadAdsError &&
               ['not_found', 'permission_missing', 'invalid_request'].includes(err.code)
