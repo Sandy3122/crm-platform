@@ -664,11 +664,15 @@ export async function listInquiriesByIds(
  * is) makes which of a restricted viewer's OWN records survive the cap depend on how many records outside
  * their scope happen to sort ahead of them -- a cross-scope side channel, not just an incomplete page. Pass
  * this id set as `queryFieldIndex`'s `recordIds` so the cap applies only within the viewer's own scope.
+ *
+ * `seen`, when given, receives how many of the returned ids belong to a held Contact (a holder's count, for the audit row
+ * of a read that counts them without opening any record).
  */
 export async function visibleInquiryIds(
   tx: TenantTx,
   q: { locations: 'all' | string[]; created?: { from: Date; before: Date } },
   grants: Grants,
+  seen?: { held: number },
 ): Promise<string[]> {
   if (q.locations !== 'all' && q.locations.length === 0) return [];
   let query = tx.db
@@ -682,11 +686,11 @@ export async function visibleInquiryIds(
     query = query.where('i.created_at', '>=', q.created.from).where('i.created_at', '<', q.created.before);
   const rows = await query.execute();
   const held = await heldAmong(tx, 'contact', [...new Set(rows.map((r) => r.contact_id))]);
-  return rows
-    .filter(
-      (r) => !held.has(r.contact_id) || grants.has('retention_hold.view', r.contact_location_id ?? undefined),
-    )
-    .map((r) => r.id);
+  const out = rows.filter(
+    (r) => !held.has(r.contact_id) || grants.has('retention_hold.view', r.contact_location_id ?? undefined),
+  );
+  if (seen) seen.held = out.filter((r) => held.has(r.contact_id)).length;
+  return out.map((r) => r.id);
 }
 
 /** A bulk change asked to skip a record already in the target stage (thrown under the row lock, before any write). */

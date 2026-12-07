@@ -716,7 +716,8 @@ export function registerInquiryRoutes(
   // A custom field's values, counted over the leads created in the months asked for (M7-12; PADR-052 05d 211-216): one choice
   // or yes/no field at a time, only a field marked filterable. Counted over the leads the viewer may open (Location scope of
   // `reports.view` AND `inquiries.view`, a held Contact's leads left out without `retention_hold.view`). A field the viewer
-  // cannot read is `omitted`, the same answer as a field that does not exist. Read live under a 10 s limit.
+  // cannot read is `omitted`, the same answer as a field that does not exist. Read live under a 10 s limit. A count that took
+  // in held leads writes one `inquiry.held_breakdown_read` audit row (field and count only).
   app.get<{ Querystring: { field_id: string; from: string; to: string } }>(
     '/v1/reports/breakdown/inquiries',
     {
@@ -821,10 +822,16 @@ export function registerInquiryRoutes(
             reportScope === 'all' ? 'all' : reportScope === 'none' ? [] : reportScope.locationIds,
             await locationsOf(p),
           );
+          const seen = { held: 0 };
           const ids =
             scope !== 'all' && scope.length === 0
               ? []
-              : await visibleInquiryIds(p.tx, { locations: scope, created: createdWindow(range) }, grants);
+              : await visibleInquiryIds(
+                  p.tx,
+                  { locations: scope, created: createdWindow(range) },
+                  grants,
+                  seen,
+                );
           const b = await breakdownFieldIndex(p.tx, {
             entityType: 'inquiry',
             fieldId: req.query.field_id,
@@ -834,6 +841,16 @@ export function registerInquiryRoutes(
           if (b.kind === 'omitted') return answer(none);
           if (b.kind === 'not_filterable' || b.kind === 'unsupported_type' || b.kind === 'index_building')
             return bad('field_id', b.kind === 'unsupported_type' ? 'unsupported_type' : b.kind);
+          // a holder's count took in held Contacts' leads: one audit row, the field and the count only (no lead or Contact id,
+          // so not the per-record `inquiry.held_read` shape). Same transaction as the read. A viewer without
+          // `retention_hold.view` never counts a held lead, so writes nothing.
+          if (seen.held > 0)
+            await audit(p.tx, {
+              ...actorOf(req, p),
+              action: 'inquiry.held_breakdown_read',
+              entityType: 'inquiry',
+              data: { field_id: b.def.id, held_count: seen.held },
+            });
           const labels = new Map(b.def.options.map((o) => [o.id, o]));
           return answer({
             data_as_of: asOf,
