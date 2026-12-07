@@ -13,7 +13,7 @@ A6 is "PARTIAL". Its open gaps and where they close:
 | (c) cohort and maturity, split by source / provenance | M7-07; link method, unattributed revenue row and lifetime value **done in M7-16, 2026-12-05** (A6.14) |
 | (d) definition versions: old-version rows keep being served until the new version is complete | M7-15 (needs a "version complete" marker, so a migration) |
 | (h) real sources instead of proof stubs | M7-09 (Inquiry, referrer, booking and attendance on real commands; invoice stays a stub until Q-018) |
-| (e) keys for old values the source no longer shows | **open**: not built in M7 (see M7-CLOSE) |
+| (e) keys for old values the source no longer shows | **open**: not built in M7 (see M7-CLOSE). MEDIUM (M7 close review, 2026-12-07): the nightly repair covers only the last 3 months (`src/platform/reporting/engine.ts:28`, 289-292), so an older change needs a manual `all` rebuild; a periodic full-rebuild trigger is on the owner list |
 | (b) cached reads with a data watermark | M7-10 proves the key only; a server cache store does not exist and is a named gap |
 | (f) separate workers, real restore | list (b), not M7 |
 
@@ -133,7 +133,7 @@ Reviewers: `isolation-auditor`.
 Evidence: `readWorkflowRuns` (`src/platform/reporting/workflows.ts`) and `GET /v1/reports/workflows`; live read of the published view under a 10 s limit (local to the request transaction), at most 1000 groups (later months are cut, `truncated` says so), ids and codes only, tenant-wide `reports.view` AND `workflows.view` (a Location-scoped `reports.view` is refused). `test/reports-workflows-api.test.ts`, 7 tests: grouping, counts equal the table counted directly, month filter, `retained_from`, no record ids, both permissions, bad ranges including over 36 months, the cap, two tenants. `isolation-auditor`: no isolation finding; the medium about retention fixed (13 months, not 90 days). Open and named: `workflow_run` has no index on `created_at`, so each read scans the tenant's runs (a slow read is cancelled at 10 s); the index belongs in the next migration slot (M7-15, with the M6 session's 000042) and is a measured-trigger item; a cancelled statement is not yet mapped to its own problem; `reason` is a code by convention only (a check belongs in the 000042 slice).
 
 ## M7-12 (moved) Custom-field breakdowns
-Status: BUILT 2026-11-30 on `GET /v1/reports/breakdown/inquiries` (Claude Code, session 984bb413), WITHOUT a published read view: PADR-034's Stage 04 note asked for one, and this reads the derived `platform.field_value_index` live instead (raw JSONB is never read). That deviation is ACCEPTED as an interim by the owner (2026-11-30, PADR-085); the gaps below are still to build as PADR-085 point 3 says. Rules kept: 10 s limit per statement (not per request: two heavy statements, so up to about 20 s), filterable fields only, choice and yes/no fields only, retired options under their own labels, archived fields still reportable.
+Status: done 2026-12-07 (PR #155 closed the last two open items: the held-breakdown audit row and the breakdown route in the A1 route list; earlier gaps closed by PRs #142, #150 and #151) · First BUILT 2026-11-30 on `GET /v1/reports/breakdown/inquiries` (Claude Code, session 984bb413), WITHOUT a published read view: PADR-034's Stage 04 note asked for one, and this reads the derived `platform.field_value_index` live instead (raw JSONB is never read). That deviation is ACCEPTED as an interim by the owner (2026-11-30, PADR-085); the gaps below are still to build as PADR-085 point 3 says. Rules kept: 10 s limit per statement (not per request: two heavy statements, so up to about 20 s), filterable fields only, choice and yes/no fields only, retired options under their own labels, archived fields still reportable.
 
 Evidence: `breakdownFieldIndex` (`src/platform/fields/index.ts`) and the route in `src/modules/inquiry/routes.ts`; needs `reports.view`; counts only the leads the viewer may open (Locations of `reports.view` AND `inquiries.view`; a held Contact's leads left out without `retention_hold.view`), cut by creation month inside the candidate query. A field the viewer cannot read, an unknown id, a malformed id, a Contact's field and another tenant's field all answer the same `omitted: true`; `not_filterable` and `unsupported_type` are 400 and only reachable for a field the viewer can read. `test/reports-breakdown-api.test.ts`, 13 tests (counts with labels, yes/no, held contact, both Location directions, per-Location field permission fails closed, retired option, archived field, hidden field equals unknown, other entity, two tenants with data on both sides, 400 codes, range, permission). `isolation-auditor`: no leak; two mediums fixed (an archived field answered `omitted`, now reportable; the 10 s limit now starts before the candidate query), id lists now cut by month in SQL.
 Open and named: no published custom-field read view: the proposed amendment is PADR-085 (`docs/decisions/05f_*.md` section 19, awaiting the owner); the index is filled only when a value is written while the field is filterable, so a field made filterable later undercounts (no backfill exists; field filters and workflow conditions have the same gap); "one breakdown per user at a time" IS built since 2026-11-30 (a transaction-scoped advisory lock per tenant and user; a second request answers 429 `rate_limited` with `Retry-After: 2`; test in `test/reports-breakdown-api.test.ts`), but the answer is `no-store` rather than cached under the PADR-052 key; a read cancelled at 10 s answers 500 (no problem code for it yet; a new code trips the oasdiff gate, same as the workflows report); a holder's view of held leads in the breakdown writes no `inquiry.held_read` audit row (it is a count, not a record); ~~none of the M7 report routes is in an A1 cross-tenant coverage list~~ **closed 2026-12-05**: `test/proofs/a1-m7-routes.test.ts` (15 tests). Both tenants hold a rollup row for every one of the nine declared kinds, in the same month and under the same dimension, and tenant B's number and its dimension label appear in none of the thirteen report answers; a control asserts A's own numbers DO come back, so the checks are not passing on an empty answer. The portfolio report, which crosses tenants by design, shows only the tenants the reader has a Membership in, with one identity in both tenants as the control; closing a month of A's referral report leaves B's open. The route list is read from `src/platform/http/routes/reports.ts`, so a report route added without a case here fails the proof. Mutations: the portfolio trying every tenant, and a route missing from the list - both fail. The breakdown route of this task is still only in its own file.
@@ -151,8 +151,29 @@ Open and named: no published custom-field read view: the proposed amendment is P
   all fixed. Named: the API does not yet show that a field's index is building.
 - **The published read view (PR #151, migration 000049):** the breakdown now reads `platform.rv_field_value`
   (choice and yes/no only), after the index-ready check. Details under M7-15.
-Still open from the list above: a holder's view of held leads in the breakdown writes no `inquiry.held_read` row (a
-count, not a record), and the breakdown route is still only in its own file, not in the A1 route list.
+~~Still open from the list above: a holder's view of held leads in the breakdown writes no `inquiry.held_read` row (a
+count, not a record), and the breakdown route is still only in its own file, not in the A1 route list.~~ **Both
+closed 2026-12-07 by PR #155** (below).
+
+**2026-12-07, PR #155: the last two open items are closed.**
+- [x] A holder whose breakdown counts held leads leaves one audit row. Evidence: `test/reports-breakdown-api.test.ts`
+      "writes one audit row, codes and the count only, when a holder counts held leads": action
+      `inquiry.held_breakdown_read`, with the field id and the held count only, no record id.
+- [x] No audit row where one would say too much or nothing happened. Evidence: the same file, "writes no audit row
+      for a viewer without retention_hold.view, whose count leaves held leads out" and "writes no audit row for a
+      holder whose field is omitted or refused (a row would show a hidden field exists)" (the omitted field and the
+      400 answers).
+- [x] The breakdown route is in the A1 route list, with byte-identical cross-tenant cases. Evidence:
+      `test/proofs/a1-m7-routes.test.ts` (`/v1/reports/breakdown/inquiries` in ROUTES; "the custom-field breakdown:
+      neither tenant can count the other's field, each counts its own"; the other tenant's field compared byte for
+      byte with an unknown one).
+- [x] Caching, the time limit, the index backfill and the published read view (the earlier gaps). Evidence: PR #142
+      (304 and 503 `database_unavailable`), PR #150 (`test/field-index-backfill.test.ts`), PR #151 (migration 000049,
+      `platform.rv_field_value`), all listed above.
+`isolation-auditor` on PR #155: no high or medium. Full backend suite on the branch: 284 files, 4,871 tests passed.
+**Owner, before `release/M7`:** PADR-085 point 3c asked for its own `report_timeout` problem code and a log line for a
+read stopped at 10 s. What is built is the generic 503 `database_unavailable` with `Retry-After`, and no log line.
+Accept as built, or build it (on the owner list in `docs/status/M7-CLOSE.md`).
 
 ## M7-13 Reports screens 1: shell, funnel, "data as of", drill-down
 Status: done 2026-11-30 (PR #119; Claude Code, session 984bb413) · Depends on: M7-02, M7-03, M7-07 · Migration: no · UI
@@ -266,9 +287,24 @@ No high. Two findings, both fixed:
    isolation list.
 
 ## M7-17 A6 re-run and exit verification
-Status: todo · Depends on: M7-02 to M7-14; M7-16 done 2026-12-05, M7-15 still needs live Meta · Migration: no
+Status: done 2026-12-07 (A6 re-run five times, the independent milestone review returned CLOSE WITH NAMED GAPS, `docs/status/M7-CLOSE.md` rewritten; A6 stays PARTIAL) · Depends on: M7-02 to M7-14; M7-16 done 2026-12-05, M7-15 done on the simulator (live Meta unverified) · Migration: no
 Steps: re-run A6 five times; `independent-reviewer`; update PROOFS.md A6 row with what changed; `docs/status/M7-CLOSE.md` (readiness, gaps, owner list); `/stage-close M7`.
 Acceptance: every dashboard shows "data as of"; revenue omitted without `revenue.view` on every path (test per route); A6 criteria listed pass or open by name. A6 is not called PASS while M7-15/16 or the live finance proofs are open.
+- [x] A6 re-run five times on `main` and every criterion listed as pass or open by name. Evidence: `main` at d5fa789,
+      `CRM_TEMPLATE_DB=crm_test_template_proof_a6 npx vitest run test/proofs/a6-reporting.test.ts --maxWorkers=2` x5,
+      57 passed (57) each run; the reports set (17 files) 189 of 189; the criterion-by-criterion list is in the A6 row
+      of `docs/status/PROOFS.md`. (1), (2), (4), (6), (7), (8) pass; (3) and (5) pass only on the invoice proof stub
+      (Q-018, PADR-087). **A6 stays PARTIAL.**
+- [x] "Data as of" on every dashboard. Evidence: asserted with its value over HTTP on funnel, funnel-by-source,
+      outcomes, referrals, workflows, queues, attribution, lost-reasons, activity-by-origin, portfolio and
+      revenue-by-source, and on seven screens in Playwright (A6 row). Named gaps: no `data_as_of` assertion on
+      lifetime-value or the breakdown, none in the browser for funnel-by-source and referrals; no screen yet for the
+      portfolio, the money reports, the breakdown or the drill-down.
+- [x] Revenue omitted without `revenue.view`, one test per route that can carry revenue. Evidence: `reports-funnel-api`,
+      `reports-portfolio-api`, `reports-money-api`, `reports-drilldown-api` (A6 row).
+- [x] Independent milestone review. Evidence: `independent-reviewer` 2026-12-07, verdict CLOSE WITH NAMED GAPS; its
+      findings are applied in `docs/status/M7-CLOSE.md` (gap (e) as a MEDIUM with an owner item; PADR-085 point 3c and
+      the PADR-085 heading on the owner list).
 
 ---
 
