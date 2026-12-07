@@ -212,13 +212,33 @@ test.describe('switching on', () => {
     await panel.getByRole('button', { name: 'Switch on from this time' }).click();
     // it asks first, in words: real messages go to people; nothing is sent until it is confirmed
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('messages will be sent to');
+    await expect(dialog).toContainText('the CRM sends this message to');
     expect(api.on.sent).toHaveLength(0);
     await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
     await expect.poll(() => api.on.sent.length).toBe(1);
     const sent = api.on.sent[0];
     expect(`${sent?.method} ${sent?.path}`).toBe('POST /v1/notification-types/reminder/switch-on');
     expect(typeof (sent?.body as { start_at?: unknown })?.start_at).toBe('string');
+  });
+
+  test('after switching on, focus moves on to the next step and not to the page', async ({ page }) => {
+    const api = notificationsApi('reminder', { over: { reminder: READY } });
+    const on = notificationsApi('reminder', { over: { reminder: { ...READY, enabled: true } } });
+    // the list answers "off" until the switch-on is sent, then "on": the opener is replaced by the backfill
+    await mockApi(page, {
+      ...api.handlers,
+      '/v1/notification-types': (route) =>
+        (api.on.sent.length > 0 ? on.handlers['/v1/notification-types'] : api.handlers['/v1/notification-types'])?.(
+          route,
+        ),
+    });
+    await page.goto(ONE);
+    await section(page, 'What switching it on would mean')
+      .getByRole('button', { name: 'Switch on from this time' })
+      .click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Switch on', exact: true }).click();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Bookings already in the diary', level: 2 })).toBeFocused();
   });
 
   test('cancelling the switch-on question sends nothing', async ({ page }) => {
@@ -271,13 +291,13 @@ test.describe('switching on', () => {
     // cancelling the question sends nothing
     await panel.getByRole('button', { name: 'Cover these bookings too' }).click();
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('Messages will be sent to 16 people for 17 bookings');
+    await expect(dialog).toContainText('sends messages to 16 contacts for 17 bookings');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
     expect(api.backfill.sent).toHaveLength(0);
     // confirming sends exactly one write
     await panel.getByRole('button', { name: 'Cover these bookings too' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Cover them' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cover 17 bookings' }).click();
     await expect.poll(() => api.backfill.sent.length).toBe(1);
     expectWrite(api.backfill.sent[0], {
       method: 'POST',

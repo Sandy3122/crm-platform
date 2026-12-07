@@ -20,7 +20,7 @@
 // list of people to call is a list of bookings, each with a button that opens it in the Calendar (the booking read
 // there checks the permission).
 import { ArrowLeft } from 'lucide-react';
-import { type Ref, useState } from 'react';
+import { type Ref, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { FormField } from '@/components/patterns/form-pattern';
 import { RecordSection } from '@/components/patterns/record-page';
@@ -281,17 +281,79 @@ function OldSenderSection({ type }: { type: NotificationType }) {
   );
 }
 
+/* ---- the three questions ----
+ * The three dialogs live in `TypeBody`, which stays on the page when the answer reloads: the section that holds a
+ * button is replaced when its action succeeds (Switch on becomes the backfill), and a dialog inside it would go with
+ * it, taking focus to the page. A question keeps what the reader saw when they asked (`snap`), so the dialog says
+ * exactly that, even after the numbers behind it move. */
+
+interface SwitchOnAsk {
+  startAt: string;
+  when: string;
+  /** what the section showed: null while the numbers were still being read */
+  counts: { due: number; people: number; near: number } | null;
+}
+interface BackfillAsk {
+  bookings: number;
+  recipients: number;
+}
+
+function useAsk<T>() {
+  const [state, setState] = useState<{ open: boolean; snap: T | null }>({ open: false, snap: null });
+  return {
+    open: state.open,
+    snap: state.snap,
+    ask: (snap: T) => setState({ open: true, snap }),
+    close: () => setState((s) => ({ ...s, open: false })),
+  };
+}
+
+/** "16 contacts": the recipients in the tenant's own word, the same in both questions. */
+const peopleWords = (count: number): string =>
+  t('notifications.recipients', '{count, plural, one {# {contact}} other {# {contacts}}}', {
+    count,
+    contact: lower(entityLabel('contact', 'one')),
+    contacts: lower(entityLabel('contact', 'many')),
+  });
+
+const bookingsCount = (count: number): string =>
+  t('notifications.bookingsCount', '{count, plural, one {# {booking}} other {# {bookings}}}', {
+    count,
+    booking: bookingWord(),
+    bookings: bookingsWord(),
+  });
+
+function switchOnWords(ask: SwitchOnAsk | null): string {
+  if (!ask) return '';
+  const first = t(
+    'notifications.switchOn.confirmDescription',
+    'From {when}, the CRM sends this message to {contacts}. A message that has gone out cannot be taken back. Switching off later stops the ones still waiting.',
+    { when: ask.when, contacts: lower(entityLabel('contact', 'many')) },
+  );
+  if (!ask.counts) return first;
+  const numbers = t(
+    'notifications.switchOn.confirmNumbers',
+    'About {due, plural, one {# message} other {# messages}} fall due in the first 7 days, to {people}.',
+    { due: ask.counts.due, people: peopleWords(ask.counts.people) },
+  );
+  const near =
+    ask.counts.near > 0
+      ? t('notifications.switchOn.confirmNear', '{bookings} near the start time may get it twice.', {
+          bookings: bookingsCount(ask.counts.near),
+        })
+      : '';
+  return [first, numbers, near].filter(Boolean).join(' ');
+}
+
 /* ---- 4 and 5. what it would mean, and switching on ---- */
 
-function SwitchOnSection({ type }: { type: NotificationType }) {
+function SwitchOnSection({ type, onAsk }: { type: NotificationType; onAsk: (ask: SwitchOnAsk) => void }) {
   const locations = useLocations();
   const zone = locations.zoneFor(type.location_ids[0] ?? null);
   const place = locations.placeFor(type.location_ids[0] ?? null);
   const [local, setLocal] = useState(() => instantToZonedInput(new Date().toISOString(), zone));
   const startAt = zonedInputToInstant(local, zone);
   const impact = useImpact(type.code, startAt ?? undefined);
-  const [asking, setAsking] = useState(false);
-  const write = useNotificationWrite({ call: switchOn(type.code) });
   const missing = blockers(type);
   return (
     <RecordSection
@@ -377,60 +439,48 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
       <div>
         <Button
           isDisabled={missing.length > 0 || startAt === null}
-          onPress={() => {
-            write.reset();
-            setAsking(true);
-          }}
+          onPress={() =>
+            onAsk({
+              startAt: startAt ?? '',
+              when: formatDateTime(startAt ?? '', place),
+              counts:
+                impact.status === 'success'
+                  ? {
+                      due: impact.data.due_bookings,
+                      people: impact.data.due_recipients,
+                      near: impact.data.bookings_near_start,
+                    }
+                  : null,
+            })
+          }
         >
           {t('notifications.switchOn.action', 'Switch on from this time')}
         </Button>
       </div>
-      <ConfirmDialog
-        open={asking}
-        onClose={() => {
-          write.reset();
-          setAsking(false);
-        }}
-        title={t('notifications.switchOn.confirmTitle', 'Switch this message on?')}
-        description={t(
-          'notifications.switchOn.confirmDescription',
-          'From {when}, messages will be sent to {contacts}. A message that has gone out cannot be taken back. Switching off later stops the ones still waiting.',
-          {
-            when: startAt ? formatDateTime(startAt, place) : '',
-            contacts: lower(entityLabel('contact', 'many')),
-          },
-        )}
-        confirmLabel={t('notifications.switchOn.confirm', 'Switch on')}
-        pendingLabel={t('notifications.switchOn.pending', 'Switching on…')}
-        write={write}
-        onConfirm={() =>
-          void write.submit({ start_at: startAt ?? '' }).then((done) => {
-            if (done) {
-              setAsking(false);
-              toast(
-                t('notifications.switchOn.done', 'Switched on from {when}', {
-                  when: formatDateTime(startAt ?? '', place),
-                }),
-              );
-            }
-          })
-        }
-      />
     </RecordSection>
   );
 }
 
 /* ---- 6. the backfill ---- */
 
-function BackfillSection({ type }: { type: NotificationType }) {
+function BackfillSection({
+  type,
+  onAsk,
+  headingRef,
+  armedRef,
+}: {
+  type: NotificationType;
+  onAsk: (ask: BackfillAsk) => void;
+  headingRef: Ref<HTMLHeadingElement>;
+  armedRef: Ref<HTMLParagraphElement>;
+}) {
   const preview = useBackfillPreview(type.code);
   const place = useLocations().placeFor(null);
-  const [asking, setAsking] = useState(false);
-  const write = useNotificationWrite({ call: armBackfill(type.code) });
   const words = { booking: bookingWord(), bookings: bookingsWord() };
   return (
     <RecordSection
       stacked
+      headingRef={headingRef}
       title={t('notifications.backfill.title', '{bookings} already in the diary', {
         bookings: entityLabel('booking', 'many'),
       })}
@@ -441,7 +491,11 @@ function BackfillSection({ type }: { type: NotificationType }) {
       )}
     >
       {type.backfill_armed_at ? (
-        <p className={INK}>
+        <p
+          ref={armedRef}
+          tabIndex={-1}
+          className={`${INK} rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]`}
+        >
           {t(
             'notifications.backfill.done',
             'Run on {when} for {count, plural, one {# {booking}} other {# {bookings}}}.',
@@ -481,43 +535,11 @@ function BackfillSection({ type }: { type: NotificationType }) {
           <div>
             <Button
               variant="outline"
-              onPress={() => {
-                write.reset();
-                setAsking(true);
-              }}
+              onPress={() => onAsk({ bookings: preview.data.bookings, recipients: preview.data.recipients })}
             >
               {t('notifications.backfill.arm', 'Cover these {bookings} too', words)}
             </Button>
           </div>
-          <ConfirmDialog
-            open={asking}
-            onClose={() => {
-              write.reset();
-              setAsking(false);
-            }}
-            title={t('notifications.backfill.confirmTitle', 'Cover these {bookings} too?', words)}
-            description={t(
-              'notifications.backfill.confirmDescription',
-              'Messages will be sent to {people, plural, one {# person} other {# people}} for {bookings, plural, one {# {booking}} other {# {bookingsWord}}} that already exist. It runs once and cannot be undone.',
-              {
-                booking: words.booking,
-                bookingsWord: words.bookings,
-                bookings: preview.data.bookings,
-                people: preview.data.recipients,
-              },
-            )}
-            confirmLabel={t('notifications.backfill.confirm', 'Cover them')}
-            pendingLabel={t('notifications.backfill.pending', 'Covering…')}
-            write={write}
-            onConfirm={() =>
-              void write.submit({}).then((done) => {
-                if (done) {
-                  setAsking(false);
-                  toast(t('notifications.backfill.armed', 'The {bookings} already made are covered', words));
-                }
-              })
-            }
-          />
         </>
       )}
     </RecordSection>
@@ -605,10 +627,16 @@ function MissedRow({ row }: { row: MissedBooking }) {
   );
 }
 
-function StopSection({ type }: { type: NotificationType }) {
-  const [asking, setAsking] = useState(false);
+function StopSection({
+  type,
+  onAsk,
+  headingRef,
+}: {
+  type: NotificationType;
+  onAsk: () => void;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
   const place = useLocations().placeFor(null);
-  const write = useNotificationWrite({ call: switchOff(type.code) });
   const missed = !type.enabled && type.switched_off_at !== null;
   const list = useRollbackList(type.code, missed);
   // a message that was never switched on has nothing to stop and nobody to call
@@ -616,6 +644,7 @@ function StopSection({ type }: { type: NotificationType }) {
   return (
     <RecordSection
       stacked
+      headingRef={headingRef}
       title={
         type.enabled
           ? t('notifications.stop.title', 'Stopping it again')
@@ -635,7 +664,7 @@ function StopSection({ type }: { type: NotificationType }) {
       }
       action={
         type.enabled ? (
-          <Button variant="outline" onPress={() => setAsking(true)}>
+          <Button variant="outline" onPress={onAsk}>
             {t('notifications.stop.action', 'Switch off')}
           </Button>
         ) : null
@@ -663,33 +692,183 @@ function StopSection({ type }: { type: NotificationType }) {
           )}
         </>
       ) : null}
+    </RecordSection>
+  );
+}
+
+/* ---- the page ---- */
+
+/** Where focus lands when the button that asked is gone: the next thing the reader needs. */
+const pageHeading = () => document.querySelector<HTMLElement>('h1');
+
+function TypeBody({ type, headingRef }: { type: NotificationType; headingRef: Ref<HTMLHeadingElement> }) {
+  const locations = useLocations();
+  const place = locations.placeFor(null);
+  const chosen = type.location_ids.map((id) => locations.nameOf(id)).filter((n): n is string => Boolean(n));
+  const switchingOn = useAsk<SwitchOnAsk>();
+  const covering = useAsk<BackfillAsk>();
+  const [stopping, setStopping] = useState(false);
+  const onWrite = useNotificationWrite({ call: switchOn(type.code) });
+  const coverWrite = useNotificationWrite({ call: armBackfill(type.code) });
+  const offWrite = useNotificationWrite({ call: switchOff(type.code) });
+  const backfillHeading = useRef<HTMLHeadingElement>(null);
+  const armedLine = useRef<HTMLParagraphElement>(null);
+  const stopHeading = useRef<HTMLHeadingElement>(null);
+  const words = { booking: bookingWord(), bookings: bookingsWord() };
+  return (
+    <>
+      <SettingsPage title={typeName(type.code)} description={typePurpose(type.code)} headingRef={headingRef}>
+        <BackToList />
+        <RecordSection title={t('notifications.facts.title', 'Where it stands')}>
+          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
+            <Fact label={t('notifications.facts.state', 'State')}>
+              <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
+            </Fact>
+            <Fact label={t('notifications.facts.timing', 'When it goes out')}>{timingWords(type)}</Fact>
+            <Fact label={t('notifications.facts.template', 'Template')}>
+              {type.template_name
+                ? type.template_language
+                  ? t('notifications.facts.templateIn', '{name}, {language}', {
+                      name: type.template_name,
+                      language: languageWords(type.template_language),
+                    })
+                  : type.template_name
+                : t('notifications.facts.noTemplate', 'Not set yet')}
+            </Fact>
+            <Fact label={t('notifications.facts.startAt', 'Sending from')}>
+              {type.start_at
+                ? formatDateTime(type.start_at, place)
+                : t('notifications.facts.noStart', 'Not set yet')}
+            </Fact>
+            <Fact label={t('notifications.facts.locations', 'Locations')}>
+              {type.location_ids.length === 0
+                ? t('notifications.facts.everyLocation', 'Every Location')
+                : chosen.length > 0
+                  ? listWords(chosen)
+                  : t('notifications.facts.someLocations', '{count} chosen', {
+                      count: type.location_ids.length,
+                    })}
+            </Fact>
+          </dl>
+        </RecordSection>
+        <WordingSection type={type} />
+        <OldSenderSection type={type} />
+        {type.enabled ? null : (
+          <SwitchOnSection
+            type={type}
+            onAsk={(ask) => {
+              onWrite.reset();
+              switchingOn.ask(ask);
+            }}
+          />
+        )}
+        {type.enabled ? (
+          <BackfillSection
+            type={type}
+            headingRef={backfillHeading}
+            armedRef={armedLine}
+            onAsk={(ask) => {
+              coverWrite.reset();
+              covering.ask(ask);
+            }}
+          />
+        ) : null}
+        <ReportSection type={type} />
+        <StopSection
+          type={type}
+          headingRef={stopHeading}
+          onAsk={() => {
+            offWrite.reset();
+            setStopping(true);
+          }}
+        />
+      </SettingsPage>
       <ConfirmDialog
-        open={asking}
-        onClose={() => setAsking(false)}
-        title={t('notifications.stop.confirmTitle', 'Switch this message off?')}
+        open={switchingOn.open}
+        onClose={() => {
+          onWrite.reset();
+          switchingOn.close();
+        }}
+        title={t('notifications.switchOn.confirmTitle', 'Switch on “{name}”?', { name: typeName(type.code) })}
+        description={switchOnWords(switchingOn.snap)}
+        confirmLabel={t('notifications.switchOn.confirm', 'Switch on')}
+        pendingLabel={t('notifications.switchOn.pending', 'Switching on…')}
+        write={onWrite}
+        // the button is replaced by the backfill: focus goes to its heading, the next step
+        fallbackFocus={() => backfillHeading.current ?? pageHeading()}
+        onConfirm={() =>
+          void onWrite.submit({ start_at: switchingOn.snap?.startAt ?? '' }).then((done) => {
+            if (done) {
+              switchingOn.close();
+              toast(
+                t('notifications.switchOn.done', 'Switched on from {when}', { when: switchingOn.snap?.when }),
+              );
+            }
+          })
+        }
+      />
+      <ConfirmDialog
+        open={covering.open}
+        onClose={() => {
+          coverWrite.reset();
+          covering.close();
+        }}
+        title={t('notifications.backfill.confirmTitle', 'Cover these {bookings} too?', words)}
+        description={t(
+          'notifications.backfill.confirmDescription',
+          'The CRM sends messages to {people} for {bookings} that already exist. It runs once and cannot be undone.',
+          {
+            people: peopleWords(covering.snap?.recipients ?? 0),
+            bookings: bookingsCount(covering.snap?.bookings ?? 0),
+          },
+        )}
+        confirmLabel={t('notifications.backfill.confirm', 'Cover {bookings}', {
+          bookings: bookingsCount(covering.snap?.bookings ?? 0),
+        })}
+        pendingLabel={t('notifications.backfill.pending', 'Covering…')}
+        destructive
+        write={coverWrite}
+        // the preview is replaced by the "Run on …" line
+        fallbackFocus={() => armedLine.current ?? backfillHeading.current ?? pageHeading()}
+        onConfirm={() =>
+          void coverWrite.submit({}).then((done) => {
+            if (done) {
+              covering.close();
+              toast(t('notifications.backfill.armed', 'The {bookings} already made are covered', words));
+            }
+          })
+        }
+      />
+      <ConfirmDialog
+        open={stopping}
+        onClose={() => {
+          offWrite.reset();
+          setStopping(false);
+        }}
+        title={t('notifications.stop.confirmTitle', 'Switch off “{name}”?', { name: typeName(type.code) })}
         description={t(
           'notifications.stop.confirmDescription',
           'Every message of this kind that is waiting to go out stops now. Afterwards this page lists the {bookings} whose message never went out, so staff can call them.',
           { bookings: bookingsWord() },
         )}
         confirmLabel={t('notifications.stop.confirm', 'Switch off')}
-        pendingLabel={t('notifications.stop.pending', 'Switching off')}
+        pendingLabel={t('notifications.stop.pending', 'Switching off…')}
         destructive
-        write={write}
+        write={offWrite}
+        // the Switch off button is gone: focus goes to the call list's heading
+        fallbackFocus={() => stopHeading.current ?? pageHeading()}
         onConfirm={() =>
-          void write.submit({}).then((done) => {
+          void offWrite.submit({}).then((done) => {
             if (done) {
-              setAsking(false);
+              setStopping(false);
               toast(t('notifications.stop.done', 'Switched off'));
             }
           })
         }
       />
-    </RecordSection>
+    </>
   );
 }
-
-/* ---- the page ---- */
 
 export function NotificationTypeView({
   code,
@@ -699,8 +878,6 @@ export function NotificationTypeView({
   headingRef: Ref<HTMLHeadingElement>;
 }) {
   const list = useNotificationTypes();
-  const locations = useLocations();
-  const place = locations.placeFor(null);
   if (list.status === 'pending') {
     return (
       <SettingsPage
@@ -735,48 +912,5 @@ export function NotificationTypeView({
       </SettingsPage>
     );
   }
-  const chosen = type.location_ids.map((id) => locations.nameOf(id)).filter((n): n is string => Boolean(n));
-  return (
-    <SettingsPage title={typeName(type.code)} description={typePurpose(type.code)} headingRef={headingRef}>
-      <BackToList />
-      <RecordSection title={t('notifications.facts.title', 'Where it stands')}>
-        <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
-          <Fact label={t('notifications.facts.state', 'State')}>
-            <Badge variant={stateTone(type)}>{stateWord(type)}</Badge>
-          </Fact>
-          <Fact label={t('notifications.facts.timing', 'When it goes out')}>{timingWords(type)}</Fact>
-          <Fact label={t('notifications.facts.template', 'Template')}>
-            {type.template_name
-              ? type.template_language
-                ? t('notifications.facts.templateIn', '{name}, {language}', {
-                    name: type.template_name,
-                    language: languageWords(type.template_language),
-                  })
-                : type.template_name
-              : t('notifications.facts.noTemplate', 'Not set yet')}
-          </Fact>
-          <Fact label={t('notifications.facts.startAt', 'Sending from')}>
-            {type.start_at
-              ? formatDateTime(type.start_at, place)
-              : t('notifications.facts.noStart', 'Not set yet')}
-          </Fact>
-          <Fact label={t('notifications.facts.locations', 'Locations')}>
-            {type.location_ids.length === 0
-              ? t('notifications.facts.everyLocation', 'Every Location')
-              : chosen.length > 0
-                ? listWords(chosen)
-                : t('notifications.facts.someLocations', '{count} chosen', {
-                    count: type.location_ids.length,
-                  })}
-          </Fact>
-        </dl>
-      </RecordSection>
-      <WordingSection type={type} />
-      <OldSenderSection type={type} />
-      {type.enabled ? null : <SwitchOnSection type={type} />}
-      {type.enabled ? <BackfillSection type={type} /> : null}
-      <ReportSection type={type} />
-      <StopSection type={type} />
-    </SettingsPage>
-  );
+  return <TypeBody type={type} headingRef={headingRef} />;
 }
