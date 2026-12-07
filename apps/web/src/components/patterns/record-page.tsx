@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import { ChevronRight } from 'lucide-react';
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
 import { Link } from 'react-router';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
@@ -171,6 +171,8 @@ export interface RecordSectionProps extends Omit<HTMLAttributes<HTMLElement>, 't
    * item is spaced by the section and not by a margin it has to remember.
    */
   stacked?: boolean;
+  /** lets a screen move focus to this section's heading, for example after the action that opened a dialog */
+  headingRef?: Ref<HTMLHeadingElement>;
 }
 
 export function RecordSection({
@@ -178,6 +180,7 @@ export function RecordSection({
   description,
   action,
   stacked = false,
+  headingRef,
   className,
   children,
   ...props
@@ -192,7 +195,14 @@ export function RecordSection({
     >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]">{title}</h2>
+          <h2
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
+            // a heading that takes focus after an action keeps the global focus ring, so the reader sees where they are
+            className="text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]"
+          >
+            {title}
+          </h2>
           {description ? (
             <p className="mt-0.5 text-[length:var(--text-xs)] text-[var(--color-muted)]">{description}</p>
           ) : null}

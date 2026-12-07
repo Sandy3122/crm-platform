@@ -399,6 +399,16 @@ describe('A1 structure: the catalog check catches every way a table can lose iso
       /crm_dispatcher has table-level SELECT/,
     ],
     [
+      'a published read view without security_invoker',
+      `create view platform.rv_mut_probe as select id from platform.location`,
+      /platform\.rv_mut_probe: published read view without security_invoker = true/,
+    ],
+    [
+      'a published read view with security_invoker = false',
+      `create view platform.rv_mut_probe with (security_invoker = false) as select id from platform.location`,
+      /platform\.rv_mut_probe: published read view without security_invoker = true/,
+    ],
+    [
       'tenant function changed',
       `create or replace function platform.current_tenant_id() returns uuid language sql stable as $$ select null::uuid $$`,
       /current_tenant_id\(\) differs/,

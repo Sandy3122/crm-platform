@@ -133,5 +133,34 @@ describe('the staff Task for a visit that moved after its message was queued', (
       ).rows.map((r) => r.type_code),
     );
     expect(after).toEqual(['deadline', 'admin_alert']);
+    // M6-12: an unknown outcome asks a person to CHECK (not resend), on the visit, once per attempt
+    const unknownAttempt = uuidv7();
+    for (let i = 0; i < 2; i++)
+      await t.db.withTenant(tn.tenantId, (tx) =>
+        port(tx, {
+          reason: 'transactional_outcome_unknown',
+          attemptId: unknownAttempt,
+          connectionId: uuidv7(),
+          locationId: loc,
+          bookingId,
+        }),
+      );
+    const unknownTasks = await t.db.withTenant(
+      tn.tenantId,
+      async (tx) =>
+        (
+          await sql<{ type_code: string; booking_id: string; title: string }>`
+          select type_code, booking_id, title from task.task where execution_key = ${`message_unknown:${unknownAttempt}`}`.execute(
+            tx.db,
+          )
+        ).rows,
+    );
+    expect(unknownTasks).toEqual([
+      {
+        type_code: 'admin_alert',
+        booking_id: bookingId,
+        title: 'whatsapp message may not have arrived: check with the patient',
+      },
+    ]);
   });
 });

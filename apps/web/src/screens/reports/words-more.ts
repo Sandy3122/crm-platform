@@ -25,7 +25,7 @@ export const ruleVersionsWord = (versions: readonly number[]): ReactNode =>
 
 export const noReferrerWord = (): string => t('reports.referrals.none', 'No referrer');
 
-/** Referrers have no name in the answer, so each is numbered within the table: "Referrer 2". */
+/** A referrer the answer does not name is numbered within the table: "Referrer 2". */
 export const referrerWord = (n: number): string => t('reports.referrals.referrer', 'Referrer {n}', { n });
 
 /** "new" or "existing" with the tenant's own word for the person (a Contact by default). */
