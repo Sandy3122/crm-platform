@@ -3004,7 +3004,7 @@ export interface paths {
         };
         /**
          * The referral report for one month
-         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
+         * @description Needs `referral_report.view`; with it for some Locations only, the report covers those. `month` is a first-of-month date (`YYYY-MM-01`). Per referrer: counts of enquiries, booked and attended, split new and existing patients, on the activity basis. `referrer_id` null is "no referrer". There is no money in it. An open month is read from stored rollups and `data_as_of` is the oldest recompute shown (null when there is no data); a closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through the normal Inquiry list. `referrer_name` is there only for a referrer whose Contact the caller may read; it is omitted, never null, for everyone else, and the numbers are the same either way. The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the definition versions, the data watermark (the latest recompute, and recomputes waiting) and the names shown. Send it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, when a name shown changes or goes, for another scope or range, and it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
          */
         get: operations["getReferralReport"];
         put?: never;
@@ -5729,6 +5729,8 @@ export interface components {
         };
         ReferralRow: {
             referrer_id: string | null;
+            /** @description The referrer's name, only when the caller may read the referrer's Contact (`contacts.view` in its Location, or treating it, and not held from them). Omitted otherwise, never null: also for "no referrer", a company referrer, and a merged or erased Contact. */
+            referrer_name?: string;
             enquiries: components["schemas"]["ReferralCounts"];
             booked: components["schemas"]["ReferralCounts"];
             attended: components["schemas"]["ReferralCounts"];
@@ -5737,6 +5739,8 @@ export interface components {
         ReferralAdjustment: {
             source_month: string;
             referrer_id: string | null;
+            /** @description The referrer's name, on the same terms as in `ReferralRow`; omitted otherwise, never null. */
+            referrer_name?: string;
             /** @enum {string} */
             step: "enquiries" | "booked" | "attended";
             /** @enum {string} */

@@ -44,6 +44,7 @@ import {
   inquiryErasureHook,
   inquirySearchEntity,
   makeInquiryMergeMover,
+  readableReferrerNames,
   registerInquiryKinds,
   registerInquiryPermissions,
   registerInquiryRoutes,
@@ -369,6 +370,9 @@ export function composeApi(deps: {
     // the queues the modules own (the platform's own are built in)
     reports: {
       queueSources: [unresolvedIdentityQueue],
+      // M7-CLOSE item 7: a referrer's name only for a viewer the Contact module lets read that Contact
+      referrerNames: async (p, ids) =>
+        readableReferrerNames(p.tx, clock, await p.access.grants(), p.principal, ids),
       // M7-15: ad names from Meta at read time, through the tenant's own Page connection; never stored
       ...(pages.tenantAdChannel
         ? {

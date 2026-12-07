@@ -63,6 +63,8 @@ export interface KindCounts {
 export interface ReferralRowView {
   /** null: no referrer */
   referrerId: string | null;
+  /** only when the viewer may read the referrer's Contact (the API omits it otherwise) */
+  referrerName?: string;
   enquiries: KindCounts;
   booked: KindCounts;
   attended: KindCounts;
@@ -71,6 +73,8 @@ export interface ReferralRowView {
 export interface AdjustmentView {
   sourceMonth: string;
   referrerId: string | null;
+  /** only when the viewer may read the referrer's Contact */
+  referrerName?: string;
   step: Step;
   kind: PatientKind;
   /** a whole number, not zero: +1 or -1 per change, summed */
@@ -83,10 +87,14 @@ function kindCounts(v: unknown): KindCounts {
 }
 
 const idOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+/** A name the API gave, or nothing: a missing, empty or non-text name falls back to the referrer's number. */
+const nameOf = (v: unknown): { referrerName?: string } =>
+  typeof v === 'string' && v.trim() !== '' ? { referrerName: v } : {};
 
 export function pickReferralRow(row: Record<string, unknown>): ReferralRowView {
   return {
     referrerId: idOrNull(row.referrer_id),
+    ...nameOf(row.referrer_name),
     enquiries: kindCounts(row.enquiries),
     booked: kindCounts(row.booked),
     attended: kindCounts(row.attended),
@@ -102,21 +110,33 @@ export function pickAdjustment(row: Record<string, unknown>): AdjustmentView | n
   return {
     sourceMonth: String(row.source_month ?? ''),
     referrerId: idOrNull(row.referrer_id),
+    ...nameOf(row.referrer_name),
     step,
     kind,
     delta,
   };
 }
 
-/** The referrers of a month as the table lists them: the API's own order, "no referrer" last. */
-export function orderReferralRows(rows: readonly ReferralRowView[]): ReferralRowView[] {
-  return [...rows.filter((r) => r.referrerId !== null), ...rows.filter((r) => r.referrerId === null)];
+/**
+ * The referrers of a month as the table lists them: the named ones first, by name in the UI language; then the numbered
+ * ones in the API's order (so their numbers run 1, 2, 3 down the table); "no referrer" last.
+ */
+export function orderReferralRows(rows: readonly ReferralRowView[], locale?: string): ReferralRowView[] {
+  const collator = new Intl.Collator(locale);
+  const named = rows.filter((r) => r.referrerId !== null && r.referrerName !== undefined);
+  named.sort((a, b) => collator.compare(a.referrerName as string, b.referrerName as string));
+  return [
+    ...named,
+    ...rows.filter((r) => r.referrerId !== null && r.referrerName === undefined),
+    ...rows.filter((r) => r.referrerId === null),
+  ];
 }
 
 /**
- * The answer carries the id of a referrer, never a name, and an id is never shown as a name. So each referrer is
- * numbered, once, in the order the table lists them (then any that only an adjustment line names): the table row and
- * the adjustment line of one referrer say the same "Referrer 2". "No referrer" has no number.
+ * Each referrer's place, counted from 1, in the order given: the table's rows first, then any referrer only an
+ * adjustment line has. An id is never shown as a name: given only the referrers WITHOUT a name, these are the shown
+ * numbers ("Referrer 2"), so a table row and an adjustment line of one referrer say the same number; given every
+ * referrer in table order, it is the order the adjustment lines follow. "No referrer" has no place here.
  */
 export function referrerNumbers(
   rows: readonly { referrerId: string | null }[],
@@ -129,7 +149,7 @@ export function referrerNumbers(
   return numbers;
 }
 
-/** Adjustment lines by the month they come from (oldest first), then by referrer number, "no referrer" last. */
+/** Adjustment lines by the month they come from (oldest first), then in the table's referrer order, "no referrer" last. */
 export function orderAdjustments(
   lines: readonly AdjustmentView[],
   numbers: ReadonlyMap<string, number>,
@@ -317,4 +337,16 @@ export function groupWorkflows(rows: readonly WorkflowRowView[]): WorkflowGroup[
       .map((x) => x.r);
   }
   return [...named, ...unnamed];
+}
+
+/** The names the API gave, by referrer id (from the table rows and the adjustment lines). */
+export function referrerNames(
+  rows: readonly { referrerId: string | null; referrerName?: string }[],
+  adjustments: readonly { referrerId: string | null; referrerName?: string }[],
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const r of [...rows, ...adjustments])
+    if (r.referrerId !== null && r.referrerName !== undefined && !names.has(r.referrerId))
+      names.set(r.referrerId, r.referrerName);
+  return names;
 }

@@ -24,7 +24,6 @@ import {
   tenantDefaultPreference,
 } from '../../platform/messaging/contact-time.ts';
 import {
-  activeBreakGlassGrant,
   type BreakGlassAlert,
   claimUseAlert,
   type Grants,
@@ -48,9 +47,8 @@ import {
   erasedProblem as sharedErasedProblem,
   updateContact,
 } from './commands.ts';
-import { ordinaryReach } from './reach.ts';
+import { contactReadable } from './reach.ts';
 import { minorStatus } from './relationships.ts';
-import { assertHeldVisible, heldVisibleTo } from './retention.ts';
 
 const DEFAULT_LIMIT = 50;
 
@@ -238,52 +236,18 @@ export function registerContactRoutes(
     throw e;
   };
 
-  /**
-   * May the caller see this Contact, and through which door? A Location (or tenant) grant of `contacts.view`, or the
-   * treating scope: the Contact has a valid relationship with a Resource linked to the caller's Membership (M2-08).
-   * `treated` is true when the relationship holds, also when a Location grant already covers the Contact (the union).
-   * A caller whose Membership has no linked Resource treats nobody: fail closed, the same answer as any other
-   * Contact outside their reach.
-   */
-  async function reach(
-    p: PipelineContext,
-    rec: ContactRecord,
-    /** a read of the one Contact itself may also go through a break-glass grant; a write or a survivor never does */
-    opts: { read?: boolean } = {},
-  ): Promise<{
-    visible: boolean;
-    treated: boolean;
-    /** set only when the grant is the ONLY reason the caller may see this Contact */
-    breakGlassGrantId?: string;
-    /** the grants this record's FIELDS are read with */
-    grants: Grants;
-    /** the grants the retention-hold check uses (a break-glass read never lifts treating-scope rights there) */
-    heldGrants: Grants;
-  }> {
-    const grants = await p.access.grants();
-    const { byScope, treated } = await ordinaryReach(p.tx, clock, grants, p.principal, rec);
-    if (byScope || treated) {
-      const view = treated ? grants.asTreating() : grants;
-      return { visible: true, treated, grants: view, heldGrants: view };
-    }
-    // the third door (M2-09): an unexpired, unrevoked break-glass grant for exactly this Contact. Its fields are read
-    // with the caller's treating grants lifted, as for a patient they treat; the retention-hold check uses the plain
-    // grants. The permission itself is checked at access time too: taking `break_glass.use` away closes every open grant.
-    if (opts.read && p.principal.kind === 'membership' && grants.has('break_glass.use')) {
-      const grant = await activeBreakGlassGrant(p.tx, p.principal.id, rec.id, clock.now());
-      if (grant)
-        return {
-          visible: true,
-          treated: false,
-          breakGlassGrantId: grant.id,
-          grants: grants.asTreating(),
-          heldGrants: grants,
-        };
-    }
-    return { visible: false, treated: false, grants, heldGrants: grants };
-  }
+  /** The caller's identity for a held read's audit row (ids only). */
+  const actorOf = (p: PipelineContext, correlationId: string) => ({
+    actorType: p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
+    actorId: p.principal.id,
+    correlationId,
+  });
 
-  /** What the caller may do with this Contact; a Contact outside their scope answers like an unknown one. */
+  /**
+   * What the caller may do with this Contact; a Contact outside their reach answers like an unknown one. The one read
+   * gate (contactReadable): Location scope or treating, break-glass for a read of the one Contact, and a held Contact
+   * is unknown without retention_hold.view (a holder's read is audited).
+   */
   async function visible(
     p: PipelineContext,
     id: string,
@@ -296,13 +260,11 @@ export function registerContactRoutes(
     if (!isUuid(id)) throw new ProblemError('not_found');
     const rec = await getContact(p.tx, id);
     if (!rec) throw new ProblemError('not_found');
-    const r = await reach(p, rec, opts);
-    if (!r.visible) throw new ProblemError('not_found');
-    await assertHeldVisible(p.tx, r.heldGrants, rec, {
-      actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
-      actorId: p.principal.id,
-      correlationId,
+    const r = await contactReadable(p.tx, clock, grants, p.principal, rec, {
+      breakGlass: opts.read === true,
+      held: { audit: actorOf(p, correlationId) },
     });
+    if (!r) throw new ProblemError('not_found');
     return {
       ...rec,
       viewGrants: r.grants,
@@ -310,16 +272,17 @@ export function registerContactRoutes(
     };
   }
 
-  /** The survivor's id is only shown when the caller may see the survivor too. */
+  /** The survivor's id is only shown when the caller may see the survivor too (a held one: holders only). */
   async function survivorFor(p: PipelineContext, rec: ContactRecord): Promise<string | undefined> {
     if (!rec.mergedInto) return undefined;
     const survivor = await getContact(p.tx, rec.mergedInto);
     if (!survivor) return undefined;
-    const r = await reach(p, survivor);
-    if (!r.visible) return undefined;
-    // a held survivor is unknown to a caller without retention_hold.view: no redirect, no merged_into
-    if (!(await heldVisibleTo(p.tx, r.heldGrants, survivor))) return undefined;
-    return survivor.id;
+    const grants = await p.access.grants();
+    const r = await contactReadable(p.tx, clock, grants, p.principal, survivor, {
+      breakGlass: false,
+      held: 'holders',
+    });
+    return r ? survivor.id : undefined;
   }
 
   async function assertActive(p: PipelineContext, rec: ContactRecord): Promise<void> {

@@ -6446,9 +6446,12 @@ paths:
         closed month is frozen with the IDs that made it and `data_as_of` is when it was closed. `adjustments` are the
         +1 / -1 changes that earlier closed months pushed into this one, summed per group. The patient list behind a count opens through
         the normal Inquiry list.
+        `referrer_name` is there only for a referrer whose Contact the caller may read; it is omitted, never null, for
+        everyone else, and the numbers are the same either way.
         The answer carries a strong `ETag` built from the tenant, the caller's effective scope, the filters, the
-        definition versions and the data watermark (the latest recompute, and recomputes waiting). Send it back in
-        `If-None-Match` for a 304 while nothing changed; it changes after a recompute, for another scope or range, and
+        definition versions, the data watermark (the latest recompute, and recomputes waiting) and the names shown. Send
+        it back in `If-None-Match` for a 304 while nothing changed; it changes after a recompute, when a name shown
+        changes or goes, for another scope or range, and
         it is never a 304 for a caller who may not read the report. Still `Cache-Control: private, no-store`.
       parameters:
         - name: month
@@ -10764,6 +10767,12 @@ components:
       additionalProperties: false
       properties:
         referrer_id: { type: [string, 'null'] }
+        referrer_name:
+          type: string
+          description: >
+            The referrer's name, only when the caller may read the referrer's Contact (`contacts.view` in its Location,
+            or treating it, and not held from them). Omitted otherwise, never null: also for "no referrer", a company
+            referrer, and a merged or erased Contact.
         enquiries: { $ref: '#/components/schemas/ReferralCounts' }
         booked: { $ref: '#/components/schemas/ReferralCounts' }
         attended: { $ref: '#/components/schemas/ReferralCounts' }
@@ -10777,6 +10786,9 @@ components:
       properties:
         source_month: { type: string }
         referrer_id: { type: [string, 'null'] }
+        referrer_name:
+          type: string
+          description: The referrer's name, on the same terms as in `ReferralRow`; omitted otherwise, never null.
         step: { type: string, enum: [enquiries, booked, attended] }
         patient_kind: { type: string, enum: [new, existing] }
         delta: { type: integer }

@@ -129,6 +129,9 @@ export const OUTCOMES: S['OutcomeReport'] = {
 /** Referrers are ids with no name. Two are real, one row is "no referrer". */
 export const REF_A = id('contact', 71);
 export const REF_B = id('contact', 72);
+export const REF_C = id('contact', 73);
+/** the one referrer the answer names (the viewer may read its Contact); synthetic */
+export const REF_C_NAME = 'Dana Synthetic Referrer';
 /** a finished month for the referral tests, whatever day they run on */
 export const REF_MONTH = '2025-11-01';
 export const REF_URL = `${RANGE}&month=${REF_MONTH}`;
@@ -142,6 +145,13 @@ export const referralReport = (over: Partial<S['ReferralReport']> = {}): S['Refe
     { referrer_id: REF_A, enquiries: kinds(5, 2), booked: kinds(3, 1), attended: kinds(2, 1), revenue: money },
     { referrer_id: null, enquiries: kinds(9, 4), booked: kinds(4, 2), attended: kinds(1, 0) },
     { referrer_id: REF_B, enquiries: kinds(1, 0), booked: kinds(0, 0), attended: kinds(0, 0) },
+    {
+      referrer_id: REF_C,
+      referrer_name: REF_C_NAME,
+      enquiries: kinds(2, 0),
+      booked: kinds(1, 0),
+      attended: kinds(1, 0),
+    },
   ] as S['ReferralRow'][],
   adjustments: [
     { source_month: '2025-09-01', referrer_id: REF_B, step: 'booked', patient_kind: 'existing', delta: -1 },
