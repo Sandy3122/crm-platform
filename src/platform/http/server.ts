@@ -26,7 +26,7 @@ import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
-import { registerReportRoutes } from './routes/reports.ts';
+import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -70,8 +70,16 @@ export function buildServer(deps: {
    * Meta secret. `parkKey` keys the hashes of parked events.
    */
   gallabox?: { parkKey: string; delivery?: DeliveryStatusPort };
-  /** reports: `revenueVisible` is the platform switch for revenue in every report (default false, owner item Q-018) */
-  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[]; adNames?: AdNameLookup };
+  /**
+   * reports: `revenueVisible` is the platform switch for revenue in every report (default false, owner item Q-018);
+   * `referrerNames` gives the referral report its names, decided by the Contact module (wired by the app)
+   */
+  reports?: {
+    revenueVisible?: boolean;
+    queueSources?: QueueSource[];
+    adNames?: AdNameLookup;
+    referrerNames?: ReferrerNameLookup;
+  };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -175,6 +183,7 @@ export function buildServer(deps: {
     ...(deps.reports?.queueSources ? { queueSources: deps.reports.queueSources } : {}),
     revenueVisible: deps.reports?.revenueVisible === true,
     ...(deps.reports?.adNames ? { adNames: deps.reports.adNames } : {}),
+    ...(deps.reports?.referrerNames ? { referrerNames: deps.reports.referrerNames } : {}),
   });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });
