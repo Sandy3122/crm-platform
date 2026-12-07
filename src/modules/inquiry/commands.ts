@@ -1119,6 +1119,15 @@ async function moveCredit(
  */
 async function mergeInquiries(c: InquiryCtx, m: { loserId: string; survivorId: string }) {
   const now = c.clock.now();
+  // the rows are locked in id order before the multi-row update, the order the field-index backfill reads them in
+  // (M7-12b), so the two cannot deadlock on each other
+  await c.tx.db
+    .selectFrom('inquiry.inquiry')
+    .select('id')
+    .where('contact_id', '=', m.loserId)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
   const moved = await c.tx.db
     .updateTable('inquiry.inquiry')
     .set((eb) => ({ contact_id: m.survivorId, version: eb('version', '+', 1), updated_at: now }))
@@ -1284,14 +1293,16 @@ export async function inquiryFieldValues(
   tx: TenantTx,
   q: { fieldId: string; after: string | null; limit: number },
 ): Promise<{ id: string; values: unknown }[]> {
+  // the Contact is locked too: an erasure (which holds its Contacts FOR UPDATE) committing mid-batch is waited for, and
+  // the row is then re-checked against the erased status, so a value the erasure removed is never written back
   let query = tx.db
-    .selectFrom('inquiry.inquiry')
-    .select(['id', 'custom_values as values'])
-    .where(sql<boolean>`custom_values ? ${q.fieldId}`)
-    .where(
-      sql<boolean>`not exists (select 1 from contact.contact c
-        where c.id = inquiry.inquiry.contact_id and c.status = 'erased')`,
-    );
-  if (q.after !== null) query = query.where('id', '>', q.after);
-  return query.orderBy('id').limit(q.limit).forShare().execute();
+    .selectFrom('inquiry.inquiry as i')
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.tenant_id', '=', 'i.tenant_id').onRef('c.id', '=', 'i.contact_id'),
+    )
+    .select(['i.id', 'i.custom_values as values'])
+    .where(sql<boolean>`i.custom_values ? ${q.fieldId}`)
+    .where('c.status', '!=', 'erased');
+  if (q.after !== null) query = query.where('i.id', '>', q.after);
+  return query.orderBy('i.id').limit(q.limit).forShare(['i', 'c']).execute();
 }

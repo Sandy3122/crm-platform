@@ -507,6 +507,14 @@ export const dealMergeMover: MergeMover = async (c, m) => {
     ...cleaned.rows.map((r) => r.deal_id),
   ]);
   if (touched.size > 0) {
+    // locked in id order before the multi-row update, the order the field-index backfill reads Deals in (M7-12b)
+    await c.tx.db
+      .selectFrom('deal.deal')
+      .select('id')
+      .where('id', 'in', [...touched])
+      .orderBy('id')
+      .forUpdate()
+      .execute();
     const bumped = await c.tx.db
       .updateTable('deal.deal')
       .set((eb) => ({ version: eb('version', '+', 1), updated_at: c.clock.now() }))
@@ -541,6 +549,14 @@ export const dealErasureHook: ErasureHook = async (c, e) => {
     .execute();
   const touched = new Set(gone.map((r) => r.deal_id));
   if (touched.size > 0) {
+    // locked in id order before the multi-row update, the order the field-index backfill reads Deals in (M7-12b)
+    await c.tx.db
+      .selectFrom('deal.deal')
+      .select('id')
+      .where('id', 'in', [...touched])
+      .orderBy('id')
+      .forUpdate()
+      .execute();
     const bumped = await c.tx.db
       .updateTable('deal.deal')
       .set((eb) => ({ version: eb('version', '+', 1), updated_at: c.clock.now() }))
