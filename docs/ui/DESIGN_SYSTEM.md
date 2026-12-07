@@ -91,15 +91,25 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12, list extended at M3-13 and M4-10): only these actions ask first: unlink a
-  company, close a deal, cancel an activity, mark a person attended, mark a person no-show (attended moves the funnel and
-  neither can be undone here), disconnect a Location from Unite, remove a WhatsApp number (M4-10), and "It is gone in Unite" in the Needs attention queue
-  (it cancels the booking in the CRM), and "Close a month of the referral report" (M7-14: the month is frozen and cannot
-  be reopened; later changes appear as lines in the next open month; the main button is the red one; **owner decision
-  to confirm**: it is added here by the M7-14 build, not yet decided by the owner), and "remove a person from a group
-  booking" (M6-04a: it asks who cancelled, patient or clinic, a required choice; **owner decision to confirm**: added
-  by the M6-04a build, not yet decided by the owner). Nothing else does (complete, reopen, change stage, archive and restore are
-  undoable; complete and change stage open a sheet only for a note or a choice). One shared component, `records/confirm-dialog.tsx`, an
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14 and 2026-12-07): only
+  these actions ask first:
+  - unlink a company, close a deal, cancel an activity;
+  - mark a person attended, mark a person no-show (attended moves the funnel and neither can be undone here);
+  - disconnect a Location from Unite, remove a WhatsApp number (M4-10);
+  - "It is gone in Unite" in the Needs attention queue (it cancels the booking in the CRM);
+  - remove a person from a visit (a group booking; it asks who cancelled, patient or clinic, a required choice);
+  - close a month of the referral report (the month is frozen and cannot be reopened; later changes appear as lines in
+    the next open month; the main button is the red one);
+  - erase a contact (the details are removed for good; the main button is the red one);
+  - switch a standard message off (it stops every message of that kind at once; the main button is the red one);
+  - the two actions that send real messages to patients: "Switch on from this time" and "Cover these visits too" in
+    Settings > Standard messages (owner decision 2026-12-07). The dialog says in plain words that messages will be sent
+    to patients, and from when or for how many people; nothing is sent until the main button is pressed.
+
+  Nothing else does (complete, reopen, change stage, archive and restore are undoable; complete and change stage open a
+  sheet only for a note or a choice). **Owner decision to confirm** for "close a month" (M7-14 build) and "remove a person
+  from a visit" (M6-04a build): they were added by those builds and are listed here so the list and the screens agree.
+  One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
   - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same
     action ("Close deal"), never "OK" or "Yes";
