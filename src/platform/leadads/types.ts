@@ -100,6 +100,14 @@ export interface LeadAdsChannel {
   unsubscribePage(pageId: string): Promise<void>;
   /** true when the Page is subscribed to this app for `leadgen`. */
   pageSubscribed(pageId: string): Promise<boolean>;
+  /**
+   * The display names of these ads (M7-15: read at report time, never stored). At most 50 ids per call; an id the
+   * token cannot see is simply absent from the answer. A failure of the provider (unavailable, rate limited, a dead
+   * token, the deadline) throws; the caller shows ids without names. `deadline` as for listForms.
+   * UNVERIFIED: whether a Page token may read ads (Meta's `ads_read`) has not been checked against live Meta; if it
+   * may not, every id is absent and the report shows ids only.
+   */
+  adNames(adIds: readonly string[], opts?: { deadline?: Date }): Promise<ReadonlyMap<string, string>>;
 }
 
 /**

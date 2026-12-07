@@ -22,6 +22,8 @@ export interface AttributionRowView {
   campaignId: string | null;
   adsetId: string | null;
   adId: string | null;
+  /** the ad's name as Meta answered it at read time (M7-15); null when not known */
+  adName: string | null;
   activity: Steps;
   cohort: Steps;
   pending: boolean;
@@ -34,6 +36,7 @@ export function pickAttributionRow(row: Record<string, unknown>): AttributionRow
     campaignId: textOrNull(row.campaign_id),
     adsetId: textOrNull(row.adset_id),
     adId: textOrNull(row.ad_id),
+    adName: textOrNull(row.ad_name),
     activity: stepsOf(row.activity),
     cohort: stepsOf(row.cohort),
     pending: row.pending === true,

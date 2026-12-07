@@ -3,6 +3,7 @@ export {
   connectionHolding,
   connectMetaPage,
   createPageResolver,
+  createTenantAdChannel,
   finishMetaPageConnect,
   getMetaPage,
   getMetaPageIn,
@@ -23,6 +24,7 @@ export {
   removeMetaPage,
   setMetaPageDefaultLocation,
   setMetaPagePaused,
+  tenantHasActivePage,
 } from './connection.ts';
 export { isLeadAdsError, LeadAdsError, type LeadAdsErrorCode } from './errors.ts';
 export {

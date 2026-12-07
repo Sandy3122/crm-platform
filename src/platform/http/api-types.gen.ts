@@ -3144,7 +3144,7 @@ export interface paths {
         };
         /**
          * The funnel by Meta campaign, ad set and ad
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. The counts are kept by id only: `ad_name` is asked of Meta when the report is read (through the tenant's own lead ads connection, cached for a few minutes, never stored) and is null when Meta does not name the ad or the tenant has no connection. When Meta cannot be reached in time the answer still comes, with ids and no names, `ad_names_unavailable: true` and no `ETag`. A click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while the counts did not change (names are not part of the validator). `data_as_of` and `pending` work as in the funnel report.
          */
         get: operations["getAttributionReport"];
         put?: never;
@@ -5886,12 +5886,16 @@ export interface components {
             campaign_id: string | null;
             adset_id: string | null;
             ad_id: string | null;
+            /** @description The ad's name as Meta answers it at read time; null when not known. Never stored. */
+            ad_name?: string | null;
             activity: components["schemas"]["StepCounts"];
             cohort: components["schemas"]["StepCounts"];
             pending: boolean;
         };
         AttributionReport: {
             data_as_of: string | null;
+            /** @description Present and true when Meta could not be asked for the ad names; the rows then carry ids only. */
+            ad_names_unavailable?: boolean;
             data: components["schemas"]["AttributionRow"][];
         };
         LostReasonRow: {
