@@ -45,6 +45,14 @@ const RANK_PREFIX = 2;
 
 /** The field-values key a Lead row carries for its Contact's Location (`contact_location=<id>`, or `=none`). */
 export const CONTACT_LOCATION = 'contact_location';
+/**
+ * The field-values key of a row whose hold is another record's (M8 gap 3): a Lead row carries `held_by=contact:<id>`,
+ * and `setHeld` on that Contact sets the Lead row's flag in the same statement. Like CONTACT_LOCATION it is no custom
+ * field id, so a named-field filter can never reach it (the catalogue check fails closed first).
+ */
+export const HELD_BY = 'held_by';
+export const heldByKey = (entityType: string, recordId: string) =>
+  `${HELD_BY}=${entityType}:${recordId.toLowerCase()}`;
 
 export interface SearchRow {
   entityType: string;
@@ -61,6 +69,13 @@ export interface SearchRow {
   /** Values of searchable fields, by field id. Only a named-field filter can match them (PADR-036). */
   fieldValues?: Record<string, string>;
   locationIds?: string[];
+  /**
+   * The row's held flag, written on insert and on update (M8 gap 3). Left out, a new row takes the flag of the record's
+   * other rows and an update keeps it (a Contact's own rows: the hold is set by `setHeld`).
+   */
+  held?: boolean;
+  /** the record whose retention hold this row follows (a Lead: its Contact); `setHeld` on it moves this row too */
+  heldBy?: { entityType: string; recordId: string };
 }
 
 const fieldValueKey = (fieldId: string, value: string) =>
@@ -108,7 +123,10 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
     external_refs: row.externalRefs ?? [],
-    field_values: Object.entries(row.fieldValues ?? {}).map(([id, v]) => fieldValueKey(id, v)),
+    field_values: [
+      ...Object.entries(row.fieldValues ?? {}).map(([id, v]) => fieldValueKey(id, v)),
+      ...(row.heldBy ? [heldByKey(row.heldBy.entityType, row.heldBy.recordId)] : []),
+    ],
     location_ids: row.locationIds ?? [],
     updated_at: clock.now(),
   };
@@ -117,7 +135,10 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     .values({
       ...values,
       tsv: sql`to_tsvector('simple', ${values.trigram_text})`,
-      held: sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
+      held:
+        row.held !== undefined
+          ? row.held
+          : sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
     })
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
@@ -132,6 +153,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
         field_values: eb.ref('excluded.field_values'),
         location_ids: eb.ref('excluded.location_ids'),
         updated_at: eb.ref('excluded.updated_at'),
+        ...(row.held !== undefined ? { held: eb.ref('excluded.held') } : {}),
       })),
     )
     .execute();
@@ -189,7 +211,11 @@ export async function markSearchStale(tx: TenantTx, entityType: string): Promise
     .execute();
 }
 
-/** A retention hold is set in the hold's own transaction; held records are excluded from every result. */
+/**
+ * A retention hold is set in the hold's own transaction; held records are excluded from every result. The rows that
+ * follow this record's hold (`heldBy`, a Lead's row for its Contact: M8 gap 3) move with it in the same statement, so a
+ * held Contact's Leads are left out by the row itself and come back when the hold is released.
+ */
 export async function setHeld(
   tx: TenantTx,
   clock: Clock,
@@ -200,8 +226,12 @@ export async function setHeld(
   await tx.db
     .updateTable('platform.search_entry')
     .set({ held, updated_at: clock.now() })
-    .where('entity_type', '=', entityType)
-    .where('record_id', '=', recordId)
+    .where((eb) =>
+      eb.or([
+        eb.and([eb('entity_type', '=', entityType), eb('record_id', '=', recordId)]),
+        sql<boolean>`field_values @> array[${heldByKey(entityType, recordId)}]::text[]`,
+      ]),
+    )
     .execute();
 }
 
@@ -731,7 +761,8 @@ export async function auditHeldRead(
 export async function findHeld(
   tx: TenantTx,
   viewer: Viewer,
-  q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after'>,
+  /** `alsoContactIn`: a held Lead also needs its Contact inside this reach (contacts.view AND retention_hold.view) */
+  q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after' | 'alsoContactIn'>,
   actor: HeldSearchActor,
   /** `audit: false`: the caller records the use itself, after its own re-check (see `auditHeldRead`) */
   opts: { audit?: boolean } = {},
@@ -743,7 +774,8 @@ export async function findHeld(
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   if (name === undefined || name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  const alsoContact = q.alsoContactIn;
+  if (viewer.locations === 'none' || viewer.tiers.length === 0 || alsoContact === 'none') return [];
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(
@@ -760,6 +792,10 @@ export async function findHeld(
     b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
   }
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+  if (alsoContact && alsoContact !== 'all') {
+    const keys = alsoContact.locationIds.map((id) => `${CONTACT_LOCATION}=${id.toLowerCase()}`);
+    b = b.where(sql<boolean>`field_values && ${keys}::text[]`);
+  }
   if (q.after)
     b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
   const rows = await b
