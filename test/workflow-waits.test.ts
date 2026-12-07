@@ -10,6 +10,7 @@ import {
   validateDefinition,
   WORKFLOW_EVENT_KIND,
   WORKFLOW_TIMER_KIND,
+  type Step,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
 import { archiveWorkflow, pauseWorkflow, resumeWorkflow } from '../src/platform/automation/lifecycle.ts';
@@ -110,14 +111,14 @@ interface Fx {
   admin: Actor;
 }
 
-async function fixture(name: string): Promise<Fx> {
+async function fixture(name: string, permissions: string[] = []): Promise<Fx> {
   const tenant = await makeTenant(t.db, `Waits ${name}`);
   const m = await addStaffMember(t.db, keys, {
     tenantId: tenant.tenantId,
     email: `waits-${++seq}.example@example.invalid`,
   });
   const admin: Actor = { kind: 'membership', id: m.membershipId };
-  await grantPermissions(t.db, tenant.tenantId, admin, ['workflows.publish']);
+  await grantPermissions(t.db, tenant.tenantId, admin, ['workflows.publish', ...permissions]);
   const { location, service } = await t.db.withTenant(tenant.tenantId, async ({ db }) => {
     const l = await db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
     const s = await db
@@ -158,12 +159,18 @@ async function book(fx: Fx, startsAt: Date): Promise<string> {
   );
 }
 
-const publish = (fx: Fx, name: string, definition: WorkflowDefinition, trigger = 'booking.created') =>
+const publish = (
+  fx: Fx,
+  name: string,
+  definition: WorkflowDefinition,
+  trigger = 'booking.created',
+  allowChained = false,
+) =>
   inTenant(fx, (tx, access) =>
     publishWorkflow(
       tx,
       { clock, access, automation, actor: fx.admin, correlationId: uuidv7() },
-      { name, triggerEvent: trigger, definition },
+      { name, triggerEvent: trigger, definition, allowChained },
     ),
   );
 
@@ -173,6 +180,7 @@ const emit = (
   bookingId: string,
   type = 'booking.confirmed',
   origin: 'user' | 'automation' = 'user',
+  chainDepth = 1,
 ) =>
   t.db.withTenant(fx.tenant.tenantId, (tx) =>
     bus.emit(tx, {
@@ -182,7 +190,7 @@ const emit = (
       entityId: bookingId,
       entityVersion: 2,
       correlationId: uuidv7(),
-      ...(origin === 'automation' ? { chainDepth: 1 } : {}),
+      ...(origin === 'automation' ? { chainDepth } : {}),
     }),
   );
 
@@ -202,6 +210,12 @@ const visitIn = (days: number) => {
   return d;
 };
 
+/** Hold an event back from the consumer (a lagging consumer), or let it through again. */
+const holdEvent = (fx: Fx, eventId: string, until: Date) =>
+  t.db.withTenant(fx.tenant.tenantId, (tx) =>
+    sql`update platform.work_item set not_before = ${until}
+         where kind = ${WORKFLOW_EVENT_KIND} and ref_id = ${eventId}`.execute(tx.db),
+  );
 const sentFor = (entityId: string) => [...delivered].filter(([, e]) => e === entityId).map(([k]) => k);
 /** Every time the engine called the vendor for this run's step (a dedupe at the vendor would hide a second call). */
 const attemptsFor = (runId: string, stepId: string) =>
@@ -210,7 +224,7 @@ const runOf = (fx: Fx) =>
   t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
     db
       .selectFrom('platform.workflow_run')
-      .select(['id', 'state', 'reason', 'step_index'])
+      .select(['id', 'state', 'reason', 'step_index', 'chain_depth', 'deadline'])
       .orderBy('id')
       .executeTakeFirstOrThrow(),
   );
@@ -526,6 +540,96 @@ describe('wait until an event about the same record', () => {
   });
 });
 
+// ---- isolation review of M6-04d: what the first build missed -----------------------------------------------------------
+
+describe('a visit moved earlier, a lagging consumer, a chained event', () => {
+  const reminderThen = (wait: Step): WorkflowDefinition => ({
+    steps: [
+      { id: 'before', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -DAY },
+      { id: 'first', type: 'action', action: 'send_message' },
+      wait,
+      { id: 'second', type: 'action', action: 'send_message' },
+    ],
+  });
+
+  for (const [label, wait] of [
+    [
+      'an event wait, then the late event',
+      {
+        id: 'hold',
+        type: 'wait_event',
+        event: 'booking.confirmed',
+        timeoutMs: 12 * HOUR,
+        onTimeout: 'continue',
+      },
+    ],
+    ['a fixed wait', { id: 'hold', type: 'wait', durationMs: 12 * HOUR }],
+  ] as const)
+    it(`finding 1: the visit moved EARLIER during ${label}: the step after it is dropped, never sent`, async () => {
+      const fx = await fixture(`moved-earlier-${wait.type}`);
+      await publish(fx, 'reminder-then-more', reminderThen(wait as Step));
+      const start = visitIn(5);
+      const b = await book(fx, start);
+      await drain();
+      clock.set(new Date(start.getTime() - DAY + MIN));
+      await drain(); // the reminder goes; the run now sits in the wait
+      expect(sentFor(b).filter((k) => k.includes('|first|'))).toHaveLength(1);
+      const moved = new Date(start.getTime() - 22 * HOUR); // two hours from now
+      await inTenant(fx, (tx) =>
+        rescheduleBooking(tx, { clock, events: events() }, { bookingId: b, startsAt: moved }),
+      );
+      await drain();
+      // the reschedule cut the run's deadline to the new start (never longer)
+      expect(new Date((await runOf(fx)).deadline as Date).toISOString()).toBe(moved.toISOString());
+      await advance(3 * HOUR); // the new visit has started
+      if (wait.type === 'wait_event') {
+        await emit(fx, b); // the event the run waited for arrives, before its own timeout
+        await drain();
+      } else await advance(10 * HOUR); // the fixed wait ends
+      expect(sentFor(b).filter((k) => k.includes('|second|'))).toHaveLength(0);
+      expect(await runOf(fx)).toMatchObject({ state: 'dropped', reason: 'expired' });
+    });
+
+  it('finding 3: an event committed but not yet consumed when the timeout fires takes the event path, once', async () => {
+    const fx = await fixture('lagging-consumer');
+    await publish(fx, 'on-confirm', waitForConfirm('exit', HOUR));
+    const b = await book(fx, visitIn(6));
+    await drain();
+    await advance(10 * MIN);
+    const eventId = await emit(fx, b);
+    await holdEvent(fx, eventId, FAR_FUTURE); // the consumer lags behind
+    await advance(HOUR); // the timeout fires first
+    expect(sentFor(b)).toHaveLength(1);
+    const run = await runOf(fx);
+    expect(run.state).toBe('completed');
+    expect(await linesOf(fx, run.id)).toEqual([
+      'confirm:wait_started',
+      'confirm:event_received',
+      'send:done',
+    ]);
+    await holdEvent(fx, eventId, clock.now()); // the consumer catches up: nothing more
+    await drain();
+    expect(sentFor(b)).toHaveLength(1);
+    expect(await linesOf(fx, run.id)).toEqual([
+      'confirm:wait_started',
+      'confirm:event_received',
+      'send:done',
+    ]);
+  });
+
+  it('finding 4: a chained workflow woken by an automation event carries its chain depth on', async () => {
+    const fx = await fixture('chain-depth', ['workflows.publish_chained']);
+    await publish(fx, 'on-confirm', waitForConfirm('exit'), 'booking.created', true);
+    const b = await book(fx, visitIn(6));
+    await drain();
+    expect((await runOf(fx)).chain_depth).toBe(0);
+    await emit(fx, b, 'booking.confirmed', 'automation', 2);
+    await drain();
+    expect(sentFor(b)).toHaveLength(1);
+    expect(await runOf(fx)).toMatchObject({ state: 'completed', chain_depth: 2 });
+  });
+});
+
 // ---- the event and the timer race, as two concurrent transactions on PostgreSQL ---------------------------------------
 
 describe('the event and the timer race (two concurrent transactions)', () => {
@@ -537,10 +641,12 @@ describe('the event and the timer race (two concurrent transactions)', () => {
     await drain();
   }
 
-  it('at the timeout instant exactly one outcome wins, every time', async () => {
+  it('at the timeout instant, an event already committed is not lost to the timeout: it wins once, every time', async () => {
+    // The consumer refuses the event (its timeout has passed); the timer, running at the same time, finds the
+    // committed event before giving up and takes the event path. With `exit` a lost event would send nothing.
     for (let i = 0; i < 5; i++) {
       const fx = await fixture(`race-timeout-${i}`);
-      await publish(fx, 'on-confirm', waitForConfirm('continue', HOUR));
+      await publish(fx, 'on-confirm', waitForConfirm('exit', HOUR));
       const b = await book(fx, visitIn(6));
       await drain();
       clock.set(new Date(clock.now().getTime() + HOUR)); // the timeout is due now, and so is the event
@@ -548,7 +654,7 @@ describe('the event and the timer race (two concurrent transactions)', () => {
       const run = await runOf(fx);
       const lines = await linesOf(fx, run.id);
       const outcomes = lines.filter((l) => l === 'confirm:event_received' || l === 'confirm:wait_timeout');
-      expect(outcomes).toHaveLength(1);
+      expect(outcomes).toEqual(['confirm:event_received']);
       expect(sentFor(b)).toHaveLength(1);
       expect(run.state).toBe('completed');
     }
@@ -599,7 +705,8 @@ describe('validateDefinition refuses', () => {
       field: 'steps.anchor',
       code: 'unknown',
     });
-    for (const durationMs of [0, 59_999, 366 * DAY, 1.5 * HOUR + 0.5, '3600000'])
+    // at most 60 days: the step lines a wait relies on are kept 90 days (isolation review, finding 2)
+    for (const durationMs of [0, 59_999, 60 * DAY + 1, 61 * DAY, 366 * DAY, 1.5 * HOUR + 0.5, '3600000'])
       expect(check([{ id: 'w', type: 'wait', durationMs }, send])).toEqual({
         field: 'steps.duration_ms',
         code: 'invalid',
@@ -621,7 +728,20 @@ describe('validateDefinition refuses', () => {
         send,
       ]),
     ).toEqual({ field: 'steps.timeout_ms', code: 'invalid' });
-    // and accepts the good ones
+    expect(
+      check([
+        { id: 'w', type: 'wait_event', event: 'booking.confirmed', timeoutMs: 61 * DAY, onTimeout: 'exit' },
+        send,
+      ]),
+    ).toEqual({ field: 'steps.timeout_ms', code: 'invalid' });
+    // and accepts the good ones, up to 60 days
+    expect(check([{ id: 'w', type: 'wait', durationMs: 60 * DAY }, send])).toBeNull();
+    expect(
+      check([
+        { id: 'w', type: 'wait_event', event: 'booking.confirmed', timeoutMs: 60 * DAY, onTimeout: 'exit' },
+        send,
+      ]),
+    ).toBeNull();
     expect(
       check([{ id: 'w', type: 'wait_anchor', anchor: 'booking.ends_at', offsetMs: HOUR }, send]),
     ).toBeNull();
