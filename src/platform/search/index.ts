@@ -213,8 +213,10 @@ export async function markSearchStale(tx: TenantTx, entityType: string): Promise
 
 /**
  * A retention hold is set in the hold's own transaction; held records are excluded from every result. The rows that
- * follow this record's hold (`heldBy`, a Lead's row for its Contact: M8 gap 3) move with it in the same statement, so a
- * held Contact's Leads are left out by the row itself and come back when the hold is released.
+ * follow this record's hold (`heldBy`, a Lead's row for its Contact: M8 gap 3) move with it in the same transaction, so
+ * a held Contact's Leads are left out by the row itself and come back when the hold is released. Only their flag
+ * changes: their `updated_at` says when their content was written, and a rebuild reads it to find a row older than its
+ * Contact (a Contact re-indexed after a rename must not make its Leads' old-name rows look fresh).
  */
 export async function setHeld(
   tx: TenantTx,
@@ -226,12 +228,14 @@ export async function setHeld(
   await tx.db
     .updateTable('platform.search_entry')
     .set({ held, updated_at: clock.now() })
-    .where((eb) =>
-      eb.or([
-        eb.and([eb('entity_type', '=', entityType), eb('record_id', '=', recordId)]),
-        sql<boolean>`field_values @> array[${heldByKey(entityType, recordId)}]::text[]`,
-      ]),
-    )
+    .where('entity_type', '=', entityType)
+    .where('record_id', '=', recordId)
+    .execute();
+  await tx.db
+    .updateTable('platform.search_entry')
+    .set({ held })
+    .where(sql<boolean>`field_values @> array[${heldByKey(entityType, recordId)}]::text[]`)
+    .where('held', '!=', held)
     .execute();
 }
 
