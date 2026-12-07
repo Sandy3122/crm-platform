@@ -103,6 +103,7 @@ import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
+import { registerFieldIndexBackfill } from './field-index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -275,6 +276,8 @@ export function composeRuntime(
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
   registerHostedAnswersPurge(registry, { clock, db });
+  // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
+  registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
   registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
