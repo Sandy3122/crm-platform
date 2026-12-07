@@ -38,6 +38,8 @@ const MAX_VALUE_CHARS = 2_000;
 const MAX_ACCESS_FORMS = 25;
 const ID = /^[0-9A-Za-z_]{1,64}$/;
 const VERSION = /^v\d{1,3}\.\d{1,2}$/;
+/** Graph's multi-id read (`?ids=`) takes at most 50 ids per call. */
+export const MAX_AD_NAME_IDS = 50;
 /** A list asks only for what a pointer needs: no answers, no consents (data minimisation, M5-02 review). */
 const POINTER_FIELDS = 'id,created_time,form_id,ad_id';
 const LEAD_FIELDS =
@@ -426,6 +428,21 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       const res = await call('DELETE', `${checkId(pageId)}/subscribed_apps`);
       if (!isObj(res) || (res.success !== true && res.success !== 'true'))
         throw new LeadAdsError('unavailable');
+    },
+    async adNames(adIds) {
+      if (adIds.length > MAX_AD_NAME_IDS) throw new LeadAdsError('invalid_request');
+      const ids = [...new Set(adIds.map(checkId))];
+      const out = new Map<string, string>();
+      if (ids.length === 0) return out;
+      // the root node with `ids` answers an object keyed by id; only `name` is read, the rest is dropped here
+      const res = await call('GET', '', { query: { ids: ids.join(','), fields: 'name' } });
+      if (!isObj(res)) throw new LeadAdsError('unavailable');
+      for (const id of ids) {
+        const ad = res[id];
+        const name = isObj(ad) ? str(ad.name, 400) : undefined;
+        if (name !== undefined) out.set(id, name);
+      }
+      return out;
     },
     async pageSubscribed(pageId) {
       const res = await call('GET', `${checkId(pageId)}/subscribed_apps`);

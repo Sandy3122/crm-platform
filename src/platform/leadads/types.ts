@@ -100,6 +100,11 @@ export interface LeadAdsChannel {
   unsubscribePage(pageId: string): Promise<void>;
   /** true when the Page is subscribed to this app for `leadgen`. */
   pageSubscribed(pageId: string): Promise<boolean>;
+  /**
+   * The display names of these ads (M7-15: read at report time, never stored). At most 50 ids per call; an id the
+   * token cannot see is simply absent from the answer. Any failure throws; the caller shows ids without names.
+   */
+  adNames(adIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 /**

@@ -29,6 +29,8 @@ export interface SimulatorControls {
   /** The next call fails with this code. */
   failNext(code: LeadAdsErrorCode): void;
   isSubscribed(pageId: string): boolean;
+  /** An ad's display name as Meta would answer it (M7-15: names are read at report time). */
+  setAdName(adId: string, name: string): void;
   /** How many calls reached the simulator (a cached or skipped call does not count). */
   calls(): number;
 }
@@ -44,6 +46,7 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
   const leads = new Map<string, Lead>();
   let failing: LeadAdsErrorCode | null = null;
   let failOnce: LeadAdsErrorCode | null = null;
+  const adNameOf = new Map<string, string>();
   let callCount = 0;
 
   function gate(): void {
@@ -143,6 +146,16 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
       page(pageId);
       return subscribed.has(pageId);
     },
+    async adNames(adIds) {
+      gate();
+      if (adIds.length > 50) throw new LeadAdsError('invalid_request');
+      const out = new Map<string, string>();
+      for (const id of adIds) {
+        const name = adNameOf.get(id);
+        if (name !== undefined) out.set(id, name);
+      }
+      return out;
+    },
   };
 
   const controls: SimulatorControls = {
@@ -167,6 +180,9 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
       failOnce = code;
     },
     isSubscribed: (pageId) => subscribed.has(pageId),
+    setAdName: (adId, name) => {
+      adNameOf.set(adId, name);
+    },
     calls: () => callCount,
   };
   return { channel, controls };
