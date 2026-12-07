@@ -73,12 +73,16 @@ automation.registerAction({
   emits: [],
   noEmitReason: 'a test fixture that sends nothing real',
 });
-// the Contact module's merge guard holds a step (it waits and looks again): the way a later step is held below
+// the Contact module's merge guard holds a step (it waits and looks again): the way a later step is held below. Since
+// the M6-04 fix "hold a run only while a merge is open", the engine holds only when the guard's `waitFor` says the
+// failure is temporary (an open proposal); without it a failed guard is final and the run exits. This stand-in models
+// an open proposal, as the real guard in src/modules/contact/merge.ts answers it.
 const merging = new Set<string>();
 automation.registerGuard({
   name: 'contact_not_merging',
   module: 'contacts',
   check: async (_tx, entity) => !merging.has(entity.id),
+  waitFor: async (_tx, entity) => merging.has(entity.id),
 });
 
 // the vendor dedupes on the key; `attempts` counts every time the engine called it
