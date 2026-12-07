@@ -429,13 +429,41 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
       if (!isObj(res) || (res.success !== true && res.success !== 'true'))
         throw new LeadAdsError('unavailable');
     },
-    async adNames(adIds) {
+    async adNames(adIds, o) {
       if (adIds.length > MAX_AD_NAME_IDS) throw new LeadAdsError('invalid_request');
       const ids = [...new Set(adIds.map(checkId))];
       const out = new Map<string, string>();
       if (ids.length === 0) return out;
-      // the root node with `ids` answers an object keyed by id; only `name` is read, the rest is dropped here
-      const res = await call('GET', '', { query: { ids: ids.join(','), fields: 'name' } });
+      const deadline = o?.deadline;
+      // UNVERIFIED against live Meta: that a Page token may read an ad's name (`ads_read`). A refusal leaves ids only.
+      // The root node with `ids` answers an object keyed by id; only `name` is read, the rest is dropped here.
+      let res: unknown;
+      try {
+        res = await call('GET', '', { query: { ids: ids.join(','), fields: 'name' }, deadline });
+      } catch (e) {
+        // Graph refuses the whole `ids` read when ONE id is unknown or not ours: ask one id at a time instead, so the
+        // others still get their names. A provider-wide failure (down, throttled, dead token, deadline) is not retried.
+        if (
+          !(e instanceof LeadAdsError) ||
+          !['not_found', 'permission_missing', 'invalid_request'].includes(e.code)
+        )
+          throw e;
+        for (const id of ids) {
+          try {
+            const one = await call('GET', id, { query: { fields: 'name' }, deadline });
+            const name = isObj(one) ? str(one.name, 400) : undefined;
+            if (name !== undefined) out.set(id, name);
+          } catch (err) {
+            if (
+              err instanceof LeadAdsError &&
+              ['not_found', 'permission_missing', 'invalid_request'].includes(err.code)
+            )
+              continue; // this id is simply not named
+            throw err;
+          }
+        }
+        return out;
+      }
       if (!isObj(res)) throw new LeadAdsError('unavailable');
       for (const id of ids) {
         const ad = res[id];

@@ -146,8 +146,10 @@ export function createSimulatedLeadAds(opts: SimulatorOptions): {
       page(pageId);
       return subscribed.has(pageId);
     },
-    async adNames(adIds) {
+    async adNames(adIds, o) {
       gate();
+      if (o?.deadline && opts.clock.now().getTime() >= o.deadline.getTime())
+        throw new LeadAdsError('unavailable');
       if (adIds.length > 50) throw new LeadAdsError('invalid_request');
       const out = new Map<string, string>();
       for (const id of adIds) {
