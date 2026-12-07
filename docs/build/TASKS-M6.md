@@ -18,9 +18,9 @@ Status: APPROVED 2026-11-28 (owner, via `/next-task`: own-words check asked and 
 | (d) drop_after per trigger and wait, not per step | M6-06 |
 | (e) cycle check trusts the declared `emits` | M6-07 |
 | (f) breaker soft limit, per-conversation caps, first-7-days cap | M6-07 |
-| (g) actions run inline in pool b; attempt not recorded before the provider call | M6-06 |
+| (g) actions run inline in pool b; attempt not recorded before the provider call | M6-06; its open half, the at-most-once decision for a vendor that does not dedupe, is the owner's (no milestone named) |
 | (h) publish escalation check and plan-limit quota | M6-08, M6-09 |
-| (i) attendee-level cancellation reason | M6-04a (built, migration 000047, merged 2026-12-07) |
+| (i) attendee-level cancellation reason | M6-04a (built, migration 000047, merged 2026-12-07); its limits (a staff-confirmed `rebooked` for one seat of a group session that goes on; a reason on a Unite-cancelled seat) have no milestone yet |
 | (j) no real message action | M6-10 |
 | (k) no retention job for runs and the action log | M6-11 |
 
@@ -82,9 +82,13 @@ Steps: (1) `/own-words-check workflow-loops` (a loop through an outside system: 
 Reviewers: independent-reviewer (ran on the decision record's citations; three medium findings fixed).
 
 ## M6-02 A2-F: the delivery fence on product code
-Status: PARTIAL — Membership half built and committed on `m6-slice-a-foundation`; the permission half of PADR-074
-Decision 3 ("and the kind's permission again") is NOT built, and no real product kind uses the fence yet (test
-kinds only). Depends on: M6-01 (owner item 7); its other dependency, the owner's `db:commit` of 000040, is now met
+Status: done, with its gap named (2026-12-07) — both halves of PADR-074 Decision 3 are built and merged: the
+Membership half (2026-11-28) and the permission half ("and the kind's permission again", 2026-12-04, with both of its
+limits closed 2026-12-05: Location-scoped grants and the fence made mandatory for a declaring kind), plus
+`deleteWithheldResult`. All proven on test kinds in `test/proofs/a2-identity.test.ts`. **The named gap is
+A2-F-adopter:** the proof on a real product kind moves to the first result-handing kind (an export, a report, a
+download link), in whichever milestone builds it (PADR-074 amendment 1, `05f` §8.1). The owner ACCEPTED this on
+2026-12-06 through the backlog approval, whose words were "M6-02's export adopter carries past M8". Depends on: M6-01 (owner item 7); its other dependency, the owner's `db:commit` of 000040, is now met
 (PR #100 merged 2026-11-28) · Migration: yes, 000041 (`work_item_state_check` widened to add `withheld`;
 `SUPPORTED_SCHEMA` raised to `{min:41, latest:41}`) · Decisions: PADR-074 (`05f` 577-625), 040, PADR-082 point 5
 Steps: (1) read how work-item states are declared (`src/platform/work/index.ts`) and whether a new state needs a migration; (2) at completion and at the delivery fence of a **user-started** item (one carrying a Membership id), re-check Membership and permission in the same transaction; a removed person's result is withheld (state `withheld`, audit code `membership_removed`), the handler that was already running still finishes; system work (workflow runs) is unaffected; (3) correct the comment at `src/platform/work/index.ts:317` ("A removed person's work delivers nothing"); (4) flip the pinned expectation in `test/proofs/a2-identity.test.ts` (about line 242); (5) PROOFS.md A2 row.
@@ -132,8 +136,10 @@ Isolation cases: the check reads the Membership of the item's own tenant only; a
 - **independent-reviewer (code vs A2, 2026-11-28) found and these were fixed:** PROOFS.md A2 rows 12, 33, 63 and 115 were stale (said the running handler "does deliver" — now corrected to `withheld`); the Membership-row lock closing the check-vs-removal race was reasoned about but not proven by a real concurrent test — added "deliverIn holds a lock on the Membership row..." (fires a real `removeMembership` while `deliver()` is gated open on another in-flight transaction, shows it blocks, then shows the already-checked item still delivers; run 15+ times green; shown load-bearing by manually flipping `{lock:true}` to `{lock:false}`, which left the test unable to reach a clean pass); the `completedAs` metrics fix had no test — added "a withheld result is reported to onOutcome as withheld, not as done". Also flagged, not yet closed: (a) `deliverIn` is used by zero real product kinds today (only test kinds) — the reviewer's wording is "the fence is opt-in, not enforced in one place"; existing user-started kinds that hand over a result (`messaging/send.ts`, `messaging/settings.ts`, `leadads/requests.ts`) still call plain `completeIn`. Nothing ships today that is unsafe (none of them visibly hand a result to the removed member), but PADR-074 Decision 5 reads as blocking any such kind from shipping until the fence is proven on a real kind, not only test kinds — this is now stated plainly in PADR-082 point 5 and PROOFS.md row 12, on top of the already-known permission gap. (b) PADR-074 Decision 3's "a result holding patient data is deleted" is not built — added as a named open gap next to the permission gap. (c) "audited" overstated what is built (only `last_error_code`, no `src/platform/audit` entry) — PADR-082 point 5 and PROOFS.md now say "recorded with the reason code".
 - **independent-reviewer (PADR-082 citations, 2026-11-28) found and these were fixed in `05f` §16:** points 1 and 3 claimed to close claude/14 gaps 3 and 7, which were already routed to PADR-062/065 on 2026-10-15 (now say "refines"/"narrows", not "closes"); point 2.5 and its alternative (d) misread Q-022 decision 4 (continuation-on-exhaustion is by effective message category, unchanged; only the *counting exemption* is narrowed to the five notification types — now worded that way, with the M4-10 `platform_category` behaviour cited for alternative (d)); point 4 gave the pre-call record a single state `submitting` where the already-accepted PADR-081 item 6 says `pending` then `submitting` — now matches; a few line-number slips (08 241-247→241-248; 05a 205-206 split into 205/206) corrected.
 - `npm run db:watch` + `node tools/checks/db-catalog.ts`: OK. `npx tsc --noEmit`: clean. `test/proofs/a2-identity.test.ts`: 18 tests, green 15+ times across all the runs above. `test/proofs/a3-work-queue.test.ts`, `test/connection-request-kind.test.ts`, `test/leadads-page-connect-reconcile.test.ts`, `test/leadads-page-requests.test.ts`, `test/inquiry-inactivity.test.ts`: all green. Full backend suite at `--maxWorkers=2`: 230 files, 3838 tests, all green (the only full-`npx vitest run` red in this session's `npm run ci` was the documented connection-limit flake). The 8 browser-test failures from a full `npm run ci` run (unrelated to this task — zero `apps/web` changes) all pass alone, matching the documented "a handful time out in a full run" pattern.
-- **Still open before this task can be called fully done:** `db:commit` of the pending migration is the owner's; a
-  real product kind proven on `deliverIn` (see the 2026-12-05 finding below). Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
+- ~~**Still open before this task can be called fully done:** `db:commit` of the pending migration is the owner's; a
+  real product kind proven on `deliverIn` (see the 2026-12-05 finding below).~~ **2026-12-07:** the migrations are
+  committed (000041, and 000046 for the Location column), and the real product kind is now the named item
+  **A2-F-adopter** (PADR-074 amendment 1, accepted 2026-12-06: "M6-02's export adopter carries past M8"). Commits of the Membership half are no longer blocked (the earlier commit block was the `Co-Authored-By` attribution line, against the user's own no-attribution rule — removing it unblocked the classifier) and are proceeding on `m6-slice-a-foundation`.
 
 
 **2026-12-05 (Claude Code, branch `m6-12-exit`): three of the four open gaps closed, the fourth turned into a
@@ -430,7 +436,7 @@ non-transactional marketing follow-up may go after the visit by design.
   3. *(medium)* The pool rule was declared but not enforced. **Fixed:** a pool-a action with no implementation fails loudly instead of falling back to the inline executor; a pool-a implementation that does not return `handed_off` is an error, not `done`; two actions of one kind must declare the same pool (implementations are keyed by kind); `assertActionPools` runs at start of the API (`compose.ts`) and the worker and refuses a miswired action.
   4. *(medium)* The deadline handed to pool a could exceed the action's own expiry (a step with no wait inherited the trigger's 30 days). **Fixed:** pool a gets the earlier of the step's deadline and now plus the action's `expiry.dropAfterMs`.
   Also: the same execution key in two tenants gives two attempts (test).
-- **Not built here (named):** the real `send_message` action with template and category rules (M6-10; the test file holds its test double, which calls the real send path); the staff Task after an unknown outcome of a notification type (M6-12); the real action's use of the new `stepStillValid` port is already wired for any send that carries a workflow step's key.
+- **Not built here (named):** the real `send_message` action with template and category rules (M6-10; the test file holds its test double, which calls the real send path); the staff Task after an unknown outcome of a notification type (M6-12; **built and merged 2026-12-07, PR #157**, see M6-12); the real action's use of the new `stepStillValid` port is already wired for any send that carries a workflow step's key.
 ## M6-07 Loop protection, completed
 Status: done (2026-12-05: its migration is NOT pending — it was committed as `migrations/committed/000045.sql`, verified by grep; the line below saying `current.sql` was stale) — BUILT 2026-12-03 on branch `m6-owner-answers` (Claude Code)
 and waits for the owner's `db:commit` · Depends on: M6-04 · Migration: yes (the per-conversation cap's two columns,
@@ -630,7 +636,7 @@ Isolation cases: assignment and queues read the run's tenant only. Reviewers: is
 
 **Still open in M6-10 (named so it cannot be mistaken for done):**
 - `tag_or_list`: **no tag or list entity exists** and its owning module, permission and scope (Contact or Inquiry) are not decided anywhere. That is a new decision, drafted as **PADR-086** (PROPOSED, `05f` §21, 2026-11-30; PADR-085 and PADR-087 were already taken): a tag is a closed list of tenant tags owned by the Contact module, governed by `contacts.manage`, with a "list" as a saved view filtered by tag; it needs one expand-only migration, which the owner commits (the number is taken at `db:commit` time: M7 has an unmerged branch holding 000045). **ACCEPTED by the owner 2026-12-03 as drafted** (the no-migration custom-field alternative was declined because a Contact merge loses the loser's tags), so slice 3 builds it.
-- The staff Task after an unknown outcome and the cancellation notice belong to M6-12.
+- The staff Task after an unknown outcome and the cancellation notice belong to M6-12. (The cancellation notice is built; the unknown-outcome staff Task is built and merged 2026-12-07, PR #157: see M6-12.)
 
 ## M6-11 Run history, run facts and retention
 Status: done (2026-12-05; was PARTIAL only for the run-history route, now built by M6-15) — step lines, the two retention passes and the `blocked` run state built and tested on branch `m6-d-history-usage-blocked` (migration 000042, waiting for the owner's `db:commit`); the A11 check of the new send channel is done (see the first criterion); the run-history route was built by M6-15 on 2026-12-04 (`/v1/workflows/{id}/runs` and `/runs/{run_id}` in `api/openapi.yaml`, `test/workflow-api.test.ts` green), so nothing of M6-11 is open (verified 2026-12-05) · Depends on: M6-03, M6-06 (built before it) · Migration: yes (000042: DELETE grants, `blocked` state, two age indexes) · Decisions: PADR-051 (`05d` 113-118, 170), 058, PADR-084
@@ -642,7 +648,7 @@ Isolation cases: run facts of B invisible to A. Evidence: `a1-m6-coverage.test.t
 **Built, with the readings it needed:** PADR-084 (`05f` §18, accepted 2026-11-29) records the ages; the action log goes with its run at 13 months, so `tools/checks/db-catalog.ts` moved it from `APPEND_ONLY` to a new `NO_UPDATE` list (owner-approved; mutation case in `a1-tenant-isolation.test.ts`). The run's state changes are the run row itself (state, reason, updated time); step lines are the per-step detail. The `blocked` state replaces `exited` + a `blocked_*` reason for conditions that cannot be judged and for a chain stopped at its depth (owner item 21 retires).
 
 ## M6-12 Notification types as protected system workflows (the cutover controls)
-Status: done (2026-12-05: the tests this line was waiting for are written and green) — built 2026-12-04 on branch `m6-10-tags` (Claude Code), tests the same day: `test/notification-types.test.ts` and `test/notification-types-api.test.ts`, which found and closed five real defects (named under M6-20) (the owner's instruction of
+Status: done (2026-12-05: the tests this line was waiting for are written and green; 2026-12-07: the unknown-outcome staff Task assigned here by M6-06 and M6-10 is built and merged, PR #157, see the end of this task) — built 2026-12-04 on branch `m6-10-tags` (Claude Code), tests the same day: `test/notification-types.test.ts` and `test/notification-types-api.test.ts`, which found and closed five real defects (named under M6-20) (the owner's instruction of
 2026-12-04: build every implementation first, then write the tests in one batch). Built: the five platform types
 (`src/platform/notifications/index.ts`), their API (`routes.ts`), the per-type switch with its start time T, the
 recorded old-sender confirmation, the impact read, the previewed backfill armed once per booking, the duplicate
@@ -659,6 +665,31 @@ Steps: platform-defined types for §5.1 rows 1 to 5, each a protected system wor
 - [x] Rollback lists exactly the bookings whose message fell due while off. Evidence: `test/notification-types.test.ts` > "rollback: switch off, then the list of bookings whose message fell due while it was off": "lists exactly the bookings that fell due while off - not the ones sent before, not the ones due after it was switched on again", with the empty-before and empty-after cases.
 - [x] A Unite-origin reschedule sends one notice; a `rebooked` cancel sends none. Evidence: `test/notification-types.test.ts` > "reschedule notice, cancellation notice and the rebooked case (PADR-046)": "a reschedule sends ONE notice, to the people still booked", "a Unite-style cancel-and-recreate (linked as rebooked) sends NO cancellation", "a cancel that is linked as rebooked before the notice runs sends none either", with the control "the same external cancel with NO replacement does reach the send step after the hold".
 Isolation cases: types, switches, impact and backfill read the tenant only. Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
+
+**2026-12-07: the staff Task after an unknown outcome (branch `m6-12-unknown-outcome-task`, commits 6e0430e,
+0567755 and 201f9cb; MERGED as PR #157, merge commit 6619886).** When a TRANSACTIONAL message attempt moves from
+`pending` to `outcome_unknown` (after the call, on a re-claim, or in the sweep), one staff Task is made in the same
+transaction: an `admin_alert` on the visit's booking, titled "whatsapp message may not have arrived: check with the
+patient", with execution key `message_unknown:<attempt>`, so a re-run makes no second one. The message is never sent
+again (design decision 8 unchanged), and a marketing message makes no Task. This was promised by M6-06 and M6-10 and
+by the old M6 close note, which wrongly said "the visit's staff Task already catches an unknown outcome".
+- [x] One Task on the call path, the re-claim path and the sweep path; none for marketing; none on a re-run; a real
+      `admin_alert` Task on the visit with the check-not-resend title, once per attempt. Evidence:
+      `test/messaging-send.test.ts`, `test/messaging-send-sweep.test.ts`, `test/send-ports-wiring.test.ts`; the send
+      and workflow tests 179 of 179 across 7 files; both mutations run were killed (one of them turns the Task
+      off). Full backend suite on the branch before the merge: 284 files, 4,870 tests passed.
+
+`isolation-auditor` on the branch: **no high, one medium.** The medium (the re-claim path had no test) is FIXED in
+commit 201f9cb: a re-claim test (one Task, no provider call, no second Task or alert on later re-runs), and low L2
+with it (the call path now raises the unknown-outcome operations alert only when it moved the attempt itself, so
+there is no second alert after a re-claim). **Named limits, not fixed:**
+- **L1:** the sweep makes its Tasks in one transaction, so an error from one Task rolls back that sweep batch and its
+  outbox purge until the retry.
+- **L3:** a late receipt or refusal after a re-claim leaves the "may not have arrived" Task open. After a refusal the
+  attempt also gets a second Task, `message_failed`, which disagrees with the first.
+- **L4:** a message with no booking makes a Task with no patient link, the same as the existing `message_failed`
+  Task.
+- **L5:** the Task titles are stored in English, not as codes, following the existing titles.
 
 ## M6-13 Confirm-by-reply (PADR-065)
 Status: done (2026-12-05: its tests are written and green) — built 2026-12-04 on branch `m6-10-tags` (Claude Code), tests the same day: `test/booking-reply.test.ts` (34) (batched, see M6-12). Built:
@@ -821,7 +852,7 @@ restore, a migration, an import and a `parameter_change` start nothing.
 Isolation cases: an event of tenant A starts no run in tenant B. Reviewers: isolation-auditor, independent-reviewer.
 
 ## M6-19 A4 and A2 on product code: the proof re-run
-Status: in progress (Claude Code, 2026-12-04: the table and the re-runs are in `PROOFS.md`; the full `npm run ci` and the independent review are left) · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
+Status: done (2026-12-07: the A4 re-run on `main` and the independent review are both done; **A4 stays PARTIAL**, its open gaps (a), (g) and (i) are named in `docs/status/PROOFS.md` and `docs/status/M6-CLOSE.md`) · Depends on: M6-02 to M6-13, M6-22 (the owner's answer to item 29: the proof re-run cannot pass while production registers no trigger) · Migration: no · Decisions: PADR-051, 073
 Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test table in PROOFS.md for every A4 criterion (`claude/14:46`) and every missing point (a) to (k); A1 re-run for the M6 tables; A3, A5, A11 re-run as regressions; `independent-reviewer` checks each claim against evidence. A4 relabels to "PARTIAL – criteria met except milestone-bound gaps" only if the review agrees; **it is not called PASS while a gap is open** (PADR-073).
 - [x] Every A4 criterion and every point (a) to (k) is NAMED in PROOFS.md with the test that proves it, or named as
       open. Not the same as "every one has a passing test": two are open. Evidence: the criterion-to-test table and
@@ -839,10 +870,19 @@ Steps: `proof-runner` runs A4 five times on product code; a criterion-to-test ta
       clean in Docker ("No breaking changes to report"); and the **browser gate run for the first time on this branch,
       2,178 of 2,182 passed**, its four failures proven to be load by a clean run of the same four files alone
       (292 tests, 292 passed). See the run table in `docs/status/PROOFS.md`.
+- [x] A4 re-run on the code merged 2026-12-07 and checked by a reviewer who did not write it. Evidence: `main` at
+      d5fa789, `npx vitest run test/proofs/a4-workflow.test.ts --maxWorkers=2` five times, 66 of 66 every run; A1, A2,
+      A3 and A5 together 470 of 470; the A11 subset over the M6 suites 572 of 572 (run table in
+      `docs/status/PROOFS.md`); `independent-reviewer` on the M6 close, 2026-12-07 (findings in
+      `docs/status/M6-CLOSE.md` section 2). **A4 stays PARTIAL**: (a) anchors on a date field or an attendee status
+      time, "time relative to a date field", the fast-path exit on a new booking and the "only when field X changed"
+      filter; (g) the owner's at-most-once decision; (i) a staff-confirmed `rebooked` for one seat of a group session
+      that goes on, and a reason on a Unite-cancelled seat. None has a milestone yet, so the label is plain PARTIAL.
 **2026-12-07:** gap (a) is now built for the paths that exist (M6-04b visit conditions, M6-04c the four guards,
-M6-04e the merge hold) and gap (i) by M6-04a; see `docs/status/PROOFS.md`. That does not finish this task: the A4
-re-run on the new code and the independent review are still to do, and A4 stays PARTIAL until they are.
-Reviewers: independent-reviewer.
+M6-04e the merge hold, M6-04d waits and the visit-end anchor, M6-04f the field-changed and overdue triggers) and gap
+(i) by M6-04a; see `docs/status/PROOFS.md`. The CI run on `main` the same day (backend 284 files, 4,867 passed;
+browser 2,178 passed and 6 load failures that each pass alone) is in `docs/status/M6-CLOSE.md` section 5.
+Reviewers: independent-reviewer (ran 2026-12-04 and 2026-12-07).
 
 ## M6-20 Exit demo: section 6 templates and a simulated clinic day on a controllable clock
 Status: done (Claude Code, 2026-12-04; set back to in progress by the independent review the same day, then closed again once H1, H2 and H5 were fixed and the five runs re-proven) · Depends on: M6-14, M6-12, M6-13, M6-09, M6-22 · Migration: no · Decisions: PADR-051, 062, 022
@@ -901,10 +941,10 @@ which is not a column (it is `attempt`), so it threw instead of printing. Both f
 Reviewers: independent-reviewer.
 
 ## M6-21 Exit verification and `/stage-close M6`
-Status: todo · Depends on: M6-19, M6-20, M6-22 · Migration: no
+Status: done (2026-12-07). The privacy scan re-run on a quiet machine passed for app-log, metrics, traces and errors; the postgres channel could not be captured this session (Docker Desktop's log reads were unreliable after its crash) and was last covered 2026-12-05 (`PRIVACY_SCAN_REQUIRE=postgres`), named in `docs/status/M6-CLOSE.md`. The owner's open items were settled on 2026-12-07 by "take the recommended decision" (M6-CLOSE section 4); item 7, the confirmation before the two patient-sending actions, is merged as PR #160. A4 stays PARTIAL with its remaining gaps bound to M9. No `release/M6` yet: `prod` waits for GitHub CI to run again (M6-CLOSE item 9). Earlier status: in progress (2026-12-07: `docs/status/M6-CLOSE.md` rewritten from `main` after the independent review, which said DO NOT CLOSE today; the unknown-outcome staff Task merged as PR #157; waiting only for: a clean re-run of the telemetry privacy scan on a quiet machine (running), and then `node tools/orchestrate/run.ts milestone M6`. No `prod` release: the owner holds `prod` until M1's A2 and A11 decisions are settled) · Depends on: M6-19, M6-20, M6-22 · Migration: no
 Steps: `node tools/orchestrate/run.ts milestone M6`; independent milestone review; `docs/status/M6-CLOSE.md` (readiness table, gaps, owner decisions, the next-stage prompt); status and proof files match git; the owner list: `db:commit` of M6's migrations, PADR-082, the live cutover inputs (item 15), the merge, and the `prod` release under the milestone flow in `AGENTS.md` (`prod` does not exist yet and M1 to M5 were never released, so the first release needs the owner's list in `M1-CLOSE.md`, `M4-CLOSE.md` and `M5-CLOSE.md` settled; deploying to AWS stays the owner's action).
-- [ ] `milestone M6` has no FAIL; no open high or medium finding. Evidence: output.
-- [ ] `STAGE17.md`, `PROOFS.md` and this file match `git log`. Evidence: the diff.
+- [x] `milestone M6` has no FAIL; no open high or medium finding. Evidence: `node tools/orchestrate/run.ts milestone M6`, 2026-12-07.
+- [x] `STAGE17.md`, `PROOFS.md` and this file match `git log`. Evidence: the status commits of 2026-12-07.
 Reviewers: independent-reviewer.
 
 ## Risks

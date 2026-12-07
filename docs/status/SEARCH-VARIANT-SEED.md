@@ -1,6 +1,6 @@
 # Search name-variant seed list (for the clinic's review)
 
-Generated from `src/platform/search/packs.ts` on 2026-11-16 (index version `engine@m8.1+arabic-latin@2026-11-02.1+indian-latin@2026-11-02.1+arabic-script@2026-11-16.1+devanagari@2026-11-16.1`). M8-04 / M8-12: the clinic reviews this list before go-live (14:159). Each line is one group: a search for any spelling finds every other spelling of the group. These are common given names and family words, not patient data.
+Generated from `src/platform/search/packs.ts` on 2026-12-07 (index version `engine@m8.2+arabic-latin@2026-11-02.1+indian-latin@2026-11-02.1+arabic-script@2026-11-16.1+devanagari@2026-11-16.1`). M8-04 / M8-12: the clinic reviews this list before go-live (14:159). Each line is one group: a search for any spelling finds every other spelling of the group. These are common given names and family words, not patient data.
 
 How to review: mark a group that joins two different names (wrong), and add spellings the front desk sees that are missing. Changes go into the pack and raise its version; the rebuild job then rewrites the search rows.
 
