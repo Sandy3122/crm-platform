@@ -137,8 +137,11 @@ export function useWorkflowReport(range: MonthRange) {
 
 /* ---- M7-18: where leads came from (ads), lost leads, what was done and who started it ---- */
 
+/** The ads report: rows plus whether Meta could be asked for the ad names this time. */
+export type AttributionReportData = ReportData<AttributionRowView> & { adNamesUnavailable: boolean };
+
 export function useAttributionReport(range: MonthRange) {
-  return useQuery<ReportData<AttributionRowView> & { adNamesUnavailable: boolean }>({
+  return useQuery<AttributionReportData>({
     queryKey: ['reports', 'attribution', range.from, range.to],
     queryFn: async () => {
       const body = await unwrap(await api().GET('/v1/reports/attribution', { params: { query: range } }));

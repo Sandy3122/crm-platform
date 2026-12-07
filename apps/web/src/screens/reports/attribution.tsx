@@ -10,7 +10,7 @@ import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/com
 import { entityLabel } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
 import { lower, num, t } from '@/records/t';
-import { type ReportData, useAttributionReport } from './data';
+import { type AttributionReportData, useAttributionReport } from './data';
 import { Note, NothingComputed, PendingMark, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
 import { groupByLocation } from './rows';
@@ -27,7 +27,8 @@ const COLUMNS = 7;
 export function AttributionSection({ range }: { range: MonthRange }) {
   const [basis, setBasis] = useState<Basis>('activity');
   const query = useAttributionReport(range);
-  const data: (ReportData<AttributionRowView> & { adNamesUnavailable: boolean }) | undefined = query.data;
+  const data: AttributionReportData | undefined = query.data;
+  const anyName = data?.rows.some((r) => r.adName !== null) === true;
   const noteId = useId();
   return (
     <DashboardSection
@@ -44,10 +45,12 @@ export function AttributionSection({ range }: { range: MonthRange }) {
               'reports.ads.namesUnavailable',
               'Ad names could not be read from Meta just now, so ads are shown by their ids.',
             )
-          : t(
-              'reports.ads.namesNote',
-              'Campaigns and ad sets are shown by their ids. Ads show their name from Meta when it has one.',
-            )}
+          : anyName
+            ? t(
+                'reports.ads.namesNote',
+                'Campaigns and ad sets are shown by their ids. Ads show their name from Meta when it has one.',
+              )
+            : t('reports.ads.idsNote', 'Campaigns, ad sets and ads are shown by their ids.')}
       </Note>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <SegmentedControl
@@ -90,8 +93,11 @@ function AdCell({ id, name }: { id: string | null; name: string | null }) {
   if (id === null || name === null) return <IdCell id={id} />;
   return (
     <td className={TEXT}>
-      <bdi className="block text-[var(--color-ink)]">{name}</bdi>
-      <bdi className="block text-[length:var(--text-xs)] text-[var(--color-muted)]">{id}</bdi>
+      {/* a long name wraps inside a capped width, so the counts stay in view; the whole name is still shown */}
+      <div className="[max-inline-size:var(--container-xs)] [overflow-wrap:anywhere]">
+        <bdi className="block text-[var(--color-ink)]">{name}</bdi>
+        <bdi className="block text-[length:var(--text-xs)] text-[var(--color-muted)]">{id}</bdi>
+      </div>
     </td>
   );
 }
@@ -115,7 +121,7 @@ function AttributionTable({ rows, basis }: { rows: AttributionRowView[]; basis: 
           </TableHead>
           <TableHead scope="col">{t('reports.ads.col.campaign', 'Campaign id')}</TableHead>
           <TableHead scope="col">{t('reports.ads.col.adset', 'Ad set id')}</TableHead>
-          <TableHead scope="col">{t('reports.ads.col.ad', 'Ad id')}</TableHead>
+          <TableHead scope="col">{t('reports.ads.col.ad', 'Ad')}</TableHead>
           <TableHead scope="col" className="text-end">
             {stepWord('enquiries')}
           </TableHead>

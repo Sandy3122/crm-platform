@@ -153,11 +153,11 @@ test.describe('where leads came from (ads)', () => {
     const s = ads(page);
     const table = s.getByRole('table', { name: 'By Location, month of the step, campaign, ad set and ad' });
     await expect(table).toBeVisible();
-    for (const name of ['Month', 'Campaign id', 'Ad set id', 'Ad id', 'Leads', 'Booked', 'Attended']) {
+    for (const name of ['Month', 'Campaign id', 'Ad set id', 'Ad', 'Leads', 'Booked', 'Attended']) {
       await expect(table.getByRole('columnheader', { name, exact: true })).toHaveAttribute('scope', 'col');
     }
     await expect(table.locator('th[scope="rowgroup"]')).toHaveText(['Test Location Marina']);
-    await expect(s.locator('[data-note="ids"]')).toContainText('Ads show their name from Meta when it has one.');
+    await expect(s.locator('[data-note="ids"]')).toContainText('Campaigns, ad sets and ads are shown by their ids.');
     const row = (text: string) => table.getByRole('row').filter({ has: page.getByRole('cell', { name: text, exact: true }) });
     expect(await cells(table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: /^Feb 2030/ }) }))).toEqual([
       'Feb 2030',
