@@ -221,11 +221,16 @@ export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
         return;
       }
     }
+    // an unknown outcome is not a failure: the message may be with the patient, and it is never sent again, so the
+    // Task asks a person to check rather than to resend (one Task per attempt, by its execution key)
+    const unknown = a.reason === 'transactional_outcome_unknown';
     const input = {
       typeCode: ADMIN_ALERT_TASK_TYPE,
-      title: 'whatsapp message failed',
+      title: unknown
+        ? 'whatsapp message may not have arrived: check with the patient'
+        : 'whatsapp message failed',
       locationId: a.locationId,
-      executionKey: `message_failed:${a.attemptId}`,
+      executionKey: `${unknown ? 'message_unknown' : 'message_failed'}:${a.attemptId}`,
     };
     if (a.bookingId !== null) {
       // the Booking is checked before anything is written, so a removed Booking leaves the transaction usable
