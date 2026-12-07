@@ -124,7 +124,7 @@ empty. (This note said the opposite on 2026-12-04; that gap was closed when 0000
 4. Yes, A2 blocks go-live (`05f` §8.1 Risks).
 5. The next free migration slot.
 6. Change `recommended` to `preset` when Biome is next updated.
-7. Built: both actions open the shared confirm dialog, and the §4 list matches the screens (branch `ui-confirm-patient-sends`, merged by its own pull request after the UI review).
+7. Built: both actions open the shared confirm dialog, and the §4 list matches the screens **Merged as PR #160** (UI review: two mediums fixed, re-review clean; 36 of 36 browser tests; bundle 530.15 of 550 kB).
 8. Done: `AGENTS.md` says PADR-090.
 9. Turn GitHub CI on again before the first release. **Checked 2026-12-07: Actions is switched off in the repository settings (`enabled: false`); the last `ci` run was 2026-11-13.** Turning it on is a billing setting, so it is the owner's. **So `prod` stays held until Actions runs `ci` on pull requests again.**
 10. Raise the budget or split a route before the next UI milestone.
