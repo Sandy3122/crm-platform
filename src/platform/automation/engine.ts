@@ -757,6 +757,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    * or event wait, or held a later step. Its deadline is cut to the anchor field as the record holds it now, never
    * lengthened (isolation review of M6-04d, finding 1); a step past it is then dropped and recorded, never sent. A
    * visit moved later is not followed here: the stored, earlier deadline stays (conservative).
+   *
+   * No notice is raised for a step dropped this way. The engine has no staff or owner notice for a dropped step at all
+   * (an `expired` step is a history line and a `dropped` run, the same as A4 (d)); the only "visit moved" notice is
+   * the send path's staff Task when `stepStillValid` answers `visit_moved` for a send already handed to pool a. A
+   * notice for dropped steps would be a new notice code and is left to the task file (re-review of M6-04d, low 3).
    */
   const capToAnchor = async (
     tx: TenantTx,
@@ -812,7 +817,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       select r.*, ${PINNED_DEFINITION} as definition,
              (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
       ${PINNED_FROM}
-      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
+      where r.state = 'waiting' and r.entity_type = 'booking' and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
       order by r.id
       for update of r`.execute(tx.db);
     if (runs.rows.length === 0) return;
@@ -1174,9 +1179,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             const pending = await sql<{ chain_depth: number }>`
               select e.chain_depth from platform.business_event e
                where e.entity_type = ${run.entity_type} and e.entity_id = ${run.entity_id} and e.type = ${step.event}
-                 and e.id > (select s.id from platform.workflow_run_step s
-                              where s.run_id = ${run.id} and s.step_id = ${step.id}
-                                and s.outcome_code = ${WAIT_STARTED})
+                 and exists (
+                   select 1 from platform.workflow_run_step s
+                    where s.run_id = ${run.id} and s.step_id = ${step.id} and s.outcome_code = ${WAIT_STARTED}
+                      and e.id > s.id
+                      -- and before the timeout ended, on the same (database) clock: an event committed after it is
+                      -- late, as the consumer would judge it, even when this timer runs late (re-review, medium 1)
+                      and uuid_extract_timestamp(e.id)
+                          < uuid_extract_timestamp(s.id) + ${step.timeoutMs}::bigint * interval '1 millisecond')
                  and (e.origin <> 'automation' or (${wf.allow_chained} and e.chain_depth <= ${MAX_CHAIN_DEPTH}))
                order by e.id limit 1`.execute(tx.db);
             const arrived = pending.rows[0];
