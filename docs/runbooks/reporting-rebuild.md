@@ -3,6 +3,12 @@
 Numbers on dashboards come from rollups. A change marks a rollup key dirty; one recompute per key refreshes it. A nightly
 rebuild (02:00 UTC, last three months) is the safety net; a full rebuild repairs everything after a restore or migration.
 
+A weekly full rebuild (Sunday 01:00 UTC, every month) repairs changes to months older than the nightly's three (an undone
+attendance, a moved invoice, a long rebook chain), so a manual `all` rebuild is needed only when the numbers cannot wait for
+Sunday. Each tenant has one perpetual item of kind `reporting.weekly_full_rebuild` (pool d, re-armed by itself; the worker
+fills in new tenants every hour). It only queues the normal `all` rebuild; pool (d) runs one item per tenant at a time, so it
+never runs beside the nightly. A week missed while the workers were down is made up once when they return.
+
 ## Alerts
 
 | Event code | Meaning | First look |
