@@ -16,9 +16,11 @@ import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { connectRoute } from '../src/platform/inbound/index.ts';
 import {
+  createGraphLeadAds,
   createSimulatedLeadAds,
   createTenantAdChannel,
   type LeadAdsChannel,
+  tenantHasActivePage,
 } from '../src/platform/leadads/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import {
@@ -117,7 +119,7 @@ beforeAll(async () => {
   await putAttribution(A, '700/800/900222');
   await putAttribution(A, '700/800/900333'); // Meta does not know this one
 
-  lookup = createAdNameLookup({ sourceFor: tenantAdChannel(), clock });
+  lookup = createAdNameLookup({ sourceFor: tenantAdChannel(), connected: tenantHasActivePage, clock });
   api = await startApi(t.db, clock, { reports: { adNames: lookup } });
   const keys = testKeys();
   for (const [label, tn] of [
@@ -173,6 +175,14 @@ describe('platform.rv_field_value: the published custom-field read view', () => 
           type: 'text',
           filterable: true,
         });
+        const born = await createFieldDefinition(tx, clock, perms, actor, {
+          entityType: 'inquiry',
+          permission: null,
+          key: 'born_on',
+          label: 'Born on',
+          type: 'date',
+          filterable: true,
+        });
         const record = uuidv7();
         const option = choice.options[0]?.id as string;
         await sql`insert into platform.field_value_index (entity_type, record_id, field_id, value_text, updated_at)
@@ -182,6 +192,8 @@ describe('platform.rv_field_value: the published custom-field read view', () => 
         );
         await sql`insert into platform.field_value_index (entity_type, record_id, field_id, value_bool, updated_at)
                   values ('inquiry', ${record}, ${yes.id}, true, ${clock.now()})`.execute(tx.db);
+        await sql`insert into platform.field_value_index (entity_type, record_id, field_id, value_date, updated_at)
+                  values ('inquiry', ${record}, ${born.id}, '1990-04-17', ${clock.now()})`.execute(tx.db);
         return { record, option, choice: choice.id, yes: yes.id };
       });
     const a = await seed(A);
@@ -190,11 +202,27 @@ describe('platform.rv_field_value: the published custom-field read view', () => 
       sql<Json>`select * from platform.rv_field_value order by field_type`.execute(tx.db),
     );
     expect(rows.rows.map((r: Json) => r.tenant_id)).toEqual([A.tenantId, A.tenantId]);
-    expect(rows.rows.map((r: Json) => [r.field_type, r.record_id, r.option_id, r.value_bool])).toEqual([
-      ['boolean', a.record, null, true],
-      ['choice', a.record, a.option, null],
+    // what a consumer must check comes with the value: the field's permission and whether it is filterable
+    expect(
+      rows.rows.map((r: Json) => [
+        r.field_type,
+        r.record_id,
+        r.option_id,
+        r.value_bool,
+        r.permission,
+        r.filterable,
+        r.status,
+        r.classification,
+      ]),
+    ).toEqual([
+      ['boolean', a.record, null, true, 'record_access', true, 'active', 'normal'],
+      ['choice', a.record, a.option, null, 'record_access', true, 'active', 'normal'],
     ]);
+    for (const col of ['value_date', 'value_number', 'value_ts'])
+      expect(rows.rows[0]).not.toHaveProperty(col);
+    // neither free text nor a date (a date of birth is personal data) is published
     expect(JSON.stringify(rows.rows)).not.toContain('synthetic free text');
+    expect(JSON.stringify(rows.rows)).not.toContain('1990');
     expect(JSON.stringify(rows.rows)).not.toContain(b.record);
     // no tenant context: a tenant table answers nothing, so the view does too
     const none = await t.db.withPlatform((tx) =>
@@ -258,7 +286,7 @@ describe('ad names from Meta at read time', () => {
     expect(simA.controls.calls()).toBe(before);
   });
 
-  it('a Meta failure still answers 200 with ids, says names are unavailable, and carries no ETag', async () => {
+  it('a Meta failure answers 200 with ids and no ETag, then Meta is not asked again during the pause', async () => {
     lookup.forgetTenant(A.tenantId);
     simA.controls.failAll('unavailable');
     try {
@@ -273,19 +301,64 @@ describe('ad names from Meta at read time', () => {
     } finally {
       simA.controls.failAll(null);
     }
-    // the failure was not cached: the next read names the ads again
+    // within the pause the tenant's reads do not ask Meta at all (page views must not eat the lead-intake budget)
+    const before = simA.controls.calls();
+    const paused = await (await get('a')).json();
+    expect(paused.ad_names_unavailable).toBe(true);
+    expect(simA.controls.calls()).toBe(before);
+    // tenant B is not paused by A's failure
+    expect(nameOf(await (await get('b')).json(), '900111')).toBe('Synthetic tenant B ad');
+    // after the pause the next read names the ads again
+    clock.advance(91_000);
     expect(nameOf(await (await get('a')).json(), '900111')).toBe('Synthetic spring whitening');
   });
 
   it('a slow Meta is not waited for past the deadline', async () => {
+    const seen: (Date | undefined)[] = [];
     const slow = createAdNameLookup({
       clock,
       deadlineMs: 50,
-      sourceFor: async () => ({ adNames: () => new Promise<Map<string, string>>(() => undefined) }),
+      connected: async () => true,
+      sourceFor: async () => ({
+        adNames: (_ids, o) => {
+          seen.push(o?.deadline);
+          return new Promise<Map<string, string>>(() => undefined);
+        },
+      }),
     });
     const started = Date.now();
     const out = await slow(A.tenantId, ['900111']);
     expect(out).toEqual({ names: new Map(), unavailable: true });
     expect(Date.now() - started).toBeLessThan(2_000);
+    // the deadline is handed to Meta's client, so its request stops too
+    expect(seen[0]?.getTime()).toBe(clock.now().getTime() + 50);
+  });
+
+  it('Graph: a refused multi-id read falls back to one call per id; a provider-wide failure does not', async () => {
+    const urls: string[] = [];
+    const answer = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const graph = (batchStatus: number) =>
+      createGraphLeadAds({
+        version: 'v27.0',
+        appId: '7770001',
+        clock,
+        token: async () => 'EAAsynthetic-names-token-0001',
+        fetch: (async (input: URL | string) => {
+          const url = new URL(String(input));
+          urls.push(url.pathname + url.search);
+          if (url.searchParams.has('ids'))
+            return answer(batchStatus, { error: { code: batchStatus === 500 ? 2 : 100 } });
+          if (url.pathname.endsWith('/900111'))
+            return answer(200, { id: '900111', name: 'Synthetic one by one' });
+          return answer(400, { error: { code: 100, error_subcode: 33 } }); // not ours
+        }) as typeof fetch,
+      });
+    const names = await graph(400).adNames(['900111', '900999']);
+    expect([...names]).toEqual([['900111', 'Synthetic one by one']]);
+    expect(urls.filter((u) => !u.includes('ids='))).toHaveLength(2);
+    urls.length = 0;
+    await expect(graph(500).adNames(['900111', '900999'])).rejects.toMatchObject({ code: 'unavailable' });
+    expect(urls).toHaveLength(1); // no per-id retry when Meta itself is down
   });
 });
