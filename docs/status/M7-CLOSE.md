@@ -81,7 +81,7 @@ Named gaps:
 
 **Decided 2026-12-07 (the owner: "take the recommended decision")**
 
-1. Weekly: work kind `reporting.weekly_full_rebuild`, Sunday 01:00 UTC per tenant, queuing the normal `all` rebuild (branch `m7-weekly-full-rebuild`). A6 gap (e) closes when it is merged.
+1. Weekly: work kind `reporting.weekly_full_rebuild`, Sunday 01:00 UTC per tenant, queuing the normal `all` rebuild. **Merged as PR #159**: an older month that went wrong is now repaired within a week without a manual rebuild.
 2. Accepted as built (`05f` §19.1 note on point 3c).
 3. Done: the heading reads ACCEPTED 2026-11-30.
 4-6. No action, as recommended.
