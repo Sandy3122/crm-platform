@@ -12,6 +12,7 @@ export {
   type DealQuery,
   type DealRecord,
   dealErasureHook,
+  dealFieldValues,
   dealMergeMover,
   getDeal,
   listDeals,
