@@ -370,6 +370,8 @@ export async function evaluateCondition(
     return { blocked: 'blocked_unknown_field' };
   }
   if (!def.filterable && !def.unique) return { blocked: 'blocked_unknown_field' }; // no index row ever exists
+  // switched on, rows still being rebuilt (M7-12b): a missing row may be a value not yet copied, never "empty"
+  if (!def.indexReady) return { blocked: 'blocked_index_building' };
   if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) return { blocked: 'blocked_unknown_operator' };
   // An erased record has no index rows left (erasure clears them), which would read as "empty": `is_empty` and `neq` would
   // come out true for the erased person. The erasure ledger (ids only) says so; stop instead of deciding on nothing.

@@ -15,6 +15,7 @@ import type { Clock } from '../../platform/clock/index.ts';
 import { sql } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import {
+  assertIndexReady,
   breakdownFieldIndex,
   catalogueFor,
   catalogueId,
@@ -563,6 +564,7 @@ export function registerInquiryRoutes(
           if (def?.entityType !== 'inquiry') throw new ProblemError('not_found');
           catalogue.assertFilterable(grants, [catalogueId(def)]); // 403 filter_not_permitted first (PADR-036)
           assertListFilterable(def); // then: is this field's type even a list filter at all (PADR-053:297)
+          assertIndexReady(def); // then: its index rows still being rebuilt is a refusal, never a short list (M7-12b)
           // boolean and choice have no ordering: gte/lte on either is a shape error, not a query the index can run
           if ((def.type === 'boolean' || def.type === 'choice') && ops.some((op) => op !== 'eq'))
             throw new ProblemError('bad_request');
@@ -830,8 +832,8 @@ export function registerInquiryRoutes(
             recordIds: ids,
           });
           if (b.kind === 'omitted') return answer(none);
-          if (b.kind === 'not_filterable' || b.kind === 'unsupported_type')
-            return bad('field_id', b.kind === 'not_filterable' ? 'not_filterable' : 'unsupported_type');
+          if (b.kind === 'not_filterable' || b.kind === 'unsupported_type' || b.kind === 'index_building')
+            return bad('field_id', b.kind === 'unsupported_type' ? 'unsupported_type' : b.kind);
           const labels = new Map(b.def.options.map((o) => [o.id, o]));
           return answer({
             data_as_of: asOf,

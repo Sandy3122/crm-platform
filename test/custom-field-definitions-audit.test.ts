@@ -19,6 +19,7 @@
 import { readFileSync } from 'node:fs';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { registerFieldIndexBackfill } from '../src/app/field-index.ts';
 import { registerContactPermissions, registerContactRoutes } from '../src/modules/contact/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
@@ -115,6 +116,8 @@ beforeAll(async () => {
   keys = testKeys();
   registry.register(idempotencyExpireKind(clock, () => registry));
   registry.register(feedSequencerKind(clock, () => registry));
+  // switching filterable on enqueues the field's index backfill (M7-12b)
+  registerFieldIndexBackfill(registry);
   api = await startApi(t.db, clock, {
     registry,
     permissions,

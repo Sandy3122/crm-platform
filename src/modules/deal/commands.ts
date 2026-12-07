@@ -507,6 +507,14 @@ export const dealMergeMover: MergeMover = async (c, m) => {
     ...cleaned.rows.map((r) => r.deal_id),
   ]);
   if (touched.size > 0) {
+    // locked in id order before the multi-row update, the order the field-index backfill reads Deals in (M7-12b)
+    await c.tx.db
+      .selectFrom('deal.deal')
+      .select('id')
+      .where('id', 'in', [...touched])
+      .orderBy('id')
+      .forUpdate()
+      .execute();
     const bumped = await c.tx.db
       .updateTable('deal.deal')
       .set((eb) => ({ version: eb('version', '+', 1), updated_at: c.clock.now() }))
@@ -541,6 +549,14 @@ export const dealErasureHook: ErasureHook = async (c, e) => {
     .execute();
   const touched = new Set(gone.map((r) => r.deal_id));
   if (touched.size > 0) {
+    // locked in id order before the multi-row update, the order the field-index backfill reads Deals in (M7-12b)
+    await c.tx.db
+      .selectFrom('deal.deal')
+      .select('id')
+      .where('id', 'in', [...touched])
+      .orderBy('id')
+      .forUpdate()
+      .execute();
     const bumped = await c.tx.db
       .updateTable('deal.deal')
       .set((eb) => ({ version: eb('version', '+', 1), updated_at: c.clock.now() }))
@@ -559,3 +575,20 @@ export const dealErasureHook: ErasureHook = async (c, e) => {
   }
   return { deal_parties: gone.length };
 };
+
+/**
+ * Stored custom values for the field-index backfill (M7-12b): the Deals, closed ones too (their rows stay) holding a
+ * value for one custom field, ids after `after` ascending, locked FOR SHARE (a write in flight is waited for and its
+ * new value read). The platform's backfill reads stored values only through this; it never reads this module's table.
+ */
+export async function dealFieldValues(
+  tx: TenantTx,
+  q: { fieldId: string; after: string | null; limit: number },
+): Promise<{ id: string; values: unknown }[]> {
+  let query = tx.db
+    .selectFrom('deal.deal')
+    .select(['id', 'custom_values as values'])
+    .where(sql<boolean>`custom_values ? ${q.fieldId}`);
+  if (q.after !== null) query = query.where('id', '>', q.after);
+  return query.orderBy('id').limit(q.limit).forShare().execute();
+}

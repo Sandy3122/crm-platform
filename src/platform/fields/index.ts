@@ -17,6 +17,7 @@ import {
   type Grants,
   type PermissionCatalogue,
 } from '../policy/index.ts';
+import { enqueue, type WorkRegistry } from '../work/index.ts';
 
 export type FieldType = FieldDef['type'];
 export type FieldStatus = 'active' | 'archived' | 'purged';
@@ -53,6 +54,29 @@ export interface FieldDefinition {
   externalOwner: string | null;
   status: FieldStatus;
   version: number;
+  /**
+   * false while the typed index of this field is being rebuilt after `filterable` was switched on (M7-12b): until then
+   * a reader that depends on the index (a workflow condition, a list filter, a breakdown) answers "not ready", never
+   * "empty". Always true for a field that is not indexed.
+   */
+  indexReady: boolean;
+}
+
+/**
+ * The work kind that rebuilds one field's index rows from the stored values (M7-12b; declared in ./backfill.ts). The
+ * name lives here so switching `filterable` on can enqueue it in the same transaction without a circular import.
+ */
+export const FIELD_INDEX_BACKFILL_KIND = 'platform.field_index_backfill';
+/** ordering key of the backfill: one item at a time per field (work items are tenant rows, so per tenant too) */
+export const backfillKey = (fieldId: string) => `field_index_backfill:${fieldId}`;
+/**
+ * Where "the index of this field is being rebuilt" is recorded without a new column: a reserved key in the
+ * definition's own `validation` jsonb (crm_app may update that column; the API never shows it). Present = building,
+ * with the id of the last record done (`after`); absent = ready. Read and written only in this module.
+ */
+export const INDEX_BUILD_KEY = '_index_build';
+export interface IndexBuild {
+  after: string | null;
 }
 
 /**
@@ -120,6 +144,12 @@ interface Row {
   version: number;
 }
 
+/** the stored validation without the reserved build marker, and the marker itself */
+function splitValidation(raw: unknown): { validation: FieldValidation; build: IndexBuild | undefined } {
+  const { [INDEX_BUILD_KEY]: build, ...validation } = (raw ?? {}) as Record<string, unknown>;
+  return { validation: validation as FieldValidation, build: build as IndexBuild | undefined };
+}
+
 const toDef = (r: Row): FieldDefinition => ({
   id: r.id,
   entityType: r.entity_type,
@@ -128,7 +158,7 @@ const toDef = (r: Row): FieldDefinition => ({
   type: r.field_type,
   required: r.required,
   options: r.options as FieldOption[],
-  validation: r.validation as FieldValidation,
+  validation: splitValidation(r.validation).validation,
   filterable: r.filterable,
   unique: r.is_unique,
   searchable: r.searchable,
@@ -138,6 +168,7 @@ const toDef = (r: Row): FieldDefinition => ({
   externalOwner: r.external_owner,
   status: r.status,
   version: r.version,
+  indexReady: splitValidation(r.validation).build === undefined,
 });
 
 export interface NewFieldDefinition {
@@ -287,9 +318,21 @@ export async function updateFieldDefinition(
   actor: Actor,
   id: string,
   change: FieldDefinitionChange,
+  /** needed to switch `filterable` on: the backfill of the field's index rows is enqueued in this transaction */
+  opts: { registry?: WorkRegistry } = {},
 ): Promise<FieldDefinition> {
+  if (!isUuid(id)) throw new ProblemError('not_found');
+  // the definition's row lock first: a flag change waits for writers holding the definition (applyFieldValues takes a
+  // key-share lock) and for a running backfill batch (a share lock), so neither can straddle the switch
+  const locked = await tx.db
+    .selectFrom('platform.field_definition')
+    .select(['validation'])
+    .where('id', '=', id)
+    .where('status', '!=', 'purged')
+    .forUpdate()
+    .executeTakeFirst();
   const cur = await getFieldDefinition(tx, id);
-  if (!cur) throw new ProblemError('not_found');
+  if (!cur || !locked) throw new ProblemError('not_found');
   if (cur.status !== 'active') throw new FieldRejected('field_archived', id);
   let options = cur.options;
   if (change.addOptions || change.retireOptionIds) {
@@ -312,14 +355,43 @@ export async function updateFieldDefinition(
   if (cur.type === 'choice' && (change.required ?? cur.required) && !options.some((o) => !o.retired)) bad(id);
   if ((change.validation?.maxLength ?? 0) > MAX_TEXT_LENGTH) bad(id);
   if (change.searchable && cur.type !== 'text') bad(id);
+  // M7-12b: the typed index follows the flag. `is_unique` never changes after creation, so only `filterable` can turn
+  // the index on or off; a unique field keeps its rows either way.
+  const filterable = change.filterable ?? cur.filterable;
+  const wasIndexed = cur.filterable || cur.unique;
+  const nowIndexed = filterable || cur.unique;
+  let build = splitValidation(locked.validation).build;
+  if (wasIndexed !== nowIndexed) {
+    // OFF: the rows go now, so a later ON can never find an outdated one. ON: nothing should be there, but a row left
+    // by any earlier path is removed too, so the backfill is the only writer of what was stored before the switch.
+    await tx.db.deleteFrom('platform.field_value_index').where('field_id', '=', id).execute();
+    build = nowIndexed ? { after: null } : undefined;
+    if (nowIndexed) {
+      if (!opts.registry) throw new Error('switching filterable on needs the work registry (index backfill)');
+      await enqueue(tx, opts.registry, clock, {
+        kind: FIELD_INDEX_BACKFILL_KIND,
+        refType: 'field_definition',
+        refId: id,
+        // no dedupe key: a batch reschedules its own item back to `ready`, which a waiting twin would collide with. A
+        // second item for the same field is cheap instead: it waits behind the first (ordering key) and finds the
+        // marker gone, or carries on from its cursor
+        orderingKey: backfillKey(id),
+        correlationId: actor.correlationId,
+      });
+    }
+  }
+  const validation = {
+    ...(change.validation ?? cur.validation),
+    ...(build === undefined ? {} : { [INDEX_BUILD_KEY]: build }),
+  };
   await tx.db
     .updateTable('platform.field_definition')
     .set({
       label: change.label ?? cur.label,
       required: change.required ?? cur.required,
-      filterable: change.filterable ?? cur.filterable,
+      filterable,
       searchable: change.searchable ?? cur.searchable,
-      validation: JSON.stringify(change.validation ?? cur.validation) as never,
+      validation: JSON.stringify(validation) as never,
       options: JSON.stringify(options) as never,
       version: cur.version + 1,
       updated_at: clock.now(),
@@ -466,6 +538,19 @@ export interface ApplyFieldValues {
  * in the same transaction. Order of checks: unknown or other-tenant id, visibility, archived, external owner, value.
  */
 export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFieldValues): Promise<Json> {
+  // M7-12b: hold the changed definitions (key share: writers never wait for each other) while reading them, so a
+  // `filterable` switch waits for this write to commit and the backfill that follows sees its stored value, or this
+  // write sees the switch and writes its own index row. Without it a write that read "not filterable" could commit
+  // after the backfill passed its record: an index row missing for good.
+  const changedIds = Object.keys(req.changes).filter(isUuid);
+  if (changedIds.length > 0) {
+    await tx.db
+      .selectFrom('platform.field_definition')
+      .select('id')
+      .where('id', 'in', changedIds)
+      .forKeyShare()
+      .execute();
+  }
   const defs = new Map((await listFieldDefinitions(tx, req.entityType)).map((d) => [d.id, d]));
   const unknown = Object.keys(req.changes).filter((id) => !defs.has(id));
   if (unknown.length > 0) throw new FieldRejected('unknown_field', unknown[0]);
@@ -623,6 +708,8 @@ export type FieldBreakdown =
   /** a missing, other-tenant, wrong-entity or unreadable field: all four answer alike, so the answer never says which */
   | { kind: 'omitted' }
   | { kind: 'not_filterable' }
+  /** filterable, but its index rows are still being rebuilt (M7-12b): counting now would read missing values as empty */
+  | { kind: 'index_building' }
   | { kind: 'unsupported_type'; type: FieldType }
   | {
       kind: 'counts';
@@ -655,6 +742,7 @@ export async function breakdownFieldIndex(
   if (def.permission !== null && !q.grants.has(def.permission)) return { kind: 'omitted' };
   if (!def.filterable) return { kind: 'not_filterable' };
   if (def.type !== 'choice' && def.type !== 'boolean') return { kind: 'unsupported_type', type: def.type };
+  if (!def.indexReady) return { kind: 'index_building' };
   const recordIds = q.recordIds.filter(isUuid);
   if (recordIds.length === 0) return { kind: 'counts', def, counts: [], withValue: 0 };
   // the published custom-field read view (PADR-034, PADR-085 point 6), never the index table or raw JSONB
@@ -667,6 +755,15 @@ export async function breakdownFieldIndex(
     .filter((r) => r.value !== null)
     .map((r) => ({ value: r.value as string | boolean, count: r.n }));
   return { kind: 'counts', def, counts, withValue: counts.reduce((n, c) => n + c.count, 0) };
+}
+
+/**
+ * A filter on a field whose index rows are still being rebuilt (M7-12b) answers 400 with errors[] code
+ * `index_building` (no new Problem code): never a list that silently leaves out the records not yet indexed.
+ */
+export function assertIndexReady(def: Pick<FieldDefinition, 'indexReady'>): void {
+  if (!def.indexReady)
+    throw new ProblemError('bad_request', { errors: [{ field: 'field_id', code: 'index_building' }] });
 }
 
 /**
@@ -688,6 +785,7 @@ export async function queryFieldIndex(
   q.catalogue.assertFilterable(q.grants, [cid]);
   if (q.sort) q.catalogue.assertSortable(q.grants, [cid]);
   if (!def.filterable) throw new ProblemError('bad_request');
+  assertIndexReady(def);
   const recordIds = q.recordIds?.filter(isUuid);
   if (recordIds && recordIds.length === 0) return [];
   const col = COLUMN[def.type];

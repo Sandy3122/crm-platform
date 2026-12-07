@@ -873,3 +873,22 @@ export async function listContactPointsFor(
   }
   return out;
 }
+
+/**
+ * Stored custom values for the field-index backfill (M7-12b): the live Contacts (a merged or erased one has no index
+ * rows) holding a value for one custom field, ids after `after` ascending, locked FOR SHARE (a write in flight is
+ * waited for and its new value read). The platform's backfill reads stored values only through this; it never reads
+ * this module's table.
+ */
+export async function contactFieldValues(
+  tx: TenantTx,
+  q: { fieldId: string; after: string | null; limit: number },
+): Promise<{ id: string; values: unknown }[]> {
+  let query = tx.db
+    .selectFrom('contact.contact')
+    .select(['id', 'custom_values as values'])
+    .where(sql<boolean>`custom_values ? ${q.fieldId}`)
+    .where('status', '=', 'active');
+  if (q.after !== null) query = query.where('id', '>', q.after);
+  return query.orderBy('id').limit(q.limit).forShare().execute();
+}
