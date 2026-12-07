@@ -15,9 +15,9 @@ import {
   proposeMerge,
   updateContact,
 } from '../src/modules/contact/index.ts';
-import { cancelBooking, createBooking } from '../src/platform/booking/index.ts';
 import { completeTask, createTask, createTaskAction, type TaskCtx } from '../src/modules/task/index.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
+import { cancelBooking, createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { type Config, loadConfig } from '../src/platform/config/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
