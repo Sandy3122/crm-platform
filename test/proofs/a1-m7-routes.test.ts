@@ -562,12 +562,19 @@ describe('A1, M7 report routes: the cross-tenant ones', () => {
     // tenant B's reader asks for A's field: the same answer as a field that does not exist, and none of A's data
     const bAsksA = await ask(bothTenants.cookieB, FIELD.a);
     expect(JSON.parse(bAsksA)).toMatchObject(omitted);
+    expect(mask(bAsksA), "A's field answers B byte for byte like an unknown field").toBe(
+      mask(await ask(bothTenants.cookieB, uuidv7())),
+    );
     expect(bAsksA).not.toContain(A_DIMENSION);
     expect(bAsksA).not.toContain(A.tenantId);
     // and the other way round
     const aAsksB = await ask(readerA, FIELD.b);
     expect(JSON.parse(aAsksB)).toMatchObject(omitted);
+    expect(mask(aAsksB), "B's field answers A byte for byte like an unknown field").toBe(
+      mask(await ask(readerA, uuidv7())),
+    );
     expect(aAsksB).not.toContain(B_DIMENSION);
+    expect(aAsksB).not.toContain(B.tenantId);
     // the control: B counts its own field, so the two answers above are scoped and not simply broken
     const own = JSON.parse(await ask(bothTenants.cookieB, FIELD.b)) as Json;
     expect(own.omitted).toBe(false);
