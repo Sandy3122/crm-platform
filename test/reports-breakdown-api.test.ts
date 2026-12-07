@@ -379,6 +379,25 @@ describe('GET /v1/reports/breakdown/inquiries', () => {
     expect(await breakdownAudit(membershipOf(noHold))).toEqual([]);
   });
 
+  it('writes no audit row for a holder whose field is omitted or refused (a row would show a hidden field exists)', async () => {
+    // holds retention_hold.view but not health_data.view: the health field and an unknown one are omitted
+    const holderBlind = await member(A.tenantId, [
+      ...CONTACTS,
+      'inquiries.view',
+      'reports.view',
+      'retention_hold.view',
+    ]);
+    expect((await breakdown(holderBlind, severity.id)).omitted).toBe(true);
+    expect((await breakdown(holderBlind, uuidv7())).omitted).toBe(true);
+    // a holder who may read everything, asking for a field that is not filterable or not a choice: 400, no row
+    const holder = await member(A.tenantId, [...AUDIENCE, 'retention_hold.view']);
+    for (const id of [plainChoice, freeNote]) {
+      expect((await get(holder, `/v1/reports/breakdown/inquiries?field_id=${id}&${RANGE}`)).status).toBe(400);
+    }
+    expect(await breakdownAudit(membershipOf(holderBlind))).toEqual([]);
+    expect(await breakdownAudit(membershipOf(holder))).toEqual([]);
+  });
+
   it('covers only the Locations the viewer may report on and open', async () => {
     // the field is a health field: its permission is the tenant's; the Location rights are for the second Location only
     const loc2Only = await member(A.tenantId, ['health_data.view']);
