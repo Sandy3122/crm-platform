@@ -261,9 +261,13 @@ const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
 const GUARDS = BUILT_IN_GUARDS;
 const ANCHORS: readonly string[] = ['booking.starts_at', 'booking.ends_at'] satisfies Anchor[];
-/** A fixed wait and an event wait's timeout: at least a minute, at most a year (the longest anchored offset). */
+/**
+ * A fixed wait and an event wait's timeout: at least a minute, at most 60 days. Well inside the 90 days a run's step
+ * lines are kept (`STEP_RETENTION_DAYS`), so the `wait_started` line an event is ordered against always exists while
+ * the run waits (isolation review of M6-04d, finding 2).
+ */
 const MIN_WAIT_MS = 60_000;
-const MAX_WAIT_MS = 365 * DAY;
+const MAX_WAIT_MS = 60 * DAY;
 const WAIT_ON_TIMEOUT: readonly string[] = ['continue', 'exit'];
 /** The history line written when a run reaches an event wait; its database-made id orders it against events. */
 const WAIT_STARTED = 'wait_started';
@@ -748,6 +752,29 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   };
 
   /**
+   * A run past the last anchored wait before step `i`, where that wait ends at or before its anchor (a reminder before
+   * a visit), is useless once the visit has started - also when the visit moved EARLIER while the run sat in a fixed
+   * or event wait, or held a later step. Its deadline is cut to the anchor field as the record holds it now, never
+   * lengthened (isolation review of M6-04d, finding 1); a step past it is then dropped and recorded, never sent. A
+   * visit moved later is not followed here: the stored, earlier deadline stays (conservative).
+   */
+  const capToAnchor = async (
+    tx: TenantTx,
+    run: { id: string; entity_id: string },
+    steps: readonly Step[],
+    i: number,
+    booking?: { startsAt: Date; endsAt: Date },
+  ): Promise<void> => {
+    let last: Step | undefined;
+    for (let k = i - 1; k >= 0 && last === undefined; k--)
+      if (steps[k]?.type === 'wait_anchor') last = steps[k];
+    if (last?.type !== 'wait_anchor' || last.offsetMs > 0) return;
+    const visit = anchorField(booking ?? (await bookingOf(tx, run.entity_id)), last.anchor);
+    await sql`update platform.workflow_run set deadline = ${visit}
+               where id = ${run.id} and (deadline is null or deadline > ${visit})`.execute(tx.db);
+  };
+
+  /**
    * The run's PINNED definition (M6-03), for the consumer's reads: the version row, or the live row when the run is
    * pinned to the live version and no version row exists (a workflow published before M6-03, as in the timer). A run
    * pinned to an older version with no row is left to the timer, which dead-letters it.
@@ -785,15 +812,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       select r.*, ${PINNED_DEFINITION} as definition,
              (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
       ${PINNED_FROM}
-      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.anchor_value is not null and ${PINNED_OK}
+      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
       order by r.id
       for update of r`.execute(tx.db);
     if (runs.rows.length === 0) return;
     const booking = await bookingOf(tx, ev.entity_id);
     for (const run of runs.rows) {
       const step = run.definition.steps[run.step_index];
-      // only an anchored wait follows the record; a fixed or event wait counts from when it was reached
-      if (step?.type !== 'wait_anchor') continue;
+      // A fixed or event wait (or a held step after one) counts from when it was reached and does not follow the
+      // record; but a visit moved EARLIER still cuts the deadline of a run past a reminder before it.
+      if (step?.type !== 'wait_anchor') {
+        await capToAnchor(tx, run, run.definition.steps, run.step_index, booking);
+        continue;
+      }
+      if (run.anchor_value === null) continue; // not reached yet: the timer reads the record when it gets there
       const anchor = anchorField(booking, step.anchor);
       const due = new Date(anchor.getTime() + step.offsetMs);
       await sql`update platform.workflow_run set anchor_value = ${anchor},
@@ -836,8 +868,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       if (after.rows.length === 0) continue; // an event from before the step was reached
       await recordStep(tx, run.id, step.id, 'event_received');
       // the step is passed in this transaction: a second event, or the timer, finds the run on the next step
+      // an automation-made event carries its chain on: what the run does next is one link deeper than it
       await sql`update platform.workflow_run set step_index = ${run.step_index + 1}, anchor_value = null,
-                updated_at = ${now} where id = ${run.id}`.execute(tx.db);
+                chain_depth = greatest(chain_depth, ${ev.chain_depth}), updated_at = ${now}
+                where id = ${run.id}`.execute(tx.db);
       await moveTimer(tx, run.id, now, ev.correlation_id);
     }
   }
@@ -1132,6 +1166,31 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               await recordStep(tx, run.id, step.id, 'wait_over');
               continue;
             }
+            // Before giving up: an event that committed after the step was reached but has not been consumed yet
+            // (consumer lag; or an id made at insert, before a commit that landed around the step) is the event path,
+            // not a timeout (isolation review of M6-04d, finding 3). Same record, same origin and chain rule as the
+            // consumer; the window starts at the `wait_started` line. It is dated at the wait's start, the earliest it
+            // can have arrived, so a later step's own `drop_after` is never lengthened by the lag.
+            const pending = await sql<{ chain_depth: number }>`
+              select e.chain_depth from platform.business_event e
+               where e.entity_type = ${run.entity_type} and e.entity_id = ${run.entity_id} and e.type = ${step.event}
+                 and e.id > (select s.id from platform.workflow_run_step s
+                              where s.run_id = ${run.id} and s.step_id = ${step.id}
+                                and s.outcome_code = ${WAIT_STARTED})
+                 and (e.origin <> 'automation' or (${wf.allow_chained} and e.chain_depth <= ${MAX_CHAIN_DEPTH}))
+               order by e.id limit 1`.execute(tx.db);
+            const arrived = pending.rows[0];
+            if (arrived) {
+              await recordStep(tx, run.id, step.id, 'event_received', start);
+              run.chain_depth = Math.max(run.chain_depth, arrived.chain_depth);
+              await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null,
+                        chain_depth = ${run.chain_depth}, updated_at = ${now} where id = ${run.id}`.execute(
+                tx.db,
+              );
+              anchor = null;
+              dueAt = start;
+              continue;
+            }
             // the event did not come in time (it would have moved the run past this step under the same row lock)
             await recordStep(tx, run.id, step.id, 'wait_timeout', end);
             if (step.onTimeout === 'exit') {
@@ -1206,6 +1265,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             });
             return done();
           }
+          // a visit moved earlier while the run waited (or held this step) is followed before the deadline is read
+          if (run.entity_type === 'booking') await capToAnchor(tx, run, steps, i);
           const runDeadline = (
             await sql<{ deadline: Date | null }>`
             select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
