@@ -484,47 +484,71 @@ export async function confirmMerge(
   return (await getMergeRequest(c.tx, req.id)) as MergeRequest;
 }
 
+interface GuardedContact {
+  status: string;
+  merged_into: string | null;
+  open: boolean;
+}
+
+/**
+ * The Contacts a run's record concerns, with their state: `null` when the record (or one of its Contacts) is missing
+ * or of an unknown type, so the caller fails closed (PADR-019).
+ */
+async function contactsOfRecord(
+  tx: TenantTx,
+  entity: { type: string; id: string },
+): Promise<{ ids: string[]; rows: GuardedContact[] } | null> {
+  let ids: string[];
+  if (entity.type === 'contact') ids = [entity.id];
+  else if (entity.type === 'inquiry') {
+    // the Inquiry's Contact (the `inquiry_created` trigger declares this guard); a missing Inquiry fails closed
+    const r = await sql<{ contact_id: string }>`
+      select contact_id from inquiry.inquiry where id = ${entity.id}`.execute(tx.db);
+    if (r.rows.length === 0) return null;
+    ids = r.rows.map((x) => x.contact_id);
+  } else if (entity.type === 'booking') {
+    const r = await tx.db
+      .selectFrom('platform.booking_attendee')
+      .select('contact_id')
+      .where('booking_id', '=', entity.id)
+      .execute();
+    ids = r.map((x) => x.contact_id);
+  } else return null;
+  if (ids.length === 0) return { ids, rows: [] };
+  const rows = await sql<GuardedContact>`
+    select k.status, k.merged_into,
+           exists (select 1 from contact.merge_request m
+                    where m.status = 'proposed' and (m.loser_id = k.id or m.survivor_id = k.id)) as open
+      from contact.contact k where k.id = any(${ids}::uuid[])`.execute(tx.db);
+  // a missing Contact is an error, not "nothing to check" (PADR-019): fail closed
+  if (rows.rows.length < new Set(ids).size) return null;
+  return { ids, rows: rows.rows };
+}
+
 /**
  * The automation guard "no merge in progress" (A4 (a); TASKS-S17 430): a step does not act on a Contact that has
  * an open merge proposal or is no longer active. For a booking run it checks every attendee. Unknown record types
- * fail closed.
+ * fail closed. `waitFor` tells the engine whether the failure is only an open proposal (the run waits) or final (a
+ * Contact already merged away or no longer active: the run exits at once).
  */
 export function registerContactGuards(automation: AutomationRegistry): AutomationRegistry {
+  // a Contact still usable here: active, or a merged attendee whose survivor is on the same booking (the same
+  // person, already there)
+  const usable = (k: GuardedContact, entity: { type: string }, ids: string[]) =>
+    k.status === 'active' ||
+    (k.status === 'merged' && entity.type === 'booking' && ids.includes(k.merged_into ?? ''));
   return automation.registerGuard({
     name: 'contact_not_merging',
     module: 'contacts',
     async check(tx, entity) {
-      let ids: string[];
-      if (entity.type === 'contact') ids = [entity.id];
-      else if (entity.type === 'inquiry') {
-        // the Inquiry's Contact (the `inquiry_created` trigger declares this guard); a missing Inquiry fails closed
-        const r = await sql<{ contact_id: string }>`
-          select contact_id from inquiry.inquiry where id = ${entity.id}`.execute(tx.db);
-        if (r.rows.length === 0) return false;
-        ids = r.rows.map((x) => x.contact_id);
-      } else if (entity.type === 'booking') {
-        const r = await tx.db
-          .selectFrom('platform.booking_attendee')
-          .select('contact_id')
-          .where('booking_id', '=', entity.id)
-          .execute();
-        ids = r.map((x) => x.contact_id);
-      } else return false;
-      if (ids.length === 0) return true;
-      const rows = await sql<{ id: string; status: string; merged_into: string | null; open: boolean }>`
-        select k.id, k.status, k.merged_into,
-               exists (select 1 from contact.merge_request m
-                        where m.status = 'proposed' and (m.loser_id = k.id or m.survivor_id = k.id)) as open
-          from contact.contact k where k.id = any(${ids}::uuid[])`.execute(tx.db);
-      // a missing Contact is an error, not "nothing to check" (PADR-019): fail closed
-      if (rows.rows.length < new Set(ids).size) return false;
-      return rows.rows.every(
-        (k) =>
-          !k.open &&
-          (k.status === 'active' ||
-            // a merged attendee whose survivor is on the same booking is the same person, already there
-            (k.status === 'merged' && entity.type === 'booking' && ids.includes(k.merged_into ?? ''))),
-      );
+      const found = await contactsOfRecord(tx, entity);
+      if (!found) return false;
+      return found.rows.every((k) => !k.open && usable(k, entity, found.ids));
+    },
+    async waitFor(tx, entity) {
+      const found = await contactsOfRecord(tx, entity);
+      if (!found) return false;
+      return found.rows.some((k) => k.open) && found.rows.every((k) => usable(k, entity, found.ids));
     },
   });
 }

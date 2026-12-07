@@ -1047,7 +1047,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           // An open merge proposal is not the end of the matter: it is resolved in days, and a run it ended would
           // silently lose the staff Task its workflow exists for. The run waits and looks again, like an attention
           // hold, until its deadline; still merging at the last look, it is blocked and staff get one notice.
-          if (failed === MERGE_GUARD) {
+          // Only an open proposal is worth waiting for: a Contact already merged away (or otherwise gone) is final,
+          // and the run exits at once (the module's read-only `waitFor` answers which of the two it is).
+          if (
+            failed === MERGE_GUARD &&
+            (await automation.guard(MERGE_GUARD)?.waitFor?.(tx, { type: run.entity_type, id: run.entity_id }))
+          ) {
             const next = new Date(now.getTime() + HELD_RECHECK_MS);
             if (!deadline || next < deadline) {
               await recordStep(tx, run.id, step.id, 'held_merge');

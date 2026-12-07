@@ -149,6 +149,11 @@ export interface GuardDef {
   name: string;
   module: string;
   check(tx: TenantTx, entity: { type: string; id: string }): Promise<boolean>;
+  /**
+   * Read-only, asked only after `check` failed: `true` when the failure is temporary and worth waiting for (for
+   * example only an open merge proposal blocks the record), `false` when it is final. Left out, a failure is final.
+   */
+  waitFor?(tx: TenantTx, entity: { type: string; id: string }): Promise<boolean>;
 }
 
 /**
