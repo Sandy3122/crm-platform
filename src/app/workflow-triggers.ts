@@ -157,5 +157,39 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
     // a transition: a Task reopened since then has moved on
     onLateEvent: 'skip',
   });
+  // ---- field changed and Task overdue (M6-04f) ------------------------------------------------------------------
+  // `*.field_changed` is published by the owning module's update command only when a custom value really changed. The
+  // event row has no payload, so it says neither WHICH field nor its value: a workflow that cares about one field
+  // narrows with a `field` condition step (which reads the run's own record, in the run's own tenant).
+  for (const [name, module, entityType] of [
+    ['contact_field_changed', 'contacts', 'contact'],
+    ['inquiry_field_changed', 'inquiries', 'inquiry'],
+  ] as const) {
+    automation.registerTrigger({
+      name,
+      module,
+      eventType: `${entityType}.field_changed`,
+      entityType,
+      guards: ['contact_not_merging'],
+      expiry: { dropAfterMs: entityType === 'contact' ? CONTACT_DROP_MS : INQUIRY_DROP_MS },
+      idempotencyKey: 'run_step_anchor',
+      // a transition: a newer change already exists, so acting on the older one would act on stale data
+      onLateEvent: 'skip',
+    });
+  }
+  // `task.overdue` is raised by the Task module's sweep (`src/modules/task/overdue.ts`), once per Task per due time
+  automation.registerTrigger({
+    name: 'task_overdue',
+    module: 'tasks',
+    eventType: 'task.overdue',
+    entityType: 'task',
+    // `task_still_overdue` re-reads the Task before every step: completed, cancelled or due later = the run stops
+    guards: ['contact_not_held', 'task_still_overdue'],
+    expiry: { dropAfterMs: TASK_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    // NOT skip: the due time is marked raised before the run starts, so a skipped escalation would never come back.
+    // Any newer event for the Task (a completion and a reopen) would skip it silently; the guard decides instead.
+    onLateEvent: 'start',
+  });
   return automation;
 }

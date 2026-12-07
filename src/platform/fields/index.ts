@@ -547,6 +547,32 @@ export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFie
   return out;
 }
 
+/**
+ * Whether a write really changed a custom value (M6-04 "field changed" trigger): some field id is set in one and not
+ * the other, or holds another value. Writing the same value again is no change, so it starts no workflow. Values are
+ * compared, never returned or logged.
+ */
+export function customValuesChanged(before: Json, after: Json): boolean {
+  const ids = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  for (const id of ids) if (!sameValue(before?.[id], after?.[id])) return true;
+  return false;
+}
+
+/**
+ * Deep equality that ignores the order of object keys (a value read back from jsonb has its keys in jsonb's order, a
+ * value just written has them in the writer's). Array order counts: it is part of the value.
+ */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  const ka = Object.keys(a).filter((k) => (a as Json)[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => (b as Json)[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => sameValue((a as Json)[k], (b as Json)[k]));
+}
+
 /** Erasure and rebuild: all index rows of one record (the JSONB is the owning module's to clear). */
 export async function deleteFieldIndexRows(
   tx: TenantTx,
