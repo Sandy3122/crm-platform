@@ -11,6 +11,7 @@
 // event and no change entry is written (derived data, like a restore's rebuild). Work items carry ids only.
 import type { TenantTx } from '../db/index.ts';
 import { sql } from '../db/index.ts';
+import type { BoundLogger, Logger, MetricsRegistry } from '../log/index.ts';
 import { FencedOut, type WorkKind } from '../work/index.ts';
 import {
   FIELD_INDEX_BACKFILL_KIND,
@@ -41,10 +42,33 @@ const relaxed = (def: FieldDefinition): FieldDefinition => ({
   options: def.options.map((o) => ({ ...o, retired: false })),
 });
 
+/** Said when a backfill ends dead: its field stays "not ready", so readers keep blocking until someone acts. */
+export type BackfillDeadAlert = (a: { tenantId: string; workItemId: string; errorCode: string }) => void;
+
+/** The worker's alert: an event code, the work item id and the error code on the tenant's line, and a counter. */
+export function fieldIndexBackfillAlert(
+  log: Logger | BoundLogger,
+  metrics: MetricsRegistry,
+): BackfillDeadAlert {
+  let dead: ReturnType<MetricsRegistry['counter']> | undefined; // made on first use
+  return ({ tenantId, workItemId, errorCode }) => {
+    dead ??= metrics.counter('fields_index_backfill_dead_total');
+    dead.inc();
+    const line = 'with' in log ? log.with({ tenantId, correlationId: workItemId }) : log;
+    line.warn('fields.index_backfill_dead', {
+      ref_type: 'work_item',
+      ref_id: workItemId,
+      reason_code: errorCode,
+    });
+  };
+}
+
 export function fieldIndexBackfillKind(opts: {
   /** the owning module's stored values, by entity type (contact, company, inquiry, deal) */
   sources: Record<string, FieldValueSource>;
   batchSize?: number;
+  /** the worker passes one; the API only enqueues and never sees a dead item */
+  alert?: BackfillDeadAlert;
 }): WorkKind {
   const batch = opts.batchSize ?? FIELD_INDEX_BACKFILL_BATCH;
   return {
@@ -63,6 +87,9 @@ export function fieldIndexBackfillKind(opts: {
     timeoutMs: 60_000,
     // a stored value the index cannot hold is a platform defect, not something a clinic can fix
     deadLetterOwner: 'platform_operations',
+    // ids and codes only: a dead backfill must not leave its readers blocked without anyone being told
+    onDeadLetter: (item, errorCode) =>
+      opts.alert?.({ tenantId: item.tenantId, workItemId: item.id, errorCode }),
     handler: async (ctx) => {
       const fieldId = (await ctx.details()).refId;
       if (fieldId === null) return { status: 'dead', errorCode: 'field_index_no_field' };
