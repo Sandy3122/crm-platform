@@ -5,7 +5,7 @@
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { ContactTagPort } from './conditions.ts';
+import type { ContactTagPort, VisitPort } from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -204,6 +204,7 @@ export class AutomationRegistry {
   readonly #impls = new Map<ActionKind, ActionImpl>();
   readonly #triggerListeners: ((def: TriggerDef) => void)[] = [];
   #contactTags: ContactTagPort | undefined;
+  #visits: VisitPort | undefined;
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -218,6 +219,20 @@ export class AutomationRegistry {
 
   contactTags(): ContactTagPort | undefined {
     return this.#contactTags;
+  }
+
+  /**
+   * The answer to "what do this person's visits say" (M6-04b), for the `visit` condition, read from the published view
+   * `platform.rv_contact_visit`. Registered by the composition root; left out, every `visit` condition blocks.
+   */
+  registerVisits(port: VisitPort): this {
+    if (this.#visits) throw new Error('the visit port is already registered');
+    this.#visits = port;
+    return this;
+  }
+
+  visits(): VisitPort | undefined {
+    return this.#visits;
   }
 
   /**
