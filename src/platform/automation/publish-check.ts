@@ -127,6 +127,12 @@ export async function assertConditionsPublishable(
       if (!tag || tag.retired) bad('unknown_tag');
       continue;
     }
+    if (step.kind === 'visit') {
+      // offered only where a Contact can be reached from the trigger's record (M6-04b); an unwired port: never
+      const port = automation.visits();
+      if (!port || !trigger || !port.entityTypes.includes(trigger.entityType)) bad('not_available');
+      continue;
+    }
     const ref = parseFieldRef(step.field);
     if (!ref || !trigger || ref.entityType !== trigger.entityType) return bad('wrong_entity');
     const def = await getFieldDefinition(tx, ref.definitionId);
