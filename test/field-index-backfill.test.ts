@@ -3,9 +3,27 @@
 // values in batches; switching it off deletes the rows in the same transaction, so a later switch on never finds an
 // outdated value. Until the backfill is done the readers answer "not ready": a workflow condition blocks
 // (`blocked_index_building`), the list filter and the breakdown are refused with errors[] code `index_building`.
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contactFieldValues } from '../src/modules/contact/commands.ts';
-import { type ContactCtx, createContact, updateContact } from '../src/modules/contact/index.ts';
+import {
+  type ContactCtx,
+  confirmMerge,
+  contactErasureKind,
+  createContact,
+  eraseContact,
+  proposeMerge,
+  updateContact,
+} from '../src/modules/contact/index.ts';
+import { dealErasureHook, dealMergeMover } from '../src/modules/deal/index.ts';
+import {
+  createInquiry,
+  ensureInquirySetup,
+  type InquiryCtx,
+  inquiryErasureHook,
+  inquiryFieldValues,
+  inquiryMergeMover,
+} from '../src/modules/inquiry/index.ts';
 import { evaluateCondition } from '../src/platform/automation/conditions.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
@@ -25,7 +43,8 @@ import {
 import { ProblemError } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants, platformPermissions } from '../src/platform/policy/index.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { claim, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 let t: TestDb;
@@ -36,8 +55,18 @@ let owner: Awaited<ReturnType<TestDb['raw']>>;
 const clock = new TestClock('2026-12-07T08:00:00Z');
 const permissions = platformPermissions();
 const grants = new Grants(
-  ['contacts.view'].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+  [
+    'locations.view',
+    'contacts.view',
+    'retention_hold.view',
+    'retention.manage',
+    'inquiries.view',
+    'inquiries.manage',
+    'deals.view',
+    'deals.manage',
+  ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
 );
+const keys = fingerprintKeys(randomBytes(32));
 const actor = { actorType: 'system' as const, actorId: null, correlationId: uuidv7() };
 
 // the real Contact source, counted: how many pages the backfill asked for
@@ -48,7 +77,14 @@ const counted: FieldValueSource = (tx, q) => {
 };
 const registry = new WorkRegistry();
 registry.register(feedSequencerKind(clock, () => registry));
-registry.register(fieldIndexBackfillKind({ sources: { contact: counted }, batchSize: 2 }));
+const deadAlerts: { workItemId: string; errorCode: string }[] = [];
+registry.register(
+  fieldIndexBackfillKind({
+    sources: { contact: counted, inquiry: inquiryFieldValues },
+    batchSize: 2,
+    alert: ({ workItemId, errorCode }) => deadAlerts.push({ workItemId, errorCode }),
+  }),
+);
 
 const ctx = (tx: TenantTx): ContactCtx => ({
   tx,
@@ -59,17 +95,49 @@ const ctx = (tx: TenantTx): ContactCtx => ({
 });
 const inT = <R>(tenant: T, fn: (tx: TenantTx) => Promise<R>) => t.db.withTenant(tenant.tenantId, fn);
 
-const field = (tenant: T, key: string, type: 'number' | 'boolean' = 'number') =>
+const field = (
+  tenant: T,
+  key: string,
+  type: 'number' | 'boolean' = 'number',
+  more: { entityType?: 'contact' | 'inquiry'; erasureClass?: 'keep_for_counts' } = {},
+) =>
   inT(tenant, (tx) =>
     createFieldDefinition(tx, clock, permissions, actor, {
-      entityType: 'contact',
+      entityType: more.entityType ?? 'contact',
       key,
       label: key,
       type,
       permission: null,
       filterable: false,
+      ...(more.erasureClass ? { erasureClass: more.erasureClass } : {}),
     }),
   );
+/** a Lead of `contactId` holding `value` for the Lead field `def` */
+const lead = (tenant: T, contactId: string, def: FieldDefinition, value: unknown) =>
+  inT(
+    tenant,
+    async (tx) =>
+      (
+        await createInquiry(ctx(tx) as InquiryCtx, {
+          contactId,
+          locationId: tenant.locationIds[0] as string,
+          custom: {
+            changes: { [def.id]: value },
+            grants,
+            catalogue: await catalogueFor(tx, permissions, 'inquiry'),
+          },
+        })
+      ).id,
+  );
+const marker = (tenant: T, def: FieldDefinition) =>
+  inT(tenant, async (tx) => {
+    const r = await tx.db
+      .selectFrom('platform.field_definition')
+      .select('validation')
+      .where('id', '=', def.id)
+      .executeTakeFirstOrThrow();
+    return (r.validation as Record<string, unknown>)._index_build;
+  });
 const person = (tenant: T, def: FieldDefinition, value?: unknown) =>
   inT(
     tenant,
@@ -157,6 +225,7 @@ beforeAll(async () => {
   A = await makeTenant(t.db, 'Backfill A', 'AE');
   B = await makeTenant(t.db, 'Backfill B', 'IN');
   owner = await t.raw('postgres');
+  registry.register(contactErasureKind(t.db)); // an erasure enqueues its follow-up
 }, 180_000);
 afterAll(async () => t?.dispose());
 
@@ -299,15 +368,23 @@ describe('field-index backfill (M7-12b)', () => {
     }
   });
 
-  it("tenant A's backfill never writes tenant B's rows", async () => {
+  it("tenant A's backfill never writes tenant B's rows, even with B's same field waiting for its own", async () => {
     const a = await field(A, 'shared_key');
     const b = await field(B, 'shared_key');
     await person(A, a, 1);
     const inB = await person(B, b, 2);
     await flag(A, a, true);
+    await flag(B, b, true);
+    // B's own item is held back, so only A's runs
+    await owner.query(
+      `update platform.work_item set not_before = now() + interval '1 day' where tenant_id = $1 and kind = $2`,
+      [B.tenantId, FIELD_INDEX_BACKFILL_KIND],
+    );
     await drain();
     expect(Object.values(await rows(A, a)).map(Number)).toEqual([1]);
-    expect(await rows(B, b)).toEqual({}); // B's field is still not filterable: nothing indexed for it
+    expect(await rows(B, b)).toEqual({}); // A's run wrote nothing for B
+    expect(await marker(B, b)).toEqual({ after: null }); // and did not touch B's mark or cursor
+    expect((await reload(B, b)).indexReady).toBe(false);
     const anyB = await inT(B, (tx) =>
       tx.db
         .selectFrom('platform.field_value_index')
@@ -316,7 +393,84 @@ describe('field-index backfill (M7-12b)', () => {
         .execute(),
     );
     expect(anyB).toEqual([]);
-    expect(await items(B, b)).toEqual([]);
+    expect(await items(B, b)).toEqual([{ state: 'ready', last_error_code: null }]);
+    // release B's item so later tests start from an empty queue
+    await owner.query(`update platform.work_item set not_before = $3 where tenant_id = $1 and kind = $2`, [
+      B.tenantId,
+      FIELD_INDEX_BACKFILL_KIND,
+      clock.now(),
+    ]);
+    await drain();
+    expect(Object.values(await rows(B, b)).map(Number)).toEqual([2]);
+  });
+
+  it('an erased Contact and its Leads get no row back: their kept values stay out of the index', async () => {
+    await inT(A, (tx) => ensureInquirySetup(ctx(tx) as InquiryCtx));
+    // kept for counts: erasure leaves these values in the stored JSON, but removes them from the index
+    const onPerson = await field(A, 'erase_person', 'boolean', { erasureClass: 'keep_for_counts' });
+    const onLead = await field(A, 'erase_lead', 'boolean', {
+      entityType: 'inquiry',
+      erasureClass: 'keep_for_counts',
+    });
+    const gone = await person(A, onPerson, true);
+    const kept = await person(A, onPerson, false);
+    const goneLead = await lead(A, gone, onLead, true);
+    const keptLead = await lead(A, kept, onLead, false);
+    await inT(A, (tx) =>
+      eraseContact(ctx(tx), gone, { keys, grants, hooks: [inquiryErasureHook, dealErasureHook] }),
+    );
+    await flag(A, onPerson, true);
+    await flag(A, onLead, true);
+    await drain();
+    expect(await rows(A, onPerson)).toEqual({ [kept]: false });
+    expect(await rows(A, onLead)).toEqual({ [keptLead]: false });
+    expect((await rows(A, onLead))[goneLead]).toBeUndefined();
+  });
+
+  it('a merged-away Contact gets no row back; the survivor keeps its own value', async () => {
+    const def = await field(A, 'merge_person');
+    const loser = await person(A, def, 3);
+    const survivor = await person(A, def, 4);
+    const proposal = await inT(A, (tx) => proposeMerge(ctx(tx), { loserId: loser, survivorId: survivor }));
+    await inT(A, (tx) => confirmMerge(ctx(tx), proposal.id, { movers: [dealMergeMover, inquiryMergeMover] }));
+    await flag(A, def, true);
+    await drain();
+    expect(Object.keys(await rows(A, def))).toEqual([survivor]);
+  });
+
+  it('a worker whose claim was taken over writes nothing: no rows, the cursor unchanged', async () => {
+    const def = await field(A, 'visits_stale');
+    for (const v of [1, 2, 3]) await person(A, def, v);
+    await flag(A, def, true);
+    const [item] = await claim(t.db, {
+      pool: 'd',
+      workerId: 'stale',
+      batch: 1,
+      perTenantPerRound: 1,
+      inflightCapPerTenant: 1,
+      leaseMsByKind: new Map([[FIELD_INDEX_BACKFILL_KIND, 120_000]]),
+      defaultLeaseMs: 60_000,
+      now: clock.now(),
+    });
+    expect(item?.kind).toBe(FIELD_INDEX_BACKFILL_KIND);
+    // another worker took the item over (its lease ran out): attempt + 1 fences this one
+    await owner.query(`update platform.work_item set attempt = attempt + 1 where id = $1`, [item?.id]);
+    await new WorkerPool(t.db, registry, clock, { pool: 'd', workerId: 'stale', concurrency: 1 }).process(
+      item as NonNullable<typeof item>,
+    );
+    expect(await rows(A, def)).toEqual({});
+    expect(await marker(A, def)).toEqual({ after: null });
+    expect(await items(A, def)).toEqual([{ state: 'claimed', last_error_code: null }]);
+    // the new holder finishes it
+    await owner.query(`update platform.work_item set state = 'ready', lease_until = null where id = $1`, [
+      item?.id,
+    ]);
+    await drain();
+    expect(
+      Object.values(await rows(A, def))
+        .map(Number)
+        .sort(),
+    ).toEqual([1, 2, 3]);
   });
 
   it('a stored value the index cannot hold: the item goes dead for platform operations, nothing is written, readers stay blocked', async () => {
@@ -335,5 +489,7 @@ describe('field-index backfill (M7-12b)', () => {
     expect((await reload(A, def)).indexReady).toBe(false);
     expect(await condition(A, def, good)).toEqual({ blocked: 'blocked_index_building' });
     expect(registry.get(FIELD_INDEX_BACKFILL_KIND).deadLetterOwner).toBe('platform_operations');
+    // and it is said, ids and codes only
+    expect(deadAlerts).toEqual([{ workItemId: expect.any(String), errorCode: 'field_index_value_invalid' }]);
   });
 });
