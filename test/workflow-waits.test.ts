@@ -7,10 +7,10 @@ import {
   type ActionExecutor,
   createWorkflowEngine,
   publishWorkflow,
+  type Step,
   validateDefinition,
   WORKFLOW_EVENT_KIND,
   WORKFLOW_TIMER_KIND,
-  type Step,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
 import { archiveWorkflow, pauseWorkflow, resumeWorkflow } from '../src/platform/automation/lifecycle.ts';
