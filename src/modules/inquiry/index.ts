@@ -36,6 +36,7 @@ export {
   type InquiryRecord,
   type InquiryTemplate,
   inquiryErasureHook,
+  inquiryFieldValues,
   inquiryMergeMover,
   linkAttendee,
   listInquiries,
