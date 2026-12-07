@@ -18,9 +18,11 @@ import { registerWorkflowTriggers } from '../src/app/workflow-triggers.ts';
 import { registerWorkflowVisits } from '../src/app/workflow-visits.ts';
 import {
   type ContactCtx,
+  confirmMerge,
   contactErasureKind,
   createContact,
   eraseContact,
+  proposeMerge,
   registerContactGuards,
   registerContactPermissions,
 } from '../src/modules/contact/index.ts';
@@ -509,6 +511,41 @@ describe('fails closed', () => {
     await drain();
     expect(await runsOf(w, family)).toEqual(['blocked:blocked_no_contact']);
     expect(sent).not.toContain(family);
+  });
+});
+
+describe('a merged Contact, and an Inquiry run', () => {
+  it('a merged Contact blocks a contact run and an inquiry run; an Inquiry of a live Contact is decided, not blocked', async () => {
+    const w = await world('Merged');
+    const loser = await newContact(w);
+    const survivor = await newContact(w);
+    await book(w, [loser], 8);
+    const loserInquiry = await run(w.tn, (tx) =>
+      createInquiry(
+        { ...(contactCtx(tx) as InquiryCtx) },
+        { contactId: loser, locationId: w.tn.locationIds[0] as string },
+      ),
+    );
+    // before the merge: the Inquiry's Contact has a visit to come, so the condition DECIDES both ways
+    expect(await ask(w, upcoming('present'), 'inquiry', loserInquiry.id)).toBe('true');
+    expect(await ask(w, upcoming('absent'), 'inquiry', loserInquiry.id)).toBe('false');
+    const p = await run(w.tn, (tx) => proposeMerge(contactCtx(tx), { loserId: loser, survivorId: survivor }));
+    await run(w.tn, (tx) => confirmMerge(contactCtx(tx), p.id));
+    // after it: the merged record is not read as "no visits"; the run stops instead of guessing
+    expect(await ask(w, upcoming('absent'), 'contact', loser)).toEqual({ blocked: 'blocked_no_contact' });
+    // the Inquiry still points at the merged Contact (the merge does not move it): blocked, not "no visits"
+    expect(await ask(w, upcoming('absent'), 'inquiry', loserInquiry.id)).toEqual({
+      blocked: 'blocked_no_contact',
+    });
+    // and the survivor's Inquiry is decided, not blocked: the merge moved the loser's visit to the survivor
+    const live = await run(w.tn, (tx) =>
+      createInquiry(
+        { ...(contactCtx(tx) as InquiryCtx) },
+        { contactId: survivor, locationId: w.tn.locationIds[0] as string },
+      ),
+    );
+    expect(await ask(w, upcoming('present'), 'inquiry', live.id)).toBe('true');
+    expect(await ask(w, upcoming('absent'), 'inquiry', live.id)).toBe('false');
   });
 });
 
