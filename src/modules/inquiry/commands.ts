@@ -52,6 +52,8 @@ import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
  */
 export type InquiryCtx = ContactCtx & {
   bus?: EventBus;
+  /** set only by automation actions: the run's chain depth, carried on every event this write publishes */
+  chainDepth?: number;
   reporting?: Reporting;
   /** the composition root's one inactivity config (seeding parameter version 1); default: the dental template */
   inactivity?: InactivityConfig;
@@ -306,6 +308,7 @@ async function emit(c: InquiryCtx, type: string, id: string, version: number): P
     entityId: id,
     entityVersion: version,
     correlationId: c.actor.correlationId,
+    chainDepth: c.chainDepth ?? c.events?.chainDepth ?? 0,
   });
 }
 
