@@ -10,7 +10,7 @@ import type { InviteService } from '../identity/invite.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
-import type { QueueSource } from '../reporting/index.ts';
+import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
@@ -71,7 +71,7 @@ export function buildServer(deps: {
    */
   gallabox?: { parkKey: string; delivery?: DeliveryStatusPort };
   /** reports: `revenueVisible` is the platform switch for revenue in every report (default false, owner item Q-018) */
-  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[] };
+  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[]; adNames?: AdNameLookup };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -174,6 +174,7 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.reports?.queueSources ? { queueSources: deps.reports.queueSources } : {}),
     revenueVisible: deps.reports?.revenueVisible === true,
+    ...(deps.reports?.adNames ? { adNames: deps.reports.adNames } : {}),
   });
   if (deps.identity) registerAuthRoutes(app, { db, clock, pipeline, identity: deps.identity });
   if (deps.invites) registerInviteRoutes(app, { db, clock, pipeline, invites: deps.invites, limiter });

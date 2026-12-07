@@ -10,6 +10,7 @@ import type { Database, TenantTx } from '../../db/index.ts';
 import type { PermissionCatalogue } from '../../policy/index.ts';
 import {
   ACTIVITY_ORIGIN,
+  type AdNameLookup,
   CONTACT_LTV,
   closeReferralMonth,
   FUNNEL_ACTIVITY,
@@ -57,6 +58,8 @@ export interface ReportRouteDeps {
   queueSources?: QueueSource[];
   /** the platform switch; false (the default) hides revenue in every report, whatever the viewer may see */
   revenueVisible?: boolean;
+  /** ad names from Meta at read time (M7-15); without it the attribution report carries ids only */
+  adNames?: AdNameLookup;
 }
 
 export const MAX_REPORT_MONTHS = 36;
@@ -799,12 +802,14 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
                     campaign_id: { type: ['string', 'null'] },
                     adset_id: { type: ['string', 'null'] },
                     ad_id: { type: ['string', 'null'] },
+                    ad_name: { type: ['string', 'null'] },
                     activity: steps,
                     cohort: steps,
                     pending: { type: 'boolean' },
                   },
                 },
               },
+              ad_names_unavailable: { type: 'boolean' },
             },
           },
         },
@@ -828,21 +833,34 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
         reply.header('etag', tag);
         if (req.headers['if-none-match'] === tag) return NOT_MODIFIED;
         const report = await readAttribution(tx, access, range);
-        return {
-          data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
-          data: report.rows.map((r) => ({
-            period: r.period,
-            location_id: r.locationId,
-            campaign_id: r.campaignId,
-            adset_id: r.adsetId,
-            ad_id: r.adId,
-            activity: r.activity,
-            cohort: r.cohort,
-            pending: r.pending,
-          })),
-        };
+        return { tenantId: tx.tenantId, report };
       });
-      return out === NOT_MODIFIED ? reply.code(304).send() : out;
+      if (out === NOT_MODIFIED) return reply.code(304).send();
+      const { tenantId, report } = out;
+      // ad names are asked of Meta AFTER the report's transaction has ended (no database connection is held while Meta
+      // answers), from the session's tenant only. The ETag covers the stored counts; a 304 above never asks Meta. An
+      // answer whose names could not be read carries NO ETag, so a client never keeps a names-less copy as current.
+      const adIds = report.rows.map((r) => r.adId).filter((id): id is string => id !== null);
+      const named =
+        deps.adNames && adIds.length > 0
+          ? await deps.adNames(tenantId, adIds)
+          : { names: new Map<string, string>(), unavailable: false };
+      if (named.unavailable) reply.removeHeader('etag');
+      return {
+        data_as_of: report.dataAsOf ? report.dataAsOf.toISOString() : null,
+        ...(named.unavailable ? { ad_names_unavailable: true } : {}),
+        data: report.rows.map((r) => ({
+          period: r.period,
+          location_id: r.locationId,
+          campaign_id: r.campaignId,
+          adset_id: r.adsetId,
+          ad_id: r.adId,
+          ad_name: r.adId === null ? null : (named.names.get(r.adId) ?? null),
+          activity: r.activity,
+          cohort: r.cohort,
+          pending: r.pending,
+        })),
+      };
     },
   );
 
