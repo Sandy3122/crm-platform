@@ -139,10 +139,27 @@ export const PACKS: readonly NamePack[] = [
   DEVANAGARI_PACK,
 ];
 
-/** The engine's own version: raise it when the way rows are written changes (M8-02 added name_text). */
-export const ENGINE_VERSION = 'm8.1';
+/**
+ * The engine's own version: raise it when the way rows are written changes (M8-02 added name_text; m8.2, M8 gap 7: mixed
+ * scripts normalised per script run, and a Lead's row carries its Contact's hold).
+ */
+export const ENGINE_VERSION = 'm8.2';
+/** The engine version before this one: its rows are still read while the rebuild rewrites them. */
+const PREVIOUS_ENGINE_VERSION = 'm8.1';
+
+const indexVersionOf = (engine: string) =>
+  [`engine@${engine}`, ...PACKS.map((p) => `${p.id}@${p.version}`)].join('+');
 
 /** What every search row is written with; a row with another value is rewritten by the rebuild job. */
-export const INDEX_VERSION = [`engine@${ENGINE_VERSION}`, ...PACKS.map((p) => `${p.id}@${p.version}`)].join(
-  '+',
-);
+export const INDEX_VERSION = indexVersionOf(ENGINE_VERSION);
+
+/**
+ * The versions free text and field filters read (M8 gap 7). Raising the engine version makes every row stale at once;
+ * reading only the new version would leave free-text search empty until the rebuild jobs finish. The previous engine's
+ * rows store single-script text exactly as this one does, so they keep matching meanwhile (mixed-script text matches
+ * once its row is rewritten). A row marked stale (an empty version) matches neither.
+ */
+export const READABLE_INDEX_VERSIONS: readonly string[] = [
+  INDEX_VERSION,
+  indexVersionOf(PREVIOUS_ENGINE_VERSION),
+];

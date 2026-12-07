@@ -19,8 +19,8 @@ import {
   visibleTiers,
 } from '../policy/index.ts';
 import { treatedContactIds } from '../relationship/index.ts';
-import { INDEX_VERSION } from './packs.ts';
-import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+import { INDEX_VERSION, READABLE_INDEX_VERSIONS } from './packs.ts';
+import { normalizeArabic, normalizeForScript, scriptRuns } from './scripts.ts';
 import type { SearchQueryKind, SearchTelemetry } from './telemetry.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
@@ -68,21 +68,26 @@ const fieldValueKey = (fieldId: string, value: string) =>
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
+/**
+ * The stored name keys. The whole name is expanded as before; each script run then adds the keys of its own pack (M8 gap
+ * 7): a Latin run its variant keys, an Arabic run its normalised letters, an Indic run its NFKC form, each whole and per
+ * word. A single-script name is one run, so its keys are what they always were; a mixed name ("Mohammed محمد") is
+ * found by either part written in its own script.
+ */
 function normalizeNameKeys(keys: string[]): string[] {
   const all = new Set<string>();
+  const addWords = (normalized: string) => {
+    if (normalized.length > 0) all.add(normalized);
+    for (const t of normalized.split(/\s+/)) if (t.length > 0) all.add(t);
+  };
   for (const raw of keys) {
     for (const k of expandNameKeys(raw)) all.add(k);
-    const script = detectScript(raw);
-    if (script === 'arabic') {
-      const normalized = normalizeArabic(raw).toLowerCase();
-      if (normalized.length > 0) all.add(normalized);
-      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
-      for (const t of tokens) all.add(t);
-    } else if (script === 'indic') {
-      const normalized = raw.normalize('NFKC').trim();
-      if (normalized.length > 0) all.add(normalized);
-      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
-      for (const t of tokens) all.add(t);
+    const runs = scriptRuns(raw.normalize('NFKC'));
+    for (const run of runs) {
+      if (run.script === 'arabic') addWords(normalizeArabic(run.text).toLowerCase());
+      else if (run.script === 'indic') addWords(run.text.normalize('NFKC').trim());
+      // a Latin run of a mixed name gets its own variant keys (the whole name's expansion already covers a Latin name)
+      else if (runs.length > 1) for (const k of expandNameKeys(run.text)) all.add(k);
     }
   }
   return [...all].filter((k) => k.length > 0);
@@ -381,16 +386,24 @@ export interface Candidate {
 
 export class SearchQueryRejected extends Error {}
 
-/** The query's name tokens; every one must match a stored key as a prefix (S17-30: AND, not OR). */
+/**
+ * The query's name tokens; every one must match a stored key as a prefix (S17-30: AND, not OR). Each script run is read
+ * with its own pack (M8 gap 7): "Muhammad محمد" asks for the Latin variant key and the normalised Arabic word. A
+ * single-script query is one run and reads exactly as before.
+ */
 function queryNameTokens(name: string): string[] {
-  const script = detectScript(name);
   const split = (s: string) => s.split(/\s+/).filter((t) => t.length > 0);
-  if (script === 'arabic') return split(normalizeArabic(name).toLowerCase());
-  if (script === 'indic') return split(name.normalize('NFKC').trim());
-  return resolveQueryTerm(name);
+  return scriptRuns(name).flatMap((run) => {
+    if (run.script === 'arabic') return split(normalizeArabic(run.text).toLowerCase());
+    if (run.script === 'indic') return split(run.text.normalize('NFKC').trim());
+    return resolveQueryTerm(run.text);
+  });
 }
 
 const likeEscape = (term: string) => term.replace(/[\\%_]/g, '\\$&');
+
+/** Free text and field filters read rows of the current and the previous engine version (READABLE_INDEX_VERSIONS). */
+const readableVersion = sql<boolean>`index_version in (${sql.join([...READABLE_INDEX_VERSIONS])})`;
 
 /** Prefix match of one word against the stored keys (the S17-30 rule: every query word must match). */
 const prefixOf = (term: string) =>
@@ -593,8 +606,9 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
   // viewer's Membership (M2-08). Each door has its own tiers; a viewer with no door gets nothing. The rank is the best
   // over the rows the viewer may read, so a hidden tier never raises a record's place (PADR-036).
   // Free text per door (M8-06 review H1): an untagged word matches as written; a protected word only through a
-  // permission this door holds. Text and field filters read only rows of the build's index version (review M1): a row
-  // marked stale (a field archived) stops matching at once and comes back when the rebuild rewrites it.
+  // permission this door holds. Text and field filters read only rows of a readable index version (review M1; the
+  // current and the previous engine, M8 gap 7): a row marked stale (a field archived) stops matching at once and comes
+  // back when the rebuild rewrites it.
   const textFor = (permissions: string[]) => {
     if (!hasText) return sql<boolean>`true`;
     const words = textWords.map((w) => {
@@ -604,7 +618,7 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
       }
       return sql<boolean>`(${sql.join(ways, sql` or `)})`;
     });
-    return sql<boolean>`(index_version = ${INDEX_VERSION} and ${sql.join(words, sql` and `)})`;
+    return sql<boolean>`(${readableVersion} and ${sql.join(words, sql` and `)})`;
   };
   const throughLocations =
     viewer.locations === 'none' || !filterThroughLocations
@@ -651,7 +665,7 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
     if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
     if (filter && hasFilter) {
       b = b.where(
-        sql<boolean>`(index_version = ${INDEX_VERSION} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
+        sql<boolean>`(${readableVersion} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
       );
     }
     if (!match && after) {
@@ -895,7 +909,13 @@ export function assertFilterPermitted(
 }
 
 export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
-export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export {
+  detectScript,
+  normalizeArabic,
+  normalizeForScript,
+  type ScriptRun,
+  scriptRuns,
+} from './scripts.ts';
 export {
   allowedLabel,
   RESULT_RANGES,
