@@ -13,7 +13,12 @@ import {
   registerInquiryKinds,
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
-import { engineNoticeTasks, registerTaskAutomation } from '../modules/task/index.ts';
+import {
+  engineNoticeTasks,
+  ensureTaskOverdueSweep,
+  registerTaskAutomation,
+  registerTaskKinds,
+} from '../modules/task/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
@@ -97,6 +102,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerWorkflowTriggers(runtime.automation);
   // module actions and guards the engine runs (the API registers the same set to publish workflows naming them)
   registerTaskAutomation(runtime.automation, { clock, registry: runtime.registry });
+  // M6-04f: the sweep that raises `task.overdue` once per Task per due time
+  registerTaskKinds(runtime.registry, { clock, bus: runtime.bus });
   // the same notice sink as the API process (M6-07): a trip seen by the worker tells the tenant admin too
   runtime.notices.notify = engineNoticeTasks({ clock, registry: runtime.registry });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
@@ -299,6 +306,16 @@ if (import.meta.main) {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('inquiry.inactivity_arm_failed', { error_code: errorCode(e) });
+      }
+      // the overdue sweep re-arms itself; this restarts it for a new tenant or after it went dead (M6-04f)
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureTaskOverdueSweep(tx, runtime.registry, systemClock, correlationId),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

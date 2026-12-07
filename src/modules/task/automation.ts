@@ -321,5 +321,31 @@ export function registerTaskAutomation(
   automation.registerActionImpl('notify_staff', notifyStaffAction(deps));
   // the guards a create_task step names; registered here so one call gives a process the whole task catalogue
   registerTaskGuards(automation);
+  registerTaskOverdueGuard(automation, deps.clock);
   return automation;
+}
+
+/**
+ * `task_still_overdue` (M6-04f), the guard of the `task_overdue` trigger: the run's Task is still open and its due time
+ * has still passed, by the platform clock. The trigger STARTS on a late event (a newer event for the Task, such as a
+ * completion and a reopen, must not silently drop the escalation), so this re-read is what stops a run for a Task that
+ * was completed, cancelled or given a later due time after it was raised - before every step, not only the first.
+ * Another record type, or a missing Task, fails closed.
+ */
+export function registerTaskOverdueGuard(automation: AutomationRegistry, clock: Clock): AutomationRegistry {
+  return automation.registerGuard({
+    name: 'task_still_overdue',
+    module: 'tasks',
+    failCode: 'task_not_overdue',
+    async check(tx, entity) {
+      if (entity.type !== 'task') return false;
+      const r = await tx.db
+        .selectFrom('task.task')
+        .select(['state', 'due_at'])
+        .where('id', '=', entity.id)
+        .executeTakeFirst();
+      if (r?.state !== 'open' || r.due_at === null) return false;
+      return new Date(r.due_at).getTime() <= clock.now().getTime();
+    },
+  });
 }

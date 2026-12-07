@@ -63,6 +63,7 @@ import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modu
 import {
   engineNoticeTasks,
   registerTaskAutomation,
+  registerTaskKinds,
   registerTaskPermissions,
   registerTaskRoutes,
   taskErasureHook,
@@ -290,6 +291,8 @@ export function composeRuntime(
   // module actions and their guards: the declaration (a workflow may name it at publish), the implementation and the
   // guards contact_not_held and contact_marketing_allowed; the worker does the same
   registerTaskAutomation(automation, { clock, registry });
+  // M6-04f: the overdue sweep that raises `task.overdue` (registered here too, like every kind the worker runs)
+  registerTaskKinds(registry, { clock, bus });
   // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
   // runaway or throttled workflow is something a person is actually told about
   runtime.notices.notify = engineNoticeTasks({ clock, registry });

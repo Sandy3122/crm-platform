@@ -25,6 +25,7 @@ import { recordChange } from '../../platform/feed/index.ts';
 import {
   applyFieldValues,
   catalogueId,
+  customValuesChanged,
   type FieldDefinition,
   listFieldDefinitions,
 } from '../../platform/fields/index.ts';
@@ -393,6 +394,19 @@ export async function updateContact(
   if (c.events && isEventOrigin(c.origin))
     await c.events.bus.emit(c.tx, {
       type: 'contact.updated',
+      origin: c.origin,
+      entityType: 'contact',
+      entityId: id,
+      entityVersion: version,
+      correlationId: c.actor.correlationId,
+      chainDepth: c.events.chainDepth ?? 0,
+    });
+  // the trigger "a custom field changed" (M6-04f): only when a value really changed, with the same ids and version as
+  // `contact.updated` (so neither is a late event to the other). The event row has no payload, so it never says WHICH
+  // field or what value: a workflow narrows to one field with a `field` condition step.
+  if (c.events && isEventOrigin(c.origin) && customValuesChanged(cur.customValues, custom))
+    await c.events.bus.emit(c.tx, {
+      type: 'contact.field_changed',
       origin: c.origin,
       entityType: 'contact',
       entityId: id,

@@ -31,5 +31,14 @@ export {
   type UpdateTaskInput,
   updateTask,
 } from './commands.ts';
+export {
+  ensureTaskOverdueSweep,
+  raiseOverdueTasks,
+  registerTaskKinds,
+  TASK_OVERDUE_CONSUMER,
+  TASK_OVERDUE_EVERY_MS,
+  TASK_OVERDUE_SWEEP_KIND,
+  type TaskKindDeps,
+} from './overdue.ts';
 export { registerTaskPermissions } from './permissions.ts';
 export { registerTaskRoutes, type TaskRouteDeps } from './routes.ts';
