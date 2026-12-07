@@ -22,7 +22,12 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin, SourceCategory } from '../../platform/db/schema.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
-import { applyFieldValues, deleteFieldIndexRows, listFieldDefinitions } from '../../platform/fields/index.ts';
+import {
+  applyFieldValues,
+  customValuesChanged,
+  deleteFieldIndexRows,
+  listFieldDefinitions,
+} from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
@@ -1056,6 +1061,10 @@ export async function updateInquiry(
   // the search row carries the Location and the Contact's current name (M8-09)
   await indexInquiry(c.tx, c.clock, cur.id);
   await log(c, 'inquiry.updated', cur.id, version, 'updated');
+  // the trigger "a custom field changed" (M6-04f): only when a value really changed; ids and version only, never which
+  // field or its value (a workflow narrows to one field with a `field` condition step)
+  if (customValuesChanged(cur.custom_values as Record<string, unknown>, custom))
+    await emit(c, 'inquiry.field_changed', cur.id, version);
   return (await getInquiry(c.tx, cur.id)) as InquiryRecord;
 }
 

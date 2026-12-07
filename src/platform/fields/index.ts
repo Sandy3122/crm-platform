@@ -547,6 +547,17 @@ export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFie
   return out;
 }
 
+/**
+ * Whether a write really changed a custom value (M6-04 "field changed" trigger): some field id is set in one and not
+ * the other, or holds another value. Writing the same value again is no change, so it starts no workflow. Values are
+ * compared, never returned or logged.
+ */
+export function customValuesChanged(before: Json, after: Json): boolean {
+  const ids = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  for (const id of ids) if (JSON.stringify(before?.[id]) !== JSON.stringify(after?.[id])) return true;
+  return false;
+}
+
 /** Erasure and rebuild: all index rows of one record (the JSONB is the owning module's to clear). */
 export async function deleteFieldIndexRows(
   tx: TenantTx,
