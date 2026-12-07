@@ -74,6 +74,7 @@ export {
   registerContactGuards,
 } from './merge.ts';
 export { type MergeRouteDeps, registerMergeRoutes } from './merge-routes.ts';
+export { readableContactNames } from './names.ts';
 export { registerContactPermissions } from './permissions.ts';
 export {
   type AccessRefusal,
