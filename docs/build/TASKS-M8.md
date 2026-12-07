@@ -183,10 +183,25 @@ be described as one. A database-wide limit needs a shared counter (PgBouncer or 
 "scale features only on measured triggers" rule leave until a measured trigger exists. Nothing measured so far
 asks for it: the route p95 above is 1.5 s to 2.6 s against a 4 s budget, on one copy.
 
-Still open on M8-12 after this, and none of it is code: a Lead's Location lags a Contact move until the hourly
-rebuild (accepted, gap 2); rows written before 000037 have an empty `name_text` until the startup rebuild has run
-(expected); the clinic's review of `SEARCH-VARIANT-SEED.md`; B8 at 3x peak and the word-character proof on the
-managed database (go-live); and the owner items in `docs/status/M8-CLOSE.md` section 5.
+**2026-12-07: gaps 2, 3, 5 and 7 of `docs/status/M8-CLOSE.md` section 4 are built and merged into `main`.**
+
+| Gap | What was built | PR, tests, review |
+|---|---|---|
+| 2 | Renaming a Contact, or moving it to another Location, rewrites its Leads' search rows in the same transaction (a `ContactChangeHook` list wired from the composition root; the Contact module still imports no Lead code) | #143 (reached `main` through the direct push of 2026-12-07 00:07 IST, see `docs/status/STAGE17.md`); `test/search-company-inquiry.test.ts` and `test/search-held-api.test.ts`, 56 green; `isolation-auditor` no high, its medium and two lows fixed |
+| 5 | The held search reaches only the Locations where the caller holds BOTH `contacts.view` and `retention_hold.view`; a Contact with no Location needs both tenant-wide; service clients holding `retention_hold.view` are allowed and audited as `service_client` (owner to confirm) | #143, same tests and review |
+| 3 | A Lead's search row carries its Contact's retention hold, so ordinary search leaves held Leads out inside the query; the held search now lists held Leads (one audit row, count only) | #152; `test/search-held-leads.test.ts` (8); `isolation-auditor` one medium (a full scan per Contact write) fixed |
+| 7 | Mixed-script text is split into single-script runs, each normalised with its own pack (engine version m8.2; the existing rebuild jobs rewrite old rows) | #152; `test/search-mixed-script.test.ts` (6) |
+
+PR #152's full backend suite: 4,835 of 4,836 tests; the one failure is the known erasure load race
+(`docs/build/TASKS-M1.md:734`), which passed alone. oasdiff: no breaking change. Named, not built: a Lead written at
+the same moment as a hold can miss the held list until the hourly rebuild (ordinary search stays safe through the
+per-result re-check); old rows where two scripts touch with no space between them are fixed only when the rebuild
+reaches them.
+
+Still open on M8-12 after this, and none of it is code: rows written before 000037 have an empty `name_text` until
+the startup rebuild has run (expected); the clinic's review of `SEARCH-VARIANT-SEED.md`; B8 at 3x peak and the
+word-character proof on the managed database (go-live); the independent review of this close and the close itself;
+and the owner items in `docs/status/M8-CLOSE.md` section 5.
 
 ## Reviews (2026-11-16)
 

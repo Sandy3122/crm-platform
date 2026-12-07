@@ -138,6 +138,22 @@ Status: BUILT 2026-11-30 on `GET /v1/reports/breakdown/inquiries` (Claude Code, 
 Evidence: `breakdownFieldIndex` (`src/platform/fields/index.ts`) and the route in `src/modules/inquiry/routes.ts`; needs `reports.view`; counts only the leads the viewer may open (Locations of `reports.view` AND `inquiries.view`; a held Contact's leads left out without `retention_hold.view`), cut by creation month inside the candidate query. A field the viewer cannot read, an unknown id, a malformed id, a Contact's field and another tenant's field all answer the same `omitted: true`; `not_filterable` and `unsupported_type` are 400 and only reachable for a field the viewer can read. `test/reports-breakdown-api.test.ts`, 13 tests (counts with labels, yes/no, held contact, both Location directions, per-Location field permission fails closed, retired option, archived field, hidden field equals unknown, other entity, two tenants with data on both sides, 400 codes, range, permission). `isolation-auditor`: no leak; two mediums fixed (an archived field answered `omitted`, now reportable; the 10 s limit now starts before the candidate query), id lists now cut by month in SQL.
 Open and named: no published custom-field read view: the proposed amendment is PADR-085 (`docs/decisions/05f_*.md` section 19, awaiting the owner); the index is filled only when a value is written while the field is filterable, so a field made filterable later undercounts (no backfill exists; field filters and workflow conditions have the same gap); "one breakdown per user at a time" IS built since 2026-11-30 (a transaction-scoped advisory lock per tenant and user; a second request answers 429 `rate_limited` with `Retry-After: 2`; test in `test/reports-breakdown-api.test.ts`), but the answer is `no-store` rather than cached under the PADR-052 key; a read cancelled at 10 s answers 500 (no problem code for it yet; a new code trips the oasdiff gate, same as the workflows report); a holder's view of held leads in the breakdown writes no `inquiry.held_read` audit row (it is a count, not a record); ~~none of the M7 report routes is in an A1 cross-tenant coverage list~~ **closed 2026-12-05**: `test/proofs/a1-m7-routes.test.ts` (15 tests). Both tenants hold a rollup row for every one of the nine declared kinds, in the same month and under the same dimension, and tenant B's number and its dimension label appear in none of the thirteen report answers; a control asserts A's own numbers DO come back, so the checks are not passing on an empty answer. The portfolio report, which crosses tenants by design, shows only the tenants the reader has a Membership in, with one identity in both tenants as the control; closing a month of A's referral report leaves B's open. The route list is read from `src/platform/http/routes/reports.ts`, so a report route added without a case here fails the proof. Mutations: the portfolio trying every tenant, and a route missing from the list - both fail. The breakdown route of this task is still only in its own file.
 
+**2026-12-07, three of the gaps above are closed (all merged into `main`):**
+- **Caching and the time limit (PR #142):** the breakdown answers 304 under an ETag built with the one cache-key
+  helper (PADR-052 key: tenant, the viewer's grants, field, months, answer hash), and a read stopped at the 10 s
+  statement limit answers the existing 503 `database_unavailable` with `Retry-After` instead of 500.
+  `test/reports-breakdown-api.test.ts` (17). `isolation-auditor`: no high or medium. Lows left: a timeout is not
+  logged (the Lead routes have no telemetry hook); `If-None-Match` is an exact match only (fails safe).
+- **The index backfill (PR #150, owner list item 22 in `docs/build/TASKS-M6.md`):** switching `filterable` ON
+  rebuilds the field's index rows through work kind `platform.field_index_backfill`; OFF deletes them. While it
+  builds, the filter and the breakdown answer `index_building` and a workflow condition blocks. No migration.
+  `test/field-index-backfill.test.ts` (10). `isolation-auditor`: one medium (erase and merge tests) and five lows,
+  all fixed. Named: the API does not yet show that a field's index is building.
+- **The published read view (PR #151, migration 000049):** the breakdown now reads `platform.rv_field_value`
+  (choice and yes/no only), after the index-ready check. Details under M7-15.
+Still open from the list above: a holder's view of held leads in the breakdown writes no `inquiry.held_read` row (a
+count, not a record), and the breakdown route is still only in its own file, not in the A1 route list.
+
 ## M7-13 Reports screens 1: shell, funnel, "data as of", drill-down
 Status: done 2026-11-30 (PR #119; Claude Code, session 984bb413) · Depends on: M7-02, M7-03, M7-07 · Migration: no · UI
 Steps: `/reports` screen (lazy), funnel by month and Location with the source view, cohort toggle, `data as of` line, drill-down side sheet using the normal list; revenue never rendered without the field; states and i18n; screenshots in three modes.
@@ -154,7 +170,7 @@ Evidence: four more sections on `/reports`, each loading, failing and refused on
 Open and named (owner): referrers show as "Referrer n" because no API returns names; the Close button shows to anyone who can read the report because the client has no permission source (the server answers 403); "Close a month of the referral report" was added to the list of actions that ask first in `docs/ui/DESIGN_SYSTEM.md` and needs the owner's confirmation; six queues have no link (leads that need attention, form answers, held conversations, both failed-work queues, import review).
 
 ## M7-15 (migration-bound) Published views for origin, attribution, lost reasons, custom fields and the version switch
-Status: PARTLY done 2026-11-30 (PR #120; migration 000043 committed; ad-level attribution and activity by origin built; the rest below is still open) · Migration: yes
+Status: done on the simulator (2026-12-07, PR #151, migration 000049): every box below is ticked. Not verified: whether a Page token can read ad names on live Meta (`ads_read`); campaign and ad set names are not built. History: PARTLY done 2026-11-30 (PR #120; migration 000043; ad-level attribution and activity by origin) · Migration: yes
 Scope: `rv_activity_origin` (user / integration / automation counts of messages, stage changes, tasks); `rv_inquiry_attribution` (ad, ad set, campaign, form ids; never `ctwa_clid` or `meta_lead_id`); lost-reason category and automation workflow id/version columns appended to `rv_funnel_inquiry`; a published custom-field read view for breakdowns (M7-12 rules); a "version complete" marker so old-version rows are served until the new version is complete (PADR-052; A6 gap d); run-fact retention of 13 months. Each keeps the contract of existing views (CI check). Names for ads come from Meta at read time (simulator), none stored.
 
 Built: migration 000043 (views `rv_inquiry_attribution` and `rv_activity_origin`, indexes `workflow_run (tenant_id, created_at)` and a partial `work_item` index for dead items; the build needs schema 43); rollup kinds `inquiry_attribution` (per Location, month and campaign/ad set/ad key; activity and cohort bases; never a click id or lead id) and `activity_origin` (stage changes, Referrer changes, tasks created by origin); `GET /v1/reports/attribution` and `GET /v1/reports/activity-by-origin` with ETag/304; A6.11 on the real commands (sum equals the funnel, rebuild equals event-built rows, Location move, two tenants) and 10 route tests. Reviews: `migration-reviewer` (fixes applied: `SUPPORTED_SCHEMA` min 43, the comment about the plain `work_item` index), `isolation-auditor` (no leak; fixes applied: a Location move re-keys the activity, left join so the sum never drops an Inquiry, exact counts in the test, validator tests, the task-count window documented).
@@ -169,9 +185,19 @@ Acceptance, the version-switch slice (merged into `main` 2026-12-05; each box na
 - [x] the reports and the ETag validator read the pointer, not the code's version - `read.ts`, `etag.ts`, `attribution.ts`, `lost.ts`, `outcome.ts`, `source.ts`
 - [x] the table never crosses tenants, and with no pointer the fallback ignores another tenant's rollup rows - `test/proofs/a1-m7-coverage.test.ts` (5 tests, the fifth mutation-checked)
 
-Still open from the original scope of this task (named, not built): ad NAMES; a published custom-field read view (M7-12, PADR-085, accepted as interim); run-fact retention is M6's (decided 13 months, built in 000042). Those two are why `node tools/orchestrate/run.ts done M7-15` still reports a FAIL on open boxes, and that is correct: this session merged the version-switch slice, it did not finish M7-15.
-- [ ] ad NAMES, fetched from Meta at read time
-- [ ] a published custom-field read view (M7-12, PADR-085 accepted as interim)
+The rest of the original scope (until 2026-12-05 these two boxes were open and `node tools/orchestrate/run.ts done M7-15` reported a FAIL on them; both were built on 2026-12-07 and it now reports 8 ticked, 0 open). Run-fact retention is M6's (decided 13 months, built in 000042).
+- [x] ad NAMES, fetched from Meta at read time - built 2026-12-07 (PR #151): fetched through the tenant's own Page
+      connection, never stored or logged; a 10-minute per-tenant cache through the one cache-key helper, a 3 s
+      deadline, a 90 s pause after a failure; a failure answers 200 with ids and `ad_names_unavailable`. The
+      attribution screen shows the name with the id under it. `test/m7-15-names-and-field-view.test.ts` (9), the
+      reports browser tests (79). **Proven on the simulator only:** live Meta `ads_read` is not verified, and campaign
+      and ad set names are not built
+- [x] a published custom-field read view (M7-12, PADR-085 accepted as interim) - built 2026-12-07 (PR #151):
+      migration 000049, view `platform.rv_field_value`, `security_invoker`, choice and yes/no fields only (a number or
+      a date can be personal data), carrying the field's permission, filterable, status and classification so every
+      reader checks visibility first; `SUPPORTED_SCHEMA` is `{min: 49, latest: 49}`. Committed under the owner's
+      backlog approval (`migration-reviewer` COMMIT, `isolation-auditor` SAFE). Reviews of the whole PR:
+      `ui-reviewer` two mediums fixed, `isolation-auditor` two mediums fixed. Full backend suite 280 files, 4,821 tests
 
 
 
