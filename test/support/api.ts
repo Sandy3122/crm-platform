@@ -12,7 +12,7 @@ import type { InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import type { PermissionCatalogue } from '../../src/platform/policy/index.ts';
-import type { QueueSource } from '../../src/platform/reporting/index.ts';
+import type { AdNameLookup, QueueSource } from '../../src/platform/reporting/index.ts';
 import type { MembershipRemovedNotice } from '../../src/platform/runtime/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
 import { recordLog } from './telemetry-capture.ts';
@@ -61,7 +61,7 @@ export interface StartOptions {
   /** permission catalogue including module permissions */
   permissions?: PermissionCatalogue;
   /** report routes: the platform switch for revenue (default false) */
-  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[] };
+  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[]; adNames?: AdNameLookup };
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
   /** M6-08: told when a Membership is removed, in the removal's own transaction */

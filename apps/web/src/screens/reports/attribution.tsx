@@ -1,7 +1,7 @@
 // Where leads came from (ads): the funnel by the first ad a lead came from (campaign, ad set and ad), by Location and
-// month, counted two ways like the funnel by source. The answer carries ids only: ad names are not part of it, so the
-// table shows the ids in full, as they are (staff need the whole id to find the ad in Meta's Ads Manager), and says
-// that names are not shown yet. A lead no ad tagged is "Organic or untagged". No money is shown here.
+// month, counted two ways like the funnel by source. Ids are shown in full, as they are (staff need the whole id to find
+// the ad in Meta's Ads Manager); an ad Meta named at read time (M7-15) shows its name above its id. When Meta could not
+// be asked, the note says so and ads show ids only. A lead no ad tagged is "Organic or untagged". No money is shown here.
 import { useId, useMemo, useState } from 'react';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
 import { LoadingState } from '@/components/patterns/states';
@@ -10,7 +10,7 @@ import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/com
 import { entityLabel } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
 import { lower, num, t } from '@/records/t';
-import { type ReportData, useAttributionReport } from './data';
+import { type AttributionReportData, useAttributionReport } from './data';
 import { Note, NothingComputed, PendingMark, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
 import { groupByLocation } from './rows';
@@ -27,7 +27,8 @@ const COLUMNS = 7;
 export function AttributionSection({ range }: { range: MonthRange }) {
   const [basis, setBasis] = useState<Basis>('activity');
   const query = useAttributionReport(range);
-  const data: ReportData<AttributionRowView> | undefined = query.data;
+  const data: AttributionReportData | undefined = query.data;
+  const anyName = data?.rows.some((r) => r.adName !== null) === true;
   const noteId = useId();
   return (
     <DashboardSection
@@ -39,10 +40,17 @@ export function AttributionSection({ range }: { range: MonthRange }) {
       {...(data?.dataAsOf ? { dataAsOf: data.dataAsOf } : {})}
     >
       <Note kind="ids">
-        {t(
-          'reports.ads.idsNote',
-          'Campaigns, ad sets and ads are shown by their ids. Ad names are not shown yet.',
-        )}
+        {data?.adNamesUnavailable
+          ? t(
+              'reports.ads.namesUnavailable',
+              'Ad names could not be read from Meta just now, so ads are shown by their ids.',
+            )
+          : anyName
+            ? t(
+                'reports.ads.namesNote',
+                'Campaigns and ad sets are shown by their ids. Ads show their name from Meta when it has one.',
+              )
+            : t('reports.ads.idsNote', 'Campaigns, ad sets and ads are shown by their ids.')}
       </Note>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <SegmentedControl
@@ -80,6 +88,20 @@ function IdCell({ id }: { id: string | null }) {
   return <td className={TEXT}>{id === null ? levelNotKnownWord() : <bdi>{id}</bdi>}</td>;
 }
 
+/** An ad: its name from Meta when known, with its id under it (staff still need the id in Ads Manager). */
+function AdCell({ id, name }: { id: string | null; name: string | null }) {
+  if (id === null || name === null) return <IdCell id={id} />;
+  return (
+    <td className={TEXT}>
+      {/* a long name wraps inside a capped width, so the counts stay in view; the whole name is still shown */}
+      <div className="[max-inline-size:var(--container-xs)] [overflow-wrap:anywhere]">
+        <bdi className="block text-[var(--color-ink)]">{name}</bdi>
+        <bdi className="block text-[length:var(--text-xs)] text-[var(--color-muted)]">{id}</bdi>
+      </div>
+    </td>
+  );
+}
+
 function AttributionTable({ rows, basis }: { rows: AttributionRowView[]; basis: Basis }) {
   const locations = useLocations();
   const groups = useMemo(() => groupByLocation(rows, locations.nameOf), [rows, locations.nameOf]);
@@ -99,7 +121,7 @@ function AttributionTable({ rows, basis }: { rows: AttributionRowView[]; basis: 
           </TableHead>
           <TableHead scope="col">{t('reports.ads.col.campaign', 'Campaign id')}</TableHead>
           <TableHead scope="col">{t('reports.ads.col.adset', 'Ad set id')}</TableHead>
-          <TableHead scope="col">{t('reports.ads.col.ad', 'Ad id')}</TableHead>
+          <TableHead scope="col">{t('reports.ads.col.ad', 'Ad')}</TableHead>
           <TableHead scope="col" className="text-end">
             {stepWord('enquiries')}
           </TableHead>
@@ -144,7 +166,7 @@ function AttributionTable({ rows, basis }: { rows: AttributionRowView[]; basis: 
                   <>
                     <IdCell id={row.campaignId} />
                     <IdCell id={row.adsetId} />
-                    <IdCell id={row.adId} />
+                    <AdCell id={row.adId} name={row.adName} />
                   </>
                 )}
                 <td className={NUM}>{num(steps.inquiries)}</td>

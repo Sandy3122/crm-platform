@@ -121,6 +121,7 @@ export function makePageRig(db: Database, clock = new TestClock(RIG_START)): Pag
     subscribePage: async (p) => (await simFor(ref)).channel.subscribePage(p),
     unsubscribePage: async (p) => (await simFor(ref)).channel.unsubscribePage(p),
     pageSubscribed: async (p) => (await simFor(ref)).channel.pageSubscribed(p),
+    adNames: async (ids, o) => (await simFor(ref)).channel.adNames(ids, o),
   });
   const openChannel = (ref: string): LeadAdsChannel => {
     opened.push(ref);

@@ -745,9 +745,10 @@ export async function breakdownFieldIndex(
   if (!def.indexReady) return { kind: 'index_building' };
   const recordIds = q.recordIds.filter(isUuid);
   if (recordIds.length === 0) return { kind: 'counts', def, counts: [], withValue: 0 };
-  const col = COLUMN[def.type];
+  // the published custom-field read view (PADR-034, PADR-085 point 6), never the index table or raw JSONB
+  const col = def.type === 'choice' ? 'option_id' : 'value_bool';
   const rows = await sql<{ value: string | boolean | null; n: number }>`
-    select ${sql.ref(col)} as value, count(*)::int as n from platform.field_value_index
+    select ${sql.ref(col)} as value, count(*)::int as n from platform.rv_field_value
     where entity_type = ${q.entityType} and field_id = ${q.fieldId} and record_id = any(${recordIds}::uuid[])
     group by ${sql.ref(col)} order by ${sql.ref(col)}`.execute(tx.db);
   const counts = rows.rows

@@ -14,6 +14,7 @@ import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import {
   createPageResolver,
+  createTenantAdChannel,
   graphLeadAdsFromSecret,
   type LeadAdsChannel,
   LeadAdsError,
@@ -39,6 +40,7 @@ const unreachableChannel: LeadAdsChannel = {
   subscribePage: unreachable,
   unsubscribePage: unreachable,
   pageSubscribed: unreachable,
+  adNames: unreachable,
 };
 const noStore = async (): Promise<never> => {
   throw new SecretError('invalid');
@@ -56,6 +58,8 @@ export interface LeadAdsPagePorts {
   readonly resolve: LeadAdsResolver;
   /** whether this process can reach Meta for a Page (the Meta app with its id and a secret store) */
   readonly metaReady: boolean;
+  /** M7-15: the channel a tenant's ad names are read through at report time; absent when Meta cannot be reached */
+  readonly tenantAdChannel?: (tenantId: string) => Promise<LeadAdsChannel | null>;
 }
 
 export function registerLeadAdsPagePorts(
@@ -89,5 +93,6 @@ export function registerLeadAdsPagePorts(
   return {
     resolve: openChannel ? createPageResolver({ db, openChannel }) : notConnectedResolver,
     metaReady: openChannel !== undefined,
+    ...(openChannel ? { tenantAdChannel: createTenantAdChannel({ db, openChannel }) } : {}),
   };
 }

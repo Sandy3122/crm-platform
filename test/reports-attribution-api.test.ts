@@ -192,6 +192,7 @@ describe('GET /v1/reports/attribution', () => {
       campaign_id: 'c1',
       adset_id: 's1',
       ad_id: 'a1',
+      ad_name: null,
       activity: c(10, 6, 4),
       cohort: c(10, 8, 5),
       pending: false,
