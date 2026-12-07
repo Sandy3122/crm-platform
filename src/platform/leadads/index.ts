@@ -3,6 +3,7 @@ export {
   connectionHolding,
   connectMetaPage,
   createPageResolver,
+  createTenantAdChannel,
   finishMetaPageConnect,
   getMetaPage,
   getMetaPageIn,
