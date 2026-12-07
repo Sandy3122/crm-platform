@@ -12,8 +12,7 @@
 //   (the fakes below define every port's exact shape; src/platform never imports a module)
 //
 // Synthetic data only: invented names, reserved phone range 97150000xxxx. Time comes from the TestClock.
-// Not covered (see the report): the HTTP 422 mapping (no route yet), the booking going to needs_attention, a crash
-// between the call and the record on a re-claimed lease, the real Gallabox adapter's notification-mode body (tested in
+// Not covered (see the report): the HTTP 422 mapping (no route yet), the booking going to needs_attention, the real Gallabox adapter's notification-mode body (tested in
 // gallabox-client.test.ts), the contact-time preference itself (M4-10).
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -548,6 +547,38 @@ describe('M4-07 criterion: an unclear outcome is never sent twice by the platfor
     expect(mine()).toHaveLength(1);
     // the staff Task carries ids and a fixed reason only: no phone, name or message text
     expect(JSON.stringify(mine())).not.toContain(r.to.kind === 'phone' ? r.to.digits : 'x');
+  });
+
+  it('M6-12: a re-claim of a pending attempt (the worker died mid-call) makes ONE staff Task and never calls again', async () => {
+    const w = await newWorld('Clinic Send 9d');
+    const r = req(w);
+    consent(r, 'transactional');
+    const a = ok(await request(w, r));
+    // step 1 committed (`pending`) and the worker died before recording the answer: its lease ran out, the item is ready
+    const pg = await t.raw('postgres');
+    await pg.query("update inbound.message_attempt set status = 'pending' where id = $1", [a]);
+    await drain();
+    const row = await attempt(w, a);
+    expect(row?.status).toBe('outcome_unknown');
+    expect(w.simA.controls.messages, 'the provider is not called on a re-claim').toHaveLength(0);
+    const mine = () => staffTasks.filter((x) => x.attemptId === a);
+    expect(mine()).toEqual([
+      expect.objectContaining({ reason: 'transactional_outcome_unknown', attemptId: a, locationId: w.locA }),
+    ]);
+    const myAlerts = () => alerts.filter((x) => x.attemptId === a);
+    expect(myAlerts()).toHaveLength(1);
+    // more re-runs find it already unknown: no call, no second Task, no second alert
+    for (let i = 0; i < 2; i++) {
+      clock.advance(HOUR);
+      await pg.query(
+        "update platform.work_item set state = 'ready', not_before = $2, claimed_by = null, lease_until = null where ref_id = $1",
+        [a, clock.now()],
+      );
+      await drain();
+    }
+    expect(w.simA.controls.messages).toHaveLength(0);
+    expect(mine()).toHaveLength(1);
+    expect(myAlerts()).toHaveLength(1);
   });
 
   it('M6-12: a marketing (deferrable) message with an unknown outcome makes no staff Task', async () => {

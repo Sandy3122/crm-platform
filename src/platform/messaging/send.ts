@@ -1133,6 +1133,8 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
   const unknownOutcome = !receipt && (!isMessagingError(error) || error.sent === 'unknown');
   const refusal = !receipt && isMessagingError(error) && error.sent === 'no' ? error : undefined;
   let failedAlert: SendAlert | undefined;
+  // set when THIS run moved the attempt out of `pending`: a re-claim that got there first already raised the alert
+  let unknownMoved = false;
   const outcome = await ctx.inTenant(async (tx): Promise<Outcome> => {
     const now = deps.clock.now();
     const claimed = await ctx.stillClaimedIn(tx);
@@ -1199,7 +1201,8 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       .executeTakeFirst();
     await deps.outbox.discard?.(tx, attemptId);
     // only the move out of `pending` makes the Task: a re-claim that got there first made it already
-    if (moved.numUpdatedRows === 1n)
+    unknownMoved = moved.numUpdatedRows === 1n;
+    if (unknownMoved)
       await unknownOutcomeTask(deps, tx, {
         id: attemptId,
         category: prepared.category,
@@ -1226,7 +1229,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     attempt: ctx.item.attempt,
   });
   // told only after the record is stored
-  if (unknownOutcome) deps.alert(unknownAlert(ids));
+  if (unknownOutcome && unknownMoved) deps.alert(unknownAlert(ids));
   if (failedAlert) deps.alert(failedAlert);
   return outcome;
 }
