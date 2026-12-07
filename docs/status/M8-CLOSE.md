@@ -77,6 +77,19 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 | 12 | Erasure review: protected mentions (gap 8) | The notice is built (2026-12-05). What is left for you: NAME a person who holds the wider permission and reviews those mentions |
 | 14 | Service clients holding `retention_hold.view` may use the held search (added 2026-12-07, PR #143), as they may already read one held Contact | Confirm |
 
+**Decided 2026-12-07 (the owner: "take the recommended decision")**
+
+1. Confirmed: 000037 is committed.
+2. PADR-080 ACCEPTED (`05f`).
+4. Accepted: 60 searches a minute per user, recorded with PADR-022.
+5, 6, 11. Accepted.
+7. Regenerated for engine m8.2 (commit f79b0a1). **The clinic review is deferred on the record to before go-live**: it is a go-live item, not an M8 build item.
+8. On demand, as packs.
+9. Recorded for the AWS set-up.
+10. Known red until upstream fixes it (build tooling only).
+12. The reviewer of protected mentions is a person the owner names at clinic onboarding. Default until then: a holder of `retention.manage` with tenant-wide tier grants.
+14. Confirmed.
+
 ## 6. Next session
 
 M8 is closed from the build side; all of its work is in `main`. After the owner settles or defers items 2 and 7 on
