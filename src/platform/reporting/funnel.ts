@@ -42,6 +42,8 @@ export const PUBLISHED_VIEWS = [
   'platform.rv_inquiry_attribution',
   'platform.rv_activity_origin',
   'platform.rv_contact_invoice',
+  // M6-04b: the visits a Contact has, read by the workflow `visit` condition (src/app/workflow-visits.ts)
+  'platform.rv_contact_visit',
 ] as const;
 
 export const STEPS = ['enquiries', 'booked', 'attended'] as const;
