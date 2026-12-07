@@ -7,8 +7,12 @@
 // to `platform.processed_event` (consumer `task.overdue`) by `consumeOnce` in the same transaction as the event. Two
 // sweeps, a retried sweep or two workers at once raise ONE event (the primary key decides); a Task whose due time is
 // moved later is a new due time and is raised again when that one passes. A completed or cancelled Task is never
-// overdue (only `open` ones are read), and a completion that lands after the event makes it a late event, which the
-// trigger skips (`onLateEvent: 'skip'`).
+// overdue (only `open` ones are read). Because the due time is marked raised here, the trigger STARTS on a late event
+// (a skipped escalation would never come back) and its guard `task_still_overdue` re-reads the Task before every step:
+// completed, cancelled or due later since the raise, the run stops there.
+//
+// Not purged yet: the `task.overdue` rows in `processed_event` are never needed after the 7-day lookback, but the
+// application role holds only SELECT and INSERT on that table (000001), so a purge needs a grant in a migration.
 //
 // An imported, restored or migrated Task that was already overdue when it was written raises nothing: those origins
 // never start business events (PADR-016 Stage 08), and a back catalogue of old Tasks must not fire a workflow per row.

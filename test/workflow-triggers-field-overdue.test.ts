@@ -24,6 +24,7 @@ import {
   createTask,
   ensureTaskOverdueSweep,
   raiseOverdueTasks,
+  reopenTask,
   TASK_OVERDUE_EVERY_MS,
   TASK_OVERDUE_SWEEP_KIND,
   type TaskCtx,
@@ -39,6 +40,7 @@ import {
   catalogueFor,
   catalogueId,
   createFieldDefinition,
+  customValuesChanged,
   type FieldDefinition,
 } from '../src/platform/fields/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -266,8 +268,9 @@ describe('M6-04f triggers in the production wiring', () => {
         expect(r.automation.triggers().find((x) => x.name === name)).toMatchObject({
           eventType: event,
           entityType: entity,
-          onLateEvent: 'skip',
-          guards: [entity === 'task' ? 'contact_not_held' : 'contact_not_merging'],
+          // overdue STARTS on a late event (it is never raised again) and its guard re-reads the Task instead
+          onLateEvent: entity === 'task' ? 'start' : 'skip',
+          guards: entity === 'task' ? ['contact_not_held', 'task_still_overdue'] : ['contact_not_merging'],
         });
       expect(r.registry.get(TASK_OVERDUE_SWEEP_KIND)).toMatchObject({ pool: 'b', orderingKey: 'none' });
     }
@@ -344,6 +347,32 @@ describe('field changed', () => {
     });
   }
 
+  it('a write by an automation carries its chain depth on inquiry.field_changed', async () => {
+    const id = await changed(A, adminA, 'inquiry');
+    const def = score.get(`${A.tenantId}:inquiry`) as FieldDefinition;
+    await t.db.withTenant(A.tenantId, async (tx) =>
+      updateInquiry({ ...ctx(tx, adminA, 'automation'), chainDepth: 2 }, id, {
+        custom: {
+          changes: { [def.id]: 9 },
+          grants: FIELD_GRANTS,
+          catalogue: await catalogueFor(tx, catalogue, 'inquiry'),
+        },
+      }),
+    );
+    const evs = await eventsOf(A, id, 'inquiry.field_changed');
+    expect(evs.map((e) => [e.origin, e.chain_depth])).toEqual([
+      ['user', 0],
+      ['automation', 2],
+    ]);
+  });
+
+  it('a value whose object keys come back in another order is no change; another value is', () => {
+    expect(customValuesChanged({ f: { a: 1, b: [1, 2] } }, { f: { b: [1, 2], a: 1 } })).toBe(false);
+    expect(customValuesChanged({ f: { a: 1 } }, { f: { a: 2 } })).toBe(true);
+    expect(customValuesChanged({ f: [1, 2] }, { f: [2, 1] })).toBe(true);
+    expect(customValuesChanged({ f: 1 }, {})).toBe(true);
+  });
+
   it('an update that changes no custom field publishes contact.updated but no field_changed', async () => {
     const c = await newContact(A, adminA);
     await t.db.withTenant(A.tenantId, (tx) => updateContact(ctx(tx, adminA), c.id, { name: `${NAME} Jr` }));
@@ -399,12 +428,14 @@ describe('task.overdue', () => {
         .where('state', '=', state as never)
         .execute(),
     );
-  /** Runs pool b until the sweep item waiting now has run (other kinds may be claimed first). */
+  /** Runs pool b until the tenant's sweep item that is due now has run (other kinds may be claimed first). */
   const runSweepItem = async (tenant: Tenant) => {
-    const [item] = await sweepItems(tenant, 'ready');
+    const due = async () =>
+      (await sweepItems(tenant, 'ready')).filter(
+        (x) => new Date(x.not_before).getTime() <= clock.now().getTime(),
+      );
     for (let i = 0; i < 30; i++) {
-      const left = (await sweepItems(tenant, 'ready')).filter((x) => x.id === item?.id);
-      if (left.length === 0) return;
+      if ((await due()).length === 0) return;
       await pool('b').runOnce();
     }
     throw new Error('the sweep did not run');
@@ -464,33 +495,91 @@ describe('task.overdue', () => {
     expect(await overdueOf(A, task.id)).toHaveLength(2);
   });
 
-  it('a completed Task is never overdue; one completed after the event starts no run (a late event)', async () => {
+  const runsOfTask = async (wf: string, taskId: string) =>
+    (await runsOf(A, wf))
+      .filter((r) => r.entity_id === taskId)
+      .map((r) => ({ state: r.state, reason: r.reason }));
+  const assigneeOf = (taskId: string) =>
+    t.db.withTenant(
+      A.tenantId,
+      async ({ db }) =>
+        (
+          await db
+            .selectFrom('task.task')
+            .select('assignee_membership_id')
+            .where('id', '=', taskId)
+            .executeTakeFirstOrThrow()
+        ).assignee_membership_id,
+    );
+
+  it('a completed Task is never overdue; one completed or given a later due time after the raise is stopped by the guard', async () => {
     const wf = await publish(A, adminA, 'task.overdue');
     const done = await newTask(A, adminA, HOUR);
     const late = await newTask(A, adminA, HOUR);
+    const moved = await newTask(A, adminA, HOUR);
     await t.db.withTenant(A.tenantId, (tx) => completeTask(ctx(tx, adminA), done.id));
     clock.advance(2 * HOUR);
     await sweep(A);
     expect(await overdueOf(A, done.id)).toEqual([]);
-    const ev = (await overdueOf(A, late.id))[0];
     await t.db.withTenant(A.tenantId, (tx) => completeTask(ctx(tx, adminA), late.id));
-    await consume(A, ev?.id as string);
-    expect((await runsOf(A, wf)).filter((r) => r.entity_id === late.id)).toEqual([]);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      updateTask(ctx(tx, adminA), moved.id, { dueAt: new Date(clock.now().getTime() + 3 * HOUR) }),
+    );
+    for (const id of [late.id, moved.id]) await consume(A, (await overdueOf(A, id))[0]?.id as string);
+    await drain();
+    // the run re-read the Task before its step: nothing was assigned, and the stop is on the run's history
+    for (const id of [late.id, moved.id]) {
+      expect(await runsOfTask(wf, id), id).toEqual([{ state: 'exited', reason: 'task_not_overdue' }]);
+      expect(await assigneeOf(id)).toBeNull();
+    }
   });
 
-  it("tenant A's sweep never raises tenant B's Task, and A's event never starts B's workflow", async () => {
+  it('a newer, unrelated event for the Task after the raise (a completion and a reopen) and an edit still escalate', async () => {
+    const wf = await publish(A, adminA, 'task.overdue');
+    const task = await newTask(A, adminA, HOUR);
+    clock.advance(2 * HOUR);
+    await sweep(A);
+    const ev = (await overdueOf(A, task.id))[0];
+    // after the raise: task.completed (a NEWER event, version 2), reopened, and an edit of the title
+    await t.db.withTenant(A.tenantId, (tx) => completeTask(ctx(tx, adminA), task.id));
+    await t.db.withTenant(A.tenantId, (tx) => reopenTask(ctx(tx, adminA), task.id));
+    await t.db.withTenant(A.tenantId, (tx) => updateTask(ctx(tx, adminA), task.id, { title: 'Ring back' }));
+    expect((await eventsOf(A, task.id, 'task.completed')).length).toBe(1);
+    await consume(A, ev?.id as string);
+    await drain();
+    // the escalation was NOT skipped as late: one run, and it went past the guard to its step (the assign step stops
+    // on a Task with no Location, which is the step's own answer, not the guard's)
+    const runs = await runsOfTask(wf, task.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.reason).not.toBe('task_not_overdue');
+    expect(runs[0]?.reason).not.toBe('guard_failed');
+    expect(runs[0]?.state).not.toBe('waiting');
+  });
+
+  it("tenant A's sweep never raises tenant B's Task, and A's event never starts B's workflow (both swept as work items)", async () => {
     const wfB = await publish(B, adminB, 'task.overdue');
     const taskA = await newTask(A, adminA, HOUR);
     const taskB = await newTask(B, adminB, HOUR);
     clock.advance(2 * HOUR);
-    await sweep(A);
-    expect(await overdueOf(B, taskB.id)).toEqual([]);
-    const evA = (await overdueOf(A, taskA.id))[0];
-    await consume(A, evA?.id as string);
-    expect(await runsOf(B, wfB)).toEqual([]);
-    await sweep(B);
-    const evB = (await overdueOf(B, taskB.id))[0];
-    await consume(B, evB?.id as string);
+    // the work items each tenant's sweep runs as, armed and run for BOTH tenants
+    for (const tenant of [A, B]) {
+      // arms one where none waits (B); A's own chain from an earlier test is already waiting and is kept
+      await t.db.withTenant(tenant.tenantId, (tx) =>
+        ensureTaskOverdueSweep(tx, worker.registry, clock, uuidv7()),
+      );
+      clock.advance(TASK_OVERDUE_EVERY_MS); // anything armed by an earlier sweep is due too
+    }
+    for (const tenant of [A, B]) await runSweepItem(tenant);
+    const evA = await overdueOf(A, taskA.id);
+    const evB = await overdueOf(B, taskB.id);
+    expect(evA).toHaveLength(1);
+    expect(evB).toHaveLength(1);
+    // each tenant sees its own event only: B has no event about A's Task and A none about B's
+    expect(await overdueOf(B, taskA.id)).toEqual([]);
+    expect(await overdueOf(A, taskB.id)).toEqual([]);
+    // the pool runs both tenants' work: after both events are consumed, B's workflow ran for B's Task alone
+    await consume(A, evA[0]?.id as string);
+    await consume(B, evB[0]?.id as string);
     expect((await runsOf(B, wfB)).map((r) => r.entity_id)).toEqual([taskB.id]);
   });
 
