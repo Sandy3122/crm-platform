@@ -421,6 +421,8 @@ export function composeApi(deps: {
     clock,
     limiter: server.limiter,
     telemetry: searchMetrics,
+    // M8 gap 3: a held Contact's Leads, through the Inquiry module's presenter
+    entities: [inquirySearchEntity],
   });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });

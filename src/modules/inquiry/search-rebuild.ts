@@ -1,11 +1,12 @@
 // The Lead search rebuild (M8-09, like contact.search_rebuild of M8-04): rewrites, in batches, the rows of Leads whose
 // row is missing, of another index version or older than its Contact (a rename the Contact module cannot tell this
-// module about), and removes rows a Lead of an inactive Contact still has. It goes through `indexInquiry`, the same
-// writer every Inquiry change uses. Pool d (bulk), priority 3, one at a time per tenant (ordering key) and at most one
-// waiting (dedupe key); the item carries no payload. Running it twice changes nothing.
+// module about), or does not follow its Contact's hold (M8 gap 3), and removes rows a Lead of an inactive Contact still
+// has. It goes through `indexInquiry`, the same writer every Inquiry change uses. Pool d (bulk), priority 3, one at a
+// time per tenant (ordering key) and at most one waiting (dedupe key); the item carries no payload. Running it twice
+// changes nothing.
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import { CONTACT_LOCATION, searchRowsStale } from '../../platform/search/index.ts';
+import { CONTACT_LOCATION, HELD_BY, searchRowsStale } from '../../platform/search/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
 
@@ -29,7 +30,16 @@ export async function staleInquiryIds(tx: TenantTx, limit: number): Promise<stri
         or (c.status = 'active' and not exists (
           select 1 from platform.search_entry m
            where m.entity_type = ${INQUIRY_ENTITY} and m.record_id = i.id
-             and m.field_values @> array[${`${CONTACT_LOCATION}=`} || coalesce(c.location_id::text, 'none')]::text[])))`,
+             and m.field_values @> array[${`${CONTACT_LOCATION}=`} || coalesce(c.location_id::text, 'none')]::text[]))
+        -- M8 gap 3: a live Lead whose row does not follow its Contact's hold (no held_by marker: written before it
+        -- existed) or whose held flag differs from the Contact's open hold
+        or (c.status = 'active' and exists (
+          select 1 from platform.search_entry h
+           where h.entity_type = ${INQUIRY_ENTITY} and h.record_id = i.id
+             and (not h.field_values @> array[${`${HELD_BY}=contact:`} || c.id::text]::text[]
+                  or h.held is distinct from exists (
+                    select 1 from platform.retention_hold r
+                     where r.entity_type = 'contact' and r.record_id = c.id and r.released_at is null)))))`,
     )
     .orderBy('i.id')
     .limit(limit)
