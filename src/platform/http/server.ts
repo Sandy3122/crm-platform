@@ -190,6 +190,7 @@ export function buildServer(deps: {
     pipeline,
     clock,
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    ...(deps.registry ? { registry: deps.registry } : {}),
   });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');

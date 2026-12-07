@@ -1119,6 +1119,15 @@ async function moveCredit(
  */
 async function mergeInquiries(c: InquiryCtx, m: { loserId: string; survivorId: string }) {
   const now = c.clock.now();
+  // the rows are locked in id order before the multi-row update, the order the field-index backfill reads them in
+  // (M7-12b), so the two cannot deadlock on each other
+  await c.tx.db
+    .selectFrom('inquiry.inquiry')
+    .select('id')
+    .where('contact_id', '=', m.loserId)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
   const moved = await c.tx.db
     .updateTable('inquiry.inquiry')
     .set((eb) => ({ contact_id: m.survivorId, version: eb('version', '+', 1), updated_at: now }))
@@ -1273,3 +1282,27 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
   }
   return { inquiries: rows.length, inquiry_identifiers: gone.length, referrers_retired: retired.length };
 };
+
+/**
+ * Stored custom values for the field-index backfill (M7-12b): the Leads, except those of an erased Contact (erasure
+ * removed their rows), holding a value for one custom field, ids after `after` ascending, locked FOR SHARE (a write in
+ * flight is waited for and its new value read). The platform's backfill reads stored values only through this; it never
+ * reads this module's table.
+ */
+export async function inquiryFieldValues(
+  tx: TenantTx,
+  q: { fieldId: string; after: string | null; limit: number },
+): Promise<{ id: string; values: unknown }[]> {
+  // the Contact is locked too: an erasure (which holds its Contacts FOR UPDATE) committing mid-batch is waited for, and
+  // the row is then re-checked against the erased status, so a value the erasure removed is never written back
+  let query = tx.db
+    .selectFrom('inquiry.inquiry as i')
+    .innerJoin('contact.contact as c', (j) =>
+      j.onRef('c.tenant_id', '=', 'i.tenant_id').onRef('c.id', '=', 'i.contact_id'),
+    )
+    .select(['i.id', 'i.custom_values as values'])
+    .where(sql<boolean>`i.custom_values ? ${q.fieldId}`)
+    .where('c.status', '!=', 'erased');
+  if (q.after !== null) query = query.where('i.id', '>', q.after);
+  return query.orderBy('i.id').limit(q.limit).forShare(['i', 'c']).execute();
+}

@@ -25,6 +25,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
+import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
 import { checkReadiness } from '../platform/http/index.ts';
 import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
@@ -55,6 +56,7 @@ import { runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts } from '../platform/unite/index.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
+import { registerFieldIndexBackfill } from './field-index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -135,6 +137,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     db,
     // the root logger: each line is written with the purged tenant's id
     alert: purgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
+  registerFieldIndexBackfill(runtime.registry, {
+    // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
+    alert: fieldIndexBackfillAlert(rootLogger, new MetricsRegistry()),
   });
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)

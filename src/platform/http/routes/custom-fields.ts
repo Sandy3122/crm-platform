@@ -24,6 +24,7 @@ import {
 import { isUuid } from '../../ids.ts';
 import { type Grants, type PermissionCatalogue, platformPermissions } from '../../policy/index.ts';
 import { markSearchStale } from '../../search/index.ts';
+import type { WorkRegistry } from '../../work/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
 
@@ -185,6 +186,8 @@ export function registerCustomFieldRoutes(
     clock: Clock;
     /** the permission catalogue the pipeline uses (default: the platform's) */
     permissions?: PermissionCatalogue;
+    /** switching `filterable` on enqueues the field's index backfill (M7-12b); without it that switch fails */
+    registry?: WorkRegistry;
   },
 ): void {
   const { pipeline, clock } = deps;
@@ -359,15 +362,22 @@ export function registerCustomFieldRoutes(
             // rebuild rewrites them (the worker's hourly check finds the stale rows; M8-06)
             await markSearchStale(p.tx, cur.entity_type);
           } else {
-            await updateFieldDefinition(p.tx, clock, actor, id, {
-              ...(b.label === undefined ? {} : { label: b.label }),
-              ...(b.required === undefined ? {} : { required: b.required }),
-              ...(b.filterable === undefined ? {} : { filterable: b.filterable }),
-              ...(b.add_options === undefined
-                ? {}
-                : { addOptions: b.add_options.map((o) => ({ label: o.label })) }),
-              ...(b.retire_option_ids === undefined ? {} : { retireOptionIds: b.retire_option_ids }),
-            }).catch(rejected('definition'));
+            await updateFieldDefinition(
+              p.tx,
+              clock,
+              actor,
+              id,
+              {
+                ...(b.label === undefined ? {} : { label: b.label }),
+                ...(b.required === undefined ? {} : { required: b.required }),
+                ...(b.filterable === undefined ? {} : { filterable: b.filterable }),
+                ...(b.add_options === undefined
+                  ? {}
+                  : { addOptions: b.add_options.map((o) => ({ label: o.label })) }),
+                ...(b.retire_option_ids === undefined ? {} : { retireOptionIds: b.retire_option_ids }),
+              },
+              deps.registry ? { registry: deps.registry } : {},
+            ).catch(rejected('definition'));
           }
           const def = (await getFieldDefinition(p.tx, id)) as FieldDefinition;
           return { status: 200, body: toApi(def) };

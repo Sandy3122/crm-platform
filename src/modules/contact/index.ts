@@ -13,6 +13,7 @@ export {
   type ContactRecord,
   type CreateContactInput,
   canSendMarketing,
+  contactFieldValues,
   createContact,
   effectiveConsent,
   erasedProblem,
