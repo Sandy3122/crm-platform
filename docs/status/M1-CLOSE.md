@@ -110,6 +110,11 @@ M1: the domain gate waiver (2026-11-04), the web bundle budgets (2026-11-11 and 
 8. **Orchestration tool bug** in `tools/orchestrate/run.ts` (the commit-author check above; the fix is two lines: split
    the log on `\x1e` and trim each record). Needs your approval because it is under `tools/`. Recommend: yes. If no:
    every `done` check shows a false FAIL that someone must explain each time.
+**Decided 2026-12-07 (the owner: "take the recommended decision")**
+
+3. Confirmed. 5. Accepted: the record stays readable with the person's fields gone; the 410 leaves the contract text at the next additive revision.
+7. Release when the milestone checks pass AND GitHub CI runs again (M6-CLOSE item 9): Actions is switched off in the repository settings, which only the owner can change. Until then `prod` stays absent.
+
 Dates (PADR-073 point 4): items 1 and 2 are done; items 3 to 6 and 8 by the end of M2,
 item 7 once 1, 2 and the merge are done.
 

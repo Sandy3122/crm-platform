@@ -116,6 +116,20 @@ empty. (This note said the opposite on 2026-12-04; that gap was closed when 0000
 | 10 | All JavaScript was 528.47 kB of the 550 kB budget on 2026-12-06 (about 21 kB left) | Raise the budget or split a route before the next UI milestone |
 | 11 | Branch retention: 9 branches on GitHub besides `main` (rule: at most 5), and `npm run branches:check` reports problems | `npm run branches:check`, then `npm run branches:retire -- <branch>` for the oldest |
 
+**Decided 2026-12-07 (the owner: "take the recommended decision")**
+
+1. At-most-once: PADR-089 (`05f` §23), ACCEPTED. An unknown outcome is never sent again; a transactional one makes one staff Task (PR #157).
+2. Stays the owner's action with the clinic at cutover.
+3. A4 gaps (a), (g remaining) and (i) belong to **M9**. A4 now reads "criteria met except milestone-bound gaps".
+4. Yes, A2 blocks go-live (`05f` §8.1 Risks).
+5. The next free migration slot.
+6. Change `recommended` to `preset` when Biome is next updated.
+7. Built: both actions open the shared confirm dialog, and the §4 list matches the screens (branch `ui-confirm-patient-sends`, merged by its own pull request after the UI review).
+8. Done: `AGENTS.md` says PADR-090.
+9. Turn GitHub CI on again before the first release. **Checked 2026-12-07: Actions is switched off in the repository settings (`enabled: false`); the last `ci` run was 2026-11-13.** Turning it on is a billing setting, so it is the owner's. **So `prod` stays held until Actions runs `ci` on pull requests again.**
+10. Raise the budget or split a route before the next UI milestone.
+11. Retention run with `npm run branches:retire` after the merges of 2026-12-07.
+
 ## 5. Final run (CI on `main` at d5fa789, 2026-12-07)
 
 - **Backend suite: 284 files, 4,867 tests passed.** A later re-run of the backend alone gave 4,866 of 4,867; the one
