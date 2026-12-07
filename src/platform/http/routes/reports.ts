@@ -820,6 +820,9 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
       const out = await pipeline.run(req, async ({ tx, access }) => {
         if (!(await access.grants()).hasAny('reports.view')) throw new ProblemError('forbidden');
         const range = parseMonthRange(req.query);
+        // whether names can be had at all is part of the validator: a copy without names is never kept as current once
+        // a Page is connected (or after it is removed)
+        const named = deps.adNames ? await deps.adNames.connected(tx) : false;
         const tag = reportEtag(
           await reportCacheKey(tx, access, {
             namespace: 'reporting.attribution',
@@ -828,6 +831,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: ReportRouteDeps
               { name: INQUIRY_ATTRIBUTION.name, definitionVersion: INQUIRY_ATTRIBUTION.definitionVersion },
             ],
             range,
+            extra: { adNames: named },
           }),
         );
         reply.header('etag', tag);

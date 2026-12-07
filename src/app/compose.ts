@@ -79,7 +79,12 @@ import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
-import { notConnectedResolver, pageDefaultLocation, registerLeadSweep } from '../platform/leadads/index.ts';
+import {
+  notConnectedResolver,
+  pageDefaultLocation,
+  registerLeadSweep,
+  tenantHasActivePage,
+} from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   assertConnectionRequestKindRegistered,
@@ -360,7 +365,13 @@ export function composeApi(deps: {
       queueSources: [unresolvedIdentityQueue],
       // M7-15: ad names from Meta at read time, through the tenant's own Page connection; never stored
       ...(pages.tenantAdChannel
-        ? { adNames: createAdNameLookup({ sourceFor: pages.tenantAdChannel, clock }) }
+        ? {
+            adNames: createAdNameLookup({
+              sourceFor: pages.tenantAdChannel,
+              connected: tenantHasActivePage,
+              clock,
+            }),
+          }
         : {}),
     },
     // M6-08: removing a Membership leaves the automations that person published running, and tells the tenant's
