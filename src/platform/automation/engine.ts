@@ -9,6 +9,8 @@
 // - the timer re-reads the record: an anchor that moved later puts the run back to sleep, a move earlier or later
 //   made while it sleeps is applied by the event consumer in one transaction (work item not_before and run anchor);
 // - a step whose deadline has passed is dropped and recorded, never run late;
+// - a fixed wait and a wait for an event (M6-04d, test/workflow-waits.test.ts) count from the moment the run reached
+//   them, stored once; the event and the timeout race under the run's row lock and exactly one moves the run on;
 // - a sync-origin trigger waits out a grace hold (PADR-046) and exits when the record was rebooked meanwhile;
 // - the execution key (run, step, anchor value) lets a retried step act once: the action log has it unique and the
 //   executor receives it as the idempotency key towards the vendor;
@@ -59,8 +61,22 @@ const DAY = 24 * HOUR;
 
 /** The engine's own guards; modules add more through `AutomationRegistry.registerGuard` (A4 (a)). */
 export type Guard = 'booking_active' | 'not_rebooked' | 'missing_in_external';
+/** The record fields a wait can be anchored on (M6-04d added the visit's end). */
+export type Anchor = 'booking.starts_at' | 'booking.ends_at';
 export type Step =
-  | { id: string; type: 'wait_anchor'; anchor: 'booking.starts_at'; offsetMs: number }
+  | { id: string; type: 'wait_anchor'; anchor: Anchor; offsetMs: number }
+  /**
+   * A fixed wait (M6-04d): `durationMs` after the moment the run reached this step. That moment is stored on the run
+   * (`anchor_value`) the first time and reused at every wake-up, so a retried or moved timer never restarts the wait.
+   */
+  | { id: string; type: 'wait'; durationMs: number }
+  /**
+   * Wait until an event about the SAME record arrives (M6-04d), at most `timeoutMs` after the run reached this step.
+   * The event moves the run on; at the timeout the run ends (`exit`) or goes on without it (`continue`). An event from
+   * before the step was reached never wakes it. Cross-record waits ("a new booking for this Contact") are not this:
+   * they are a condition read at wake-up.
+   */
+  | { id: string; type: 'wait_event'; event: string; timeoutMs: number; onTimeout: 'continue' | 'exit' }
   | {
       id: string;
       type: 'action';
@@ -244,7 +260,17 @@ const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
 const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
 const GUARDS = BUILT_IN_GUARDS;
-const ANCHORS: readonly string[] = ['booking.starts_at'];
+const ANCHORS: readonly string[] = ['booking.starts_at', 'booking.ends_at'] satisfies Anchor[];
+/**
+ * A fixed wait and an event wait's timeout: at least a minute, at most 60 days. Well inside the 90 days a run's step
+ * lines are kept (`STEP_RETENTION_DAYS`), so the `wait_started` line an event is ordered against always exists while
+ * the run waits (isolation review of M6-04d, finding 2).
+ */
+const MIN_WAIT_MS = 60_000;
+const MAX_WAIT_MS = 60 * DAY;
+const WAIT_ON_TIMEOUT: readonly string[] = ['continue', 'exit'];
+/** The history line written when a run reaches an event wait; its database-made id orders it against events. */
+const WAIT_STARTED = 'wait_started';
 const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
 /** A language tag as the provider writes it (`en`, `ar`, `en_US`); allowed only for the `language` param. */
@@ -293,6 +319,19 @@ export function validateDefinition(
       if (!ANCHORS.includes(s.anchor)) bad('steps.anchor', 'unknown');
       if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
         bad('steps.offset_ms', 'invalid');
+    } else if (s.type === 'wait') {
+      if (!(Number.isInteger(s.durationMs) && s.durationMs >= MIN_WAIT_MS && s.durationMs <= MAX_WAIT_MS))
+        bad('steps.duration_ms', 'invalid');
+    } else if (s.type === 'wait_event') {
+      // same-record events only: a registered trigger event about the trigger's own record type, so the event's
+      // entity id IS the run's record (and a module surely emits it, or it could not be a trigger)
+      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+      const waited = automation.triggers().find((x) => x.eventType === s.event);
+      if (typeof s.event !== 'string' || !waited || waited.entityType !== triggerEntity)
+        bad('steps.event', 'unknown');
+      if (!(Number.isInteger(s.timeoutMs) && s.timeoutMs >= MIN_WAIT_MS && s.timeoutMs <= MAX_WAIT_MS))
+        bad('steps.timeout_ms', 'invalid');
+      if (!WAIT_ON_TIMEOUT.includes(s.onTimeout)) bad('steps.on_timeout', 'invalid');
     } else if (s.type === 'action') {
       if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
       // the catalogue is the registry: an action no module has registered cannot be used
@@ -537,10 +576,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   /**
    * One line of the run's per-step history (ids and codes only, `05d` 113-118). A step can be looked at again (a held
    * step, a resumed run), so a line is written once per (run, step, code); the pruner removes them at 90 days.
+   * `at` dates the line when it records something that happened at another moment than now (a wait's timeout).
    */
-  const recordStep = async (tx: TenantTx, runId: string, stepId: string, code: string): Promise<boolean> => {
+  const recordStep = async (
+    tx: TenantTx,
+    runId: string,
+    stepId: string,
+    code: string,
+    at?: Date,
+  ): Promise<boolean> => {
     const r = await sql`insert into platform.workflow_run_step (run_id, step_id, outcome_code, created_at)
-              select ${runId}, ${stepId}, ${code}, ${clock.now()}
+              select ${runId}, ${stepId}, ${code}, ${at ?? clock.now()}
               where not exists (select 1 from platform.workflow_run_step
                                 where run_id = ${runId} and step_id = ${stepId} and outcome_code = ${code})`.execute(
       tx.db,
@@ -554,21 +600,26 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
   const bookingOf = async (tx: TenantTx, id: string) => {
     const r = await sql<{
       starts_at: Date;
+      ends_at: Date;
       status: 'booked' | 'cancelled';
       rebooked_booking_id: string | null;
       location_id: string;
-    }>`select starts_at, status, rebooked_booking_id, location_id from platform.booking where id = ${id}`.execute(
+    }>`select starts_at, ends_at, status, rebooked_booking_id, location_id from platform.booking where id = ${id}`.execute(
       tx.db,
     );
     const b = r.rows[0];
     if (!b) throw new Error('booking_not_found'); // a missing record is an error, not "nothing to do" (PADR-019)
     return {
       startsAt: new Date(b.starts_at),
+      endsAt: new Date(b.ends_at),
       status: b.status,
       rebooked: b.rebooked_booking_id !== null,
       locationId: b.location_id,
     };
   };
+  /** The value of the field a wait is anchored on. */
+  const anchorField = (b: { startsAt: Date; endsAt: Date }, anchor: Anchor): Date =>
+    anchor === 'booking.ends_at' ? b.endsAt : b.startsAt;
 
   /**
    * The first guard of a step that no longer holds, or null when all do. A booking guard on a run without a booking
@@ -667,37 +718,166 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             (automation.triggers().find((t) => t.eventType === triggerEvent)?.expiry.dropAfterMs ?? DAY),
         );
 
+  const expiryOf = (triggerEvent: string): number =>
+    automation.triggers().find((t) => t.eventType === triggerEvent)?.expiry.dropAfterMs ?? DAY;
+
+  /**
+   * The deadline a fixed or event wait at step `i` gives the run: the wait's own end plus the trigger's expiry. It never
+   * lengthens a deadline set by the last anchored wait before it when that wait ends at or before its anchor (a
+   * reminder before a visit): such a run is useless once the visit has started, however long it waits after, so the
+   * deadline is the smallest of the stored one, the wait's own and the anchor field's value as the record holds it
+   * now (a visit moved earlier shortens it; one moved later never lengthens it - M6-04d change 4).
+   */
+  const waitDeadline = async (
+    tx: TenantTx,
+    run: RunRow,
+    steps: readonly Step[],
+    i: number,
+    start: Date,
+    lengthMs: number,
+    triggerEvent: string,
+  ): Promise<Date> => {
+    const own = start.getTime() + lengthMs + expiryOf(triggerEvent);
+    let last: Step | undefined;
+    for (let k = i - 1; k >= 0 && last === undefined; k--)
+      if (steps[k]?.type === 'wait_anchor') last = steps[k];
+    if (last?.type !== 'wait_anchor' || last.offsetMs > 0) return new Date(own);
+    const stored = (
+      await sql<{
+        deadline: Date | null;
+      }>`select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
+    ).rows[0]?.deadline;
+    const visit = anchorField(await bookingOf(tx, run.entity_id), last.anchor).getTime();
+    return new Date(Math.min(own, visit, stored ? new Date(stored).getTime() : own));
+  };
+
+  /**
+   * A run past the last anchored wait before step `i`, where that wait ends at or before its anchor (a reminder before
+   * a visit), is useless once the visit has started - also when the visit moved EARLIER while the run sat in a fixed
+   * or event wait, or held a later step. Its deadline is cut to the anchor field as the record holds it now, never
+   * lengthened (isolation review of M6-04d, finding 1); a step past it is then dropped and recorded, never sent. A
+   * visit moved later is not followed here: the stored, earlier deadline stays (conservative).
+   *
+   * No notice is raised for a step dropped this way. The engine has no staff or owner notice for a dropped step at all
+   * (an `expired` step is a history line and a `dropped` run, the same as A4 (d)); the only "visit moved" notice is
+   * the send path's staff Task when `stepStillValid` answers `visit_moved` for a send already handed to pool a. A
+   * notice for dropped steps would be a new notice code and is left to the task file (re-review of M6-04d, low 3).
+   */
+  const capToAnchor = async (
+    tx: TenantTx,
+    run: { id: string; entity_id: string },
+    steps: readonly Step[],
+    i: number,
+    booking?: { startsAt: Date; endsAt: Date },
+  ): Promise<void> => {
+    let last: Step | undefined;
+    for (let k = i - 1; k >= 0 && last === undefined; k--)
+      if (steps[k]?.type === 'wait_anchor') last = steps[k];
+    if (last?.type !== 'wait_anchor' || last.offsetMs > 0) return;
+    const visit = anchorField(booking ?? (await bookingOf(tx, run.entity_id)), last.anchor);
+    await sql`update platform.workflow_run set deadline = ${visit}
+               where id = ${run.id} and (deadline is null or deadline > ${visit})`.execute(tx.db);
+  };
+
+  /**
+   * The run's PINNED definition (M6-03), for the consumer's reads: the version row, or the live row when the run is
+   * pinned to the live version and no version row exists (a workflow published before M6-03, as in the timer). A run
+   * pinned to an older version with no row is left to the timer, which dead-letters it.
+   */
+  const PINNED_FROM = sql`
+      from platform.workflow_run r
+      join platform.workflow w on w.id = r.workflow_id
+      left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version`;
+  const PINNED_OK = sql`(v.workflow_id is not null or w.version = r.workflow_version)`;
+  const PINNED_DEFINITION = sql`(case when v.workflow_id is not null then v.definition else w.definition end)`;
+
+  /** Move a sleeping run's timer to `due`; when the timer is being handled right now, add one for `due`. */
+  const moveTimer = async (tx: TenantTx, runId: string, due: Date, correlationId: string): Promise<void> => {
+    const moved = await sql`update platform.work_item set not_before = ${due}
+              where tenant_id = platform.current_tenant_id() and kind = ${WORKFLOW_TIMER_KIND}
+                and ref_id = ${runId} and state = 'ready'`.execute(tx.db);
+    // the timer is being handled right now: it may put the run back to sleep for the old time, so add one for the
+    // new time (no dedupe key: the old item returns to ready on its own). Whichever wakes first acts; the other
+    // finds the run finished or re-reads the record and sleeps again.
+    if (moved.numAffectedRows === 0n)
+      await enqueue(tx, registry, clock, {
+        kind: WORKFLOW_TIMER_KIND,
+        correlationId,
+        refType: 'workflow_run',
+        refId: runId,
+        notBefore: due,
+      });
+  };
+
   // ---- event consumer: re-anchor sleeping runs, then start runs -----------------------------------------------------
   async function reanchor(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
     if (ev.type !== 'booking.rescheduled') return;
+    // the run's own pinned version (M6-04d change 7), every run locked once, in id order
     const runs = await sql<RunRow & { definition: WorkflowDefinition; trigger_event: string }>`
-      select r.*, w.definition, w.trigger_event from platform.workflow_run r
-      join platform.workflow w on w.id = r.workflow_id
-      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.anchor_value is not null
+      select r.*, ${PINNED_DEFINITION} as definition,
+             (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
+      ${PINNED_FROM}
+      where r.state = 'waiting' and r.entity_type = 'booking' and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
+      order by r.id
       for update of r`.execute(tx.db);
     if (runs.rows.length === 0) return;
     const booking = await bookingOf(tx, ev.entity_id);
     for (const run of runs.rows) {
       const step = run.definition.steps[run.step_index];
-      if (step?.type !== 'wait_anchor') continue;
-      const due = new Date(booking.startsAt.getTime() + step.offsetMs);
-      await sql`update platform.workflow_run set anchor_value = ${booking.startsAt},
-                deadline = ${deadlineFor(booking.startsAt, step.offsetMs, run.trigger_event)},
+      // A fixed or event wait (or a held step after one) counts from when it was reached and does not follow the
+      // record; but a visit moved EARLIER still cuts the deadline of a run past a reminder before it.
+      if (step?.type !== 'wait_anchor') {
+        await capToAnchor(tx, run, run.definition.steps, run.step_index, booking);
+        continue;
+      }
+      if (run.anchor_value === null) continue; // not reached yet: the timer reads the record when it gets there
+      const anchor = anchorField(booking, step.anchor);
+      const due = new Date(anchor.getTime() + step.offsetMs);
+      await sql`update platform.workflow_run set anchor_value = ${anchor},
+                deadline = ${deadlineFor(anchor, step.offsetMs, run.trigger_event)},
                 updated_at = ${now} where id = ${run.id}`.execute(tx.db);
-      const moved = await sql`update platform.work_item set not_before = ${due}
-                where tenant_id = platform.current_tenant_id() and kind = ${WORKFLOW_TIMER_KIND}
-                  and ref_id = ${run.id} and state = 'ready'`.execute(tx.db);
-      // the timer is being handled right now: it may put the run back to sleep for the old time, so add one for the
-      // new time (no dedupe key: the old item returns to ready on its own). Whichever wakes first acts; the other
-      // finds the run finished or re-reads the record and sleeps again.
-      if (moved.numAffectedRows === 0n)
-        await enqueue(tx, registry, clock, {
-          kind: WORKFLOW_TIMER_KIND,
-          correlationId: ev.correlation_id,
-          refType: 'workflow_run',
-          refId: run.id,
-          notBefore: due,
-        });
+      await moveTimer(tx, run.id, due, ev.correlation_id);
+    }
+  }
+
+  /**
+   * An event about a run's own record wakes a run waiting for it (`wait_event`, M6-04d). Only when the event happened
+   * after the run reached the step - compared on ONE clock, the database's: the event's id and the step's
+   * `wait_started` line id are both `uuidv7()` made by the database at insert time, so a test clock (or a worker's
+   * clock) far from the database's can never make an older event look newer - and before the step's timeout. The
+   * run's row lock (taken here and by the timer) and its step index decide a race with the timeout: exactly one
+   * of them moves the run on. An automation-made event wakes a run only when its workflow allows chained events, the
+   * same rule as starting one.
+   */
+  async function wakeWaiters(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
+    const runs = await sql<RunRow & { definition: WorkflowDefinition; allow_chained: boolean }>`
+      select r.*, ${PINNED_DEFINITION} as definition,
+             (case when v.workflow_id is not null then v.allow_chained else w.allow_chained end) as allow_chained
+      ${PINNED_FROM}
+      where r.state = 'waiting' and r.entity_id = ${ev.entity_id} and r.entity_type = ${ev.entity_type}
+        and r.anchor_value is not null and ${PINNED_OK} and w.status <> 'archived'
+        and ${PINNED_DEFINITION} -> 'steps' -> r.step_index ->> 'type' = 'wait_event'
+        and ${PINNED_DEFINITION} -> 'steps' -> r.step_index ->> 'event' = ${ev.type}
+      order by r.id
+      for update of r`.execute(tx.db);
+    for (const run of runs.rows) {
+      const step = run.definition.steps[run.step_index];
+      if (step?.type !== 'wait_event' || step.event !== ev.type || run.anchor_value === null) continue;
+      if (ev.origin === 'automation' && (!run.allow_chained || ev.chain_depth > MAX_CHAIN_DEPTH)) continue;
+      // the timeout has passed: the timer ends or continues the run, the late event changes nothing
+      if (now.getTime() >= new Date(run.anchor_value).getTime() + step.timeoutMs) continue;
+      const after = await sql`
+        select 1 from platform.workflow_run_step
+         where run_id = ${run.id} and step_id = ${step.id} and outcome_code = ${WAIT_STARTED}
+           and id < ${ev.id}::uuid`.execute(tx.db);
+      if (after.rows.length === 0) continue; // an event from before the step was reached
+      await recordStep(tx, run.id, step.id, 'event_received');
+      // the step is passed in this transaction: a second event, or the timer, finds the run on the next step
+      // an automation-made event carries its chain on: what the run does next is one link deeper than it
+      await sql`update platform.workflow_run set step_index = ${run.step_index + 1}, anchor_value = null,
+                chain_depth = greatest(chain_depth, ${ev.chain_depth}), updated_at = ${now}
+                where id = ${run.id}`.execute(tx.db);
+      await moveTimer(tx, run.id, now, ev.correlation_id);
     }
   }
 
@@ -829,6 +1009,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         const now = clock.now();
         await consumeOnce(tx, 'workflow', ev.id, async () => {
           await reanchor(tx, ev, now);
+          await wakeWaiters(tx, ev, now);
           await startRuns(tx, ev, now);
         });
         await ctx.completeIn(tx);
@@ -944,11 +1125,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               )
             : 0;
         let dueAt = new Date(new Date(run.created_at).getTime() + graceMs);
+        // a run moved past an event wait (by its event, or by its timeout before a later step held it) resumes on the
+        // step after it: that step became due when the wait ended, not when the run started (M6-04d change 6)
+        const passedWait = run.step_index > 0 ? steps[run.step_index - 1] : undefined;
+        if (passedWait?.type === 'wait_event') {
+          const ended = await sql<{ created_at: Date }>`
+            select created_at from platform.workflow_run_step
+             where run_id = ${run.id} and step_id = ${passedWait.id}
+               and outcome_code in ('event_received', 'wait_timeout')
+             order by created_at limit 1`.execute(tx.db);
+          if (ended.rows[0]) dueAt = new Date(ended.rows[0].created_at);
+        }
         for (let i = run.step_index; i < steps.length; i++) {
           const step = steps[i] as Step;
           if (step.type === 'wait_anchor') {
             const b = await bookingOf(tx, run.entity_id);
-            anchor = b.startsAt;
+            anchor = anchorField(b, step.anchor);
             const due = new Date(anchor.getTime() + step.offsetMs);
             dueAt = due;
             await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
@@ -956,6 +1148,69 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
                       where id = ${run.id}`.execute(tx.db);
             if (now < due) return { status: 'reschedule' as const, notBefore: due };
             await recordStep(tx, run.id, step.id, 'wait_over');
+            continue;
+          }
+          if (step.type === 'wait' || step.type === 'wait_event') {
+            // The moment the run reached this wait is stored the first time and reused at every wake-up (the run is
+            // still on this step and the moment is set), so a retried, moved or extra timer never restarts the wait
+            // and an extra wake-up never pushes a timeout out.
+            const reached = run.step_index === i && run.anchor_value !== null;
+            const start = reached ? new Date(run.anchor_value as Date) : now;
+            const lengthMs = step.type === 'wait' ? step.durationMs : step.timeoutMs;
+            const end = new Date(start.getTime() + lengthMs);
+            const deadline = await waitDeadline(tx, run, steps, i, start, lengthMs, wf.trigger_event);
+            await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${start},
+                      deadline = ${deadline}, updated_at = ${now} where id = ${run.id}`.execute(tx.db);
+            // the line's database-made id is what an event is ordered against (see `wakeWaiters`)
+            if (step.type === 'wait_event' && !reached) await recordStep(tx, run.id, step.id, WAIT_STARTED);
+            dueAt = end;
+            if (now < end) return { status: 'reschedule' as const, notBefore: end };
+            if (step.type === 'wait') {
+              // the steps after it carry the wait's start in their execution key: the same on every wake-up
+              anchor = start;
+              await recordStep(tx, run.id, step.id, 'wait_over');
+              continue;
+            }
+            // Before giving up: an event that committed after the step was reached but has not been consumed yet
+            // (consumer lag; or an id made at insert, before a commit that landed around the step) is the event path,
+            // not a timeout (isolation review of M6-04d, finding 3). Same record, same origin and chain rule as the
+            // consumer; the window starts at the `wait_started` line. It is dated at the wait's start, the earliest it
+            // can have arrived, so a later step's own `drop_after` is never lengthened by the lag.
+            const pending = await sql<{ chain_depth: number }>`
+              select e.chain_depth from platform.business_event e
+               where e.entity_type = ${run.entity_type} and e.entity_id = ${run.entity_id} and e.type = ${step.event}
+                 and exists (
+                   select 1 from platform.workflow_run_step s
+                    where s.run_id = ${run.id} and s.step_id = ${step.id} and s.outcome_code = ${WAIT_STARTED}
+                      and e.id > s.id
+                      -- and before the timeout ended, on the same (database) clock: an event committed after it is
+                      -- late, as the consumer would judge it, even when this timer runs late (re-review, medium 1)
+                      and uuid_extract_timestamp(e.id)
+                          < uuid_extract_timestamp(s.id) + ${step.timeoutMs}::bigint * interval '1 millisecond')
+                 and (e.origin <> 'automation' or (${wf.allow_chained} and e.chain_depth <= ${MAX_CHAIN_DEPTH}))
+               order by e.id limit 1`.execute(tx.db);
+            const arrived = pending.rows[0];
+            if (arrived) {
+              await recordStep(tx, run.id, step.id, 'event_received', start);
+              run.chain_depth = Math.max(run.chain_depth, arrived.chain_depth);
+              await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null,
+                        chain_depth = ${run.chain_depth}, updated_at = ${now} where id = ${run.id}`.execute(
+                tx.db,
+              );
+              anchor = null;
+              dueAt = start;
+              continue;
+            }
+            // the event did not come in time (it would have moved the run past this step under the same row lock)
+            await recordStep(tx, run.id, step.id, 'wait_timeout', end);
+            if (step.onTimeout === 'exit') {
+              await finish(tx, run.id, 'exited', 'wait_timeout');
+              return done();
+            }
+            // passed in this transaction: a late event finds the run on the next step and changes nothing
+            await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null, updated_at = ${now}
+                      where id = ${run.id}`.execute(tx.db);
+            anchor = null; // the same key the steps after it get when the run resumes on them
             continue;
           }
           if (step.type === 'condition') {
@@ -1020,6 +1275,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             });
             return done();
           }
+          // a visit moved earlier while the run waited (or held this step) is followed before the deadline is read
+          if (run.entity_type === 'booking') await capToAnchor(tx, run, steps, i);
           const runDeadline = (
             await sql<{ deadline: Date | null }>`
             select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
@@ -1373,8 +1630,16 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
             tx.db,
           )
         ).rows[0];
-    const step = (vr.rows[0] ?? live)?.definition.steps.find((x) => x.id === stepId);
+    const allSteps = (vr.rows[0] ?? live)?.definition.steps ?? [];
+    const stepAt = allSteps.findIndex((x) => x.id === stepId);
+    const step = allSteps[stepAt];
     if (!step || step.type !== 'action') return false;
+    // the wait the key's anchor came from: the last wait before the step (M6-04d change 3)
+    let lastWait: Step | undefined;
+    for (let k = stepAt - 1; k >= 0 && lastWait === undefined; k--) {
+      const w = allSteps[k];
+      if (w?.type === 'wait_anchor' || w?.type === 'wait' || w?.type === 'wait_event') lastWait = w;
+    }
     // the guards the timer checked when it handed the send off (the trigger's and the step's), again, right before
     // the call. NOT the message guards (those that judge only some actions: `consent`, `template_usable`): the send
     // path re-checks the template and the consent itself, per attendee, at this very moment, and fails LOUDLY (a staff
@@ -1422,8 +1687,21 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // and the start the words were written for (a step with no wait before it has no anchor in its key). A visit that
       // MOVED is not the same as one that was cancelled: the patient still comes, at a time this message does not say, and
       // the finished run will not remind them of the new one. The send path turns this answer into a staff Task.
-      const startsAt = ISO((await bookingOf(tx, run.entity_id)).startsAt);
-      if ((anchorIso !== '-' && startsAt !== anchorIso) || (visitIso !== undefined && startsAt !== visitIso))
+      // The anchor is compared with the field its wait was anchored on (`booking.ends_at` for a follow-up after the
+      // visit). After a fixed or event wait the key holds when that wait was reached, not a record field, so only the
+      // visit start the words were written for is compared.
+      const b = await bookingOf(tx, run.entity_id);
+      const startsAt = ISO(b.startsAt);
+      const anchorNow =
+        lastWait?.type === 'wait_anchor'
+          ? ISO(anchorField(b, lastWait.anchor))
+          : lastWait === undefined
+            ? startsAt
+            : undefined;
+      if (
+        (anchorIso !== '-' && anchorNow !== undefined && anchorNow !== anchorIso) ||
+        (visitIso !== undefined && startsAt !== visitIso)
+      )
         return 'visit_moved';
       // A sync attention item on this booking HOLDS the send; it does not kill it (independent review of M6-06,
       // 2026-12-05). `false` here dropped the message for good, with no Task and no alert, and the run was already
