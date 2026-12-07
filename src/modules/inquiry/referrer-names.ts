@@ -1,8 +1,8 @@
 // Referrer names for the referral report (M7-CLOSE owner item 7). A Referrer is a Contact or a Company; the report
-// carries Referrer ids. A name is given only for a Contact Referrer, and only when the Contact module's own check says
-// this viewer may read that Contact (readableContactNames: Location scope or treating, the retention hold, active
-// Contacts only). A Company Referrer, an unknown id and a Contact the viewer may not read are absent from the answer, so
-// the report omits the field. Nothing is logged, cached or stored.
+// carries Referrer ids. A name is given only for an ACTIVE Contact Referrer, and only when the Contact module's own
+// check says this viewer may read that Contact (readableContactNames: Location scope or treating, no held Contact for
+// anyone, active Contacts only). A Company Referrer, a retired Referrer, an unknown id and a Contact the viewer may not
+// read are absent from the answer, so the report omits the field. Nothing is logged, cached or stored.
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -25,6 +25,7 @@ export async function readableReferrerNames(
     .selectFrom('inquiry.referrer')
     .select(['id', 'contact_id'])
     .where('id', 'in', wanted)
+    .where('status', '=', 'active')
     .where('contact_id', 'is not', null)
     .execute();
   const names = await readableContactNames(
