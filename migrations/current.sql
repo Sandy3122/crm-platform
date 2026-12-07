@@ -33,7 +33,9 @@ select a.tenant_id,
        a.attended_at
 from platform.booking_attendee a
 join platform.booking b on b.tenant_id = a.tenant_id and b.id = a.booking_id;
--- read only: crm_app gets SELECT and nothing else on the view
+-- read only: crm_app gets SELECT and nothing else on the view (revoke first, so a re-run of an earlier draft that
+-- granted more ends with SELECT only)
+revoke all on platform.rv_contact_visit from crm_app;
 grant select on platform.rv_contact_visit to crm_app;
 
 -- The schema this migration leaves behind: the next after the newest committed one, 000047. The build's
