@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (236 KB, 2139 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (240 KB, 2212 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1016,215 +1016,227 @@
     - 755: Reason
     - 760: Trade-offs
     - 765: Risks
-    - 775: Operational Impact
-    - 780: Security/Scalability Impact
-    - 784: Future Migration Path
-    - 788: Sources (read 2026-12-07)
-    - 795: Classification
-  - 801: 9. PADR-075 — A11: Keycloak events leave the criterion while no external identity provider is used (AMENDMENT, ACCEPTED)
-    - 807: Exact text that changes
-    - 818: Decision
-    - 830: Problem/Context
-    - 836: Alternatives (strongest case for each)
-    - 845: Reason
-    - 850: Trade-offs
-    - 854: Risks
-    - 859: Operational Impact
-    - 864: Security/Scalability Impact
-    - 868: Future Migration Path
-    - 873: Sources (read 2026-11-12)
-    - 878: Classification
-  - 884: 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, ACCEPTED by the owne
-    - 888: Exact text that changes
-    - 897: Decision
-    - 905: Problem/Context
-    - 909: Alternatives (strongest case for each)
-    - 915: Reason
-    - 919: Trade-offs
-    - 926: Risks
-    - 934: Operational Impact
-    - 940: Security/Scalability Impact
-    - 946: Future Migration Path
-    - 950: Sources (read 2026-11-14)
-    - 954: Classification
-    - 960: Follow-ups (not done here)
-  - 965: 11. PADR-077 — Break-glass is a per-Contact, time-limited grant on the existing Membership (AMENDMENT, PROPOSED, awaiting the owner)
-    - 969: Exact text that changes
-    - 975: Decision
-    - 982: Problem/Context
-    - 986: Alternatives (strongest case for each)
-    - 992: Reason
-    - 996: Trade-offs
-    - 1002: Risks
-    - 1010: Operational Impact
-    - 1015: Security/Scalability Impact
-    - 1022: Future Migration Path
-    - 1029: Sources (read 2026-11-14)
-    - 1033: Classification
-    - 1039: Follow-ups (not done here)
-  - 1045: 12. PADR-078 — Reservation hold default and the quick-booking entry points (REFINEMENT AND AMENDMENT, PROPOSED, awaiting the owner)
-    - 1049: Exact text that changes
-    - 1055: Decision
-    - 1063: Problem/Context
-    - 1067: Alternatives (strongest case for each)
-    - 1073: Reason
-    - 1077: Trade-offs
-    - 1082: Risks
-    - 1087: Operational Impact
-    - 1091: Security/Scalability Impact
-    - 1095: Future Migration Path
-    - 1100: Sources (read 2026-11-14)
-    - 1104: Classification
-    - 1110: Follow-ups (not done here)
-  - 1116: 13. PADR-079 — Unite first load, the sync entry into Scheduling, and the mapping rules of the adapter (NEW, PROPOSED, awaiting the owner)
-    - 1120: Exact text that changes
-    - 1124: Decision
-    - 1137: Problem/Context
-    - 1141: Alternatives (strongest case for each)
-    - 1149: Reason
-    - 1153: Trade-offs
-    - 1159: Risks
-    - 1165: Operational Impact
-    - 1169: Security/Scalability Impact
-    - 1173: Future Migration Path
-    - 1177: Sources (read 2026-11-14)
-    - 1181: Classification
-    - 1187: Follow-ups (not done here)
-  - 1192: 13.1 Amendment 1 to PADR-079: the real Unite contract (two lists, already-cancelled appointments, token guard, no visit type, doctor-less ap
-    - 1196: Exact text that changes in PADR-079 (§13 above)
-    - 1204: Decision
-    - 1216: Problem/Context
-    - 1220: Alternatives (strongest case for each)
-    - 1229: Reason
-    - 1233: Trade-offs
-    - 1237: Risks
-    - 1245: Operational Impact
-    - 1249: Security/Scalability Impact
-    - 1253: Future Migration Path
-    - 1257: Sources (read 2026-11-15)
-    - 1261: Classification
-  - 1267: 13.2 PADR-046: the two lists settle "cancelled against vanished" (AMENDMENT, PROPOSED, awaiting the owner)
-  - 1283: 13.3 PADR-047: the create reconcile matches on PIN or mobile, and writes need the live-write switch (AMENDMENT, PROPOSED, awaiting the owner
-    - 1292: Follow-ups for the owner (§13.1 to §13.3)
-  - 1299: 13.4 PADR-046: the sync schedule is chosen by the tenant, per connection (AMENDMENT, PROPOSED, awaiting the owner)
-    - 1303: Decision
-    - 1314: Problem/Context
-    - 1318: Alternatives (strongest case for each)
-    - 1326: Reason
-    - 1330: Trade-offs
-    - 1334: Risks
-    - 1343: Operational Impact
-    - 1347: Security/Scalability Impact
-    - 1351: Future Migration Path
-    - 1355: Sources (read 2026-11-15)
-    - 1359: Classification
-  - 1363: 14. PADR-080 — Search under row-level security: no index for the matching predicates, a per-tenant scan in two stages, and the measured trig
-    - 1367: Decision
-    - 1374: Problem / Context
-    - 1378: Alternatives
-    - 1382: Reason
-    - 1386: Trade-offs
-    - 1390: Risks
-    - 1394: Operational Impact
-    - 1398: Security / Scalability Impact
-    - 1402: Future Migration Path
-    - 1406: Sources
-    - 1410: Classification
-  - 1414: 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (ACCEPTED by the owner 2026-1
-    - 1418: Decision
-    - 1433: Problem / Context
-    - 1437: Alternatives
-    - 1444: Reason
-    - 1448: Trade-offs
-    - 1452: Risks
-    - 1462: Operational Impact
-    - 1466: Security / Scalability Impact
-    - 1470: Future Migration Path
-    - 1474: Exact text that changes
-    - 1483: Sources
-  - 1487: 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld`
-    - 1491: Decision
-    - 1610: Problem/Context
-    - 1620: Alternatives
-    - 1633: Reason
-    - 1643: Trade-offs
-    - 1652: Risks
-    - 1660: Operational Impact
-    - 1668: Security/Scalability Impact
-    - 1679: Future Migration Path
-    - 1686: Sources
-    - 1704: Classification
-  - 1718: 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them
-    - 1722: Decision
-    - 1730: Problem/Context
-    - 1734: Alternatives
-    - 1741: Reason
-    - 1745: Trade-offs
-    - 1752: Risks
-    - 1758: Operational Impact
-    - 1762: Security/Scalability Impact
-    - 1766: Future Migration Path
-    - 1770: Sources
-  - 1774: 18. PADR-084 — Run history retention: runs and run facts 13 months, step lines 90 days, the action log goes with its run (AMENDMENT, ACCEPTE
-    - 1778: Decision
-    - 1786: Problem/Context
-    - 1790: Alternatives
-    - 1796: Reason
-    - 1800: Trade-offs
-    - 1806: Risks
-    - 1811: Operational Impact
-    - 1815: Security/Scalability Impact
-    - 1819: Future Migration Path
-    - 1823: Sources
-  - 1827: 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the
-    - 1833: Decision
-    - 1846: Problem/Context
-    - 1850: Alternatives
-    - 1858: Reason
-    - 1862: Trade-offs
-    - 1866: Risks
-    - 1873: Operational Impact
-    - 1877: Security/Scalability Impact
-    - 1881: Future Migration Path
-    - 1885: Sources
-    - 1889: Classification
-    - 1893: Exact text changes (once accepted)
-  - 1902: 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer
-    - 1906: Decision
-    - 1913: Problem/Context
-    - 1917: Alternatives
-    - 1923: Reason
-    - 1927: Trade-offs
-    - 1931: Risks
-    - 1935: Operational Impact
-    - 1939: Security/Scalability Impact
-    - 1943: Future Migration Path
-    - 1947: Sources
-  - 1951: 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved
-    - 1958: What accepted text already decides
-    - 1964: Decision
-    - 1977: Problem/Context
-    - 1980: Alternatives
-    - 1988: Reason
-    - 1991: Trade-offs
-    - 1994: Risks
-    - 2000: Operational Impact
-    - 2003: Security/Scalability Impact
-    - 2006: Future Migration Path
-    - 2009: Sources (all read 2026-11-30; no outside facts used)
-    - 2012: Exact text changes (once accepted)
-  - 2020: 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT
-    - 2022: Decision
-    - 2039: Problem / Context
-    - 2051: Alternatives
-    - 2063: Reason
-    - 2079: Trade-offs
-    - 2089: Risks
-    - 2102: Operational Impact
-    - 2107: Security / Scalability Impact
-    - 2112: Future Migration Path
-    - 2118: Sources (read 2026-12-03)
-    - 2125: Exact text changes (once accepted)
+    - 776: Operational Impact
+    - 781: Security/Scalability Impact
+    - 785: Future Migration Path
+    - 789: Sources (read 2026-12-07)
+    - 796: Classification
+  - 802: 9. PADR-075 — A11: Keycloak events leave the criterion while no external identity provider is used (AMENDMENT, ACCEPTED)
+    - 808: Exact text that changes
+    - 819: Decision
+    - 831: Problem/Context
+    - 837: Alternatives (strongest case for each)
+    - 846: Reason
+    - 851: Trade-offs
+    - 855: Risks
+    - 860: Operational Impact
+    - 865: Security/Scalability Impact
+    - 869: Future Migration Path
+    - 874: Sources (read 2026-11-12)
+    - 879: Classification
+  - 885: 10. PADR-076 — Service relationship: refreshed inside the booking transaction, not from Scheduling's events (AMENDMENT, ACCEPTED by the owne
+    - 889: Exact text that changes
+    - 898: Decision
+    - 906: Problem/Context
+    - 910: Alternatives (strongest case for each)
+    - 916: Reason
+    - 920: Trade-offs
+    - 927: Risks
+    - 935: Operational Impact
+    - 941: Security/Scalability Impact
+    - 947: Future Migration Path
+    - 951: Sources (read 2026-11-14)
+    - 955: Classification
+    - 961: Follow-ups (not done here)
+  - 966: 11. PADR-077 — Break-glass is a per-Contact, time-limited grant on the existing Membership (AMENDMENT, PROPOSED, awaiting the owner)
+    - 970: Exact text that changes
+    - 976: Decision
+    - 983: Problem/Context
+    - 987: Alternatives (strongest case for each)
+    - 993: Reason
+    - 997: Trade-offs
+    - 1003: Risks
+    - 1011: Operational Impact
+    - 1016: Security/Scalability Impact
+    - 1023: Future Migration Path
+    - 1030: Sources (read 2026-11-14)
+    - 1034: Classification
+    - 1040: Follow-ups (not done here)
+  - 1046: 12. PADR-078 — Reservation hold default and the quick-booking entry points (REFINEMENT AND AMENDMENT, PROPOSED, awaiting the owner)
+    - 1050: Exact text that changes
+    - 1056: Decision
+    - 1064: Problem/Context
+    - 1068: Alternatives (strongest case for each)
+    - 1074: Reason
+    - 1078: Trade-offs
+    - 1083: Risks
+    - 1088: Operational Impact
+    - 1092: Security/Scalability Impact
+    - 1096: Future Migration Path
+    - 1101: Sources (read 2026-11-14)
+    - 1105: Classification
+    - 1111: Follow-ups (not done here)
+  - 1117: 13. PADR-079 — Unite first load, the sync entry into Scheduling, and the mapping rules of the adapter (NEW, PROPOSED, awaiting the owner)
+    - 1121: Exact text that changes
+    - 1125: Decision
+    - 1138: Problem/Context
+    - 1142: Alternatives (strongest case for each)
+    - 1150: Reason
+    - 1154: Trade-offs
+    - 1160: Risks
+    - 1166: Operational Impact
+    - 1170: Security/Scalability Impact
+    - 1174: Future Migration Path
+    - 1178: Sources (read 2026-11-14)
+    - 1182: Classification
+    - 1188: Follow-ups (not done here)
+  - 1193: 13.1 Amendment 1 to PADR-079: the real Unite contract (two lists, already-cancelled appointments, token guard, no visit type, doctor-less ap
+    - 1197: Exact text that changes in PADR-079 (§13 above)
+    - 1205: Decision
+    - 1217: Problem/Context
+    - 1221: Alternatives (strongest case for each)
+    - 1230: Reason
+    - 1234: Trade-offs
+    - 1238: Risks
+    - 1246: Operational Impact
+    - 1250: Security/Scalability Impact
+    - 1254: Future Migration Path
+    - 1258: Sources (read 2026-11-15)
+    - 1262: Classification
+  - 1268: 13.2 PADR-046: the two lists settle "cancelled against vanished" (AMENDMENT, PROPOSED, awaiting the owner)
+  - 1284: 13.3 PADR-047: the create reconcile matches on PIN or mobile, and writes need the live-write switch (AMENDMENT, PROPOSED, awaiting the owner
+    - 1293: Follow-ups for the owner (§13.1 to §13.3)
+  - 1300: 13.4 PADR-046: the sync schedule is chosen by the tenant, per connection (AMENDMENT, PROPOSED, awaiting the owner)
+    - 1304: Decision
+    - 1315: Problem/Context
+    - 1319: Alternatives (strongest case for each)
+    - 1327: Reason
+    - 1331: Trade-offs
+    - 1335: Risks
+    - 1344: Operational Impact
+    - 1348: Security/Scalability Impact
+    - 1352: Future Migration Path
+    - 1356: Sources (read 2026-11-15)
+    - 1360: Classification
+  - 1364: 14. PADR-080 — Search under row-level security: no index for the matching predicates, a per-tenant scan in two stages, and the measured trig
+    - 1369: Decision
+    - 1376: Problem / Context
+    - 1380: Alternatives
+    - 1384: Reason
+    - 1388: Trade-offs
+    - 1392: Risks
+    - 1396: Operational Impact
+    - 1400: Security / Scalability Impact
+    - 1404: Future Migration Path
+    - 1408: Sources
+    - 1412: Classification
+  - 1416: 15. PADR-081 — WhatsApp through a provider-neutral `MessagingChannel` interface, Gallabox as the first adapter (ACCEPTED by the owner 2026-1
+    - 1420: Decision
+    - 1435: Problem / Context
+    - 1439: Alternatives
+    - 1446: Reason
+    - 1450: Trade-offs
+    - 1454: Risks
+    - 1464: Operational Impact
+    - 1468: Security / Scalability Impact
+    - 1472: Future Migration Path
+    - 1476: Exact text that changes
+    - 1485: Sources
+  - 1489: 16. PADR-082 — M6 workflow rules: notification types, allowance counting, confirm-by-reply, attempt before the provider call, the `withheld`
+    - 1493: Decision
+    - 1612: Problem/Context
+    - 1622: Alternatives
+    - 1635: Reason
+    - 1645: Trade-offs
+    - 1654: Risks
+    - 1662: Operational Impact
+    - 1670: Security/Scalability Impact
+    - 1681: Future Migration Path
+    - 1688: Sources
+    - 1706: Classification
+  - 1720: 17. PADR-083 — Late events: each trigger declares whether a late event is skipped or still starts; a pause holds runs instead of ending them
+    - 1724: Decision
+    - 1732: Problem/Context
+    - 1736: Alternatives
+    - 1743: Reason
+    - 1747: Trade-offs
+    - 1754: Risks
+    - 1760: Operational Impact
+    - 1764: Security/Scalability Impact
+    - 1768: Future Migration Path
+    - 1772: Sources
+  - 1776: 18. PADR-084 — Run history retention: runs and run facts 13 months, step lines 90 days, the action log goes with its run (AMENDMENT, ACCEPTE
+    - 1780: Decision
+    - 1788: Problem/Context
+    - 1792: Alternatives
+    - 1798: Reason
+    - 1802: Trade-offs
+    - 1808: Risks
+    - 1813: Operational Impact
+    - 1817: Security/Scalability Impact
+    - 1821: Future Migration Path
+    - 1825: Sources
+  - 1829: 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, ACCEPTED by the owner 
+    - 1835: Decision
+    - 1848: Problem/Context
+    - 1852: Alternatives
+    - 1860: Reason
+    - 1864: Trade-offs
+    - 1868: Risks
+    - 1875: Operational Impact
+    - 1879: Security/Scalability Impact
+    - 1883: Future Migration Path
+    - 1887: Sources
+    - 1891: Classification
+    - 1895: Exact text changes (once accepted)
+    - 1904: 19.1 Note on point 3c, decided 2026-12-07
+  - 1915: 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer
+    - 1919: Decision
+    - 1926: Problem/Context
+    - 1930: Alternatives
+    - 1936: Reason
+    - 1940: Trade-offs
+    - 1944: Risks
+    - 1948: Operational Impact
+    - 1952: Security/Scalability Impact
+    - 1956: Future Migration Path
+    - 1960: Sources
+  - 1964: 21. PADR-086 — Contact tags: a closed list of tenant tags, owned by the Contact module, behind the `tag_or_list` action; a "list" is a saved
+    - 1971: What accepted text already decides
+    - 1977: Decision
+    - 1990: Problem/Context
+    - 1993: Alternatives
+    - 2001: Reason
+    - 2004: Trade-offs
+    - 2007: Risks
+    - 2013: Operational Impact
+    - 2016: Security/Scalability Impact
+    - 2019: Future Migration Path
+    - 2022: Sources (all read 2026-11-30; no outside facts used)
+    - 2025: Exact text changes (once accepted)
+  - 2033: 22. PADR-088 — The per-conversation message cap: the hourly rule applies to marketing sends only; a failed attempt does not count (AMENDMENT
+    - 2035: Decision
+    - 2052: Problem / Context
+    - 2064: Alternatives
+    - 2076: Reason
+    - 2092: Trade-offs
+    - 2102: Risks
+    - 2115: Operational Impact
+    - 2120: Security / Scalability Impact
+    - 2125: Future Migration Path
+    - 2131: Sources (read 2026-12-03)
+    - 2138: Exact text changes (once accepted)
+  - 2153: 23. PADR-089 — An automated message whose send outcome is unknown is never sent again (at-most-once), and the clinic is told by a staff Task
+    - 2159: Decision
+    - 2170: Problem/Context
+    - 2175: Alternatives (strongest case for each)
+    - 2182: Reason
+    - 2186: Trade-offs
+    - 2190: Risks
+    - 2194: Operational Impact
+    - 2199: Security/Scalability Impact
+    - 2203: Future Migration Path
+    - 2207: Sources
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

@@ -770,7 +770,8 @@ Proving the fence on that kind, at that time, tests the real path and builds not
   user-started kind, "does it hand a result to the person who started it?". A repo check is added with
   A2-F-adopter.
 - Go-live arrives before any result-handing kind exists. Then A2 cannot reach PASS, and PADR-073 point 7 blocks
-  go-live. The owner decides at that point. This amendment does not change point 7.
+  go-live. **Decided 2026-12-07 (owner delegated "take the recommended decision", STAGE17 item 39): yes, A2 blocks
+  go-live in that case**; PADR-073 point 7 is unchanged.
 
 ### Operational Impact
 
@@ -1360,9 +1361,10 @@ The owner's instruction of 2026-11-15; PADR-046 windows (05c lines 313-373); `sr
 
 Build for launch: the three modes, Sync now, the alert and check rules. Design the seam now: per-Location schedules. Not needed until measurements justify: adaptive intervals.
 
-## 14. PADR-080 — Search under row-level security: no index for the matching predicates, a per-tenant scan in two stages, and the measured trigger for a token table (AMENDMENT, PROPOSED, awaiting the owner)
+## 14. PADR-080 — Search under row-level security: no index for the matching predicates, a per-tenant scan in two stages, and the measured trigger for a token table (AMENDMENT, ACCEPTED by the owner 2026-12-07)
 
-Status: PROPOSED, awaiting the owner (drafted 2026-11-16 in M8, after the independent M8 review found this a medium: the engine departs from accepted PADR-053 without a record). Amends PADR-053 (05d lines 274-314; ACCEPTED 2026-10-11, amended 2026-10-14, 05e §4). Under 05f > 05e > Part 2 it governs once accepted.
+Status: ACCEPTED by the owner on 2026-12-07 (the owner delegated "take the recommended decision"; the recommendation
+was "Accept", `docs/status/M8-CLOSE.md` owner item 2). Was: PROPOSED, awaiting the owner (drafted 2026-11-16 in M8, after the independent M8 review found this a medium: the engine departs from accepted PADR-053 without a record). Amends PADR-053 (05d lines 274-314; ACCEPTED 2026-10-11, amended 2026-10-14, 05e §4). Under 05f > 05e > Part 2 it governs once accepted.
 
 ### Decision
 
@@ -1824,7 +1826,7 @@ A per-plan retention setting or a cold archive can replace the constants behind 
 
 `05d` 113-118, 170 (PADR-051); `docs/build/TASKS-M6.md` M6-11; owner answers of 2026-11-29 (13 months, 90 days, delete the action log with its run); `test/workflow-history-usage.test.ts` group R, each age broken on purpose and caught.
 
-## 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, PROPOSED, awaiting the owner)
+## 19. PADR-085 — Custom-field breakdowns read the typed index table until the custom-field read view exists (AMENDMENT, ACCEPTED by the owner 2026-11-30)
 
 Status: ACCEPTED by the owner on 2026-11-30 (multiple-choice answer "Accept as interim"; drafted by the decision-recorder after the build was merged in PR #125). Alternative C is chosen: the route stays on the typed index. Still to build before the next release to `prod` (points 3b to 3d): the timeout problem code, and refusing `filterable` on an existing field until the index backfill exists. Point 3a (one breakdown per user) is built, using the existing `rate_limited` 429 instead of a new code.
 - It amends 05e §11.1 item 4 (05e:277, accepted 2026-10-15), PADR-052 at 05d:211 and 05d:214, and the PADR-034 Stage 04 note at 05b:460.
@@ -1898,6 +1900,17 @@ Build for launch: points 1 to 5. Design the seam now: the read view and the inde
 - 05e:277: "one breakdown per user at a time (a second request answers `report_in_progress`), a limit of 10 s per statement (a cancelled statement answers `report_timeout`), not cached until the source carries a data watermark (PADR-085)".
 
 Owner question: accept the typed index table as the interim source, provided the one-per-user guard, the timeout code and "filterable only when the field is created" ship before the next release to `prod` (recommended)? Or hold the route until the read view is built in migration 000044+? Suggested names and numbers (`report_in_progress`, `report_timeout`, 503, 2 s) are proposals, not decided.
+
+### 19.1 Note on point 3c, decided 2026-12-07
+
+The owner delegated "take the recommended decision" (STAGE17 owner item 36). Point 3c is **accepted as built**: a
+breakdown read stopped by the 10 s statement timeout answers the platform's generic 503 `database_unavailable` with
+`Retry-After`, not a separate `report_timeout` code. Reason: the caller's answer and its retry are the same, and a new
+problem code is a contract change the `oasdiff` gate flags. Consequence for this decision's production trigger ("any
+`report_timeout` in production"): it is read as "any breakdown read cancelled by the statement timeout (SQLSTATE
+57014) in production", which the database log shows. A dedicated log line stays a named low (TASKS-M7 M7-12). The
+interim of this decision ("until the read view exists") is fulfilled: migration 000049 created `platform.rv_field_value`
+(PR #151).
 
 ## 20. PADR-087 — Revenue stays hidden in reports until a clinic's finance link is verified (DECISION, ACCEPTED by the owner 2026-11-30, answer to Q-018)
 
@@ -2136,3 +2149,63 @@ conversation, and a reply can cause a transactional send through confirm-by-repl
 the decision was changed without the owner: if they want a bound inside the hour after all, alternative 2 (a higher
 hourly number for transactional sends, for example 5) needs only a constant change in
 `src/platform/automation/limits.ts`.
+
+## 23. PADR-089 — An automated message whose send outcome is unknown is never sent again (at-most-once), and the clinic is told by a staff Task (DECISION, ACCEPTED by the owner 2026-12-07)
+
+Status: ACCEPTED by the owner on 2026-12-07: the owner delegated "take the recommended decision"; the recommendation
+was at-most-once (`docs/status/M6-CLOSE.md` owner item 1, A4 gap (g)'s open half). Refines PADR-082 point 4 and the
+send path's design decision 8 (`src/platform/messaging/send.ts` header).
+
+### Decision
+
+1. When the provider call for a message attempt may have reached the provider but no answer was recorded (a lost
+   answer, a worker that died mid-call, a pending attempt found by the sweep), the attempt becomes `outcome_unknown`
+   and is **never sent again** by the platform, whatever the vendor's deduplication. This holds for a vendor that
+   does not dedupe on our idempotency key.
+2. For a transactional message (a reminder, a confirmation), the move to `outcome_unknown` makes one staff Task on
+   the visit ("whatsapp message may not have arrived: check with the patient"), so a person at the clinic checks
+   (built in PR #157). A marketing message makes no Task.
+3. Operations still get one alert and the counter.
+
+### Problem/Context
+
+A4 criterion 7 ("a step retried after a crash sends once") is proven for a vendor that dedupes on the key. For one
+that does not, a retry after an unknown outcome could send the same reminder twice. M6-06 left the choice open.
+
+### Alternatives (strongest case for each)
+
+- At-least-once (retry after an unknown outcome). Strongest case: no reminder is ever silently missing. Cost: the
+  patient may get the same message twice, and for a cancellation or a changed time that confuses and erodes trust.
+- Chosen: at-most-once plus a staff Task. Strongest case: no duplicate ever reaches a patient, and the rare unknown
+  case reaches a person who can check.
+
+### Reason
+
+A duplicate message is visible to the patient and cannot be taken back; a possibly-missing one is caught by the Task.
+
+### Trade-offs
+
+A reminder that truly never left depends on staff acting on the Task.
+
+### Risks
+
+Staff ignore the Task: the same exposure as any staff Task; the alert and the counter still reach operations.
+
+### Operational Impact
+
+Tasks of type `admin_alert` with execution key `message_unknown:<attempt>` appear in the clinic's Task list; the rate
+is expected to be very low (lease 180 s, provider timeout 15 s).
+
+### Security/Scalability Impact
+
+None. The Task carries ids and a fixed title only.
+
+### Future Migration Path
+
+If a vendor exposes a status lookup by our key, the unknown outcome can be resolved automatically before the Task.
+
+### Sources
+
+`src/platform/messaging/send.ts` (design decision 8), PR #157, `docs/build/TASKS-M6.md` M6-06 and M6-12,
+`docs/status/PROOFS.md` A4 gap (g). No outside facts used.
+
