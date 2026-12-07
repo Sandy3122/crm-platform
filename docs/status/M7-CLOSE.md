@@ -23,6 +23,7 @@ migrations 000043 and 000044 and the Reports screens (M7-13, M7-14) are in `main
 | M7-12 | `GET /v1/reports/breakdown/inquiries`: one choice or yes/no field by value | `isolation-auditor`: no leak, two mediums fixed; milestone review not yet run |
 | M7-15 (part) | migration 000043; ad-level attribution; activity by origin; ETag/304 | `migration-reviewer` and `isolation-auditor`: fixes applied |
 | M7-15 (part 2) | migration 000044; lost leads by reason code and by workflow version (`GET /v1/reports/lost-reasons`) | `migration-reviewer` (SQL fine, tests updated) and `isolation-auditor` (no leak; two mediums fixed) |
+| M7-15 (part 3) | migration 000049 (view `rv_field_value`, choice and yes/no only); ad names from Meta at read time on the attribution report and screen (PR #151, 2026-12-07) | `migration-reviewer` COMMIT, `isolation-auditor` twice (two mediums fixed), `ui-reviewer` (two mediums fixed) |
 
 The first nine rows were judged by an independent reviewer on 2026-11-30 (`independent-reviewer`); M7-13, M7-14 and M7-15 by
 `ui-reviewer`, `migration-reviewer` and `isolation-auditor`. The independent milestone review has not been re-run over
@@ -40,7 +41,7 @@ that is off, then `revenue.view`); every report says "data as of"; ids, counts a
   lets breakdowns run on the primary only with the guard AND the cache, main is in breach of it until the owner decides PADR-085.
   No screen shows the breakdown, the attribution report or activity by origin. See the owner list.
 - **M7-15, the part not built:** (the version switch of A6 gap d is built and merged into `main` 2026-12-04; its table rides in the pending migration, not a number of its own: see the task file; the outcomes report can
-  now gain the lost split by raising its kind's version); ad NAMES (fetched from Meta at read time). Built since the first close note: lost-reason CODE (the table has
+  now gain the lost split by raising its kind's version); ~~ad NAMES (fetched from Meta at read time)~~ **built 2026-12-07 (PR #151) on the simulator; live Meta `ads_read` unverified; campaign and ad set names not built.** The published custom-field read view is built too (migration 000049). Built since the first close note: lost-reason CODE (the table has
   no category column) and workflow id/version on `rv_funnel_inquiry`, with their own report. The automation close that sets the
   workflow is M6's and not built, so the workflow split is proven with a direct update of the row, not the real command.
 - **M7-16 link method, unattributed revenue row, lifetime value:** needs a migration and the owner's answer on Q-018 (how revenue
