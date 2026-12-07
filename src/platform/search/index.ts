@@ -19,8 +19,8 @@ import {
   visibleTiers,
 } from '../policy/index.ts';
 import { treatedContactIds } from '../relationship/index.ts';
-import { INDEX_VERSION } from './packs.ts';
-import { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+import { INDEX_VERSION, READABLE_INDEX_VERSIONS } from './packs.ts';
+import { normalizeArabic, normalizeForScript, scriptRuns } from './scripts.ts';
 import type { SearchQueryKind, SearchTelemetry } from './telemetry.ts';
 import { expandNameKeys, PARTICLES, resolveQueryTerm } from './variants.ts';
 
@@ -45,6 +45,20 @@ const RANK_PREFIX = 2;
 
 /** The field-values key a Lead row carries for its Contact's Location (`contact_location=<id>`, or `=none`). */
 export const CONTACT_LOCATION = 'contact_location';
+/**
+ * The field-values key of a row whose hold is another record's (M8 gap 3): a Lead row carries `held_by=contact:<id>`,
+ * and `setHeld` on that Contact sets the Lead row's flag in the same statement. Like CONTACT_LOCATION it is no custom
+ * field id, so a named-field filter can never reach it (the catalogue check fails closed first).
+ */
+export const HELD_BY = 'held_by';
+export const heldByKey = (entityType: string, recordId: string) =>
+  `${HELD_BY}=${entityType}:${recordId.toLowerCase()}`;
+/**
+ * The entity types whose rows follow another type's hold (isolation review M8 gap 3, medium): `setHeld` looks for
+ * followers only among these types, so the (tenant, entity type) index narrows the statement instead of a scan of every
+ * search row of the tenant. A type that writes `heldBy` must be named here.
+ */
+const HELD_FOLLOWERS: Readonly<Record<string, readonly string[]>> = { contact: ['inquiry'] };
 
 export interface SearchRow {
   entityType: string;
@@ -61,6 +75,13 @@ export interface SearchRow {
   /** Values of searchable fields, by field id. Only a named-field filter can match them (PADR-036). */
   fieldValues?: Record<string, string>;
   locationIds?: string[];
+  /**
+   * The row's held flag, written on insert and on update (M8 gap 3). Left out, a new row takes the flag of the record's
+   * other rows and an update keeps it (a Contact's own rows: the hold is set by `setHeld`).
+   */
+  held?: boolean;
+  /** the record whose retention hold this row follows (a Lead: its Contact); `setHeld` on it moves this row too */
+  heldBy?: { entityType: string; recordId: string };
 }
 
 const fieldValueKey = (fieldId: string, value: string) =>
@@ -68,27 +89,36 @@ const fieldValueKey = (fieldId: string, value: string) =>
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
+/**
+ * The stored name keys. The whole name is expanded as before; each script run then adds the keys of its own pack (M8 gap
+ * 7): a Latin run its variant keys, an Arabic run its normalised letters, an Indic run its NFKC form, each whole and per
+ * word. A single-script name is one run, so its keys are what they always were; a mixed name ("Mohammed محمد") is
+ * found by either part written in its own script.
+ */
 function normalizeNameKeys(keys: string[]): string[] {
   const all = new Set<string>();
+  const addWords = (normalized: string) => {
+    if (normalized.length > 0) all.add(normalized);
+    for (const t of normalized.split(/\s+/)) if (t.length > 0) all.add(t);
+  };
   for (const raw of keys) {
     for (const k of expandNameKeys(raw)) all.add(k);
-    const script = detectScript(raw);
-    if (script === 'arabic') {
-      const normalized = normalizeArabic(raw).toLowerCase();
-      if (normalized.length > 0) all.add(normalized);
-      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
-      for (const t of tokens) all.add(t);
-    } else if (script === 'indic') {
-      const normalized = raw.normalize('NFKC').trim();
-      if (normalized.length > 0) all.add(normalized);
-      const tokens = normalized.split(/\s+/).filter((t) => t.length > 0);
-      for (const t of tokens) all.add(t);
+    const runs = scriptRuns(raw.normalize('NFKC'));
+    for (const run of runs) {
+      if (run.script === 'arabic') addWords(normalizeArabic(run.text).toLowerCase());
+      else if (run.script === 'indic') addWords(run.text.normalize('NFKC').trim());
+      // a Latin run of a mixed name gets its own variant keys (the whole name's expansion already covers a Latin name)
+      else if (runs.length > 1) for (const k of expandNameKeys(run.text)) all.add(k);
     }
   }
   return [...all].filter((k) => k.length > 0);
 }
 
 export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow): Promise<void> {
+  // a follower setHeld would never look for is a row whose hold never moves: refuse it at once
+  if (row.heldBy && !(HELD_FOLLOWERS[row.heldBy.entityType] ?? []).includes(row.entityType)) {
+    throw new Error(`search: ${row.entityType} rows do not follow ${row.heldBy.entityType} holds`);
+  }
   const phone = row.phone ? digits(row.phone) : null;
   const nameKeys = normalizeNameKeys(row.nameKeys ?? []);
   const trigramText = normalizeForScript(row.text ?? '');
@@ -103,7 +133,10 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     phone_digits: phone,
     phone_reversed: phone ? [...phone].reverse().join('') : null,
     external_refs: row.externalRefs ?? [],
-    field_values: Object.entries(row.fieldValues ?? {}).map(([id, v]) => fieldValueKey(id, v)),
+    field_values: [
+      ...Object.entries(row.fieldValues ?? {}).map(([id, v]) => fieldValueKey(id, v)),
+      ...(row.heldBy ? [heldByKey(row.heldBy.entityType, row.heldBy.recordId)] : []),
+    ],
     location_ids: row.locationIds ?? [],
     updated_at: clock.now(),
   };
@@ -112,7 +145,10 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
     .values({
       ...values,
       tsv: sql`to_tsvector('simple', ${values.trigram_text})`,
-      held: sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
+      held:
+        row.held !== undefined
+          ? row.held
+          : sql<boolean>`coalesce((select bool_or(h.held) from platform.search_entry h where h.entity_type = ${row.entityType} and h.record_id = ${row.recordId}), false)`,
     })
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'entity_type', 'record_id', 'tier']).doUpdateSet((eb) => ({
@@ -127,6 +163,7 @@ export async function writeSearchRow(tx: TenantTx, clock: Clock, row: SearchRow)
         field_values: eb.ref('excluded.field_values'),
         location_ids: eb.ref('excluded.location_ids'),
         updated_at: eb.ref('excluded.updated_at'),
+        ...(row.held !== undefined ? { held: eb.ref('excluded.held') } : {}),
       })),
     )
     .execute();
@@ -184,7 +221,18 @@ export async function markSearchStale(tx: TenantTx, entityType: string): Promise
     .execute();
 }
 
-/** A retention hold is set in the hold's own transaction; held records are excluded from every result. */
+/**
+ * A retention hold is set in the hold's own transaction; held records are excluded from every result. The rows that
+ * follow this record's hold (`heldBy`, a Lead's row for its Contact: M8 gap 3) move with it in the same transaction, so
+ * a held Contact's Leads are left out by the row itself and come back when the hold is released. Only their flag
+ * changes: their `updated_at` says when their content was written, and a rebuild reads it to find a row older than its
+ * Contact (a Contact re-indexed after a rename must not make its Leads' old-name rows look fresh).
+ *
+ * The followers are looked for only when the record's own flag actually changed (a hold placed or released), and only
+ * among the follower types (HELD_FOLLOWERS): every re-index of a Contact calls this with an unchanged flag, and must not
+ * read the Lead rows of the whole tenant each time (isolation review, medium). A follower that drifted while its
+ * record's flag stood still is put right by the owning module's rebuild, which compares the flag with the hold.
+ */
 export async function setHeld(
   tx: TenantTx,
   clock: Clock,
@@ -192,11 +240,21 @@ export async function setHeld(
   recordId: string,
   held: boolean,
 ) {
-  await tx.db
+  const changed = await tx.db
     .updateTable('platform.search_entry')
     .set({ held, updated_at: clock.now() })
     .where('entity_type', '=', entityType)
     .where('record_id', '=', recordId)
+    .where('held', '!=', held)
+    .executeTakeFirst();
+  const followers = HELD_FOLLOWERS[entityType] ?? [];
+  if (Number(changed.numUpdatedRows) === 0 || followers.length === 0) return;
+  await tx.db
+    .updateTable('platform.search_entry')
+    .set({ held })
+    .where('entity_type', 'in', followers)
+    .where(sql<boolean>`field_values @> array[${heldByKey(entityType, recordId)}]::text[]`)
+    .where('held', '!=', held)
     .execute();
 }
 
@@ -381,16 +439,24 @@ export interface Candidate {
 
 export class SearchQueryRejected extends Error {}
 
-/** The query's name tokens; every one must match a stored key as a prefix (S17-30: AND, not OR). */
+/**
+ * The query's name tokens; every one must match a stored key as a prefix (S17-30: AND, not OR). Each script run is read
+ * with its own pack (M8 gap 7): "Muhammad محمد" asks for the Latin variant key and the normalised Arabic word. A
+ * single-script query is one run and reads exactly as before.
+ */
 function queryNameTokens(name: string): string[] {
-  const script = detectScript(name);
   const split = (s: string) => s.split(/\s+/).filter((t) => t.length > 0);
-  if (script === 'arabic') return split(normalizeArabic(name).toLowerCase());
-  if (script === 'indic') return split(name.normalize('NFKC').trim());
-  return resolveQueryTerm(name);
+  return scriptRuns(name).flatMap((run) => {
+    if (run.script === 'arabic') return split(normalizeArabic(run.text).toLowerCase());
+    if (run.script === 'indic') return split(run.text.normalize('NFKC').trim());
+    return resolveQueryTerm(run.text);
+  });
 }
 
 const likeEscape = (term: string) => term.replace(/[\\%_]/g, '\\$&');
+
+/** Free text and field filters read rows of the current and the previous engine version (READABLE_INDEX_VERSIONS). */
+const readableVersion = sql<boolean>`index_version in (${sql.join([...READABLE_INDEX_VERSIONS])})`;
 
 /** Prefix match of one word against the stored keys (the S17-30 rule: every query word must match). */
 const prefixOf = (term: string) =>
@@ -593,8 +659,9 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
   // viewer's Membership (M2-08). Each door has its own tiers; a viewer with no door gets nothing. The rank is the best
   // over the rows the viewer may read, so a hidden tier never raises a record's place (PADR-036).
   // Free text per door (M8-06 review H1): an untagged word matches as written; a protected word only through a
-  // permission this door holds. Text and field filters read only rows of the build's index version (review M1): a row
-  // marked stale (a field archived) stops matching at once and comes back when the rebuild rewrites it.
+  // permission this door holds. Text and field filters read only rows of a readable index version (review M1; the
+  // current and the previous engine, M8 gap 7): a row marked stale (a field archived) stops matching at once and comes
+  // back when the rebuild rewrites it.
   const textFor = (permissions: string[]) => {
     if (!hasText) return sql<boolean>`true`;
     const words = textWords.map((w) => {
@@ -604,7 +671,7 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
       }
       return sql<boolean>`(${sql.join(ways, sql` or `)})`;
     });
-    return sql<boolean>`(index_version = ${INDEX_VERSION} and ${sql.join(words, sql` and `)})`;
+    return sql<boolean>`(${readableVersion} and ${sql.join(words, sql` and `)})`;
   };
   const throughLocations =
     viewer.locations === 'none' || !filterThroughLocations
@@ -651,7 +718,7 @@ async function runCandidateQuery(tx: TenantTx, viewer: Viewer, q: Query): Promis
     if (hasRef) b = b.where(sql<boolean>`external_refs @> array[${q.externalRef as string}]::text[]`);
     if (filter && hasFilter) {
       b = b.where(
-        sql<boolean>`(index_version = ${INDEX_VERSION} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
+        sql<boolean>`(${readableVersion} and field_values @> array[${fieldValueKey(filter.fieldId, filter.value)}]::text[])`,
       );
     }
     if (!match && after) {
@@ -717,7 +784,8 @@ export async function auditHeldRead(
 export async function findHeld(
   tx: TenantTx,
   viewer: Viewer,
-  q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after'>,
+  /** `alsoContactIn`: a held Lead also needs its Contact inside this reach (contacts.view AND retention_hold.view) */
+  q: Pick<Query, 'name' | 'entityType' | 'limit' | 'after' | 'alsoContactIn'>,
   actor: HeldSearchActor,
   /** `audit: false`: the caller records the use itself, after its own re-check (see `auditHeldRead`) */
   opts: { audit?: boolean } = {},
@@ -729,7 +797,8 @@ export async function findHeld(
   const name = q.name === undefined ? undefined : q.name.normalize('NFKC').toLowerCase().trim();
   if (name === undefined || name.length < MIN_NAME_CHARS) throw new SearchQueryRejected('name too short');
   if (q.after && !isUuid(q.after.recordId)) throw new SearchQueryRejected('bad cursor');
-  if (viewer.locations === 'none' || viewer.tiers.length === 0) return [];
+  const alsoContact = q.alsoContactIn;
+  if (viewer.locations === 'none' || viewer.tiers.length === 0 || alsoContact === 'none') return [];
   const limit = Math.min(Math.max(q.limit ?? MAX_PAGE, 1), MAX_PAGE);
 
   await tx.db.executeQuery(
@@ -746,6 +815,10 @@ export async function findHeld(
     b = b.where(sql<boolean>`location_ids && ${viewer.locations.locationIds}::uuid[]`);
   }
   if (q.entityType) b = b.where('entity_type', '=', q.entityType);
+  if (alsoContact && alsoContact !== 'all') {
+    const keys = alsoContact.locationIds.map((id) => `${CONTACT_LOCATION}=${id.toLowerCase()}`);
+    b = b.where(sql<boolean>`field_values && ${keys}::text[]`);
+  }
   if (q.after)
     b = b.where(sql<boolean>`(record_id, entity_type) > (${q.after.recordId}::uuid, ${q.after.entityType})`);
   const rows = await b
@@ -832,10 +905,13 @@ export async function nameSweepReview(
   }
   const keep = (t: string) => [...t].length >= MIN_NAME_CHARS && !PARTICLES.has(t); // "al" alone would list most records
   const like = (term: string) => `%${likeEscape(term)}%`;
+  // `ilike`, not `like` (M8 gap 7): a row of the previous engine version stored mixed-script text as one script, so
+  // its Latin words kept their capitals ("Zafirah ... زارت"); the review list must not miss them before the rebuild
+  // reaches that row. Current rows are lowercase already, and Arabic and Indic letters have no case.
   const textWord = (word: string) => {
-    const ways = [sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(word)}%`})`];
+    const ways = [sql<boolean>`((' ' || trigram_text) ilike ${`% ${likeEscape(word)}%`})`];
     for (const p of viewer.textPermissions) {
-      ways.push(sql<boolean>`((' ' || trigram_text) like ${`% ~${likeEscape(p)}~${likeEscape(word)}%`})`);
+      ways.push(sql<boolean>`((' ' || trigram_text) ilike ${`% ~${likeEscape(p)}~${likeEscape(word)}%`})`);
     }
     return sql<boolean>`(${sql.join(ways, sql` or `)})`;
   };
@@ -895,7 +971,13 @@ export function assertFilterPermitted(
 }
 
 export { INDEX_VERSION, type NamePack, PACKS } from './packs.ts';
-export { detectScript, normalizeArabic, normalizeForScript } from './scripts.ts';
+export {
+  detectScript,
+  normalizeArabic,
+  normalizeForScript,
+  type ScriptRun,
+  scriptRuns,
+} from './scripts.ts';
 export {
   allowedLabel,
   RESULT_RANGES,

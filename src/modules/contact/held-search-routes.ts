@@ -3,6 +3,8 @@
 // (`search.held_read`) with the result count only, never the search text, in the same transaction as the read. The text
 // travels in the JSON body only and is never echoed; read-only, so no Idempotency-Key. Each candidate is re-checked
 // against the Contact and its hold: only active Contacts with an open hold, inside the caller's Locations, are shown.
+// Held Leads (M8 gap 3): `entity_type: inquiry` through the presenter the Inquiry module registers (`SearchEntity.held`),
+// with the read rule of a held Contact's Lead; the same audit row, rate and telemetry.
 import type { FastifyInstance } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Pipeline } from '../../platform/http/auth.ts';
@@ -27,6 +29,7 @@ import {
   rejected,
   resultSchema,
   runSearch,
+  type SearchEntity,
   searchResultOf,
 } from './search-routes.ts';
 
@@ -46,6 +49,8 @@ export interface HeldSearchRouteDeps {
    * none, so a held search that timed out or capped left no trace anywhere). Measured under its own `held` kind.
    */
   telemetry?: SearchTelemetry;
+  /** other types with held records (a held Contact's Leads); a type without `held` stays 400 unsupported */
+  entities?: SearchEntity[];
 }
 
 export function registerContactHeldSearchRoutes(
@@ -87,6 +92,66 @@ export function registerContactHeldSearchRoutes(
       return runSearch(pipeline, deps.limiter, req, async (p) => {
         // runSearch charges the per-minute bucket and takes one of the tenant's concurrent-search slots
         const grants = await p.access.grants();
+        const actor = {
+          actorType:
+            p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
+          actorId: p.principal.id,
+          correlationId: String(req.id),
+        };
+        const observe = deps.telemetry
+          ? { observe: { telemetry: deps.telemetry, kind: 'held' as const } }
+          : {};
+        const findOrRefuse = async (
+          viewer: Parameters<typeof findHeld>[1],
+          q: Parameters<typeof findHeld>[2],
+        ): Promise<Candidate[]> => {
+          try {
+            const found = await findHeld(p.tx, viewer, q, actor, { audit: false });
+            return found.map((c) => ({ ...c, score: 0 }));
+          } catch (e) {
+            if (e instanceof SearchQueryRejected) rejected(e);
+            throw e;
+          }
+        };
+        // another type's held records (a held Contact's Leads), through its module's presenter
+        const typed =
+          body.entity_type === 'contact'
+            ? undefined
+            : deps.entities?.find((e) => e.entityType === body.entity_type && e.held);
+        if (typed?.held) {
+          const held = typed.held;
+          // the type's own door: no grant is 403, not an empty page
+          if (!held.mayView(grants)) throw new ProblemError('forbidden');
+          const after = body.cursor === undefined ? undefined : decodeCursor(body.cursor);
+          const viewer = held.viewer(grants);
+          const alsoContactIn = held.alsoContactIn?.(grants);
+          const { shown, next } = await pageOfShown({
+            limit,
+            after,
+            clock: deps.clock,
+            ...observe,
+            fetch: (cursor) =>
+              findOrRefuse(viewer, {
+                entityType: typed.entityType,
+                name: body.name,
+                limit: MAX_PAGE,
+                ...(alsoContactIn ? { alsoContactIn } : {}),
+                ...(cursor ? { after: { entityType: typed.entityType, recordId: cursor.recordId } } : {}),
+              }),
+            show: (candidates) =>
+              held.present(
+                p.tx,
+                grants,
+                candidates.map((c) => c.recordId),
+              ),
+          });
+          // one audit row per call, after the re-check: the count is what is shown (never the search text)
+          await auditHeldRead(p.tx, actor, typed.entityType, shown.length);
+          return {
+            data: shown,
+            next_cursor: next ? encodeCursor({ recordId: next.recordId, score: 0 }) : null,
+          };
+        }
         // `contacts.view` and `retention_hold.view` in some scope each; a staff member or a service client, as the read
         // of one held Contact allows (M8 gap 5). The audit row names which of the two searched.
         if (!grants.hasAny('contacts.view') || !grants.hasAny('retention_hold.view'))
@@ -96,38 +161,19 @@ export function registerContactHeldSearchRoutes(
         // the held reach: only Locations where the caller holds BOTH permissions (inside the query and the re-check)
         const viewer = heldViewerFor(grants, 'contacts.view');
         const scope = viewer.locations;
-        const actor = {
-          actorType:
-            p.principal.kind === 'membership' ? ('membership' as const) : ('service_client' as const),
-          actorId: p.principal.id,
-          correlationId: String(req.id),
-        };
         const { shown, next } = await pageOfShown({
           limit,
           after,
           clock: deps.clock,
-          ...(deps.telemetry ? { observe: { telemetry: deps.telemetry, kind: 'held' as const } } : {}),
+          ...observe,
           // held results are in id order: rank 0 and the record id make the cursor
-          fetch: async (cursor): Promise<Candidate[]> => {
-            try {
-              const found = await findHeld(
-                p.tx,
-                viewer,
-                {
-                  entityType: 'contact',
-                  name: body.name,
-                  limit: MAX_PAGE,
-                  ...(cursor ? { after: { entityType: 'contact', recordId: cursor.recordId } } : {}),
-                },
-                actor,
-                { audit: false },
-              );
-              return found.map((c) => ({ ...c, score: 0 }));
-            } catch (e) {
-              if (e instanceof SearchQueryRejected) rejected(e);
-              throw e;
-            }
-          },
+          fetch: (cursor) =>
+            findOrRefuse(viewer, {
+              entityType: 'contact',
+              name: body.name,
+              limit: MAX_PAGE,
+              ...(cursor ? { after: { entityType: 'contact', recordId: cursor.recordId } } : {}),
+            }),
           show: async (candidates) => {
             const ids = candidates.map((c) => c.recordId);
             const records = new Map((await getContacts(p.tx, ids)).map((r) => [r.id, r]));

@@ -637,7 +637,7 @@ export interface paths {
         put?: never;
         /**
          * Search held records by name (audited)
-         * @description Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs `retention_hold.view` and `contacts.view` (each tenant-wide or for Locations); a staff member or a service client. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`, under the staff member or the service client) with the result count only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts in the Locations where the caller holds both permissions (a Contact without a Location needs both tenant-wide), as the same references as `POST /v1/search`. `name` is required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`, `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals.
+         * @description Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs `retention_hold.view` and `contacts.view` (each tenant-wide or for Locations); a staff member or a service client. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`, under the staff member or the service client) with the result count only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts in the Locations where the caller holds both permissions (a Contact without a Location needs both tenant-wide), as the same references as `POST /v1/search`. `entity_type: inquiry` finds the Leads of held Contacts by the Contact's name, which the ordinary search leaves out: it needs `inquiries.view` as well (403 without it); a Lead appears only inside the caller's `inquiries.view` Locations and only where the caller holds `contacts.view` and `retention_hold.view` at the Contact's Location (tenant-wide for a Contact without one), with the Lead fields of `POST /v1/search`. `name` is required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`, `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals.
          */
         post: operations["searchHeld"];
         delete?: never;
@@ -5215,7 +5215,7 @@ export interface components {
             cursor?: string;
         };
         HeldSearchRequest: {
-            /** @description The kind of record to search; only `contact` is served so far (others are 400). */
+            /** @description The kind of record to search; `contact` and `inquiry` (Leads of held Contacts) are served (others are 400). */
             entity_type: string;
             /** @description Name words, 2+ characters each; every word must match. */
             name: string;
