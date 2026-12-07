@@ -7,6 +7,7 @@ import type { Database } from '../../src/platform/db/index.ts';
 import { CSRF_HEADER, csrfToken, hashSecret, SESSION_COOKIE } from '../../src/platform/http/auth.ts';
 import { createJoseVerifier } from '../../src/platform/http/identity.ts';
 import { type ApiServer, buildServer } from '../../src/platform/http/index.ts';
+import type { ReferrerNameLookup } from '../../src/platform/http/routes/reports.ts';
 import type { IdentityProvider } from '../../src/platform/identity/index.ts';
 import type { InviteService } from '../../src/platform/identity/invite.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
@@ -61,7 +62,12 @@ export interface StartOptions {
   /** permission catalogue including module permissions */
   permissions?: PermissionCatalogue;
   /** report routes: the platform switch for revenue (default false) */
-  reports?: { revenueVisible?: boolean; queueSources?: QueueSource[]; adNames?: AdNameLookup };
+  reports?: {
+    revenueVisible?: boolean;
+    queueSources?: QueueSource[];
+    adNames?: AdNameLookup;
+    referrerNames?: ReferrerNameLookup;
+  };
   /** add routes before the listener starts */
   configure?: (server: ApiServer) => void;
   /** M6-08: told when a Membership is removed, in the removal's own transaction */
