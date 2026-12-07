@@ -637,7 +637,7 @@ export interface paths {
         put?: never;
         /**
          * Search held records by name (audited)
-         * @description Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs `retention_hold.view` and `contacts.view` (each tenant-wide or for Locations); a staff member or a service client. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`, under the staff member or the service client) with the result count only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts in the Locations where the caller holds both permissions (a Contact without a Location needs both tenant-wide), as the same references as `POST /v1/search`. `name` is required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`, `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals.
+         * @description Finds Contacts under an open retention hold, which the ordinary `POST /v1/search` never returns. Needs `retention_hold.view` and `contacts.view` (each tenant-wide or for Locations); a staff member or a service client. Without them the answer is 403 `forbidden`. Every use writes one audit entry (`search.held_read`, under the staff member or the service client) with the result count only, never the search text. The text travels in the JSON body only; read-only, so no Idempotency-Key. Results are active held Contacts in the Locations where the caller holds both permissions (a Contact without a Location needs both tenant-wide), as the same references as `POST /v1/search`. `entity_type: inquiry` finds the Leads of held Contacts by the Contact's name, which the ordinary search leaves out: it needs `inquiries.view` as well (403 without it); a Lead appears only inside the caller's `inquiries.view` Locations and only where the caller holds `contacts.view` and `retention_hold.view` at the Contact's Location (tenant-wide for a Contact without one), with the Lead fields of `POST /v1/search`. `name` is required (a prefix of each word, 2+ characters). Refusals carry a fixed field and code (`name`/`too_short`, `name`/`invalid`, `entity_type`/`unsupported`, `cursor`/`invalid`) and never the text sent. At most 50 per page, in id order, with an opaque cursor and no totals.
          */
         post: operations["searchHeld"];
         delete?: never;
@@ -3144,7 +3144,7 @@ export interface paths {
         };
         /**
          * The funnel by Meta campaign, ad set and ad
-         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. Ids only: ad names come from Meta at read time and are not part of this answer, and a click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while nothing changed. `data_as_of` and `pending` work as in the funnel report.
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those. `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. One row per Location, month and the ids of the lead's first touch (`campaign_id`, `adset_id`, `ad_id`; null where that level is not known, all three null for an organic or untagged lead; the form id is not part of the key). `activity` counts each step in the month it happened and `cohort` the leads created in the month and how many booked and attended since, as in the funnel by source. The counts are kept by id only: `ad_name` is asked of Meta when the report is read (through the tenant's own lead ads connection, cached for a few minutes, never stored) and is null when Meta does not name the ad or the tenant has no connection. When Meta cannot be reached in time the answer still comes, with ids and no names, `ad_names_unavailable: true` and no `ETag`. A click id or lead id is never read. No revenue. Carries an `ETag`; `If-None-Match` answers 304 while the counts did not change (names are not part of the validator). `data_as_of` and `pending` work as in the funnel report.
          */
         get: operations["getAttributionReport"];
         put?: never;
@@ -5215,7 +5215,7 @@ export interface components {
             cursor?: string;
         };
         HeldSearchRequest: {
-            /** @description The kind of record to search; only `contact` is served so far (others are 400). */
+            /** @description The kind of record to search; `contact` and `inquiry` (Leads of held Contacts) are served (others are 400). */
             entity_type: string;
             /** @description Name words, 2+ characters each; every word must match. */
             name: string;
@@ -5886,12 +5886,16 @@ export interface components {
             campaign_id: string | null;
             adset_id: string | null;
             ad_id: string | null;
+            /** @description The ad's name as Meta answers it at read time; null when not known. Never stored. */
+            ad_name?: string | null;
             activity: components["schemas"]["StepCounts"];
             cohort: components["schemas"]["StepCounts"];
             pending: boolean;
         };
         AttributionReport: {
             data_as_of: string | null;
+            /** @description Present and true when Meta could not be asked for the ad names; the rows then carry ids only. */
+            ad_names_unavailable?: boolean;
             data: components["schemas"]["AttributionRow"][];
         };
         LostReasonRow: {

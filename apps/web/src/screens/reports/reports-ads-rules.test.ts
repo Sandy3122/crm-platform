@@ -29,6 +29,7 @@ describe('attribution rows', () => {
       campaignId: '111',
       adsetId: '222',
       adId: '333',
+      adName: null,
       activity: { inquiries: 6, booked: 4, attended: 3 },
       cohort: { inquiries: 7, booked: 5, attended: 2 },
       pending: true,

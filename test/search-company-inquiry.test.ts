@@ -372,7 +372,7 @@ describe('Leads', () => {
       (
         await sql<{ field_values: string[] }>`select field_values from platform.search_entry
           where entity_type = 'inquiry' and record_id = ${i.id}`.execute(tx.db)
-      ).rows.flatMap((r) => r.field_values),
+      ).rows.flatMap((r) => r.field_values.filter((v) => v.startsWith('contact_location='))),
     );
     expect(marker).toEqual([`contact_location=${loc2}`]);
     expect(await t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500))).not.toContain(i.id);
@@ -768,7 +768,9 @@ describe('rebuild', () => {
       (
         await sql<{ field_values: string[] }>`select field_values from platform.search_entry
           where entity_type = 'inquiry' and record_id = ${leadId}`.execute(tx.db)
-      ).rows.flatMap((r) => r.field_values),
+      ).rows
+        // the Contact Location marker only (the row also carries `held_by`, M8 gap 3)
+        .flatMap((r) => r.field_values.filter((v) => v.startsWith('contact_location='))),
     );
   const staleNow = () => t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500));
 

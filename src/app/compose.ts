@@ -80,7 +80,12 @@ import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
-import { notConnectedResolver, pageDefaultLocation, registerLeadSweep } from '../platform/leadads/index.ts';
+import {
+  notConnectedResolver,
+  pageDefaultLocation,
+  registerLeadSweep,
+  tenantHasActivePage,
+} from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   assertConnectionRequestKindRegistered,
@@ -97,6 +102,7 @@ import {
   scrubBreakGlassGrantsOfContacts,
 } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
+import { createAdNameLookup } from '../platform/reporting/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
@@ -361,7 +367,19 @@ export function composeApi(deps: {
     registry,
     permissions,
     // the queues the modules own (the platform's own are built in)
-    reports: { queueSources: [unresolvedIdentityQueue] },
+    reports: {
+      queueSources: [unresolvedIdentityQueue],
+      // M7-15: ad names from Meta at read time, through the tenant's own Page connection; never stored
+      ...(pages.tenantAdChannel
+        ? {
+            adNames: createAdNameLookup({
+              sourceFor: pages.tenantAdChannel,
+              connected: tenantHasActivePage,
+              clock,
+            }),
+          }
+        : {}),
+    },
     // M6-08: removing a Membership leaves the automations that person published running, and tells the tenant's
     // administrators so, because the publish escalation rule is checked again at every resume
     publisherRemoved: runtime.notices.publisherRemoved,
@@ -421,6 +439,8 @@ export function composeApi(deps: {
     clock,
     limiter: server.limiter,
     telemetry: searchMetrics,
+    // M8 gap 3: a held Contact's Leads, through the Inquiry module's presenter
+    entities: [inquirySearchEntity],
   });
   // later modules (notes) add their merge movers here
   registerCompanyRoutes(server.app, server.pipeline, { clock, registry, permissions });

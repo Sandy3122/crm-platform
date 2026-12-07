@@ -227,6 +227,17 @@ export interface SearchEntity {
   alsoContactIn?(grants: Grants): LocationFilter;
   /** each candidate re-checked against the record (active, in reach, not held); kept in the candidates' order */
   present(tx: TenantTx, grants: Grants, ids: string[]): Promise<SearchHit[]>;
+  /**
+   * The type's held records in POST /v1/search/held (M8 gap 3), when it has any: the door (false answers 403), the
+   * reach inside the query, the second reach (a Lead's Contact, where `retention_hold.view` is asked), and the re-check
+   * (held, active, in reach); kept in the candidates' order.
+   */
+  held?: {
+    mayView(grants: Grants): boolean;
+    viewer(grants: Grants): Viewer;
+    alsoContactIn?(grants: Grants): LocationFilter;
+    present(tx: TenantTx, grants: Grants, ids: string[]): Promise<SearchHit[]>;
+  };
 }
 
 /** At most this many candidate batches are read for one page (a guard against a caller whose reach hides nearly all). */
