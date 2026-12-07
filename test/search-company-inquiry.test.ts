@@ -769,7 +769,7 @@ describe('rebuild', () => {
         await sql<{ field_values: string[] }>`select field_values from platform.search_entry
           where entity_type = 'inquiry' and record_id = ${leadId}`.execute(tx.db)
       ).rows
-      // the Contact Location marker only (the row also carries `held_by`, M8 gap 3)
+        // the Contact Location marker only (the row also carries `held_by`, M8 gap 3)
         .flatMap((r) => r.field_values.filter((v) => v.startsWith('contact_location='))),
     );
   const staleNow = () => t.db.withTenant(A.tenantId, (tx) => staleInquiryIds(tx, 500));
