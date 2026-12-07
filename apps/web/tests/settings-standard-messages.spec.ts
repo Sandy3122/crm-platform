@@ -210,10 +210,31 @@ test.describe('switching on', () => {
     await expect(panel).toContainText('39');
     await expect(panel).toContainText('most likely to get the message twice');
     await panel.getByRole('button', { name: 'Switch on from this time' }).click();
+    // it asks first, in words: real messages go to people; nothing is sent until it is confirmed
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('messages will be sent to');
+    expect(api.on.sent).toHaveLength(0);
+    await dialog.getByRole('button', { name: 'Switch on', exact: true }).click();
     await expect.poll(() => api.on.sent.length).toBe(1);
     const sent = api.on.sent[0];
     expect(`${sent?.method} ${sent?.path}`).toBe('POST /v1/notification-types/reminder/switch-on');
     expect(typeof (sent?.body as { start_at?: unknown })?.start_at).toBe('string');
+  });
+
+  test('cancelling the switch-on question sends nothing', async ({ page }) => {
+    const api = notificationsApi('reminder', { over: { reminder: READY } });
+    await mockApi(page, api.handlers);
+    await page.goto(ONE);
+    const opener = section(page, 'What switching it on would mean').getByRole('button', {
+      name: 'Switch on from this time',
+    });
+    await opener.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    expect(api.on.sent).toHaveLength(0);
   });
 
   test('the start time is said back in words, so 04/12 cannot be read as 12 April', async ({ page }) => {
@@ -236,17 +257,27 @@ test.describe('switching on', () => {
     await section(page, 'What switching it on would mean')
       .getByRole('button', { name: 'Switch on from this time' })
       .click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Switch on', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('the template must be set, approved');
   });
 
-  test('the visits already in the diary are covered with one write', async ({ page }) => {
+  test('the visits already in the diary are covered with one write, after asking', async ({ page }) => {
     // the backfill only exists once the message is on: it covers what switching on does not
     const api = notificationsApi('reminder', { over: { reminder: { ...READY, enabled: true } } });
     await mockApi(page, api.handlers);
     await page.goto(ONE);
     const panel = section(page, 'Bookings already in the diary');
     await expect(panel).toContainText('It would cover 17 bookings and reach 16 people.');
+    // cancelling the question sends nothing
     await panel.getByRole('button', { name: 'Cover these bookings too' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Messages will be sent to 16 people for 17 bookings');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(api.backfill.sent).toHaveLength(0);
+    // confirming sends exactly one write
+    await panel.getByRole('button', { name: 'Cover these bookings too' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cover them' }).click();
     await expect.poll(() => api.backfill.sent.length).toBe(1);
     expectWrite(api.backfill.sent[0], {
       method: 'POST',

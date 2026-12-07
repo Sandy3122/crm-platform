@@ -44,7 +44,7 @@ import { ConfirmDialog } from '@/records/confirm-dialog';
 import { SelectField } from '@/records/form-fields';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { useMembers } from '../conversation/data';
 import { bookingsWord, bookingWord } from './attention-words';
 import { SettingsPage } from './frame';
@@ -290,6 +290,7 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
   const [local, setLocal] = useState(() => instantToZonedInput(new Date().toISOString(), zone));
   const startAt = zonedInputToInstant(local, zone);
   const impact = useImpact(type.code, startAt ?? undefined);
+  const [asking, setAsking] = useState(false);
   const write = useNotificationWrite({ call: switchOn(type.code) });
   const missing = blockers(type);
   return (
@@ -373,30 +374,48 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
           </ul>
         </div>
       ) : null}
-      {write.message ? (
-        <p role="alert" className={ALERT}>
-          {write.message}
-        </p>
-      ) : null}
       <div>
         <Button
-          isPending={write.pending}
           isDisabled={missing.length > 0 || startAt === null}
-          onPress={() =>
-            void write.submit({ start_at: startAt ?? '' }).then((done) => {
-              if (done) {
-                toast(
-                  t('notifications.switchOn.done', 'Switched on from {when}', {
-                    when: formatDateTime(startAt ?? '', place),
-                  }),
-                );
-              }
-            })
-          }
+          onPress={() => {
+            write.reset();
+            setAsking(true);
+          }}
         >
           {t('notifications.switchOn.action', 'Switch on from this time')}
         </Button>
       </div>
+      <ConfirmDialog
+        open={asking}
+        onClose={() => {
+          write.reset();
+          setAsking(false);
+        }}
+        title={t('notifications.switchOn.confirmTitle', 'Switch this message on?')}
+        description={t(
+          'notifications.switchOn.confirmDescription',
+          'From {when}, messages will be sent to {contacts}. A message that has gone out cannot be taken back. Switching off later stops the ones still waiting.',
+          {
+            when: startAt ? formatDateTime(startAt, place) : '',
+            contacts: lower(entityLabel('contact', 'many')),
+          },
+        )}
+        confirmLabel={t('notifications.switchOn.confirm', 'Switch on')}
+        pendingLabel={t('notifications.switchOn.pending', 'Switching on…')}
+        write={write}
+        onConfirm={() =>
+          void write.submit({ start_at: startAt ?? '' }).then((done) => {
+            if (done) {
+              setAsking(false);
+              toast(
+                t('notifications.switchOn.done', 'Switched on from {when}', {
+                  when: formatDateTime(startAt ?? '', place),
+                }),
+              );
+            }
+          })
+        }
+      />
     </RecordSection>
   );
 }
@@ -406,6 +425,7 @@ function SwitchOnSection({ type }: { type: NotificationType }) {
 function BackfillSection({ type }: { type: NotificationType }) {
   const preview = useBackfillPreview(type.code);
   const place = useLocations().placeFor(null);
+  const [asking, setAsking] = useState(false);
   const write = useNotificationWrite({ call: armBackfill(type.code) });
   const words = { booking: bookingWord(), bookings: bookingsWord() };
   return (
@@ -458,28 +478,46 @@ function BackfillSection({ type }: { type: NotificationType }) {
               },
             )}
           </p>
-          {write.message ? (
-            <p role="alert" className={ALERT}>
-              {write.message}
-            </p>
-          ) : null}
           <div>
             <Button
               variant="outline"
-              isPending={write.pending}
-              onPress={() =>
-                void write.submit({}).then((done) => {
-                  if (done) {
-                    toast(
-                      t('notifications.backfill.armed', 'The {bookings} already made are covered', words),
-                    );
-                  }
-                })
-              }
+              onPress={() => {
+                write.reset();
+                setAsking(true);
+              }}
             >
               {t('notifications.backfill.arm', 'Cover these {bookings} too', words)}
             </Button>
           </div>
+          <ConfirmDialog
+            open={asking}
+            onClose={() => {
+              write.reset();
+              setAsking(false);
+            }}
+            title={t('notifications.backfill.confirmTitle', 'Cover these {bookings} too?', words)}
+            description={t(
+              'notifications.backfill.confirmDescription',
+              'Messages will be sent to {people, plural, one {# person} other {# people}} for {bookings, plural, one {# {booking}} other {# {bookingsWord}}} that already exist. It runs once and cannot be undone.',
+              {
+                booking: words.booking,
+                bookingsWord: words.bookings,
+                bookings: preview.data.bookings,
+                people: preview.data.recipients,
+              },
+            )}
+            confirmLabel={t('notifications.backfill.confirm', 'Cover them')}
+            pendingLabel={t('notifications.backfill.pending', 'Covering…')}
+            write={write}
+            onConfirm={() =>
+              void write.submit({}).then((done) => {
+                if (done) {
+                  setAsking(false);
+                  toast(t('notifications.backfill.armed', 'The {bookings} already made are covered', words));
+                }
+              })
+            }
+          />
         </>
       )}
     </RecordSection>
