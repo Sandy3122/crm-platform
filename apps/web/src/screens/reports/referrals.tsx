@@ -1,7 +1,7 @@
 // The referral report: one month, a row per referrer, the steps split new and existing. A finished month can be closed:
 // that freezes it, and later changes to it appear as +1 / -1 lines in the next open month (listed under the table).
-// The answer carries the id of a referrer and no name, and an id is never shown as a name, so the referrers are
-// numbered within the table ("Referrer 2"). The Close button is shown for a finished, open month to everyone who can
+// The answer names a referrer only when the viewer may read that referrer's Contact; an id is never shown as a name, so
+// every other referrer is numbered within the table ("Referrer 2"). The Close button is shown for a finished, open month to everyone who can
 // read the report: the browser has no permissions source (see settings/unite.tsx), so a refusal is shown in the dialog
 // in words and the month stays open. No money appears here.
 import { Lock } from 'lucide-react';
@@ -30,6 +30,7 @@ import {
   orderReferralRows,
   PATIENT_KINDS,
   type ReferralRowView,
+  referrerNames,
   referrerNumbers,
 } from './rows-more';
 import { monthLabel, stepWord } from './words';
@@ -239,19 +240,36 @@ function MonthControl({
 
 function ReferralBody({ data }: { data: ReferralData }) {
   const rows = useMemo(() => orderReferralRows(data.rows), [data.rows]);
+  // `numbers` orders the lines; the shown numbers count only the referrers without a name, so they run 1, 2, 3
   const numbers = useMemo(() => referrerNumbers(rows, data.adjustments), [rows, data.adjustments]);
+  const names = useMemo(() => referrerNames(rows, data.adjustments), [rows, data.adjustments]);
+  const shownNumbers = useMemo(() => {
+    const unnamed = (r: { referrerId: string | null }) => r.referrerId === null || !names.has(r.referrerId);
+    return referrerNumbers(rows.filter(unnamed), data.adjustments.filter(unnamed));
+  }, [rows, data.adjustments, names]);
   const lines = useMemo(() => orderAdjustments(data.adjustments, numbers), [data.adjustments, numbers]);
   const nameOf = (id: string | null): string =>
-    id === null ? noReferrerWord() : referrerWord(numbers.get(id) ?? 0);
+    id === null ? noReferrerWord() : (names.get(id) ?? referrerWord(shownNumbers.get(id) ?? 0));
   return (
     <div className="flex flex-col gap-6">
-      {rows.length > 0 ? <ReferralTable rows={rows} nameOf={nameOf} /> : null}
+      {rows.length > 0 ? (
+        <ReferralTable rows={rows} nameOf={nameOf} someUnnamed={shownNumbers.size > 0} />
+      ) : null}
       {lines.length > 0 ? <Adjustments lines={lines} nameOf={nameOf} /> : null}
     </div>
   );
 }
 
-function ReferralTable({ rows, nameOf }: { rows: ReferralRowView[]; nameOf: (id: string | null) => string }) {
+function ReferralTable({
+  rows,
+  nameOf,
+  someUnnamed,
+}: {
+  rows: ReferralRowView[];
+  nameOf: (id: string | null) => string;
+  /** a referrer is shown by number: say why under the table */
+  someUnnamed: boolean;
+}) {
   const caption = t('reports.referrals.caption', 'By referrer: steps for new and existing {contacts}', {
     contacts: lower(entityLabel('contact', 'many')),
   });
@@ -291,9 +309,10 @@ function ReferralTable({ rows, nameOf }: { rows: ReferralRowView[]; nameOf: (id:
             <TableRow key={row.referrerId ?? 'none'} data-referrer={row.referrerId === null ? 'none' : i + 1}>
               <TableHead
                 scope="row"
-                className="h-auto whitespace-nowrap py-2 font-normal text-[var(--color-ink)]"
+                className="h-auto max-w-64 whitespace-normal break-words py-2 font-normal text-[var(--color-ink)]"
               >
-                {nameOf(row.referrerId)}
+                {/* a name may be in another script than the page: isolate it */}
+                <bdi>{nameOf(row.referrerId)}</bdi>
               </TableHead>
               {STEPS.flatMap((step) =>
                 PATIENT_KINDS.map((kind) => (
@@ -311,12 +330,15 @@ function ReferralTable({ rows, nameOf }: { rows: ReferralRowView[]; nameOf: (id:
           ))}
         </TableBody>
       </TableRegion>
-      <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
-        {t(
-          'reports.referrals.numbering',
-          'Referrers are numbered in this table. Their names are not part of the report.',
-        )}
-      </p>
+      {someUnnamed ? (
+        <p className="text-[length:var(--text-xs)] text-[var(--color-muted)]">
+          {t(
+            'reports.referrals.numbering.unnamed',
+            'A referrer whose {contact} record you cannot open is shown by number.',
+            { contact: lower(entityLabel('contact', 'one')) },
+          )}
+        </p>
+      ) : null}
     </div>
   );
 }

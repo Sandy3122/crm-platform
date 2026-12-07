@@ -63,6 +63,8 @@ export interface KindCounts {
 export interface ReferralRowView {
   /** null: no referrer */
   referrerId: string | null;
+  /** only when the viewer may read the referrer's Contact (the API omits it otherwise) */
+  referrerName?: string;
   enquiries: KindCounts;
   booked: KindCounts;
   attended: KindCounts;
@@ -71,6 +73,8 @@ export interface ReferralRowView {
 export interface AdjustmentView {
   sourceMonth: string;
   referrerId: string | null;
+  /** only when the viewer may read the referrer's Contact */
+  referrerName?: string;
   step: Step;
   kind: PatientKind;
   /** a whole number, not zero: +1 or -1 per change, summed */
@@ -83,10 +87,14 @@ function kindCounts(v: unknown): KindCounts {
 }
 
 const idOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+/** A name the API gave, or nothing: a missing, empty or non-text name falls back to the referrer's number. */
+const nameOf = (v: unknown): { referrerName?: string } =>
+  typeof v === 'string' && v.trim() !== '' ? { referrerName: v } : {};
 
 export function pickReferralRow(row: Record<string, unknown>): ReferralRowView {
   return {
     referrerId: idOrNull(row.referrer_id),
+    ...nameOf(row.referrer_name),
     enquiries: kindCounts(row.enquiries),
     booked: kindCounts(row.booked),
     attended: kindCounts(row.attended),
@@ -102,6 +110,7 @@ export function pickAdjustment(row: Record<string, unknown>): AdjustmentView | n
   return {
     sourceMonth: String(row.source_month ?? ''),
     referrerId: idOrNull(row.referrer_id),
+    ...nameOf(row.referrer_name),
     step,
     kind,
     delta,
@@ -114,9 +123,9 @@ export function orderReferralRows(rows: readonly ReferralRowView[]): ReferralRow
 }
 
 /**
- * The answer carries the id of a referrer, never a name, and an id is never shown as a name. So each referrer is
- * numbered, once, in the order the table lists them (then any that only an adjustment line names): the table row and
- * the adjustment line of one referrer say the same "Referrer 2". "No referrer" has no number.
+ * An id is never shown as a name. A referrer the API names (the viewer may read its Contact) shows that name; the others
+ * are numbered, once, in the order the table lists them (then any that only an adjustment line names): the table row
+ * and the adjustment line of one referrer say the same "Referrer 2". "No referrer" has no number.
  */
 export function referrerNumbers(
   rows: readonly { referrerId: string | null }[],
@@ -317,4 +326,16 @@ export function groupWorkflows(rows: readonly WorkflowRowView[]): WorkflowGroup[
       .map((x) => x.r);
   }
   return [...named, ...unnamed];
+}
+
+/** The names the API gave, by referrer id (from the table rows and the adjustment lines). */
+export function referrerNames(
+  rows: readonly { referrerId: string | null; referrerName?: string }[],
+  adjustments: readonly { referrerId: string | null; referrerName?: string }[],
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const r of [...rows, ...adjustments])
+    if (r.referrerId !== null && r.referrerName !== undefined && !names.has(r.referrerId))
+      names.set(r.referrerId, r.referrerName);
+  return names;
 }

@@ -244,7 +244,7 @@ test.describe('referral report', () => {
       ).map((x) => x.trim());
     expect(await values('Referrer 1')).toEqual(['5', '2', '3', '1', '2', '1']);
     expect(await values('No referrer')).toEqual(['9', '4', '4', '2', '1', '0']);
-    await expect(s.getByText('Referrers are numbered in this table. Their names are not part of the report.')).toBeVisible();
+    await expect(s.getByText('A referrer whose contact record you cannot open is shown by number.')).toBeVisible();
     const text = await page.locator('body').innerText();
     expect(text).not.toContain(REF_A);
     expect(text).not.toContain(REF_B);
