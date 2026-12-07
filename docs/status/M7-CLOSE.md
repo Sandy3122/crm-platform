@@ -85,7 +85,7 @@ Named gaps:
 2. Accepted as built (`05f` §19.1 note on point 3c).
 3. Done: the heading reads ACCEPTED 2026-11-30.
 4-6. No action, as recommended.
-7. Built: the referral report shows a referrer's name to a viewer who may read that Contact (branch `m7-referrer-names`).
+7. Built and **merged as PR #161**: the referral report shows a referrer's name only to a viewer who may open that Contact; a held, erased, merged or retired referrer gets no name for anyone. The Contact read rule is now one function (`contactReadable`), re-audited with no high or medium finding. Not covered by a test: the retired-referrer filter (no isolation risk).
 8. Confirmed.
 9. The next free migration slot.
 
