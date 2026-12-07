@@ -183,11 +183,13 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
     module: 'tasks',
     eventType: 'task.overdue',
     entityType: 'task',
-    guards: ['contact_not_held'],
+    // `task_still_overdue` re-reads the Task before every step: completed, cancelled or due later = the run stops
+    guards: ['contact_not_held', 'task_still_overdue'],
     expiry: { dropAfterMs: TASK_DROP_MS },
     idempotencyKey: 'run_step_anchor',
-    // a transition: a Task completed (or reopened) after it was raised has moved on, so the escalation is stale
-    onLateEvent: 'skip',
+    // NOT skip: the due time is marked raised before the run starts, so a skipped escalation would never come back.
+    // Any newer event for the Task (a completion and a reopen) would skip it silently; the guard decides instead.
+    onLateEvent: 'start',
   });
   return automation;
 }
