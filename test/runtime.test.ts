@@ -28,6 +28,7 @@ const EXPECTED = [
   'reporting.rollup_recompute',
   'reporting.rollup_rebuild',
   'reporting.nightly_rebuild',
+  'reporting.weekly_full_rebuild',
   'workflow.event',
   'workflow.timer',
   'workflow.history_prune',
