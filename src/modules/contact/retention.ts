@@ -120,14 +120,35 @@ export async function releaseContactHold(
   return hold;
 }
 
+/**
+ * The retention-hold rule, in one place. A Contact with no active hold passes. A held one:
+ *  * `hidden` - left out for every caller, holders included (lists and report names: nothing there is audited);
+ *  * `holders` - passes for a caller with retention_hold.view in its Location, nothing recorded;
+ *  * `{ audit }` - as `holders`, and the holder's read is audited (ids only).
+ */
+export type HeldRule = 'hidden' | 'holders' | { audit: Actor };
+
+export async function passesHold(
+  tx: TenantTx,
+  grants: Grants,
+  rec: Pick<ContactRecord, 'id' | 'locationId'>,
+  rule: HeldRule,
+): Promise<boolean> {
+  if (!(await activeHold(tx, ENTITY, rec.id))) return true;
+  if (rule === 'hidden') return false;
+  if (!grants.has('retention_hold.view', rec.locationId ?? undefined)) return false;
+  if (rule !== 'holders')
+    await audit(tx, { ...rule.audit, action: 'contact.held_read', entityType: ENTITY, entityId: rec.id });
+  return true;
+}
+
 /** May this caller see the Contact as far as holds go? (true when it is not held, or the caller may see held ones) */
 export async function heldVisibleTo(
   tx: TenantTx,
   grants: Grants,
   rec: Pick<ContactRecord, 'id' | 'locationId'>,
 ): Promise<boolean> {
-  if (!(await activeHold(tx, ENTITY, rec.id))) return true;
-  return grants.has('retention_hold.view', rec.locationId ?? undefined);
+  return passesHold(tx, grants, rec, 'holders');
 }
 
 /**
@@ -140,10 +161,7 @@ export async function assertHeldVisible(
   rec: Pick<ContactRecord, 'id' | 'locationId'>,
   actor: Actor,
 ): Promise<void> {
-  const hold = await activeHold(tx, ENTITY, rec.id);
-  if (!hold) return;
-  if (!grants.has('retention_hold.view', rec.locationId ?? undefined)) throw new ProblemError('not_found');
-  await audit(tx, { ...actor, action: 'contact.held_read', entityType: ENTITY, entityId: rec.id });
+  if (!(await passesHold(tx, grants, rec, { audit: actor }))) throw new ProblemError('not_found');
 }
 
 /**

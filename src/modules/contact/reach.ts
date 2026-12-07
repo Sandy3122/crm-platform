@@ -1,22 +1,79 @@
-// Who may see a Contact through their ordinary rights (M2-08): a Location (or tenant-wide) grant of `contacts.view`, or
-// the treating scope (a valid relationship with a Resource linked to the caller's Membership). One function, so the
-// Contact routes and break-glass agree on what "could already see it" means. Break-glass itself is a third door the
-// routes add for a read of the one Contact.
+// Who may read a Contact (M2-08, M2-09, M1-08): the one read gate every Contact read and the referral report's names
+// go through, so they agree on what "may open this Contact" means.
+//  * ordinaryReach: a Location (or tenant-wide) grant of `contacts.view`, or the treating scope (a valid relationship
+//    with a Resource linked to the caller's Membership). Break-glass uses it to ask "could already see it".
+//  * contactReadable: ordinaryReach, then break-glass as a third door when the caller asks for it (a read of the one
+//    Contact), then the retention-hold rule the caller names (see HeldRule in retention.ts).
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
-import type { Grants } from '../../platform/policy/index.ts';
+import { activeBreakGlassGrant, type Grants } from '../../platform/policy/index.ts';
 import { treatingScopeOf, treats } from '../../platform/relationship/index.ts';
 import type { ContactRecord } from './commands.ts';
+import { type HeldRule, passesHold } from './retention.ts';
+
+type Principal = { kind: 'membership' | 'service_client'; id: string };
 
 export async function ordinaryReach(
   tx: TenantTx,
   clock: Clock,
   grants: Grants,
-  principal: { kind: 'membership' | 'service_client'; id: string },
+  principal: Principal,
   rec: Pick<ContactRecord, 'id' | 'locationId'>,
 ): Promise<{ byScope: boolean; treated: boolean }> {
   const byScope = grants.has('contacts.view', rec.locationId ?? undefined);
   const scope = treatingScopeOf(grants, principal, 'contacts.view');
   const treated = scope ? await treats(tx, scope.membershipId, rec.id, clock.now()) : false;
   return { byScope, treated };
+}
+
+/** How a caller may read one Contact, when they may. */
+export interface ContactReadAccess {
+  /** the treating relationship holds (also when a Location grant already covers the Contact: the union) */
+  treated: boolean;
+  /** set only when a break-glass grant is the ONLY reason the caller may read this Contact */
+  breakGlassGrantId?: string;
+  /** the grants this record's FIELDS are read with */
+  grants: Grants;
+  /** the grants the retention-hold check used (a break-glass read never lifts treating-scope rights there) */
+  heldGrants: Grants;
+}
+
+/**
+ * May this caller read this Contact? `undefined` means no: the caller treats it like an unknown Contact. A caller whose
+ * Membership has no linked Resource treats nobody (fail closed). `breakGlass` opens the third door (M2-09) for a read
+ * of the one Contact; a write, a survivor and a report never pass it. `held` is the retention-hold rule to apply.
+ */
+export async function contactReadable(
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  principal: Principal,
+  rec: Pick<ContactRecord, 'id' | 'locationId'>,
+  opts: { breakGlass: boolean; held: HeldRule },
+): Promise<ContactReadAccess | undefined> {
+  const access = await doorFor(tx, clock, grants, principal, rec, opts.breakGlass);
+  if (!access) return undefined;
+  return (await passesHold(tx, access.heldGrants, rec, opts.held)) ? access : undefined;
+}
+
+async function doorFor(
+  tx: TenantTx,
+  clock: Clock,
+  grants: Grants,
+  principal: Principal,
+  rec: Pick<ContactRecord, 'id' | 'locationId'>,
+  breakGlass: boolean,
+): Promise<ContactReadAccess | undefined> {
+  const { byScope, treated } = await ordinaryReach(tx, clock, grants, principal, rec);
+  if (byScope || treated) {
+    const view = treated ? grants.asTreating() : grants;
+    return { treated, grants: view, heldGrants: view };
+  }
+  // an unexpired, unrevoked break-glass grant for exactly this Contact. Its fields are read with the caller's treating
+  // grants lifted, as for a patient they treat; the retention-hold check uses the plain grants. The permission itself
+  // is checked at access time too: taking `break_glass.use` away closes every open grant.
+  if (!breakGlass || principal.kind !== 'membership' || !grants.has('break_glass.use')) return undefined;
+  const grant = await activeBreakGlassGrant(tx, principal.id, rec.id, clock.now());
+  if (!grant) return undefined;
+  return { treated: false, breakGlassGrantId: grant.id, grants: grants.asTreating(), heldGrants: grants };
 }
