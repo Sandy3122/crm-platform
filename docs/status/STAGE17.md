@@ -99,7 +99,8 @@ with its reviewers run:
   simulator; `SUPPORTED_SCHEMA` is `{min: 49, latest: 49}`. Live Meta `ads_read` is unverified. Full suite 280 files,
   4,821 tests.
 - **#152 M8 gaps 3 and 7:** held Leads hidden at the row and listed in the held search; mixed-script text split into
-  script runs. Full suite 4,835 of 4,836 (the known erasure load race passed alone).
+  script runs. Full suite 4,835 of 4,836 (the erasure race test passed alone; corrected 2026-12-07: a TEST defect,
+  not a product one and not the `TASKS-M1.md:734` flake, fixed by PR #156).
 - **#153 M6-04d:** anchor `booking.ends_at`, fixed waits and "wait until an event, with a timeout". Its isolation
   review found one HIGH (a late send after a visit moved earlier), fixed and confirmed closed.
 
@@ -109,6 +110,40 @@ named gaps** (`docs/build/TASKS-M6.md`); **M7-15 is done on the simulator** (`do
 is built for the paths that exist, but **A4 stays PARTIAL** until the M6-19 re-run and its independent review.
 **Still open, not built in this session:** the closes M6-19, M6-21, M7-17 and M8-12 (their independent reviews and
 close files) and the milestone releases to `prod`. New owner items: 30 to 35 in the owner-decision list below.
+
+**2026-12-07 (evening): the closes of M6, M7 and M8, after three independent reviews.** `main` is at 6619886.
+- **Merged today, after the PRs above:** PR #155 (M7-12: an audit row `inquiry.held_breakdown_read` when a holder's
+  breakdown counts held leads, with the field id and the held count only, and the breakdown route in the A1 route list
+  with byte-identical cross-tenant cases; `isolation-auditor` no high or medium; full backend suite 284 files, 4,871
+  passed); PR #156 (a test-only fix in `test/erasure.test.ts`: the "erasure/merge load race" was a defect in the TEST,
+  not the product. When the erasure wins, it supersedes the open merge proposal and the unconfirmed duplicate correctly
+  stays, but the test also scanned for the duplicate's name. It now checks each outcome and has a deterministic case);
+  PR #157 (M6-12: when a transactional message's outcome becomes unknown, one staff Task on the visit's booking, "whatsapp
+  message may not have arrived: check with the patient"; never re-sent; none for marketing. Its `isolation-auditor`
+  found no high and one medium, fixed before the merge; full backend suite on the branch 284 files, 4,870 passed).
+  Also on branch `status-2026-12-07-closes`: PADR-074 amendment 1 (`05f` §8.1, commit 8f93c5c), accepted by the owner
+  2026-12-06 through the backlog approval: A2-F's proof on product code moves to item **A2-F-adopter**, the first
+  result-handing kind, carried past M8.
+- **CI on `main` at d5fa789:** backend 284 files, 4,867 passed; browser gate 2,178 passed and 6 failed, all six pass
+  alone (`calendar-people:794`, `forms-deals:689`, `held-and-erasure:370`, `nav:35`, `records-activities:53`,
+  `records-companies:152`), run **during a Docker outage at load average 28**; lint failed only on a nested
+  `biome.json` in an agent worktree, since removed, and is now clean; the telemetry privacy scan could not be re-run
+  cleanly because concurrent runs overwrote `test-output/telemetry`: **to re-run on a quiet machine**. A backend-only
+  re-run gave 4,866 of 4,867; the one failure was the erasure test fixed by PR #156.
+- **Proof runs** (details in `docs/status/PROOFS.md`): A4 x5, 66 of 66; A1/A2/A3/A5 470 of 470; A11 subset 572 of 572
+  (after an invalid first attempt during the outage); A6 x5, 57 of 57, the reports set 189 of 189; A7 x3, 51 of 51,
+  the wider set 234 of 234 and 285 of 285 by the M8 reviewer, `contact-search-api` 38 of 38.
+- **The reviews.** M6: DO NOT CLOSE today; its findings are applied, the unknown-outcome Task is merged, and
+  **M6-21 now waits only for the clean privacy-scan re-run and `milestone M6`**. M6-19 and M6-02 are done (M6-02 with
+  its gap named A2-F-adopter); A4 stays PARTIAL (gaps (a), (g), (i), no milestone named). M7: **DONE WITH NAMED
+  GAPS** (M7-12 and M7-17 done; A6 PARTIAL; gap (e) is a MEDIUM). M8: CLOSE WITH NAMED GAPS for the code and the
+  proof, but **M8-12 stays in progress** (the clinic's variant-seed review, owner item 7, and PADR-080, owner item 2).
+  Close files: `docs/status/M6-CLOSE.md`, `M7-CLOSE.md`, `M8-CLOSE.md`.
+- **Releases: the owner decided on 2026-12-07 to hold `prod`.** No `prod` branch and no release tags until M1's A2
+  and A11 decisions are settled.
+- New owner items: 36 to 42 in the owner-decision list below.
+- The "Active task file" paragraph below is history: M6-02's permission half, which it calls not built, was built
+  on 2026-12-04 and M6-02 is done.
 
 **Active task file: `docs/build/TASKS-M6.md`** (M6 Workflows and templates; plan approved by the owner 2026-11-28;
 PADR-082 drafted the same day (`05f` §16, PROPOSED). M5 is done (merged, `prod` not released); its history is
@@ -427,6 +462,13 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 33. **Two old worktrees are still on disk: `crm-platform-m6` (branch `m6-moved-visit-task`) and `crm-platform-m7` (branch `m7-19-version-marker`, with an uncommitted `DOC_MAP.md`).** Recommendation: remove both once you agree nothing in them is needed.
 34. (optional) **A `db-catalog` check that every `platform.rv_*` view is `security_invoker`.** Migrations 000048 and 000049 set it by hand; a check would stop a future view forgetting it. `tools/checks/` is yours to approve. Recommendation: yes.
 35. (2026-12-07, M6-04f) **The overdue sweep's `processed_event` rows are never purged**: deleting them needs a `grant delete` in a migration. Recommendation: add it to the next migration slot.
+36. (2026-12-07, M7 close) **PADR-085 point 3c:** it asked for its own `report_timeout` problem code and a log line when a breakdown read stops at 10 s. Built: the generic 503 `database_unavailable` with `Retry-After`, no log line. Decide before `release/M7`. Recommendation: accept as built (the caller gets the same answer, and a new code trips the `oasdiff` gate), or build it.
+37. (2026-12-07, M7 close, MEDIUM) **A periodic full-rebuild trigger for reports (A6 gap (e)):** the nightly repair covers only the last 3 months (`src/platform/reporting/engine.ts:28`, 289-292), so a change to an older month needs a manual `all` rebuild. Recommendation: schedule a full rebuild per tenant at a quiet time (for example weekly).
+38. (2026-12-07, M6 close) **Name a milestone for A4 gaps (a), (g) and (i)** (date-field and attendee-status anchors, "time relative to a date field", the fast-path exit on a new booking, the "only when field X changed" filter; the at-most-once decision; a staff-confirmed `rebooked` for one seat of a group session and a reason on a Unite-cancelled seat). Until then A4 stays plain PARTIAL. Recommendation: name one.
+39. (2026-12-07, PADR-074 amendment 1) **Should A2 block go-live if no result-handing kind exists by then?** Recommendation: yes (PADR-073 point 7 already blocks go-live on an open proof); decide it on the record when go-live is planned.
+40. (2026-12-07, M7 close, low) **The PADR-085 heading** (`05f` §19, line 1827) still says PROPOSED while its status line says ACCEPTED 2026-11-30. Recommendation: let the agent correct the heading.
+41. (2026-12-07, M8 close) **Regenerate `docs/status/SEARCH-VARIANT-SEED.md` before the clinic reviews it:** its header names engine m8.1, but the engine is now m8.2. Recommendation: regenerate first, then the review (owner item 7 in `M8-CLOSE.md`).
+42. (2026-12-07, M6 close) **`AGENTS.md` still says "Next number: PADR-086"**; 086, 087 and 088 are accepted and the next free number is **PADR-089** (the highest heading in `05f` is PADR-088). Recommendation: let the agent correct that line (`AGENTS.md` is a rule file).
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
