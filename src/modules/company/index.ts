@@ -6,6 +6,7 @@ export {
   type CompanyLink,
   type CompanyRecord,
   companyErasureHook,
+  companyFieldValues,
   companyMergeMover,
   createCompany,
   getCompany,
