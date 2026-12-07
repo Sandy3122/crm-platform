@@ -11,6 +11,7 @@ import { Grants } from '../src/platform/policy/index.ts';
 import {
   findCandidates,
   INDEX_VERSION,
+  nameSweepReview,
   normalizeForScript,
   scriptRuns,
   viewerFor,
@@ -110,5 +111,31 @@ describe('mixed-script names and free text on the database', () => {
       );
     });
     expect(await byText('quillwort')).toEqual([old]);
+  });
+
+  it('the erasure review list finds an old row that stored mixed text as one script (capitals kept)', async () => {
+    const previous = READABLE_INDEX_VERSIONS[1] as string;
+    const id = uuidv7();
+    // a row as the previous engine wrote it: the note's Arabic made the whole text one Arabic run, so the Latin
+    // words kept their capitals
+    await t.db.withTenant(tenant.tenantId, async (tx) => {
+      await writeSearchRow(tx, clock, { entityType: 'note', recordId: id, tier: 'normal' });
+      await sql`update platform.search_entry set index_version = ${previous},
+          trigram_text = 'Visited with Zafirah Quillon زارت'
+        where record_id = ${id}`.execute(tx.db);
+    });
+    const sweeper = viewerFor(
+      new Grants(
+        ['contacts.view', 'retention_hold.view'].map((permission) => ({
+          permission,
+          scope: { type: 'tenant' as const },
+        })),
+      ),
+      'contacts.view',
+    );
+    const review = await t.db.withTenant(tenant.tenantId, (tx) =>
+      nameSweepReview(tx, sweeper, ['Zafirah Quillon'], { excludeEntityTypes: ['contact'] }),
+    );
+    expect(review.records.map((r) => r.recordId)).toEqual([id]);
   });
 });

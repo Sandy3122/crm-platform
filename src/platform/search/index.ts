@@ -886,10 +886,13 @@ export async function nameSweepReview(
   }
   const keep = (t: string) => [...t].length >= MIN_NAME_CHARS && !PARTICLES.has(t); // "al" alone would list most records
   const like = (term: string) => `%${likeEscape(term)}%`;
+  // `ilike`, not `like` (M8 gap 7): a row of the previous engine version stored mixed-script text as one script, so
+  // its Latin words kept their capitals ("Zafirah ... زارت"); the review list must not miss them before the rebuild
+  // reaches that row. Current rows are lowercase already, and Arabic and Indic letters have no case.
   const textWord = (word: string) => {
-    const ways = [sql<boolean>`((' ' || trigram_text) like ${`% ${likeEscape(word)}%`})`];
+    const ways = [sql<boolean>`((' ' || trigram_text) ilike ${`% ${likeEscape(word)}%`})`];
     for (const p of viewer.textPermissions) {
-      ways.push(sql<boolean>`((' ' || trigram_text) like ${`% ~${likeEscape(p)}~${likeEscape(word)}%`})`);
+      ways.push(sql<boolean>`((' ' || trigram_text) ilike ${`% ~${likeEscape(p)}~${likeEscape(word)}%`})`);
     }
     return sql<boolean>`(${sql.join(ways, sql` or `)})`;
   };
