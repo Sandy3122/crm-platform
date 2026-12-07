@@ -1,16 +1,28 @@
-# M8 Search — close note (2026-11-18, branch `m8-close`)
+# M8 Search — close note (first written 2026-11-18; updated 2026-12-07 from `main` at 13d9f9d)
 
-Written by Claude Code at the end of the M8 close-out. M8-01 to M8-10 are built and merged (`m8-search`, PR #85) or on `m8-close`; M8-11 (proof re-runs) is done; M8-12 (this note and the milestone review) waits on the owner items in section 5 and the clinic's seed review. Nothing is released to `prod`.
+M8-01 to M8-11 are done and merged into `main` (`m8-search` in PR #85, `m8-close` in PRs #86 and #87, the later
+gap work in PRs #141, #143 and #152). M8-12 (this note and the milestone review) is **in progress: build side closed,
+waiting for owner items 2 and 7.**
+
+**Readiness (2026-12-07): Build side CLOSED.** Every A7 criterion has a named passing test on product code (A7 51/51
+x3; 18 files 285/285; contact-search-api 38/38). A7 stays PARTIAL for one reason only: the word-character proof on the
+managed database (go-live, AWS). M8 is NOT done: the exit item "variant seed reviewed with the clinic" (owner item 7)
+is open and PADR-080 is PROPOSED (owner item 2); owner items 6, 12 and 14 are open. Named, not blocking: gap 4, gap 9
+(free-text and realistic route p95, B8). No release/M8 and no prod until items 2 and 7 are settled or deferred on the
+record.
+
+**Release:** besides that, the owner decided on 2026-12-07 to hold `prod`: no `prod` branch and no release tags until
+M1's A2 and A11 decisions are settled.
 
 ## 1. What was built
 
 M8-01 benchmark; M8-02 migration and the word-character proof; M8-03 ranked two-stage name search; M8-04 packs, version stamp, rebuild job; M8-05 phone formats and PIN per clinic; M8-06 tiers, searchable fields, named-field filter; M8-07 held search and the sweep over free text; M8-08 autocomplete, per-user rate, telemetry; M8-09 Companies and Leads; M8-10 staff screens: top-bar search box, Settings > Data > Held records, the Erase action and Settings > Data > Erasure review; M8-11 proof re-runs. Evidence per task: `docs/build/TASKS-M8.md`. A7 rows: `docs/status/PROOFS.md` ("M8 re-run" and "M8-11 re-run").
 
-## 2. Gates (full local `npm run ci`, 2026-11-18)
+## 2. Gates (full local `npm run ci`, 2026-11-18; history — the CI on `main` of 2026-12-07 is in `docs/status/M6-CLOSE.md` section 5)
 
 Green: lint, types, boundaries, repo rules, knowledge index, migrations and catalog, tests, web build, privacy test, OpenAPI lint. **Red, all known:**
 - Dependency audit: picomatch (21 high, inside lingui, graphile-migrate and vitest; dev tooling only; no non-breaking fix). Owner decision: wait for upstream upgrades or pin with overrides.
-- Web bundle: 427.23 kB against 420 kB (entry 170.19 kB against 170). Owner decision (item 3).
+- Web bundle: 427.23 kB against 420 kB (entry 170.19 kB against 170). Owner decision (item 3). **Settled since:** the owner raised the all-JavaScript budget to 550 kB on 2026-11-26 (commit 13b7805); on 2026-12-06 it was 528.47 of 550 kB, and the entry chunk 138.92 of 170 kB on 2026-12-04.
 - One browser test per run (calendar, calendar-people, held-and-erasure: a different one each time, each passes alone; the load flake). The held-and-erasure axe test was made deterministic (reduced motion, waits for the toast to leave) and passed 4 of 4.
 The GitHub checks and oasdiff on the whole branch were not run locally (billing); oasdiff ran clean in docker on the Companies and Leads change.
 
@@ -41,8 +53,11 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
    `review_limited`, and the review screen says the list may be short. `limited` is computed from the reader's own
    grants alone, so it never reveals that a hidden mention exists. Still an owner decision: WHO reviews the
    protected mentions (a person who holds the permission), which no code can decide (section 5, item 12).
-9. The route's p95 is now measured (see section 8); free-text queries are still not. B8 (3x peak) is the go-live
-   proof, and the word-character proof on the managed database is a go-live item.
+9. The route's p95 has **never been measured on a realistic corpus**: the 2026-12-05 bench (section 8) is a worst
+   case with no Contact records, and free-text queries are not measured at all. Only `findCandidates` <= 300 ms is
+   proven (the M8 exit's "local p95 <= 300 ms", claude/14:159, which B8 confirms). So B8 (3x peak) must measure the
+   ROUTE. The word-character proof on the managed database is a go-live item, and it is the one A7 criterion still
+   open.
 
 ## 5. Owner-decision list (recommendation first)
 
@@ -50,22 +65,23 @@ Migration review, isolation audit of M8-02 to M8-06, independent review of M8-01
 |---|---|---|
 | 1 | Migration 000037 | Already committed as `migrations/committed/000037.sql`; `current.sql` is empty. Confirm you approved it |
 | 2 | Accept PADR-080 (no index under RLS, two-stage scan, token-table trigger) | Accept |
-| 3 | The web bundle budget (427.23 kB against 420 kB) | Raise to 430 kB |
+| 3 | ~~The web bundle budget (427.23 kB against 420 kB)~~ | **Settled:** the owner raised the all-JavaScript budget to 550 kB on 2026-11-26 |
 | 4 | 60 searches a minute per user (new value; Q-051 open) | Accept and record with PADR-022 |
 | 5 | A Lead is found only when its Contact is visible to the caller | Accept |
-| 6 | Accept the three typo misses | Accept |
-| 7 | The clinic reviews `docs/status/SEARCH-VARIANT-SEED.md` | Schedule before go-live |
+| 6 | Accept the three typo misses (open) | Accept |
+| 7 | The clinic reviews `docs/status/SEARCH-VARIANT-SEED.md` (the M8 exit item, claude/14:159; open) | First regenerate the list: its header names engine m8.1, but the engine is now m8.2 (`src/platform/search/packs.ts:146`). Then schedule the review before go-live, or defer it on the record |
 | 8 | Which Indic scripts after Devanagari | On demand, as packs |
 | 9 | The database must be owned by `crm_owner` (infra requirement of the pg_trgm wrappers) | Record for the AWS set-up |
 | 10 | Dependency audit red (picomatch) | Accept as known red until upstream fixes; no production exposure (build tooling) |
 | 11 | Erase button placement and visibility (M5), "erase a contact" on the DESIGN_SYSTEM confirm list (M6) | Accept |
 | 12 | Erasure review: protected mentions (gap 8) | The notice is built (2026-12-05). What is left for you: NAME a person who holds the wider permission and reviews those mentions |
-| 13 | Merge `m8-close` into `main` by pull request, then retention and the `release/M8` tag and `prod` fast-forward (needs 1 to 3 settled) | After items 2 and 3 |
 | 14 | Service clients holding `retention_hold.view` may use the held search (added 2026-12-07, PR #143), as they may already read one held Contact | Confirm |
 
 ## 6. Next session
 
-M8 is closed from the build side. After the owner settles items 2 and 3 (and 13): merge `m8-close`, `git pull`, `npm run branches:ready`, branch retention, then the milestone release and the next milestone (M4 WhatsApp is on hold; M9 per `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`).
+M8 is closed from the build side; all of its work is in `main`. After the owner settles or defers items 2 and 7 on
+the record (and answers 6, 12 and 14): `node tools/orchestrate/run.ts milestone M8`, M8-12 to done, and the release
+only when the owner lifts the hold on `prod`. The next milestone follows `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`.
 
 ## 7. Independent milestone review
 
@@ -99,8 +115,7 @@ What the erasure log capture found is worth stating plainly: the erasure route w
 either the accepted or the refused path. That is the safe answer, not a missing test - the test now holds it in
 place, and proves the capture is live before claiming the name is absent from it.
 
-Nothing in section 5 was decided by this work. Items 1 to 11 and 13 are unchanged; item 12's notice is built and
-only the named reviewer is left.
+Nothing in section 5 was decided by this work. Item 12's notice is built and only the named reviewer is left.
 
 ## 9. The reviewers on that close-out work, 2026-12-06
 
@@ -133,8 +148,23 @@ Nothing here changes section 5. No new owner decision came out of it.
 
 Gaps 2, 3, 5 and 7 of section 4 are built and merged into `main` (PRs #143 and #152; #143 reached `main` through
 the direct push recorded in `docs/status/STAGE17.md`). The table with tests and reviews is in
-`docs/build/TASKS-M8.md` under M8-12. One new owner item came out of it (section 5, item 14). Still open: the
-independent review of this close, the close itself (M8-12), and the `prod` release.
+`docs/build/TASKS-M8.md` under M8-12. One new owner item came out of it (section 5, item 14).
 
-Current session: status files for the merges of 2026-12-07
-Next session: M8-12 - the independent review and `/stage-close M8`
+## 11. Independent review of the close, 2026-12-07
+
+**Verdict: CLOSE WITH NAMED GAPS for the code and the proof; M8-12 is NOT done** (owner items 2 and 7, and 6, 12 and
+14, are open). Findings and what was done:
+- **M-2:** the route p95 has never been measured on a realistic corpus; only `findCandidates` <= 300 ms is proven, so
+  B8 must measure the route. Gap 9 above now says so.
+- **L-1:** the old A7 row in `docs/status/PROOFS.md` is marked superseded.
+- **L-2:** "accepted by owner item 6 pending" now reads "owner item 6 open".
+- **L-4:** `test/contact-search-api.test.ts` WAS re-run by the reviewer: 38 of 38.
+- **L-5:** the header of `docs/status/SEARCH-VARIANT-SEED.md` names engine m8.1, now m8.2: regenerate before the clinic
+  reviews it (item 7).
+- **L-6:** the "merge `m8-close`" text and item 13 are removed (that work is in `main`), and item 3 (the bundle) is
+  marked settled.
+The reviewer also re-ran A7 three times (51 of 51 each) and the wider set of 18 files (285 of 285). The one erasure
+test failure seen during the 2026-12-07 runs was a defect in the TEST, not the product, fixed by PR #156.
+
+Current session: status files for the M6, M7 and M8 closes (2026-12-07)
+Next session: M6-21 - the clean privacy-scan re-run, then `milestone M6`

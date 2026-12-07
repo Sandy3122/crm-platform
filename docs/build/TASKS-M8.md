@@ -137,7 +137,7 @@ Steps: A1 entries for every new search path and work kind; re-run A7 (all criter
 Reviewers: proof-runner, independent-reviewer.
 
 ## M8-12 Exit: review, close
-Status: in progress (Claude Code; waits for the owner items in `docs/status/M8-CLOSE.md` section 5) · Depends on: M8-11 · Migration: no · Decisions: 14 §4 M8 exit
+Status: in progress: build side closed, waiting for owner items 2 and 7 (2026-12-07: the independent review of the close returned CLOSE WITH NAMED GAPS for the code and the proof; M8 is not done while the exit item "variant seed reviewed with the clinic" (owner item 7, claude/14:159) is open and PADR-080 is PROPOSED (owner item 2); owner items 6, 12 and 14 are open too) · Depends on: M8-11 · Migration: no · Decisions: 14 §4 M8 exit
 Steps: `docs/status/M8-CLOSE.md` (readiness table, gaps, owner list: the clinic's variant-seed review, B8, further scripts, rate values); independent milestone review; `/stage-close M8`.
 - [ ] `node tools/orchestrate/run.ts milestone M8` has no FAIL; `npm run ci` green except named known reds.
 **Independent milestone review (2026-11-18): not done as it stood; no high found.** Mutation check by the reviewer: six close-out fixes each killed by a named test. Mediums and what was done: M1 (route cost: `pageOfShown` up to 40 batches, each with its own 5 s timeout; the p95 bench times one call) fixed in part: a 4 s whole-page budget (`PAGE_BUDGET_MS`, ends the page early with a null cursor, counted as capped; tested), the route-level p95 and the 4-per-tenant cap stay open; M2 (the erasure review list leaves out protected text the eraser may not read, and says nothing about it) recorded as a gap and an owner decision (who reviews protected mentions); M3 (no concurrent rebuild-versus-erasure test) fixed: `test/search-erasure-race.test.ts`; M4 (status files stale) and M5 (flake fix uncommitted) fixed in this change; M6 (approval of migration 000037 cannot be verified from git: no slug, generic message) owner to confirm. Lows left open: stale test counts (fixed in PROOFS), a Lead's Location lags a Contact move until the hourly rebuild, restore + rebuild not tested for Leads and Companies, no log-capture test for the held search and the erasure route, held search records no telemetry, rows from before 000037 have an empty `name_text` until the startup rebuild has run, the web erase clears only the `['contacts', id]` caches. Still open for the exit: the clinic's review of `SEARCH-VARIANT-SEED.md` (claude/14 exit item), the owner's items, the merge.
@@ -192,8 +192,11 @@ asks for it: the route p95 above is 1.5 s to 2.6 s against a 4 s budget, on one 
 | 3 | A Lead's search row carries its Contact's retention hold, so ordinary search leaves held Leads out inside the query; the held search now lists held Leads (one audit row, count only) | #152; `test/search-held-leads.test.ts` (8); `isolation-auditor` one medium (a full scan per Contact write) fixed |
 | 7 | Mixed-script text is split into single-script runs, each normalised with its own pack (engine version m8.2; the existing rebuild jobs rewrite old rows) | #152; `test/search-mixed-script.test.ts` (6) |
 
-PR #152's full backend suite: 4,835 of 4,836 tests; the one failure is the known erasure load race
-(`docs/build/TASKS-M1.md:734`), which passed alone. oasdiff: no breaking change. Named, not built: a Lead written at
+PR #152's full backend suite: 4,835 of 4,836 tests; the one failure was the erasure race test in
+`test/erasure.test.ts`, which passed alone. **Corrected 2026-12-07:** it was a defect in the TEST, not the product,
+and not the `docs/build/TASKS-M1.md:734` flake. When the erasure wins the race it supersedes the open merge proposal,
+and the unconfirmed duplicate correctly stays active, but the test also scanned for the duplicate's name. PR #156
+makes the test check each outcome and adds a deterministic case. oasdiff: no breaking change. Named, not built: a Lead written at
 the same moment as a hold can miss the held list until the hourly rebuild (ordinary search stays safe through the
 per-result re-check); old rows where two scripts touch with no space between them are fixed only when the rebuild
 reaches them.
@@ -202,6 +205,24 @@ Still open on M8-12 after this, and none of it is code: rows written before 0000
 the startup rebuild has run (expected); the clinic's review of `SEARCH-VARIANT-SEED.md`; B8 at 3x peak and the
 word-character proof on the managed database (go-live); the independent review of this close and the close itself;
 and the owner items in `docs/status/M8-CLOSE.md` section 5.
+
+**2026-12-07: the independent review of the M8 close. Verdict: CLOSE WITH NAMED GAPS for the code and the proof, but
+M8-12 is NOT done.** Every A7 criterion has a named passing test on product code: A7 51 of 51 three times; the wider
+set of 18 files 285 of 285; `test/contact-search-api.test.ts` 38 of 38, re-run by the reviewer. A7 stays PARTIAL for
+one A7 criterion only: the word-character proof on the managed (AWS) database. The typo misses, the p95, the seed
+review and PADR-080 are not A7 criteria; they are M8 exit or go-live items. What keeps M8-12 open:
+- the exit item at claude/14:159, the clinic's review of the variant seed (owner item 7);
+- PADR-080 is PROPOSED (owner item 2);
+- owner items 6 (the typo misses), 12 (who reviews protected mentions) and 14 (service clients on the held search).
+Findings applied the same day: **M-2** the route p95 has never been measured on a realistic corpus (the 2026-12-05
+bench is a worst case with no Contact records); only `findCandidates` <= 300 ms is proven, so B8 must measure the
+route. **L-1** the old A7 row in `PROOFS.md` is marked superseded. **L-2** "accepted by owner item 6 pending" now
+reads "owner item 6 open". **L-4** `contact-search-api` was re-run, 38 of 38. **L-5** the header of
+`docs/status/SEARCH-VARIANT-SEED.md` names engine m8.1, but the engine is now m8.2: regenerate the list before the
+clinic reviews it (on the owner list). **L-6** `M8-CLOSE.md` no longer asks to merge `m8-close` (merged in PRs #86 and
+#87, archived as `archive/m8-close`), and the bundle item is settled (the owner raised the all-JavaScript budget to 550
+kB on 2026-11-26). No `release/M8` and no `prod` until owner items 2 and 7 are settled or deferred on the record; the
+owner also holds `prod` (2026-12-07) until M1's A2 and A11 decisions are settled.
 
 ## Reviews (2026-11-16)
 
