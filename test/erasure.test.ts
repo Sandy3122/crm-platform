@@ -680,8 +680,41 @@ describe('what the erasure work must not delete, and what it must also clear', (
           .where('id', 'in', [keep.id, dup.id])
           .execute(),
       );
-      if (merged === 'ok') expect(left.every((r) => r.status === 'erased')).toBe(true);
-      expect(await scan([`Dravmoor ${round}`])).toEqual({});
+      if (merged === 'ok') {
+        // the merge won: the duplicate was part of the person when the erasure ran, so both are gone
+        expect(left.every((r) => r.status === 'erased')).toBe(true);
+        expect(await scan([`Dravmoor ${round}`])).toEqual({});
+      } else {
+        // the erasure won: the person is gone, and the proposed duplicate - never confirmed as the same person -
+        // stays an untouched, separate Contact (erasing it without a confirmed merge would erase someone else)
+        expect(left.find((r) => r.status !== 'erased')).toMatchObject({
+          name: `Race Dup Dravmoor ${round}`,
+          status: 'active',
+        });
+        expect(await scan([`Keep Dravmoor ${round}`])).toEqual({});
+      }
     }
+  });
+
+  it('when the erasure goes first, the open merge is refused and the unconfirmed duplicate is left alone', async () => {
+    const keep = await person(A, 'First Keep Valtrenne');
+    const dup = await person(A, 'First Dup Valtrenne');
+    const p = await run(A, (c) => proposeMerge(c, { loserId: dup.id, survivorId: keep.id }));
+    const done = await erase(A, keep.id);
+    // the eraser is told about the unconfirmed duplicate: it is on the review list, never erased or edited
+    expect(done.reviewRecordIds).toContainEqual({ recordId: dup.id, entityType: 'contact' });
+    await drain();
+    expect(await code(run(A, (c) => confirmMerge(c, p.id)))).toBe('merge_not_open');
+    const req = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('contact.merge_request')
+        .select('status')
+        .where('id', '=', p.id)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(req.status).toBe('superseded');
+    expect(await scan(['first keep valtrenne'])).toEqual({});
+    // the duplicate is still its own active, searchable Contact: one row and its search entry
+    expect(await scan(['first dup valtrenne'])).toEqual({ 'contact.contact': 1, 'platform.search_entry': 1 });
   });
 });
