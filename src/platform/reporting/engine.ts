@@ -5,8 +5,8 @@
 // - Events are freshness signals only: the consumer maps an event to rollup keys and marks them dirty (old and new keys
 //   where the source still shows both). At most one pending recompute item exists per key: the work item is
 //   deduplicated on the dirty row's id, so 300 changes to one key give one recompute.
-// - A rebuild (after a restore, backfill, migration, parameter change or definition change, and nightly for recent
-//   months) recomputes every key the views support and removes rollup rows the views no longer support. Rebuilds
+// - A rebuild (after a restore, backfill, migration, parameter change or definition change, nightly for recent months
+//   and weekly for every month) recomputes every key the views support and removes rollup rows the views no longer support. Rebuilds
 //   read state, never events, and emit nothing.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
@@ -22,6 +22,10 @@ export const ROLLUP_REBUILD_KIND = 'reporting.rollup_rebuild';
 export const ROLLUP_NIGHTLY_KIND = 'reporting.nightly_rebuild';
 /** The nightly safety net runs at 02:00 UTC (the last three months, `recent`). */
 export const NIGHTLY_HOUR_UTC = 2;
+export const ROLLUP_WEEKLY_KIND = 'reporting.weekly_full_rebuild';
+/** The weekly full rebuild (`all`, every month) runs on Sunday (UTC day 0) at 01:00 UTC: 05:00 in Dubai, 06:30 in India. */
+export const WEEKLY_DAY_UTC = 0;
+export const WEEKLY_HOUR_UTC = 1;
 /** Pool (d) as the owner approved it (05e §7): one recompute per tenant at a time, two per pool copy. */
 export const REPORTING_POOL = { pool: 'd', concurrency: 2, inflightCapPerTenant: 1 } as const;
 export const RECOMPUTE_STATEMENT_TIMEOUT = '30s';
@@ -82,12 +86,25 @@ export interface Reporting {
    * again, also from two workers at once: a per-tenant advisory lock makes the check and the insert one step.
    */
   ensureNightlyRebuild(tx: TenantTx, correlationId: string): Promise<boolean>;
+  /**
+   * Make sure this tenant has its one weekly full rebuild item (it re-arms itself every week). It repairs a change to a
+   * month older than the nightly's three (an undone attendance, a moved invoice, a long rebook chain). Same lock as the
+   * nightly, so it is safe to call again and again.
+   */
+  ensureWeeklyRebuild(tx: TenantTx, correlationId: string): Promise<boolean>;
 }
 
 /** The next 02:00 UTC strictly after `now`. */
 export function nextNightly(now: Date): Date {
   const t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), NIGHTLY_HOUR_UTC);
   return new Date(t > now.getTime() ? t : t + 24 * 3_600_000);
+}
+
+/** The next Sunday 01:00 UTC strictly after `now`. */
+export function nextWeekly(now: Date): Date {
+  const ahead = (WEEKLY_DAY_UTC - now.getUTCDay() + 7) % 7;
+  const t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ahead, WEEKLY_HOUR_UTC);
+  return new Date(t > now.getTime() ? t : t + 7 * 24 * 3_600_000);
 }
 
 const firstOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
@@ -157,22 +174,28 @@ export function createReporting(deps: ReportingDeps): Reporting {
     });
   }
 
-  async function ensureNightlyRebuild(tx: TenantTx, correlationId: string): Promise<boolean> {
+  // One perpetual schedule item per tenant and kind. The nightly and the weekly take the same per-tenant advisory lock,
+  // so the check and the insert are one step for both.
+  async function ensureScheduled(
+    tx: TenantTx,
+    kind: string,
+    notBefore: Date,
+    correlationId: string,
+  ): Promise<boolean> {
     await sql`select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, 73))`.execute(
       tx.db,
     );
     const live = await sql`select 1 from platform.work_item
-                           where kind = ${ROLLUP_NIGHTLY_KIND} and state in ('ready', 'claimed')`.execute(
-      tx.db,
-    );
+                           where kind = ${kind} and state in ('ready', 'claimed')`.execute(tx.db);
     if (live.rows.length > 0) return false;
-    await enqueue(tx, registry, clock, {
-      kind: ROLLUP_NIGHTLY_KIND,
-      correlationId,
-      notBefore: nextNightly(clock.now()),
-    });
+    await enqueue(tx, registry, clock, { kind, correlationId, notBefore });
     return true;
   }
+
+  const ensureNightlyRebuild = (tx: TenantTx, correlationId: string) =>
+    ensureScheduled(tx, ROLLUP_NIGHTLY_KIND, nextNightly(clock.now()), correlationId);
+  const ensureWeeklyRebuild = (tx: TenantTx, correlationId: string) =>
+    ensureScheduled(tx, ROLLUP_WEEKLY_KIND, nextWeekly(clock.now()), correlationId);
 
   const eventKind: WorkKind = {
     name: REPORTING_EVENT_KIND,
@@ -350,11 +373,35 @@ export function createReporting(deps: ReportingDeps): Reporting {
     },
   };
 
+  // Weekly: queue the FULL rebuild (every month, coalesced with any `all` already waiting), then wake again next week.
+  // It never rebuilds itself: the rebuild item runs in pool (d), which runs one item per tenant at a time, so it never
+  // overlaps the nightly's `recent` rebuild for the same tenant. Reads state, emits nothing.
+  const weeklyKind: WorkKind = {
+    name: ROLLUP_WEEKLY_KIND,
+    pool: 'd',
+    priority: 3,
+    orderingKey: 'none',
+    expiry: {
+      kind: 'never',
+      reason: 'a late weekly rebuild is still right; the next one is scheduled from now',
+    },
+    pause: { maintenance: 'hold', suspended: 'hold' },
+    retry: { maxAttempts: 10, baseDelayMs: 5000, maxDelayMs: 300_000 },
+    leaseMs: 60_000,
+    timeoutMs: 30_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      await ctx.inTenant((tx) => enqueueRebuild(tx, 'all', ctx.item.id));
+      return { status: 'reschedule', notBefore: nextWeekly(clock.now()) };
+    },
+  };
+
   registry.register(eventKind);
   registry.register(recomputeKind);
   registry.register(rebuildKind);
   registry.register(nightlyKind);
+  registry.register(weeklyKind);
   const types = new Set(rollups.list().flatMap((k) => k.dirtyingEvents));
   bus.subscribe({ consumer: 'reporting', eventTypes: [...types], kind: REPORTING_EVENT_KIND });
-  return { markDirty, markDirtyFor, enqueueRebuild, ensureNightlyRebuild };
+  return { markDirty, markDirtyFor, enqueueRebuild, ensureNightlyRebuild, ensureWeeklyRebuild };
 }

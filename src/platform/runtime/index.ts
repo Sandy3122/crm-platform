@@ -170,11 +170,15 @@ export function startWorkers(
       }),
   );
   for (const p of pools) p.start();
-  // Every tenant gets its nightly reporting rebuild (the item re-arms itself, so this only fills in new tenants).
+  // Every tenant gets its nightly and weekly reporting rebuilds (the items re-arm themselves, so this only fills in new
+  // tenants).
   const ensureNightly = async () => {
     // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
     for (const id of await runnableTenantIds(db))
-      await db.withTenant(id, (tx) => runtime.reporting.ensureNightlyRebuild(tx, uuidv7()));
+      await db.withTenant(id, async (tx) => {
+        await runtime.reporting.ensureNightlyRebuild(tx, uuidv7());
+        await runtime.reporting.ensureWeeklyRebuild(tx, uuidv7());
+      });
   };
   const reportStaleness = reportingHealth(metrics, clock, opts.log);
   let lastEnsure = Number.NEGATIVE_INFINITY;
