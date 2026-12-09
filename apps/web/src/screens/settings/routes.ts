@@ -20,9 +20,15 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/automations/workflows': () => import('./automations.tsx'),
   '/settings/automations/standard-messages': () => import('./notification-types.tsx'),
-  '/settings/integrations/overview': () => import('./integrations.tsx'),
-  '/settings/integrations/unite': () => import('./unite.tsx'),
-  '/settings/integrations/whatsapp': () => import('./whatsapp.tsx'),
-  '/settings/integrations/lead-forms': () => import('./lead-forms.tsx'),
-  '/settings/integrations/attention': () => import('./attention.tsx'),
+};
+
+// Integrations (UI1-11) moved out of Settings to its own top-level module (owner decision, 2026-12-08); the
+// files still live under screens/settings since they share the WhatsApp/Unite/lead-forms data and dialogs built
+// there, but the routes answer at /integrations/* now, not /settings/integrations/*.
+export const integrationRoutes: Record<string, NonNullable<RouteObject['lazy']>> = {
+  '/integrations/overview': () => import('./integrations.tsx'),
+  '/integrations/unite': () => import('./unite.tsx'),
+  '/integrations/whatsapp': () => import('./whatsapp.tsx'),
+  '/integrations/lead-forms': () => import('./lead-forms.tsx'),
+  '/integrations/attention': () => import('./attention.tsx'),
 };
