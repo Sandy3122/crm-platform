@@ -65,6 +65,11 @@ try {
       console.log(
         `  "${DOCTOR_RESOURCE}" is gone, renamed or linked to someone else; the doctor treats nobody yet.`,
       );
+    console.log(
+      result.conversations.added > 0
+        ? `  Inbox demo: ${result.conversations.added} conversation(s) added.`
+        : '  Inbox demo: already there; nothing changed.',
+    );
   }
   console.log(`
 Sign in on the dev web app as one of these (each belongs to one tenant, so the two countries never mix):
