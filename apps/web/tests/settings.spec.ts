@@ -35,7 +35,7 @@ test.describe('navigation', () => {
     await page.goto('/settings');
     await expect(page).toHaveURL(/\/settings\/workspace\/locations$/);
     const nav = page.getByRole('navigation', { name: 'Settings', exact: true });
-    for (const word of ['Workspace', 'Lead settings', 'Customisation', 'Integrations']) {
+    for (const word of ['Workspace', 'Lead settings', 'Customisation']) {
       await expect(nav.getByText(word, { exact: true }).first()).toBeVisible();
     }
     await nav.getByRole('link', { name: 'Stages' }).click();
@@ -269,17 +269,17 @@ test.describe('locations and integrations', () => {
 
   test('the integrations hub never says Connected and carries no secret', async ({ page }) => {
     await mockApi(page, {});
-    await page.goto('/settings/integrations/overview');
+    await page.goto('/integrations/overview');
     await expect(page.getByRole('heading', { name: 'Integrations', level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Unite EMR' })).toBeVisible();
     await expect(page.getByText('Not available yet').first()).toBeVisible();
     // Unite EMR has a Settings page now: it links there instead of naming a milestone
     await expect(page.getByText('Planned: milestone M3')).toHaveCount(0);
     await expect(page.getByText('Planned: milestone M4').first()).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Open Unite EMR settings' })).toHaveAttribute('href', '/settings/integrations/unite');
+    await expect(page.getByRole('link', { name: 'Open Unite EMR settings' })).toHaveAttribute('href', '/integrations/unite');
     // Meta Lead Ads and Website forms are set up on the Lead forms page (M5-09)
-    await expect(page.getByRole('link', { name: 'Open Meta Lead Ads settings' })).toHaveAttribute('href', '/settings/integrations/lead-forms');
-    await expect(page.getByRole('link', { name: 'Open Website forms settings' })).toHaveAttribute('href', '/settings/integrations/lead-forms');
+    await expect(page.getByRole('link', { name: 'Open Meta Lead Ads settings' })).toHaveAttribute('href', '/integrations/lead-forms');
+    await expect(page.getByRole('link', { name: 'Open Website forms settings' })).toHaveAttribute('href', '/integrations/lead-forms');
     await expect(page.getByText(/connected/i)).toHaveCount(0);
     await expect(page.getByRole('button')).toHaveCount(await page.getByRole('button').count());
     await shot(page, 'settings-integrations');
@@ -305,7 +305,7 @@ test.describe('accessibility in light, dark and right-to-left', () => {
       test(`integrations hub: ${scheme} ${dir}`, async ({ browser }) => {
         const { context, page } = await themedPage(browser, scheme, dir);
         await mockApi(page, {});
-        await page.goto('/settings/integrations/overview');
+        await page.goto('/integrations/overview');
         await expect(page.getByRole('heading', { name: 'Unite EMR' })).toBeVisible();
         await expectNoSeriousViolations(page);
         await shot(page, `settings-integrations-${scheme}-${dir}`);

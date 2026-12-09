@@ -60,7 +60,7 @@ for (const scheme of ['light', 'dark'] as const) {
       for (const [name, w] of [['connected', world()], ['attention', world({ conns: [conn(1, { checklist_confirmed: 3 })] })]] as const) {
         const page = await openWa(browser, { scheme, rtl: dir === 'rtl', viewport: { width: 1280, height: 1100 } });
         await mockWhatsApp(page, w);
-        await page.goto('/settings/integrations/overview');
+        await page.goto('/integrations/overview');
         await expect(page.locator('li').filter({ has: page.getByRole('heading', { name: 'WhatsApp' }) })).toContainText(name === 'connected' ? 'Connected' : 'Needs attention');
         await expectNoSeriousViolations(page);
         await shot(page, `whatsapp-overview-${name}-${scheme}-${dir}`);

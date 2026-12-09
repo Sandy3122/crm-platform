@@ -627,7 +627,7 @@ test.describe('the sync badge on bookings', () => {
       await sync(page, state).click();
       const sheet = page.getByRole('dialog');
       const link = sheet.getByRole('link', { name: 'Open Needs attention' });
-      await expect(link).toHaveAttribute('href', '/settings/integrations/attention');
+      await expect(link).toHaveAttribute('href', '/integrations/attention');
       await expect(sheet).not.toContainText('Ask a manager');
       await expect(sheet).not.toContainText('Settings, Integrations');
     });

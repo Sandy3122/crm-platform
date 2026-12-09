@@ -505,8 +505,8 @@ test.describe('queues', () => {
     await expect(cell(page, 'needs_attention', 'oldest')).toHaveText('3 days ago');
     const link = row(page, 'needs_attention').getByRole('link', { name: 'Open the list: Needs a decision' });
     await expect(link).toHaveText('Open the list');
-    await expect(link).toHaveAttribute('href', '/settings/integrations/attention?tab=decision');
-    await expect(row(page, 'missing').getByRole('link')).toHaveAttribute('href', '/settings/integrations/attention?tab=missing');
+    await expect(link).toHaveAttribute('href', '/integrations/attention?tab=decision');
+    await expect(row(page, 'missing').getByRole('link')).toHaveAttribute('href', '/integrations/attention?tab=missing');
     // the other queues have no list screen yet: no link
     for (const key of ['lead_attention', 'unresolved_identity', 'import_review']) {
       await expect(row(page, key).getByRole('link')).toHaveCount(0);
@@ -526,10 +526,10 @@ test.describe('queues', () => {
     await page.goto(RANGE);
     const hrefs = await Promise.all(keys.map((k) => row(page, k).getByRole('link').getAttribute('href')));
     expect(hrefs).toEqual([
-      '/settings/integrations/attention?tab=decision',
-      '/settings/integrations/attention?tab=missing',
-      '/settings/integrations/attention?tab=rebooking',
-      '/settings/integrations/attention',
+      '/integrations/attention?tab=decision',
+      '/integrations/attention?tab=missing',
+      '/integrations/attention?tab=rebooking',
+      '/integrations/attention',
     ]);
   });
 

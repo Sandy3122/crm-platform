@@ -370,9 +370,9 @@ test.describe('review fixes', () => {
     expect(new URL(page.url()).search).toBe(`?form=${formId(1)}`);
     await page.reload();
     await expect(page.locator('[data-section="mapped"] li[data-mapped]')).toHaveCount(6);
-    await page.goto('/settings/integrations/lead-forms?form=not-an-id');
+    await page.goto('/integrations/lead-forms?form=not-an-id');
     await expect(page.locator('li[data-form-id]').first()).toBeVisible();
-    await page.goto(`/settings/integrations/lead-forms?form=${formId(9)}`);
+    await page.goto(`/integrations/lead-forms?form=${formId(9)}`);
     await expect(page.getByText('We could not find this form')).toBeVisible();
   });
 

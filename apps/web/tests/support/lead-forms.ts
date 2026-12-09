@@ -9,7 +9,7 @@ import { openWa } from './whatsapp';
 
 type S = components['schemas'];
 
-export const PAGE = '/settings/integrations/lead-forms';
+export const PAGE = '/integrations/lead-forms';
 export const formId = (n: number): string => `01900000-0000-7000-8000-f1${String(n).padStart(10, '0')}`;
 export const optionId = (n: number): string => `01900000-0000-7000-8000-f2${String(n).padStart(10, '0')}`;
 export const fieldId = (n: number): string => `01900000-0000-7000-8000-f3${String(n).padStart(10, '0')}`;

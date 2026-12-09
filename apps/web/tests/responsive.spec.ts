@@ -50,8 +50,8 @@ const SCREENS: { path: string; heading: string | RegExp }[] = [
   { path: '/settings/customisation/words', heading: 'Words' },
   { path: '/settings/customisation/custom-fields', heading: 'Custom fields' },
   { path: '/settings/account/profile', heading: 'Profile' },
-  { path: '/settings/integrations/overview', heading: 'Integrations' },
-  { path: '/settings/integrations/unite', heading: 'Unite' },
+  { path: '/integrations/overview', heading: 'Integrations' },
+  { path: '/integrations/unite', heading: 'Unite' },
 ];
 
 // one Unite connection, bound to the Location below, with a visit type to map
