@@ -22,10 +22,10 @@ describe('integrations catalogue', () => {
     expect(CONNECTORS.every((c) => !('status' in c))).toBe(true);
   });
 
-  it('links a connector to a Settings page only when one is built, and only inside Settings', () => {
+  it('links a connector to an Integrations page only when one is built, and only inside Integrations', () => {
     const linked = CONNECTORS.filter((c) => c.page);
     expect(linked.map((c) => c.id)).toEqual(['unite-emr', 'whatsapp', 'meta-lead-ads', 'hosted-forms']);
-    for (const c of linked) expect(c.page).toMatch(/^\/settings\/integrations\/[a-z-]+$/);
+    for (const c of linked) expect(c.page).toMatch(/^\/integrations\/[a-z-]+$/);
   });
 
   it('keeps secrets out: no key, token or secret field in the catalogue', () => {

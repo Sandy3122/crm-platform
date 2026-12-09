@@ -43,7 +43,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Book and read visits, and bring payments into the record, from your clinic system.',
     },
     milestone: 'M3',
-    page: '/settings/integrations/unite',
+    page: '/integrations/unite',
   },
   {
     id: 'whatsapp',
@@ -54,7 +54,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Talk to people in one inbox and send approved message templates.',
     },
     milestone: 'M4',
-    page: '/settings/integrations/whatsapp',
+    page: '/integrations/whatsapp',
   },
   {
     id: 'meta-lead-ads',
@@ -65,7 +65,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Bring in the people who fill in your Facebook and Instagram forms, as they arrive.',
     },
     milestone: 'M5',
-    page: '/settings/integrations/lead-forms',
+    page: '/integrations/lead-forms',
   },
   {
     id: 'google-lead-forms',
@@ -86,7 +86,7 @@ export const CONNECTORS: Connector[] = [
       message: 'Hosted forms you can share or place on your website.',
     },
     milestone: 'M5',
-    page: '/settings/integrations/lead-forms',
+    page: '/integrations/lead-forms',
   },
   {
     id: 'inbound-webhook',

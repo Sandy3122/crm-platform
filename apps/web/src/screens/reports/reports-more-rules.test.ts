@@ -283,10 +283,10 @@ describe('the address', () => {
 
 describe('queue links', () => {
   it('the four sync queues open the Needs attention screen on their own tab; the others have no link', () => {
-    expect(queueLink('needs_attention')).toBe('/settings/integrations/attention?tab=decision');
-    expect(queueLink('missing')).toBe('/settings/integrations/attention?tab=missing');
-    expect(queueLink('possible_rebooking')).toBe('/settings/integrations/attention?tab=rebooking');
-    expect(queueLink('sync_other')).toBe('/settings/integrations/attention');
+    expect(queueLink('needs_attention')).toBe('/integrations/attention?tab=decision');
+    expect(queueLink('missing')).toBe('/integrations/attention?tab=missing');
+    expect(queueLink('possible_rebooking')).toBe('/integrations/attention?tab=rebooking');
+    expect(queueLink('sync_other')).toBe('/integrations/attention');
     for (const key of [
       'lead_attention',
       'unmapped_answers',

@@ -51,7 +51,7 @@ import { freeLocations, healthActions, healthKind, mappableServices } from './un
 import { SyncSection } from './unite-schedule';
 import { bookingsWord } from './unite-words';
 
-export const LIST_PATH = '/settings/integrations/unite';
+export const LIST_PATH = '/integrations/unite';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const ROW =
