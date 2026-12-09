@@ -1,8 +1,8 @@
 // The ONE remembered Location (M2-10): the Location a person last chose, kept in memory only (never in the address
 // or browser storage) and forgotten with the rest of the client state on tenant switch, logout and an ended
-// session (registerClearable). Today only the Calendar writes it; the top-bar Location button is information only
-// (M2-01) and does not choose, so there is one control and one store. If the top bar ever becomes a selector it
-// reads and writes this same store.
+// session (registerClearable). Both the Calendar and the top-bar Location button (with more than one Location,
+// M2-01 amendment 2026-12-08) read and write this one store, so picking a Location in either place moves the
+// other. No screen besides Calendar filters by it yet: it is still not a tenant-wide data filter.
 import { useSyncExternalStore } from 'react';
 import { registerClearable } from '@/api/clear';
 

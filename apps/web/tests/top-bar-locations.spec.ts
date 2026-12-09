@@ -100,4 +100,32 @@ test.describe('top bar Location button', () => {
     const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
     expect(results.violations).toEqual([]);
   });
+
+  test('with more than one Location, picking one is a real choice: the button label changes and it is marked current', async ({
+    page,
+  }) => {
+    await mockApi(page, { '/v1/locations': page1([MARINA, BANDRA]) });
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    const button = page.getByRole('banner').getByRole('button', { name: 'Locations' });
+    await button.click();
+    const list = page.getByRole('dialog', { name: 'Your locations' });
+    await list.getByRole('button', { name: 'Test Location Bandra' }).click();
+    await expect(list).toHaveCount(0); // picking closes the popover
+    const updated = page.getByRole('banner').getByRole('button', { name: /Test Location Bandra/ });
+    await expect(updated).toBeVisible();
+    await updated.click();
+    await expect(list.getByRole('button', { name: 'Test Location Bandra' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
+  test('a single Location is named but offers nothing to pick', async ({ page }) => {
+    await mockApi(page, { '/v1/locations': page1([MARINA]) });
+    await page.goto('/today', { waitUntil: 'networkidle' });
+    await page.getByRole('banner').getByRole('button', { name: /Test Location Marina/ }).click();
+    const list = page.getByRole('dialog', { name: 'Your locations' });
+    await expect(list.getByText('Test Location Marina')).toBeVisible();
+    await expect(list.getByRole('button')).toHaveCount(0);
+  });
 });
