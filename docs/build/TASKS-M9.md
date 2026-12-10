@@ -48,7 +48,7 @@ settings screen; any `product` entity, table, or reference from a Deal's line it
 | # | Decision | Recommendation |
 |---|---|---|
 | 1 | Branching | One branch `m9-triggers-and-settings` for the milestone, merged once by pull request (as M8). |
-| 2 | Date-field anchor scope | Anchor on any date-typed custom field plus the two attendee-status timestamps (`checked_in_at`, `completed_at`) already on `booking_attendee`. A free-text or computed-date anchor is out of scope (no such field type exists yet). |
+| 2 | Date-field anchor scope | **Corrected 2026-12-11 (test-writer found `booking_attendee` has no `checked_in_at` or `completed_at` column — only `attended_at`):** anchor on any date-typed custom field, plus `attended_at` as the one supported attendee-status timestamp. A free-text or computed-date anchor, and any other attendee timestamp, is out of scope (no such column exists yet). |
 | 3 | Attendee-level `rebooked` for a seat of an ongoing group session | Staff action on the attendee row (`PATCH` on the attendee, `scheduling.manage`), mirroring the existing whole-booking rebooking link, audited the same way. |
 | 4 | Reason on a Unite-cancelled seat | Staff adds the reason after the fact (Unite never sends one); same `cancel_reason_code` enum, write restricted to staff, never overwritten by a later sync. |
 | 5 | IP Restrictions scope | Tenant-wide allow-list of CIDR ranges, enforced on authenticated API requests only (not the public health-check or webhook routes, which have their own source checks). A tenant with an empty list is unrestricted (opt-in, so no tenant is locked out by default). |
@@ -75,14 +75,18 @@ Facts the owner must supply: none to start M9-01.
 
 ## M9-01 Date-field and attendee-status anchors (A4 gap a, part 1)
 Depends on: none · Migration: no (new trigger logic, no new column) · Decisions: PADR-051, A4 gap (a)
-Steps: (1) a trigger anchor kind that reads a date-typed custom field's value (or `checked_in_at`/`completed_at`)
-instead of the booking's start time; (2) the timer computes the wait from that anchor the same way it does for a
-booking start, including re-anchoring when the field value changes before the timer fires; (3) a field with no
-value or an unreadable field fails the guard closed (no silent skip).
+Steps: (1) a trigger anchor kind that reads a date-typed custom field's value (or `attended_at`, the one
+attendee-status timestamp that exists on `booking_attendee`) instead of the booking's start time; (2) the timer
+computes the wait from that anchor the same way it does for a booking start, including re-anchoring when the field
+value changes before the timer fires; (3) a field with no value or an unreadable field fails the guard closed (no
+silent skip); (4) publishing a trigger anchored on a field the publisher cannot read, or a field from another
+tenant, is refused with the same `unknown_field` code the existing field conditions already use — not a generic
+`unknown` anchor-kind error.
 - [ ] A workflow anchored on a date field fires at the field's value, not the booking time.
 - [ ] Changing the anchor field before the timer fires re-anchors the wait (same mechanism as a booking reschedule).
 - [ ] A null or unreadable anchor field blocks the run with a named reason, never crashes or fires early.
-Isolation: another tenant's custom field is never readable as an anchor. Reviewers: isolation-auditor.
+Isolation: another tenant's custom field is never readable as an anchor, and is refused with `unknown_field` at
+publish, not merely unreadable at runtime. Reviewers: isolation-auditor.
 
 ## M9-02 "Time relative to a date field" trigger and the field-changed filter (A4 gap a, part 2)
 Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
