@@ -2209,3 +2209,105 @@ If a vendor exposes a status lookup by our key, the unknown outcome can be resol
 `src/platform/messaging/send.ts` (design decision 8), PR #157, `docs/build/TASKS-M6.md` M6-06 and M6-12,
 `docs/status/PROOFS.md` A4 gap (g). No outside facts used.
 
+## 24. PADR-090 — Development and test only: a standing "Platform admin" for the owner and developers, through the existing roles (NEW, ACCEPTED)
+
+Status: ACCEPTED 2026-12-10 (owner decision: a separate "Platform admin" system role, variant E2, not a reuse of "Tenant admin"). Drafted by the decision-recorder from the owner's scoped request (convenience during the early build and testing). It sits alongside PADR-023 (`05b` 128-159, ACCEPTED 2026-10-14; consolidated reading `05e` §4; country note `05e` §8 line 233) and does not change it. No text of PADR-023 changes. It builds on PADR-007 (roles over platform permissions and scopes), PADR-019 (tenant from the session), PADR-071 (05f §4, sign-in) and the 05f §7.2 second factor for tenant admins, and changes none of them.
+
+### What this record does NOT change
+- PADR-023 in production, word for word: there is no standing cross-tenant "Super Admin". The only way to cross-tenant data in production is the temporary, tenant-approved, read-only, audited support Membership (`kind = 'operator'`, with an expiry).
+- Row-level security, the standard policy, `withTenant`, the per-request Membership check, and the one permission enforcement point.
+
+### Decision
+1. **Scope: development and test only.** A standing "Platform admin" exists only where `NODE_ENV` is `development` or `test`. Those environments hold synthetic data only (the existing rule). Every other value, including unset, misspelt, `staging` and `production`, refuses it.
+2. **It is a setup, not a new kind of access.** "Platform admin" is the name of one developer identity that has, in every tenant of the local database:
+   - an ordinary Membership (`iam.membership`, `kind = 'staff'`, no expiry);
+   - a new system role, also named "Platform admin" (owner's choice, variant E2), built the same way `ensureTenantAdminRole` builds "Tenant admin" (`src/platform/policy/admin-role.ts`): every permission in the existing catalogue, assigned with `scope_type = 'tenant'`, which already covers every Location. It is a second system role next to "Tenant admin", not a replacement for it, so it must be kept in step with the catalogue the same way "Tenant admin" already is.
+   It is created through the existing paths (`addStaffMember`, then the new `ensurePlatformAdminRole`, mirroring `ensureTenantAdminRole`). It adds no new permission, scope, policy, database role, `BYPASSRLS` or code branch in `src/platform/policy` or `src/platform/db` beyond this one additional system-role constant.
+3. **"Across tenants" means switching, not merging.** The person signs in, gets the existing `choose_tenant` answer, and works in one tenant per session. They switch tenants through the existing tenant switch, which clears the caches. No route, query or screen shows more than one tenant at a time. A view of all tenants at once would need a bypass of PADR-003 and is not part of this decision.
+4. **The gate copies the `CRM_DEV_MAIL_FILE` pattern** (`devMailFile()` in `src/platform/config/index.ts` 116-125, and `devSecrets()` 127-135):
+   - a new setting, `CRM_DEV_PLATFORM_ADMIN_EMAIL`, is read only through `src/platform/config`;
+   - if it is absent, nothing is created;
+   - if it is present while `NODE_ENV` is anything other than `development` or `test`, loading the configuration throws. A production process with the setting present refuses to start.
+5. **The address must be undeliverable.** The setting accepts only an address under `.invalid` (as the existing seed addresses already are, for example `dev.admin@example.invalid`, `tools/dev/seed.ts` 92-93). In any environment that sends real e-mail, nobody can ever receive a sign-in code for it. In development the code goes to the dev mail file.
+6. **Only the dev setup creates it.** The local seed (`npm run seed:dev` / `setup:dev`) creates and tops it up. The seed already refuses any database that is not on this machine (`assertLocalDatabase`, `tools/dev/seed-guard.ts`), and this step additionally requires the `NODE_ENV` allow-list. Each run adds the Platform admin to every tenant in the local database that lacks it (listed through `withPlatform` from `platform.tenant`), so tenants made later are covered on the next run. It never removes anything.
+7. **Nothing else is relaxed.** Sign-in, the second factor for tenant admins (when built, 05f §7.2), step-up for high-risk actions (PADR-071 point 4) and audit all apply unchanged. Audit rows name the Membership as the actor.
+8. **Tests (permissions and security, so always tested; two tests):**
+   - configuration refuses the setting for `NODE_ENV` unset, `production` and `staging`, and accepts it for `development` and `test`;
+   - the setting refuses an address that is not under `.invalid`.
+   The seed's local-database refusal is already tested.
+
+### Five layers
+- **Core platform capability** (isolation, session-bound tenant, RLS, enforcement point): unchanged.
+- **Reusable platform capability:** the existing policy (roles, `iam.role_assignment`, scopes), identity (one identity with many Memberships, `choose_tenant`) and the config dev-only gate. Only the gate gains one setting, in code.
+- **Tenant configuration:** the role assignment rows in each dev tenant are ordinary data, written by dev tooling.
+- **Domain logic and vertical module:** none.
+- **Not dynamic on purpose:** the development/test gate is code (an allow-list in config). It is not a tenant setting, not a platform switch, and not a database flag that could be turned on in production.
+
+### Problem/Context
+The owner and developers test the same screens across the two synthetic seed tenants (UAE and India) and their Locations. Today each seeded admin belongs to one tenant, so a cross-tenant check means signing in again as another seeded person. The owner wants one always-on login for this, for convenience during the build, not as a production need. PADR-023 bans a standing super admin because of production risk: real patient data, one phished account exposing every tenant, and access invisible to tenants. In a local database of synthetic tenants, none of those harms exists. The risk to manage is that the convenience leaks into production.
+
+### Alternatives (strongest case for each)
+- **A. Reverse or amend PADR-023 to allow a standing super admin everywhere.** Strongest case: one mechanism in every environment, and support is faster later. Rejected (the owner agreed): it brings back PADR-023's largest single breach risk on real patient data.
+- **B. A dev-only bypass, for example a database role or a "see everything" flag that skips RLS or the permission check.** Strongest case: one screen across all tenants, no tenant switching. Rejected: it is a second path around the one enforcement point, it tests something production never runs, and a bypass that exists in code can be turned on by mistake.
+- **C. Use the PADR-023 operator flow in development (temporary, approved, read-only Membership).** Strongest case: it exercises the real production support path. Rejected for daily use: the approval and expiry slow every local check, and it is read-only, while developers need to act. It stays the path to test when operator access is built.
+- **D. Do nothing; sign in as each seeded admin in turn.** Strongest case: nothing new, nothing to guard. Workable, but slower, and it is what the owner asked to improve.
+- **E (recommended). A standing developer identity with an ordinary Tenant admin Membership in every dev tenant, gated like `CRM_DEV_MAIL_FILE`.** Strongest case: no new access path at all. Production code runs unchanged, and the only new code is a refusal.
+- **E2 (variant, owner's choice).** As E, but with a separate system role named "Platform admin" instead of reusing "Tenant admin". It makes the dev account easy to spot in role lists, but it adds a reserved role name and another system role to keep in step with the catalogue. Recommended against unless the label matters to the owner.
+
+### Reason
+E gives the owner the convenience with no change to how access works: the same Membership, role, scope, RLS and audit that production uses. The only new mechanism is a refusal, and it follows a pattern already reviewed and in use (`devMailFile`, `devSecrets`). Three independent fences keep it out of production:
+- the `NODE_ENV` allow-list, which fails closed;
+- the local-database guard on the seed;
+- an address that can never receive a sign-in code.
+
+### Trade-offs
+- The account works in one tenant at a time and switches; there is no all-tenants view.
+- It holds every permission in every dev tenant, so it is not useful for testing what a limited role sees. Developers still use the seeded staff and doctor logins for that.
+- A tenant created after the last seed run needs a re-run before the account can enter it.
+
+### Risks
+- **A dev setup reaches a production database.**
+  - Path one: the seed is run through a port-forward or tunnel to a remote database on `localhost`. The local-database guard cannot see through a tunnel.
+  - Path two: a dev dump is restored into production.
+  - Mitigations: the `NODE_ENV` gate; the `.invalid` address that cannot receive a code in production; and production restores come only from production backups (PADR-011/058), never from dev dumps.
+  - Residual: low. If it happened, it would be a Membership nobody can sign in to.
+- **The gate is weakened later** (an added value such as `staging`, or a default changed). Mitigation: the two tests in point 8 and the existing config tests. A change to the allow-list is a change to this decision.
+- **Habit.** A team used to a standing admin may ask for one in production. Mitigation: this record states that the production answer is PADR-023, unchanged.
+- **Synthetic-data discipline.** The account sees whatever the dev database holds. The existing rule (synthetic only outside production) is what keeps that harmless.
+
+### Operational Impact
+- One optional line in `.env.local` (`CRM_DEV_PLATFORM_ADMIN_EMAIL=...@example.invalid`), then `npm run seed:dev`.
+- No migration, no work kind, no route, no screen, nothing in AWS.
+- Production deploy configuration must never set the variable; if it is set, the process refuses to start, which is loud, not silent.
+
+### Security/Scalability Impact
+- Production security is unchanged: no standing cross-tenant access, no new policy, no bypass, no change to the database catalogue, and `tools/checks/db-catalog.ts` is untouched.
+- Development: one more fully privileged synthetic account per local database, visible in each tenant's member list and audit.
+- No scalability effect.
+
+### Future Migration Path
+- When operator support access (PADR-023) is built, developers test it with its own flow; this dev account is not a substitute for it.
+- If the owner later wants a single view across tenants for platform operations in production, that needs its own decision under PADR-023 and PADR-003 (for example, the per-tenant anonymous statistics already used for Q-035), not an extension of this one.
+- Removing this decision means deleting one config setting and one seed step; no data in production needs changing.
+
+### Sources (read 2026-12-10)
+- `05b` 128-159 (PADR-023 with its Stage 05 to 07 notes).
+- `05e` §8 line 233 (PADR-023 country-neutral change).
+- `05_CRM_DECISIONS_INDEX.md` 19 and 55 (precedence; PADR-023 accepted 2026-10-14).
+- 05f §4 (PADR-071) and §7.2 (second factor for tenant admins and operator access).
+- `src/platform/config/index.ts` 14-25 and 116-135 (`devMailFile`, `devSecrets`).
+- `src/platform/policy/admin-role.ts` (`ensureTenantAdminRole`, tenant-wide assignment).
+- `src/platform/policy/roles.ts` (scopes `tenant | location | treating_doctor`).
+- `src/platform/identity/index.ts` 45, 322 and 399-470 (`choose_tenant`, `addStaffMember`).
+- `migrations/committed/000001-m0-foundation-part-1.sql` 92-103 (`iam.membership`, `kind staff | operator`, `expires_at`).
+- `tools/dev/seed.ts` 1-7 and 92-93, and `tools/dev/seed-guard.ts` (local-database guard).
+- RFC 6761 §6.2 and §6.4 (https://www.rfc-editor.org/rfc/rfc6761.html, read 2026-12-10): `.invalid` names are defined as nonexistent, and caching DNS servers SHOULD answer NXDOMAIN.
+
+### Classification
+Build for launch, as development tooling only. It is small (one config setting and one seed step), it ships nothing that production uses, and production is protected by a refusal.
+
+### Exact text changes (once accepted)
+- No change to PADR-023 or to any accepted text.
+- The "Next number" line in `AGENTS.md` becomes **PADR-091** (an owner-approved edit, not done here).
+- Optional: `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` is a snapshot and is not edited here. The claude.ai Project Knowledge index gets a PADR-090 row at the next knowledge sync.
+
