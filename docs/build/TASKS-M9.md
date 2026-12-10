@@ -1,0 +1,242 @@
+# Tasks — M9
+
+Status: PLANNED 2026-12-11 (draft for the owner's approval; no code yet). Source: `docs/status/STAGE17.md` item 38
+(name a milestone for A4 gaps (a), (g), (i)) and the "Ledsak comparison gaps" item (scope IP Restrictions and
+Product Catalogue into M9); `docs/status/PROOFS.md` A4 row (line 14) and A4 gap table (lines 118-140); PADR-089
+(`05f` §23, already closes the at-most-once half of gap (g) — not reopened here); PADR-017 (configuration
+placement, `05a` 506-554); `docs/status/LEDSAK_COMPARISON.md` lines 44, 54, 65-69. Format follows
+`docs/build/TASKS-M8.md`.
+
+## Readiness
+
+A4 is PARTIAL. Criteria (1)-(8) all pass; gap (g)'s at-most-once question is closed by PADR-089. What is still open
+and bound to M9, in the proof's own words (`PROOFS.md:14`):
+- **(a)** anchors on a date field and on an attendee-status time; the "time relative to a date field" trigger; the
+  fast-path exit on a new booking; the "only when field X changed" trigger filter.
+- **(i)** a staff-confirmed `rebooked` for one seat of a group session that goes on; a reason code on a seat Unite
+  cancelled.
+
+Independent of A4, two minor gaps from the Ledsak comparison are scoped here as new tenant settings (PADR-017):
+IP Restrictions and a Product Catalogue entity.
+
+## What already exists (do not rebuild)
+
+- The automation engine (`src/platform/automation/engine.ts`), its guard catalogue (`consent`, `template_usable`,
+  `contact_not_erased`, `missing_in_external`, `booking_active`, `not_rebooked`, business-hours and custom-field
+  `condition` steps), and the trigger registry with `onLateEvent` per trigger (M6-04, M6-05).
+- `booking_attendee.cancel_reason_code` (migration 000047, M6-04a): patient/clinic/rebooked, platform-defined,
+  staff-settable on cancel, cascades on a whole-booking cancel. The gap is only the attendee-level `rebooked` write
+  for one seat of a group session that goes on, and a reason on a Unite-origin cancel.
+- Tenant-setting precedent: `src/platform/locale/settings.ts` (a Location's editable settings, validated field by
+  field through `validateSettings`, stored per Location) and `src/platform/messaging/settings.ts`,
+  `src/modules/inquiry/settings.ts` — the established pattern for any new tenant-configurable value: a typed
+  settings shape, a validator that never lets a bad value reach the rest of the system, and storage on the owning
+  module, not a generic "settings" table (PADR-017: configuration lives with the module it configures).
+- `req.ip` is already made trustworthy by `config.trustProxyHops` (`src/platform/http/server.ts:93-98`): the one
+  place an IP address can be read safely. IP Restrictions builds on this, not a second IP-reading path.
+- `platform.location` (branches/clinics) already exists; Products/IP ranges are tenant-wide, not Location-scoped,
+  unless the owner says otherwise (open question below).
+
+**Not built:** any date-field or attendee-status anchor for a reminder; a "time relative to field X" trigger kind;
+a fast-path short-circuit on `booking.created` (today's anchors only re-evaluate at wake-up); a trigger filter that
+fires only when a named field actually changed; any write path that sets `rebooked` on one attendee of an ongoing
+group session; a reason code on a Unite-origin attendee cancel; any IP-restriction table, enforcement point or
+settings screen; any `product` entity, table, or reference from a Deal's line items.
+
+## Owner decisions (recommendation first; taken as recommended unless the owner says otherwise)
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Branching | One branch `m9-triggers-and-settings` for the milestone, merged once by pull request (as M8). |
+| 2 | Date-field anchor scope | Anchor on any date-typed custom field plus the two attendee-status timestamps (`checked_in_at`, `completed_at`) already on `booking_attendee`. A free-text or computed-date anchor is out of scope (no such field type exists yet). |
+| 3 | Attendee-level `rebooked` for a seat of an ongoing group session | Staff action on the attendee row (`PATCH` on the attendee, `scheduling.manage`), mirroring the existing whole-booking rebooking link, audited the same way. |
+| 4 | Reason on a Unite-cancelled seat | Staff adds the reason after the fact (Unite never sends one); same `cancel_reason_code` enum, write restricted to staff, never overwritten by a later sync. |
+| 5 | IP Restrictions scope | Tenant-wide allow-list of CIDR ranges, enforced on authenticated API requests only (not the public health-check or webhook routes, which have their own source checks). A tenant with an empty list is unrestricted (opt-in, so no tenant is locked out by default). |
+| 6 | Product Catalogue scope | A `product` entity (name, SKU, price, active flag) referenced optionally from a Deal's existing line items; no new pricing engine, no inventory, no tax rules — a lookup list, not a commerce module. |
+| 7 | Migration number | The next free number at commit time. The owner's `db:commit` is needed; the agent asks again if the permission system refuses. |
+
+Facts the owner must supply: none to start M9-01.
+
+## Rules for every M9 task
+
+- Tenant isolation on every new table and route (`/new-tenant-table`, `isolation-auditor`); another tenant's record
+  answers like an unknown one.
+- IP Restrictions is security-relevant (it can lock staff out or let an unauthorized network in): per AGENTS.md
+  "always test" list, this gets real tests before the task is called done, no exceptions, no "known red."
+- The attendee-level `rebooked` write and the Unite-cancel reason touch booking/patient data and the A4 proof: they
+  get isolation tests and an A4 proof re-run, not deferred.
+- Product Catalogue is a plain CRUD entity with no security or patient-safety edge: one test that it works, one
+  that it refuses the wrong tenant/caller (AGENTS.md "test once, and move on"). No test-per-field.
+- Migrations expand-only in `current.sql` → `migration-reviewer` → `db:commit` (owner's decision).
+- Synthetic data only. `npm run ci` before done; commits of 2-3 files, author Seeram Sandeep, no AI or Co-Authored
+  lines; screenshots never committed.
+
+---
+
+## M9-01 Date-field and attendee-status anchors (A4 gap a, part 1)
+Depends on: none · Migration: no (new trigger logic, no new column) · Decisions: PADR-051, A4 gap (a)
+Steps: (1) a trigger anchor kind that reads a date-typed custom field's value (or `checked_in_at`/`completed_at`)
+instead of the booking's start time; (2) the timer computes the wait from that anchor the same way it does for a
+booking start, including re-anchoring when the field value changes before the timer fires; (3) a field with no
+value or an unreadable field fails the guard closed (no silent skip).
+- [ ] A workflow anchored on a date field fires at the field's value, not the booking time.
+- [ ] Changing the anchor field before the timer fires re-anchors the wait (same mechanism as a booking reschedule).
+- [ ] A null or unreadable anchor field blocks the run with a named reason, never crashes or fires early.
+Isolation: another tenant's custom field is never readable as an anchor. Reviewers: isolation-auditor.
+
+## M9-02 "Time relative to a date field" trigger and the field-changed filter (A4 gap a, part 2)
+Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
+Steps: (1) a trigger kind that starts when a named date field is set or changes, offset by a signed duration (before
+or after); (2) a trigger filter "only when field X changed" so an unrelated field update on the same record does not
+re-fire a trigger meant for one field; (3) both validated at publish against the field catalogue (unreadable or
+unknown fields refused, as every other condition already is).
+- [ ] A trigger fires when its named field changes and not when a different field on the same record changes.
+- [ ] The relative-offset trigger computes the same wait forward and backward from the field's value.
+- [ ] Publishing a trigger on a field the publisher cannot read is refused (same rule as existing field conditions).
+Isolation: none beyond M9-01 (no new table). Reviewers: isolation-auditor.
+
+## M9-03 Fast-path exit on a new booking (A4 gap a, part 3)
+Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
+Steps: when a `booking.created` event is the trigger that started a run, evaluate the run's exit guards immediately
+at start (today they are only checked again at wake-up), so a booking cancelled or rebooked in the gap between
+trigger and the first wait is caught at once instead of waiting for the timer. This is a performance/correctness
+tightening, not a new guard: it reuses the existing guard catalogue.
+- [ ] A booking cancelled in the same transaction window as its own trigger never schedules a wait (caught at start,
+  not at wake-up).
+- [ ] A run that is not exited at start behaves exactly as before (regression: existing A4 tests still pass unchanged).
+Reviewers: isolation-auditor (regression only, no new data access).
+
+## M9-04 Attendee-level `rebooked` for one seat of a group session (A4 gap i, part 1)
+Depends on: none · Migration: yes — a link from one attendee row to its rebooked replacement (mirrors the existing
+whole-booking `rebooked_booking_id`, at attendee grain) · Decisions: PADR-051, A4 gap (i), owner decision 3
+Steps: (1) migration: `booking_attendee.rebooked_attendee_id` (nullable, self-referencing, same tenant); (2) a staff
+action (`PATCH` on the attendee, `scheduling.manage`) that links an attendee who left an ongoing group session to
+their new seat, audited like the existing booking-level link; (3) the engine's `not_rebooked` guard reads this link
+at attendee grain instead of standing in with a direct write (today's A4 test fakes this state — this task makes it
+real).
+- [ ] Linking one attendee's replacement seat stamps `rebooked` on that attendee only; the other attendees in the
+  same group session are unaffected.
+- [ ] The engine's `not_rebooked` guard drops a send for the rebooked attendee and still sends to the others.
+- [ ] Another tenant's attendee can never be named as the replacement.
+Isolation: cross-tenant link attempt answers like an unknown attendee. Reviewers: migration-reviewer, isolation-auditor.
+
+## M9-05 Reason on a Unite-cancelled seat (A4 gap i, part 2)
+Depends on: M9-04 · Migration: no (reuses `cancel_reason_code`) · Decisions: A4 gap (i), owner decision 4
+Steps: a staff-only route to set `cancel_reason_code` on an attendee whose cancellation came from Unite (which never
+supplies a reason); refuses to overwrite a reason the clinic already set; a later Unite sync never clears or
+replaces a staff-set reason.
+- [ ] Staff can add a reason to a Unite-origin cancelled attendee; a second Unite sync of the same booking does not
+  erase it.
+- [ ] The route refuses to change a reason that is not a Unite-origin cancel (no silent overwrite of a clinic-set one).
+Isolation: another tenant's attendee answers like an unknown one. Reviewers: isolation-auditor.
+
+## M9-06 A4 proof re-run on product code
+Depends on: M9-01 to M9-05 · Migration: no · Decisions: PADR-073
+Steps: extend `test/proofs/a4-workflow.test.ts` for the three closed gap-(a) parts and the two gap-(i) parts; re-run
+A4 five times in a row; update `docs/status/PROOFS.md`'s A4 row to say which gap-(a) and gap-(i) items are now
+CLOSED (none of A4's other seven criteria are touched by this milestone, so they are not expected to move).
+- [ ] A4 moves from PARTIAL-with-named-gaps to PARTIAL-with-fewer-gaps, honestly stated: what remains open (if
+  anything beyond this scope) is named in `PROOFS.md`, not silently dropped.
+- [ ] Five consecutive green runs recorded as evidence.
+Reviewers: proof-runner, independent-reviewer.
+
+## M9-07 Migration: IP allow-list table
+Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 5
+Steps: `platform.tenant_ip_allowlist` (tenant_id, cidr, label, created_at; RLS forced, standard policy, unique on
+(tenant_id, cidr)); a small validated-settings module (`src/platform/security/ip-allowlist.ts`, following
+`locale/settings.ts`'s pattern: typed shape, `validateSettings`, never a free-text CIDR reaching the enforcement
+point unchecked).
+- [ ] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
+- [ ] An invalid CIDR is refused by the validator before it reaches the table.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M9-08 IP allow-list enforcement
+Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
+Steps: a request-pipeline check, placed after `req.ip` is made trustworthy by `trustProxyHops` (`server.ts:93-98`,
+not a second IP-reading path), that refuses an authenticated request from an address outside the tenant's allow-list
+when the tenant has at least one entry; an empty list means unrestricted (opt-in); the health-check and webhook
+routes are explicitly out of scope (they have their own source checks) and must not be covered by this gate.
+- [ ] A tenant with an empty allow-list is unaffected (regression: every existing auth test still passes unchanged).
+- [ ] A request from outside a configured allow-list is refused (403, not a silent 404 — this is a security control,
+  the caller should know why, unlike a tenant-isolation 404).
+- [ ] A request from inside the allow-list, and from a tenant with no list at all, succeeds.
+- [ ] Webhook and health-check routes are provably untouched by this check (named test, not just "no complaint").
+Isolation: one tenant's allow-list can never affect another tenant's requests. Reviewers: isolation-auditor
+(security-relevant: per AGENTS.md "always test" list, this needs real green tests before the task is done).
+
+## M9-09 IP Restrictions settings screen
+Depends on: M9-08 · Migration: no · Decisions: PADR-070 staff UI
+Steps: Settings > Profile > IP Restrictions (`security.manage` or the equivalent tenant-admin permission): list,
+add, remove CIDR entries; a clear warning before saving a list that would exclude the current user's own address
+(so an admin cannot accidentally lock themselves out); all states; strings through i18n; run `modern-web-guidance`
+first.
+- [ ] Saving a list that excludes the caller's current address requires an explicit confirmation step.
+- [ ] Playwright: accessibility in light theme, keyboard; one sample screen is enough per AGENTS.md's testing budget
+  (no per-theme, per-direction repeats for this screen).
+Reviewers: ui-reviewer.
+
+## M9-10 Migration: product entity
+Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 6
+Steps: `platform.product` or a module-owned table (tenant_id, name, sku, price, currency, active; RLS forced,
+standard policy; unique on (tenant_id, sku) when sku is set) under whichever module owns Deal line items today
+(read `src/modules/deal/` first to place it correctly, per PADR-017's "configuration lives with the module it
+configures" and the one-module-per-table rule — do not create a new top-level module for a lookup list unless the
+existing Deal module cannot own it).
+- [ ] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
+- [ ] A duplicate SKU inside one tenant is refused; the same SKU in two tenants is fine.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M9-11 Product CRUD and optional Deal line-item reference
+Depends on: M9-10 · Migration: no · Decisions: owner decision 6
+Steps: create/read/update/deactivate routes for products (staff permission on the owning module); a Deal's existing
+line-item shape gains an optional `product_id` reference (additive field, no breaking change); referencing a
+deactivated or another tenant's product is refused.
+- [ ] A product can be created, listed and deactivated; a deactivated product cannot be newly referenced by a line
+  item (existing references are untouched — history is not rewritten).
+- [ ] A line item can reference no product (free-text line, unchanged behaviour) or a product of the caller's own
+  tenant only.
+- [ ] oasdiff: no breaking change (additive field only).
+Isolation: another tenant's product can never be referenced. Reviewers: isolation-auditor.
+
+## M9-12 Product Catalogue settings screen
+Depends on: M9-11 · Migration: no · Decisions: PADR-070 staff UI
+Steps: Settings > Customization > Products: list, add, edit, deactivate; all states; strings through i18n; run
+`modern-web-guidance` first.
+- [ ] Playwright: accessibility in light theme, keyboard (one sample screen, per the testing budget).
+Reviewers: ui-reviewer.
+
+## M9-13 Exit: review, close
+Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
+Steps: `docs/status/M9-CLOSE.md` (readiness table, any named gaps, owner list); independent milestone review;
+`/stage-close M9`.
+- [ ] `node tools/orchestrate/run.ts milestone M9` has no FAIL; `npm run ci` green except named known reds.
+
+## Risks
+
+- A fast-path exit (M9-03) that is evaluated wrong could drop a run that should have continued: it is additive to
+  the existing guard check, not a replacement, and the regression test (existing A4 suite unchanged) is the main
+  defence.
+- IP Restrictions (M9-08) is the kind of control that fails unsafely in two different directions: too strict locks
+  staff out, too loose is a false sense of security. The lock-yourself-out confirmation (M9-09) and the "empty list
+  = unrestricted, opt-in" default (M9-08) are the two chosen mitigations.
+- Product Catalogue scope creep: the temptation is to add pricing rules, tax, or inventory. Owner decision 6 fixes
+  the scope at a lookup list; any larger request should come back as a new decision, not grow inside M9.
+
+## Deferred (and why)
+
+Other M9-tagged rows in `LEDSAC_COMPARISON.md` (Company Details, Notification preferences, API Configurations,
+Custom Fields, Field Config, Pipeline Management, Staff Management, Lead Distribution, General Settings, Activity
+Forms, Customization) are marked EXCEED or MATCH already — they are organisational "settings" mapping notes, not
+gaps, and are not re-opened here. Custom Entities (Ledsak gap 3) stays a later-stage item per the comparison
+document's own call. STAGE17.md item 44(a) (the Unite erasure-return bug) is a separate, more urgent item — it is
+not part of M9's scope and should not wait on this milestone's build order.
+
+## Owner judgment calls in this draft (flagged, not decided)
+
+1. Whether IP Restrictions should be tenant-wide or per-Location — recommended tenant-wide (decision 5) since
+   Ledsak's screenshot shows one list per tenant-admin account, not per branch.
+2. Whether the Product entity needs a "category" or "tax code" field at launch — recommended no (decision 6, a bare
+   lookup list); add later if a real tenant asks.
+3. Whether the attendee-level rebooking link (M9-04) should also flow back into the funnel/rollup counts that today
+   count rebookings from `booking.rebooked` — out of scope for this draft; flagging it so it is not silently missed
+   when M9-04 lands (the A4 row itself already notes this limit exists today).
