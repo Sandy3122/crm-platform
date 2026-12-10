@@ -9,6 +9,9 @@ on:
   push:
     branches: [main]
     tags: ['release-*']
+  schedule:
+    - cron: '0 2 * * *' # nightly browser gate (a11y, contrast, keyboard, network, rtl), UTC
+  workflow_dispatch: {} # run the browser gate on demand (e.g. before a release)
 
 permissions:
   contents: read
@@ -130,8 +133,13 @@ jobs:
       - name: Bundle budget
         run: npx --workspace apps/web size-limit
       - name: Install Playwright Chromium
+        # Browser gate moved off every PR (2026-12-10): ~1,273 tests, 30+ min, dominates CI time.
+        # Runs on push to main, by schedule (nightly) and on demand (workflow_dispatch) instead —
+        # still a real pre-release check, just not on every PR.
+        if: github.event_name != 'pull_request'
         run: npx --workspace apps/web playwright install --with-deps chromium
       - name: Playwright tests (a11y, contrast, keyboard, network, rtl)
+        if: github.event_name != 'pull_request'
         run: npx --workspace apps/web playwright test --grep-invert screenshots
 
   contract:
