@@ -38,7 +38,7 @@ import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { ProblemError } from '../src/platform/http/problems.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { Grants } from '../src/platform/policy/index.ts';
-import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import { type FingerprintKeys, fingerprintKeys, isErasedValue } from '../src/platform/retention/index.ts';
 import {
   type ApplyInput,
   fingerprint,
@@ -1305,5 +1305,194 @@ describe('audit fixes (M3-05 to M3-07 isolation audit)', () => {
         ).rows[0],
     );
     expect(still).toEqual({ fingerprint: 'erased', visit_type_raw: null });
+  });
+});
+
+// Pre-M9 hotfix (docs/build/TASKS-M9-HOTFIX.md): a Unite appointment with no PIN match must not bring an ERASED person
+// back. The erasure ledger (PADR-029/042) is asked, through the one helper imports use (isErasedValue), before a new
+// Contact is created; an erased phone raises an `erased_patient` attention item and writes nothing.
+describe('an erased patient stays erased through the Unite sync (no PIN match)', () => {
+  const ERASED_PHONE = '+971500009001';
+  const OTHER_PHONE = '+971500009002';
+
+  const cctx = (tx: Parameters<Parameters<TestDb['db']['withTenant']>[1]>[0]): ContactCtx => ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'membership', actorId: uuidv7(), correlationId: uuidv7() },
+    origin: 'user',
+  });
+  const grants = new Grants(
+    [
+      'locations.view',
+      'contacts.view',
+      'retention_hold.view',
+      'retention.manage',
+      'health_data.view',
+      'sensitive_data.view',
+    ].map((permission) => ({ permission, scope: { type: 'tenant' as const } })),
+  );
+
+  /** The applier as the running API wires it when the tenant has fingerprint keys (`keys` set) or not (undefined). */
+  async function applyWithKeys(
+    side: Side,
+    withKeys: FingerprintKeys | undefined,
+    change: Partial<ApplyInput['change']>,
+    over: Partial<ApplyInput> = {},
+  ): Promise<void> {
+    const s = seeds[side];
+    const bus = new EventBus(registry, clock);
+    const a = createUniteSyncApplier({
+      clock,
+      registry,
+      bus,
+      keys: withKeys,
+      onAttention: async (_tx, item) => void attention.push(item),
+    });
+    await t.db.withTenant(tenantOf(side).tenantId, (tx) =>
+      a.apply(tx, {
+        connection: connectionRef(s.connection),
+        locationId: s.loc1,
+        timeZone: 'Asia/Dubai',
+        clinicId: 'C-1',
+        window: 'near',
+        firstLoad: false,
+        now: clock.now(),
+        change: { added: [], changed: [], unchanged: [], missing: [], ...change },
+        ...over,
+      }),
+    );
+  }
+
+  /** A person arrives from Unite with a phone, then is erased (the fingerprint of the phone lands in the ledger). */
+  async function arriveAndErase(side: Side, id: string, phone: string): Promise<void> {
+    await applyWithKeys(side, keys, {
+      added: [
+        appt(id, '2026-06-03 08:00', {
+          PatientPIN: `P-${id}`,
+          PatientName: `Erased ${id}`,
+          PatientMobile: phone,
+        }),
+      ],
+    });
+    const l = await link(side, id);
+    const contactId = (
+      await q(
+        side,
+        async (db) =>
+          (
+            await sql<{
+              id: string;
+            }>`select contact_id as id from platform.booking_attendee where booking_id = ${l.bookingId}`.execute(
+              db,
+            )
+          ).rows[0],
+      )
+    )?.id as string;
+    await t.db.withTenant(tenantOf(side).tenantId, (tx) =>
+      eraseContact(cctx(tx), contactId, { keys, grants }),
+    );
+    expect(await count(side, 'contact.contact', sql`status = 'erased'`)).toBe(1);
+    // the fixture itself: the ledger now answers for this phone in this tenant (so a red below is the sync's, not the setup's)
+    expect(
+      await t.db.withTenant(tenantOf(side).tenantId, (tx) => isErasedValue(tx, keys, 'phone', phone)),
+    ).toBe(true);
+    attention = []; // only what the NEXT poll raises is under test
+  }
+
+  const returning = (id: string, phone: string) =>
+    appt(id, '2026-06-04 09:00', {
+      PatientPIN: `P-NEW-${id}`,
+      PatientName: `Returning ${id}`,
+      PatientMobile: phone,
+    });
+
+  it.each([
+    ['a later poll', false],
+    ['a first load', true],
+  ])(
+    'an erased patient phone on an appointment with no PIN match raises erased_patient and creates no Contact, booking or link (%s)',
+    async (_label, firstLoad) => {
+      await arriveAndErase('A', 'Er-1', ERASED_PHONE);
+      const before = {
+        contacts: await count('A', 'contact.contact'),
+        refs: await count('A', 'contact.external_ref'),
+        points: await count('A', 'contact.contact_point'),
+        bookings: await count('A', 'platform.booking'),
+        links: await count('A', 'platform.booking_external_link'),
+        attendees: await count('A', 'platform.booking_attendee'),
+        events: await events('A', 'booking.created'),
+      };
+      await applyWithKeys('A', keys, { added: [returning('Er-2', ERASED_PHONE)] }, { firstLoad });
+      expect(attention.map((x) => x.kind)).toEqual(['erased_patient']);
+      expect(attention[0]).toMatchObject({
+        connectionId: seeds.A.connection,
+        locationId: seeds.A.loc1,
+        appointmentId: 'Er-2',
+      });
+      expect(await count('A', 'contact.contact', sql`name = 'Returning Er-2'`)).toBe(0);
+      expect(await count('A', 'contact.contact')).toBe(before.contacts);
+      expect(await count('A', 'contact.external_ref')).toBe(before.refs);
+      expect(await count('A', 'contact.contact_point')).toBe(before.points);
+      expect(await count('A', 'platform.booking')).toBe(before.bookings);
+      expect(await count('A', 'platform.booking_external_link')).toBe(before.links);
+      expect(await count('A', 'platform.booking_attendee')).toBe(before.attendees);
+      expect(await events('A', 'booking.created')).toBe(before.events);
+      expect(await count('A', 'platform.booking_external_link', sql`appointment_id = 'Er-2'`)).toBe(0);
+      // and the same appointment on the next poll is held back again (still unlinked, so still "new" to the sync)
+      await applyWithKeys('A', keys, { added: [returning('Er-2', ERASED_PHONE)] });
+      expect(attention.map((x) => x.kind)).toEqual(['erased_patient', 'erased_patient']);
+      expect(await count('A', 'contact.contact', sql`name = 'Returning Er-2'`)).toBe(0);
+    },
+  );
+
+  it('regression: an unmatched appointment whose phone was never erased still creates its Contact, reference, phone and booking', async () => {
+    await arriveAndErase('A', 'Er-3', ERASED_PHONE); // an erasure exists in the tenant, for a DIFFERENT phone
+    await applyWithKeys('A', keys, { added: [returning('Ok-1', OTHER_PHONE)] });
+    expect(attention).toEqual([]);
+    expect(await count('A', 'contact.contact', sql`name = 'Returning Ok-1' and status = 'active'`)).toBe(1);
+    expect(await count('A', 'contact.external_ref', sql`value = 'P-NEW-Ok-1'`)).toBe(1);
+    expect(await count('A', 'contact.contact_point', sql`kind = 'phone' and value = ${OTHER_PHONE}`)).toBe(1);
+    expect(await count('A', 'platform.booking_external_link', sql`appointment_id = 'Ok-1'`)).toBe(1);
+  });
+
+  it('regression: with keys wired, an appointment with an empty or unparseable mobile is unaffected (Contact and booking arrive)', async () => {
+    await arriveAndErase('A', 'Er-4', ERASED_PHONE);
+    await applyWithKeys('A', keys, {
+      added: [returning('Em-1', ''), returning('Em-2', 'not a phone')],
+    });
+    expect(attention).toEqual([]);
+    expect(await count('A', 'contact.contact', sql`name in ('Returning Em-1', 'Returning Em-2')`)).toBe(2);
+    expect(await count('A', 'platform.booking_external_link', sql`appointment_id in ('Em-1', 'Em-2')`)).toBe(
+      2,
+    );
+  });
+
+  it("no fingerprint keys configured: the sync fails open and does not throw (today's behaviour: the Contact is created)", async () => {
+    await arriveAndErase('A', 'Er-5', ERASED_PHONE);
+    await expect(
+      applyWithKeys('A', undefined, { added: [returning('Fo-1', ERASED_PHONE)] }),
+    ).resolves.toBeUndefined();
+    expect(attention.map((x) => x.kind)).not.toContain('erased_patient');
+    expect(await count('A', 'contact.contact', sql`name = 'Returning Fo-1' and status = 'active'`)).toBe(1);
+    expect(await count('A', 'platform.booking_external_link', sql`appointment_id = 'Fo-1'`)).toBe(1);
+  });
+
+  it('isolation: tenant A erased the phone; the same phone on an unmatched appointment of tenant B still creates its Contact, and A is still held', async () => {
+    await arriveAndErase('A', 'Is-1', ERASED_PHONE);
+    // tenant B has never erased anyone: the same number is simply a new patient there
+    await applyWithKeys('B', keys, { added: [returning('Is-2', ERASED_PHONE)] });
+    expect(attention).toEqual([]);
+    expect(await count('B', 'contact.contact', sql`name = 'Returning Is-2' and status = 'active'`)).toBe(1);
+    expect(await count('B', 'platform.booking_external_link', sql`appointment_id = 'Is-2'`)).toBe(1);
+    // and it did not become B's erasure: tenant A's ledger still answers for A (not seeing nothing)
+    await applyWithKeys('A', keys, { added: [returning('Is-3', ERASED_PHONE)] });
+    expect(attention.map((x) => [x.kind, x.appointmentId])).toEqual([['erased_patient', 'Is-3']]);
+    expect(await count('A', 'contact.contact', sql`name = 'Returning Is-3'`)).toBe(0);
+    // the other direction: B erases the phone of its own patient; A's regular patients are not touched by it
+    await arriveAndErase('B', 'Is-4', OTHER_PHONE);
+    await applyWithKeys('A', keys, { added: [returning('Is-5', OTHER_PHONE)] });
+    expect(attention).toEqual([]);
+    expect(await count('A', 'contact.contact', sql`name = 'Returning Is-5' and status = 'active'`)).toBe(1);
   });
 });
