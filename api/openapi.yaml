@@ -11307,7 +11307,7 @@ components:
         next_cursor: { type: [string, 'null'] }
     UniteAttentionKind:
       type: string
-      enum: [missing, needs_attention, possible_rebooking, unknown_status, bad_time, no_pin, reopened, attendance_reverted, operation_conflict, operation_unknown]
+      enum: [missing, needs_attention, possible_rebooking, unknown_status, bad_time, no_pin, erased_patient, reopened, attendance_reverted, operation_conflict, operation_unknown]
     UniteAttentionItem:
       type: object
       required: [id, kind, state, resolution, appointment_id, booking_id, related_booking_id, location_id, connection_id, due_at, created_at, resolved_at, version]

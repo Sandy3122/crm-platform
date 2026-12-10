@@ -6098,7 +6098,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        UniteAttentionKind: "missing" | "needs_attention" | "possible_rebooking" | "unknown_status" | "bad_time" | "no_pin" | "reopened" | "attendance_reverted" | "operation_conflict" | "operation_unknown";
+        UniteAttentionKind: "missing" | "needs_attention" | "possible_rebooking" | "unknown_status" | "bad_time" | "no_pin" | "erased_patient" | "reopened" | "attendance_reverted" | "operation_conflict" | "operation_unknown";
         UniteAttentionItem: {
             /** Format: uuid */
             id: string;
