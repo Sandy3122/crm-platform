@@ -95,11 +95,13 @@ jobs:
           test "$(psql "$ROOT_DATABASE_URL" -tAc 'show log_error_verbosity')" = terse
           test "$(psql "$ROOT_DATABASE_URL" -tAc 'show log_min_error_statement')" = panic
       - name: Gate — tenant-isolation suite and proofs (list a), integration tests
-        # --maxWorkers=2: the runner's PostgreSQL has the default max_connections (100); the full
-        # suite at default concurrency opens more pooled connections than that and fails at random
-        # with "sorry, too many clients already" (seen on PR #164, run 48574291855, 64 of 4,888
-        # tests). Matches the documented local workaround; slower, not weaker.
-        run: npm test -- --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit=test-results.xml
+        # --maxWorkers=1: the runner's PostgreSQL has the default max_connections (100). Some test
+        # files hold many long-lived raw pg.Client connections (test/support/db.ts raw(), closed
+        # only at the file's end), which can exceed the limit when two such files run at once —
+        # --maxWorkers=2 cut failures but did not clear them (PR #165, run 48590321259: 47 of 4,888
+        # tests, 2 files). Fully serial matches the already-documented local known-good state
+        # ("pass alone"). Slower, not weaker.
+        run: npm test -- --maxWorkers=1 --reporter=default --reporter=junit --outputFile.junit=test-results.xml
       - name: Gate — telemetry privacy test (scans what the test run wrote)
         env:
           CRM_DB_PORT: '5432'
