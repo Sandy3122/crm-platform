@@ -6,8 +6,9 @@
 --
 -- Tenant-wide, not per Location. An empty list means unrestricted (opt-in). Enforcement (authenticated API requests
 -- only, never health checks or webhooks) comes in a later task and reads this table.
--- Each CIDR is validated and written in its canonical form by `src/platform/security/ip-allowlist.ts` before it is
--- inserted, so the unique key below also catches the same block written two ways.
+-- Each CIDR is validated by `src/platform/security/ip-allowlist.ts` before it is inserted (field-level errors); the
+-- native `cidr` type is the second net: it refuses a malformed block or one with host bits set, and stores one
+-- canonical value, so the unique key below also catches the same block written two ways.
 -- ---------------------------------------------------------------------------------------------------------------
 do $m907allow$
 begin
@@ -16,12 +17,14 @@ begin
 
   create table platform.tenant_ip_allowlist (
     tenant_id  uuid not null default platform.current_tenant_id() references platform.tenant (id),
-    -- an IPv4 or IPv6 block such as 192.0.2.0/24, in canonical form; never a person, never a hostname
-    cidr       text not null,
-    -- what the admin calls it ("Head office"); optional
-    label      text check (length(label) between 1 and 100),
+    id         uuid not null default uuidv7(),
+    -- an IPv4 or IPv6 block such as 192.0.2.0/24; never a person, never a hostname
+    cidr       cidr not null,
+    -- what the admin calls it ("Head office"); optional, never blank
+    label      text check (length(btrim(label)) between 1 and 100),
     created_at timestamptz not null default now(),
-    primary key (tenant_id, cidr)
+    primary key (tenant_id, id),
+    unique (tenant_id, cidr)
   );
   call platform.protect_tenant_table('platform.tenant_ip_allowlist');
   -- select and insert only for now: removing an entry arrives with the settings route that needs it (a grant the
@@ -29,3 +32,9 @@ begin
   grant select, insert on platform.tenant_ip_allowlist to crm_app;
 end
 $m907allow$;
+
+-- M9-07: the schema this migration leaves behind, the next after 000049. Its own statement, outside the guarded
+-- block above (that block returns early on a re-apply). Nothing reads the new table on a request path yet, so this
+-- build still works on schema 49: SUPPORTED_SCHEMA {min: 49, latest: 50}.
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 50';

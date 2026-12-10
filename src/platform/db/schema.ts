@@ -39,7 +39,9 @@ export interface LocationLocaleTable {
 // M9-07: the tenant-wide IP allow-list (PADR-017). An empty list means unrestricted.
 export interface TenantIpAllowlistTable {
   tenant_id: TenantId;
-  cidr: string; // canonical form, validated by src/platform/security before it is written
+  id: Generated<string>;
+  /** a PostgreSQL `cidr`, read back as its text form; validated by src/platform/security before it is written */
+  cidr: string;
   label: string | null;
   created_at: Timestamp;
 }
