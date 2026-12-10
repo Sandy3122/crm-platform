@@ -377,6 +377,13 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 - GitHub Actions has not run since 2026-10-29: every job stops with "recent account payments have failed or your
   spending limit needs to be increased" (main and PR #30 alike). Local `npm run ci` is the only gate until the
   owner fixes billing; PRs cannot show green checks until then.
+- **GitHub Actions fixed 2026-12-10** (PR #163, billing; PR #164, verification). First real run on PR #164 found a
+  genuine but known flake: the runner's PostgreSQL has the default `max_connections` (100), and the backend suite at
+  full concurrency opened more pooled connections than that, failing 64 of 4,888 tests at random with "sorry, too
+  many clients already" — not a code defect (same pattern already documented for the local machine). PR #164 was
+  merged with that job red and the web-build job still pending, which breaks the "never merge on red or pending
+  checks" rule; nothing to undo, but `main`'s own CI run is not yet proven green from this. Fix: PR #165 caps that
+  one CI step at `--maxWorkers=2` (matches the local workaround), same gate, slower only.
 
 - Spike: the lock step of a claim must repeat the full eligibility rule (READ COMMITTED re-check), or a second
   dispatcher re-claims live work; fair order is least-recently-served tenant within a priority class.
@@ -470,6 +477,11 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 41. **DONE 2026-12-07: regenerated for engine m8.2 (commit f79b0a1); the clinic review stays owner item 7 in `M8-CLOSE.md`.** Original wording: (2026-12-07, M8 close) **Regenerate `docs/status/SEARCH-VARIANT-SEED.md` before the clinic reviews it:** its header names engine m8.1, but the engine is now m8.2. Recommendation: regenerate first, then the review (owner item 7 in `M8-CLOSE.md`).
 42. **DONE 2026-12-07: `AGENTS.md` now says PADR-090** (PADR-089 was taken by the at-most-once decision). Original wording: (2026-12-07, M6 close) **`AGENTS.md` still says "Next number: PADR-086"**; 086, 087 and 088 are accepted and the next free number is **PADR-089** (the highest heading in `05f` is PADR-088). Recommendation: let the agent correct that line (`AGENTS.md` is a rule file).
 43. **DECIDED 2026-12-10 (owner: separate "Platform admin" role, variant E2) (`05f` §24, PADR-090 ACCEPTED).** **A standing "Platform admin" for development and test only.** One developer login with a new "Platform admin" system role (its own catalogue of every permission, not a reuse of "Tenant admin") in every local tenant, refused unless `NODE_ENV` is development or test, on an undeliverable `.invalid` address, created only by the local seed. PADR-023 is unchanged: production still has no standing cross-tenant access. Not yet built.
+44. **OPEN 2026-12-10 (independent review before the first `prod` release).** Three go-live items have no milestone or task naming them (none blocks the `prod` marker itself, since that is only a release label, not a deployment):
+    (a) **CRITICAL, name a task now:** `src/modules/integration/unite-sync.ts:385-388` — when a Unite appointment has no matching PIN reference, the sync creates a brand-new Contact from Unite's name and mobile, with no check against the erasure ledger. An erased patient's data can come back on the next sync with no warning. The owner already decided this must be built before the first real tenant (`M3-CLOSE.md` lines 51, 67, item 2); nothing is built and no task owns it.
+    (b) the production secret store (M4-CLOSE.md gap 2, AWS Secrets Manager go-live item).
+    (c) `CRM_HTTP_TRUST_PROXY_HOPS` defaults to 0 (`src/platform/config/index.ts:201`; M5-CLOSE.md gap 13).
+    Recommendation: open a task for (a) immediately (independent of any milestone's build order), and fold (b) and (c) into the go-live checklist before any AWS deployment. Also: `PROOFS.md:14` still shows A4 as plain PARTIAL though `STAGE17.md:467` already moved its gaps to M9 — cosmetic, fix at the next `/sync-knowledge`.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
