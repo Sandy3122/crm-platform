@@ -226,7 +226,7 @@ export const SYNC_TAB: Partial<Record<QueueKey, TabId>> = {
 export function queueLink(key: QueueKey | null): string | null {
   const tab = key ? SYNC_TAB[key] : undefined;
   if (!tab) return null;
-  return tab === 'all' ? '/settings/integrations/attention' : `/settings/integrations/attention?tab=${tab}`;
+  return tab === 'all' ? '/integrations/attention' : `/integrations/attention?tab=${tab}`;
 }
 
 export const QUEUE_GROUPS: readonly { group: 'sync' | 'leads' | 'admin'; keys: readonly QueueKey[] }[] = [

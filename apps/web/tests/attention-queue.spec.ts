@@ -11,7 +11,7 @@ import { DIRS, expectNoSeriousViolations, fieldProblem, SCHEMES, shot, storageTe
 import { sid } from './support/scheduling';
 import { forbidden, id, location, refuse, serverError, slow } from './support/synthetic';
 
-const PATH = '/settings/integrations/attention';
+const PATH = '/integrations/attention';
 
 const UAE = location({ name: 'Test Location Marina', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE', format_locale: 'en-AE', currency: 'AED', age_of_majority: 21 });
 const UAE_2 = location({ ...UAE, id: id('location', 2), name: 'Test Location Deira' });
@@ -375,7 +375,7 @@ test.describe('designed states', () => {
 
 test.describe('the page is in the navigation', () => {
   test('Settings > Integrations lists Needs attention and it opens the queue', async ({ page }) => {
-    await open(page, populated(), tenants[0], '/settings/integrations/unite');
+    await open(page, populated(), tenants[0], '/integrations/unite');
     await page.getByRole('link', { name: 'Needs attention' }).first().click();
     await expect(page).toHaveURL(new RegExp(`${PATH}$`));
     await expect(page.getByRole('heading', { name: 'Needs attention', level: 1 })).toBeVisible();

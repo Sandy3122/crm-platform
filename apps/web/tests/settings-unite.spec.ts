@@ -30,7 +30,7 @@ import {
   type World,
 } from './support/unite';
 
-const LIST = '/settings/integrations/unite';
+const LIST = '/integrations/unite';
 const APP_ID = 'TEST-APP-ID-7731';
 const KEY = 'TEST-KEY-SECRET-9f2c41';
 const TOKEN = 'TEST-FIRST-TOKEN-b83e5a';
@@ -1183,7 +1183,7 @@ test.describe('When to sync: states, refusals, keyboard', () => {
 
 test.describe('the hub links here', () => {
   test('Settings > Integrations > Overview opens the Unite page', async ({ page }) => {
-    await open(page, emptyWorld(), tenants[0], '/settings/integrations/overview');
+    await open(page, emptyWorld(), tenants[0], '/integrations/overview');
     await page.getByRole('link', { name: 'Open Unite EMR settings' }).click();
     await expect(page.getByRole('heading', { name: 'Unite', level: 1 })).toBeVisible();
   });

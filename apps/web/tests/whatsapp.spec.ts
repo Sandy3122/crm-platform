@@ -461,7 +461,7 @@ test.describe('the Integrations overview shows the real state', () => {
   async function overview(browser: Parameters<typeof openWa>[0], w: ReturnType<typeof world>) {
     const page = await openWa(browser);
     await mockWhatsApp(page, w);
-    await page.goto('/settings/integrations/overview');
+    await page.goto('/integrations/overview');
     await expect(page.getByRole('heading', { name: 'Integrations', level: 1 })).toBeVisible();
     return page.locator('li').filter({ has: page.getByRole('heading', { name: 'WhatsApp' }) });
   }

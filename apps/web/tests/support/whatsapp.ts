@@ -265,7 +265,7 @@ import type { Browser } from '@playwright/test';
 import { mockSignedIn } from '../fixtures';
 
 export const NOW = '2030-03-11T08:00:00.000Z';
-export const PAGE = '/settings/integrations/whatsapp';
+export const PAGE = '/integrations/whatsapp';
 
 /** A browser the way the inbox specs open one: Dubai, a fixed clock (timers still run), no animation, scheme and direction. */
 export async function openWa(

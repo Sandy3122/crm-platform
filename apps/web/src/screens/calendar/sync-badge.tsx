@@ -37,7 +37,7 @@ export function SyncBadge({ state }: { state: SyncState | undefined }) {
   );
 }
 
-const ATTENTION_PATH = '/settings/integrations/attention';
+const ATTENTION_PATH = '/integrations/attention';
 
 /**
  * Where to decide what to do with a booking that needs a person. The client has no permissions source, so the one

@@ -13,6 +13,7 @@ import {
 import { DashboardGrid, DashboardSection, StatCard } from '@/components/patterns/dashboard-section';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
+import { t } from '@/records/t';
 
 export function Component() {
   return (
@@ -20,10 +21,13 @@ export function Component() {
       {/* Greeting */}
       <div>
         <h1 className="text-[length:var(--text-2xl)] font-semibold text-[var(--color-ink)]">
-          Good afternoon, Sandeep
+          {t('today.title', 'Today')}
         </h1>
         <p className="mt-0.5 text-[length:var(--text-sm)] text-[var(--color-muted)]">
-          Here is what needs your attention across leads, conversations and automations today.
+          {t(
+            'today.subtitle',
+            'This is a preview layout with sample numbers. Live counts for leads, conversations and automations are not wired up yet.',
+          )}
         </p>
       </div>
 

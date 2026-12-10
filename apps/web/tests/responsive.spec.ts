@@ -27,9 +27,8 @@ const WIDTHS = [
   { name: 'desktop', width: 1920, height: 1080 },
 ] as const;
 
-// Today's heading is the greeting, so it is matched as a pattern
 const SCREENS: { path: string; heading: string | RegExp }[] = [
-  { path: '/today', heading: /^Good (morning|afternoon|evening)/ },
+  { path: '/today', heading: 'Today' },
   { path: '/contacts', heading: 'Contacts' },
   { path: '/companies', heading: 'Companies' },
   { path: '/leads', heading: 'Leads' },
@@ -50,8 +49,8 @@ const SCREENS: { path: string; heading: string | RegExp }[] = [
   { path: '/settings/customisation/words', heading: 'Words' },
   { path: '/settings/customisation/custom-fields', heading: 'Custom fields' },
   { path: '/settings/account/profile', heading: 'Profile' },
-  { path: '/settings/integrations/overview', heading: 'Integrations' },
-  { path: '/settings/integrations/unite', heading: 'Unite' },
+  { path: '/integrations/overview', heading: 'Integrations' },
+  { path: '/integrations/unite', heading: 'Unite' },
 ];
 
 // one Unite connection, bound to the Location below, with a visit type to map

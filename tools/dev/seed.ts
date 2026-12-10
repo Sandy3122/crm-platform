@@ -8,7 +8,18 @@
 import { buildPermissionCatalogue, composeRuntime } from '../../src/app/compose.ts';
 import { inactivity } from '../../src/app/inquiry-config.ts';
 import { createCompany, linkContact } from '../../src/modules/company/index.ts';
-import { addContactPoint, type ContactCtx, createContact } from '../../src/modules/contact/index.ts';
+import {
+  addContactPoint,
+  type ContactCtx,
+  createContact,
+  listContacts,
+} from '../../src/modules/contact/index.ts';
+import {
+  type ConversationCtx,
+  createConversation,
+  listConversations,
+  recordMessageStub,
+} from '../../src/modules/conversation/index.ts';
 import { closeDeal, createDeal, type DealCtx } from '../../src/modules/deal/index.ts';
 import {
   createInquiry,
@@ -25,6 +36,7 @@ import { completeTask, createTask, type TaskCtx } from '../../src/modules/task/i
 import { seedStarterWorkflows } from '../../src/platform/automation/starters.ts';
 import type { Clock } from '../../src/platform/clock/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
+import type { ConversationChannel, MessageDirection } from '../../src/platform/db/schema.ts';
 import { addStaffMember, type IdentityKeys, tenantsForEmail } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { ensureTenantAdminRole } from '../../src/platform/policy/index.ts';
@@ -225,6 +237,7 @@ export type DemoResult = SeedResult & {
   staffRoleFound: boolean;
   scheduling: SchedulingSeedResult;
   doctor: DoctorSeedResult;
+  conversations: { added: number };
 };
 
 /**
@@ -263,6 +276,7 @@ async function topUpDemo(
   staffRoleFound: boolean;
   scheduling: SchedulingSeedResult;
   doctor: DoctorSeedResult;
+  conversations: { added: number };
 }> {
   const { db, clock, keys } = deps;
   // these calls find the existing Membership (joinTenant answers "existing"); the doctor is new in M2 and made once
@@ -329,7 +343,89 @@ async function topUpDemo(
       demo: market.scheduling,
     },
   );
-  return { permissionsAdded, staffRoleFound, scheduling, doctor: doctorResult };
+  const conversations = await seedConversationsDemo(
+    { db, clock },
+    { tenantId, market, staffMembershipId: staff.membershipId },
+  );
+  return { permissionsAdded, staffRoleFound, scheduling, doctor: doctorResult, conversations };
+}
+
+/** Each wanted thread, by the seeded person's place in `market.people` (0-based), so both markets reuse the lines. */
+interface ConversationSeed {
+  personIndex: number;
+  channel: ConversationChannel;
+  turns: { direction: MessageDirection; body: string; minutesAgo: number }[];
+}
+
+const CONVERSATION_SEEDS: ConversationSeed[] = [
+  {
+    personIndex: 0, // Amira / Ananya: a confirmed booking, resolved
+    channel: 'whatsapp',
+    turns: [
+      { direction: 'outbound', body: 'Your appointment has been confirmed for tomorrow.', minutesAgo: 25 },
+      { direction: 'inbound', body: 'Thank you, see you then!', minutesAgo: 19 },
+    ],
+  },
+  {
+    personIndex: 1, // Rohan: a reschedule request waiting for a reply
+    channel: 'whatsapp',
+    turns: [{ direction: 'inbound', body: 'Can I reschedule my cleaning to next week?', minutesAgo: 42 }],
+  },
+  {
+    personIndex: 4, // Priya / Lakshmi: a quote, answered, waiting on the patient
+    channel: 'email',
+    turns: [
+      { direction: 'outbound', body: 'Here is the treatment quote you asked about.', minutesAgo: 90 },
+      { direction: 'inbound', body: 'Thank you for the quote. I will get back to you.', minutesAgo: 60 },
+    ],
+  },
+];
+
+/**
+ * The Inbox demo (conversations and their messages), topped up like Scheduling and the doctor persona: it looks up
+ * the seeded people by name (never stored ids, so a tenant seeded before this existed is topped up too) and skips
+ * any of them who already has a thread, so a second run adds nothing. Development only, through the module's own
+ * commands, so the thread's version, feed entry and audit row are the real ones.
+ */
+async function seedConversationsDemo(
+  deps: { db: Database; clock: Clock },
+  input: { tenantId: string; market: DemoMarket; staffMembershipId: string },
+): Promise<{ added: number }> {
+  const { db, clock } = deps;
+  const { tenantId, market, staffMembershipId } = input;
+  const contacts = await db.withTenant(tenantId, (tx) => listContacts(tx, { locations: 'all', limit: 100 }));
+  const runtime = composeRuntime(db, clock);
+  const base = {
+    clock,
+    registry: runtime.registry,
+    actor: { actorType: 'membership' as const, actorId: staffMembershipId },
+    origin: 'user' as const,
+  };
+  const now = clock.now().getTime();
+  const MIN = 60_000;
+  const ago = (minutesAgo: number) => new Date(now - minutesAgo * MIN);
+  let added = 0;
+  for (const seed of CONVERSATION_SEEDS) {
+    const person = market.people[seed.personIndex];
+    const contact = person ? contacts.find((c) => c.name === person.name) : undefined;
+    if (!contact) continue; // the seeded person is gone or renamed: nothing to thread
+    const already = await db.withTenant(tenantId, (tx) =>
+      listConversations(tx, { locations: 'all', limit: 1, contactId: contact.id }),
+    );
+    if (already.length > 0) continue;
+    await db.withTenant(tenantId, async (tx) => {
+      const c: ConversationCtx = { ...base, tx, actor: { ...base.actor, correlationId: uuidv7() } };
+      const conv = await createConversation(c, { channel: seed.channel, contactId: contact.id });
+      for (const turn of seed.turns)
+        await recordMessageStub(c, conv.id, {
+          direction: turn.direction,
+          body: turn.body,
+          sentAt: ago(turn.minutesAgo),
+        });
+    });
+    added += 1;
+  }
+  return { added };
 }
 
 export async function seedDemo(
