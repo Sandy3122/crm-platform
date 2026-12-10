@@ -616,7 +616,7 @@ test.describe('queues', () => {
     await mockReports(page, { '/v1/integrations/unite/attention': json({ data: [], next_cursor: null }) });
     await page.goto(RANGE);
     await row(page, 'missing').getByRole('link').click();
-    await expect(page).toHaveURL(/\/settings\/integrations\/attention\?tab=missing$/);
+    await expect(page).toHaveURL(/\/integrations\/attention\?tab=missing$/);
     await expect(page.getByRole('tab', { name: /^Missing in Unite/ })).toHaveAttribute('aria-selected', 'true');
   });
 });

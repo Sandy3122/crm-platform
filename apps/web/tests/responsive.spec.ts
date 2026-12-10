@@ -27,9 +27,8 @@ const WIDTHS = [
   { name: 'desktop', width: 1920, height: 1080 },
 ] as const;
 
-// Today's heading is the greeting, so it is matched as a pattern
 const SCREENS: { path: string; heading: string | RegExp }[] = [
-  { path: '/today', heading: /^Good (morning|afternoon|evening)/ },
+  { path: '/today', heading: 'Today' },
   { path: '/contacts', heading: 'Contacts' },
   { path: '/companies', heading: 'Companies' },
   { path: '/leads', heading: 'Leads' },
