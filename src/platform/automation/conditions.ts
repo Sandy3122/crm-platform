@@ -25,7 +25,7 @@
 // it to a typed-in word would put tenant text, possibly a person's name, into the definition.
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
-import { getFieldDefinition } from '../fields/index.ts';
+import { type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { getLocationLocale, isOpenAt } from '../locale/index.ts';
 import type { FieldDef } from '../policy/index.ts';
 
@@ -363,7 +363,25 @@ export async function evaluateCondition(
     if (carried === undefined) return { blocked: 'blocked_no_contact' };
     return carried === step.has ? 'true' : 'false';
   }
-  const ref = parseFieldRef(step.field);
+  const def = await indexedFieldOf(tx, step.field, run);
+  if ('blocked' in def) return def;
+  if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) return { blocked: 'blocked_unknown_operator' };
+  const found = await indexRowOf(tx, def, run);
+  if (found && 'blocked' in found) return found;
+  return compare(def.type, found, step.op, step.value) ? 'true' : 'false';
+}
+
+/**
+ * The field a run's condition or anchored wait names, when it can be read for this run (inside the run's tenant
+ * transaction, so another tenant's definition is simply not there). Fails closed: a field of another record type, one
+ * that is missing, archived or purged, or one with no index row to read is `blocked`, never read as empty.
+ */
+async function indexedFieldOf(
+  tx: TenantTx,
+  fieldRef: string,
+  run: { entityType: string },
+): Promise<FieldDefinition | { blocked: string }> {
+  const ref = parseFieldRef(fieldRef);
   if (!ref || ref.entityType !== run.entityType) return { blocked: 'blocked_wrong_entity' };
   const def = await getFieldDefinition(tx, ref.definitionId);
   if (!def || def.entityType !== ref.entityType || def.status !== 'active') {
@@ -372,7 +390,15 @@ export async function evaluateCondition(
   if (!def.filterable && !def.unique) return { blocked: 'blocked_unknown_field' }; // no index row ever exists
   // switched on, rows still being rebuilt (M7-12b): a missing row may be a value not yet copied, never "empty"
   if (!def.indexReady) return { blocked: 'blocked_index_building' };
-  if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) return { blocked: 'blocked_unknown_operator' };
+  return def;
+}
+
+/** The record's index row for the field (undefined: no value), or blocked when the record was erased. */
+async function indexRowOf(
+  tx: TenantTx,
+  def: FieldDefinition,
+  run: { entityType: string; entityId: string },
+): Promise<IndexRow | undefined | { blocked: string }> {
   // An erased record has no index rows left (erasure clears them), which would read as "empty": `is_empty` and `neq` would
   // come out true for the erased person. The erasure ledger (ids only) says so; stop instead of deciding on nothing.
   if (await isErased(tx, run)) return { blocked: 'blocked_record_gone' };
@@ -387,11 +413,31 @@ export async function evaluateCondition(
       sql<string | null>`value_date::text`.as('value_date'),
       'value_ts',
     ])
-    .where('entity_type', '=', ref.entityType)
+    .where('entity_type', '=', def.entityType)
     .where('record_id', '=', run.entityId)
     .where('field_id', '=', def.id)
     .executeTakeFirst();
-  return compare(def.type, found as IndexRow | undefined, step.op, step.value) ? 'true' : 'false';
+  return found as IndexRow | undefined;
+}
+
+/**
+ * The instant a `wait_anchor` on a date field counts from (M9-01): the `datetime` field's value on the run's own record,
+ * read from the same typed index and with the same fail-closed rules as a `field` condition. A field that cannot be
+ * read is `blocked_unknown_field` (the code a condition gives), and a record with no value is `blocked_anchor_empty`:
+ * a wait never counts from nothing, so it never fires early or at a stale time.
+ */
+export async function fieldAnchorValue(
+  tx: TenantTx,
+  fieldRef: string,
+  run: { entityType: string; entityId: string },
+): Promise<Date | { blocked: string }> {
+  const def = await indexedFieldOf(tx, fieldRef, run);
+  if ('blocked' in def) return def;
+  if (def.type !== 'datetime') return { blocked: 'blocked_unknown_field' };
+  const row = await indexRowOf(tx, def, run);
+  if (row && 'blocked' in row) return row;
+  if (!row || row.value_ts === null) return { blocked: 'blocked_anchor_empty' };
+  return new Date(row.value_ts);
 }
 
 const DAY_MS = 86_400_000;

@@ -2,14 +2,15 @@
 // permissions its actions need. Checked again at every publish, by both publish paths (`publishWorkflow` and
 // `publishDraft`), so a person whose rights shrank since the last publish cannot republish what they could once.
 //
-// Built here: the action-permission half (M6-08) and the field-read half for CONDITIONS (M6-04): the publisher can read
-// every field a condition names. Templates carry no field references yet (they arrive with the message action, M6-10).
+// Built here: the action-permission half (M6-08) and the field-read half for CONDITIONS (M6-04) and for the date fields
+// a wait is ANCHORED on (M9-01): the publisher can read every field a condition or an anchor names. Templates carry no
+// field references yet (they arrive with the message action, M6-10).
 //
 // Scope is tenant-wide on purpose: a run acts at every Location its trigger fires for, so a publisher who holds a
 // permission at one Location only would gain reach they do not have. This reads 05d 135 strictly; it is a reading of
 // the accepted rule, not a new decision.
 import type { TenantTx } from '../db/index.ts';
-import { catalogueFor, catalogueId, getFieldDefinition } from '../fields/index.ts';
+import { catalogueFor, catalogueId, type FieldDefinition, getFieldDefinition } from '../fields/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import {
@@ -69,7 +70,58 @@ export async function assertPublisherMayPublish(
     if (!(await access.can(permission))) throw new ProblemError('forbidden');
   }
   await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
+  await assertAnchorsPublishable(tx, access, definition, automation, triggerEvent);
   await assertActionParamsPublishable(tx, definition, automation);
+}
+
+/**
+ * Every date field a wait is anchored on (M9-01) must be one the publisher may name, by the SAME rule as a field
+ * condition: a field of the trigger's own record type that exists and is active, the publisher can read, and that has
+ * an index to read; and, for an anchor, a `datetime`. A field the publisher cannot read, one that does not exist and
+ * another tenant's field (not visible in this tenant's transaction) all get `unknown_field`, so the answer never
+ * confirms a field is there. Checked again at every publish and resume.
+ */
+export async function assertAnchorsPublishable(
+  tx: TenantTx,
+  access: Access,
+  definition: { steps: readonly { type: string }[] },
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<void> {
+  const bad = (code: string): never => {
+    throw new ProblemError('bad_request', { errors: [{ field: 'steps.anchor', code }] });
+  };
+  const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
+  for (const raw of definition.steps) {
+    if (raw.type !== 'wait_anchor') continue;
+    const anchor = (raw as { anchor?: unknown }).anchor;
+    const ref = typeof anchor === 'string' ? parseFieldRef(anchor) : null;
+    if (!ref) continue; // a record-time anchor (`booking.starts_at` ...): the shape check already judged it
+    const def = await publishableField(tx, access, anchor as string, trigger?.entityType);
+    if (typeof def === 'string') return bad(def);
+    if (def.type !== 'datetime') bad('not_datetime');
+  }
+}
+
+/**
+ * The one publish-time rule for a field a definition names (a condition's or an anchor's): of the trigger's own record
+ * type, there and active, readable by the publisher tenant-wide, with an index to read. The error code otherwise; a
+ * field the publisher cannot read and one that is not there answer alike (`unknown_field`).
+ */
+async function publishableField(
+  tx: TenantTx,
+  access: Access,
+  fieldRef: string,
+  triggerEntity: string | undefined,
+): Promise<FieldDefinition | 'wrong_entity' | 'unknown_field' | 'not_indexed'> {
+  const ref = parseFieldRef(fieldRef);
+  if (!ref || triggerEntity === undefined || ref.entityType !== triggerEntity) return 'wrong_entity';
+  const def = await getFieldDefinition(tx, ref.definitionId);
+  if (!def || def.entityType !== ref.entityType || def.status !== 'active') return 'unknown_field';
+  const catalogue = await catalogueFor(tx, access.catalogue, ref.entityType);
+  if (!catalogue.canRead(await access.grants(), catalogueId(def))) return 'unknown_field';
+  if (!def.filterable && !def.unique) return 'not_indexed';
+  return def;
 }
 
 /**
@@ -133,13 +185,8 @@ export async function assertConditionsPublishable(
       if (!port || !trigger || !port.entityTypes.includes(trigger.entityType)) bad('not_available');
       continue;
     }
-    const ref = parseFieldRef(step.field);
-    if (!ref || !trigger || ref.entityType !== trigger.entityType) return bad('wrong_entity');
-    const def = await getFieldDefinition(tx, ref.definitionId);
-    if (!def || def.entityType !== ref.entityType || def.status !== 'active') return bad('unknown_field');
-    const catalogue = await catalogueFor(tx, access.catalogue, ref.entityType);
-    if (!catalogue.canRead(await access.grants(), catalogueId(def))) return bad('unknown_field');
-    if (!def.filterable && !def.unique) bad('not_indexed');
+    const def = await publishableField(tx, access, step.field, trigger?.entityType);
+    if (typeof def === 'string') return bad(def);
     if (!OPERATORS_BY_TYPE[def.type].includes(step.op)) bad('operator_not_allowed');
     if (needsOperand(step.op) && operandError(def.type, step.value, def.options) !== null)
       bad('value_invalid');
