@@ -183,6 +183,50 @@ export async function addIpAllowlistEntry(tx: Tx, input: unknown, clock: Clock):
   return Number(result.numInsertedOrUpdatedRows ?? 0n) > 0;
 }
 
+/**
+ * The bytes of one client address (no prefix), or null. An IPv4-mapped IPv6 address (`::ffff:192.0.2.1`, what a
+ * dual-stack listener reports for an IPv4 peer) is read as its IPv4 address, so IPv4 blocks match it.
+ */
+function addressBytes(input: string): number[] | null {
+  const text = input.trim().toLowerCase();
+  if (!text.includes(':')) return parseIpv4(text);
+  const v6 = parseIpv6(text);
+  if (!v6) return null;
+  const mapped = v6.slice(0, 10).every((b) => b === 0) && v6[10] === 0xff && v6[11] === 0xff;
+  return mapped ? v6.slice(12) : v6;
+}
+
+function blockBytes(cidr: string): { bytes: number[]; prefix: number } | null {
+  const slash = cidr.indexOf('/');
+  if (slash <= 0) return null;
+  const address = cidr.slice(0, slash).toLowerCase();
+  const bytes = address.includes(':') ? parseIpv6(address) : parseIpv4(address);
+  const prefixText = cidr.slice(slash + 1);
+  if (!bytes || !DECIMAL.test(prefixText)) return null;
+  const prefix = Number(prefixText);
+  return prefix > bytes.length * 8 ? null : { bytes, prefix };
+}
+
+/**
+ * Whether one client address lies inside one CIDR block. Different address families never match; an unreadable
+ * address or block never matches (the gate fails closed).
+ */
+export function ipMatchesCidr(address: string, cidr: string): boolean {
+  const ip = addressBytes(address);
+  const block = blockBytes(cidr);
+  if (!ip || !block || ip.length !== block.bytes.length) return false;
+  for (let bit = 0; bit < block.prefix; bit++) {
+    const mask = 1 << (7 - (bit & 7));
+    if (((ip[bit >> 3] ?? 0) & mask) !== ((block.bytes[bit >> 3] ?? 0) & mask)) return false;
+  }
+  return true;
+}
+
+/** Whether a client address may call the API under this list: an empty list allows every address (opt-in). */
+export function ipAllowedBy(address: string, entries: readonly Pick<IpAllowlistEntry, 'cidr'>[]): boolean {
+  return entries.length === 0 || entries.some((e) => ipMatchesCidr(address, e.cidr));
+}
+
 /** The current tenant's list, in a stable order. Empty means unrestricted. */
 export async function listIpAllowlist(tx: Tx): Promise<IpAllowlistEntry[]> {
   const rows = await tx
