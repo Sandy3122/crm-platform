@@ -106,6 +106,7 @@ const logger = createLogger({ clock, destination: { write: () => true } as never
 const RECIPIENT_KEY = 'fixes-test-recipient-key-0123456789';
 
 let t: TestDb;
+let cleanupPg: Awaited<ReturnType<TestDb['raw']>>;
 let mod: SendModule;
 let send: SendPath;
 let real: ReturnType<typeof createSendDeps>;
@@ -122,6 +123,7 @@ const ALL = new Grants(
 
 beforeAll(async () => {
   t = await createTestDb();
+  cleanupPg = await t.raw('postgres'); // one connection reused by afterEach, not one per test
   registry.register(feedSequencerKind(clock, () => registry));
   registry.register(contactErasureKind(t.db));
   real = createSendDeps({ clock, registry, logger, metrics, recipientKey: RECIPIENT_KEY });
@@ -165,8 +167,9 @@ afterAll(async () => {
   await t?.dispose();
 });
 afterEach(async () => {
-  const pg = await t.raw('postgres');
-  await pg.query("update platform.work_item set state = 'dropped' where state in ('ready', 'claimed')");
+  await cleanupPg.query(
+    "update platform.work_item set state = 'dropped' where state in ('ready', 'claimed')",
+  );
   consentGrants.clear();
   useRealConsent = false;
   channelCalls.length = 0;
