@@ -679,6 +679,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (VISIT_TIMES.includes(anchor))
       return anchorField(booking ?? (await bookingOf(tx, run.entity_id)), anchor);
     if (anchor === 'booking_attendee.attended_at') {
+      // publish refuses this anchor on any other record type; never read seats by another record's id regardless
+      if (run.entity_type !== 'booking') return { blocked: 'blocked_wrong_entity' };
       const r = await sql<{ at: Date | null }>`
         select max(attended_at) as at from platform.booking_attendee
          where booking_id = ${run.entity_id} and status = 'attended'`.execute(tx.db);
