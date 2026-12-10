@@ -396,6 +396,16 @@ A8, A4, A6, A7, A9, A10 → GitHub and first green CI (owner: Q-054) → stage c
 - Standard policy form uses `nullif(current_setting('app.tenant_id', true), '')` (05f implementation note).
 - The change-feed watermark (`pg_snapshot_xmin`) is cluster-wide: a long transaction anywhere delays numbering for
   every tenant; mitigated by statement and idle-transaction timeouts and the 60 s alert.
+- **First `prod` release, 2026-12-11 (owner approved):** `prod` created from `main` at `9e28c63c` (fast-forward,
+  no force), with annotated tags `release/M1` through `release/M8` at the same commit — a label only, no AWS
+  deployment. The browser-gate CI job kept being killed by what looks like a GitHub Actions platform limit (two
+  runs on `main` cut off at nearly the same elapsed time by "the runner has received a shutdown signal"), not a
+  code bug; treated as separately tracked per the owner's decision, not a blocker for the label. Also found: the
+  release-tag CI trigger was fixed (`release-*` → `release/*`, PR #169) but still did not fire for any of the 8
+  pushed tags even after the fix — unresolved, low priority, investigate before relying on tag-triggered CI for a
+  real release. The 2026-12-07 prod hold is recorded lifted above. Independent-review item 44's other findings
+  (critical Unite erasure bug — since fixed, pending the owner's `db:commit`; production secret store;
+  `CRM_HTTP_TRUST_PROXY_HOPS`) are unchanged and still gate any real AWS deployment, not this label.
 
 ## Owner-decision list (draft, finalised at the stage close)
 
