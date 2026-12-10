@@ -1,7 +1,8 @@
 // The tenant's IP allow-list (PADR-017, owner decision 5): tenant-wide, not per Location. An empty list means
 // unrestricted (opt-in). Stored in platform.tenant_ip_allowlist, one row per CIDR block.
-// Every write passes through `validateEntry`, so a malformed block never reaches the table: the database does not
-// parse CIDRs, this file does, and it stores each block in one canonical form so the unique key catches duplicates.
+// Every write passes through `validateEntry`, so a malformed block never reaches the table and the caller gets field
+// codes. The column is the native `cidr` type as a second net: it also refuses a bad block and keys one canonical
+// value, so the unique key catches the same block written two ways.
 // Error messages carry field codes only, never the address itself.
 import type { Clock } from '../clock/index.ts';
 import type { Tx } from '../db/index.ts';
