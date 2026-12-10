@@ -1,0 +1,85 @@
+# Tasks — pre-M9 hotfix: erased patients must stay erased through Unite sync
+
+Status: PLANNED 2026-12-11 (draft for the owner's approval; no code yet). **Not part of M9's build order** — this is
+the CRITICAL item from `docs/status/STAGE17.md` item 44(a), named independently of any milestone so it can be picked
+up immediately. The owner already decided (`docs/status/M3-CLOSE.md` lines 51, 67, item 2) this must be fixed before
+the first real tenant.
+
+## The bug
+
+`src/modules/integration/unite-sync.ts`, method `#contactFor` (around line 360-399), is the only place a new Contact
+gets created from a Unite appointment. It matches the appointment's PIN against an External Reference
+(`findContactByExternalRef`); if nothing matches, it creates a brand-new Contact from `PatientName` and
+`PatientMobile` with **no check against the erasure ledger**. If a patient was erased (PADR-029/042) and their PIN
+reference was deleted with them (`deleteExternalRefs`, called in `eraseContact`), the next Unite poll that sees their
+PIN again has no match — and silently recreates them from their old name and phone, with no warning to anyone.
+
+This can only happen on the "no PIN match" path inside `#add()` (new appointments only); `#change()` works from an
+already-linked `StoredLink` and never creates a Contact, so it is not at risk.
+
+## Why this breaks a real rule
+
+`isErasedValue` (`src/platform/retention/index.ts:316`) exists for exactly this: "Was this normalized phone or e-mail
+fingerprinted by an erasure in the caller's tenant? (Imports ask this.)" `src/app/lead-intake.ts:134-139` already
+calls it before creating a Contact from an inbound lead, and returns an `'erased'` outcome instead of creating one.
+Unite sync is an importer too (PADR-046) and currently does not ask. This is the "one path per concern" rule
+(AGENTS.md) being bypassed, not a new kind of check to invent.
+
+## The fix (recommended)
+
+1. **`UniteSyncDeps`** (unite-sync.ts:78) gains an optional `keys?: FingerprintKeys` field, same type lead-intake
+   already takes. `main.ts` wires the same `FingerprintKeys` instance used elsewhere (one key, one derivation,
+   PADR-041).
+2. In `#add()`, before calling `#contactFor` on the no-PIN-match path: normalize `a.PatientMobile` with
+   `normalizePhone` (`src/platform/locale/phone.ts`, the Location's default country — same normalization
+   `lead-intake` and `#contactFor`'s own `addContactPoint` call already rely on), then call
+   `isErasedValue(tx, keys, 'phone', normalized.e164)`. If the mobile does not parse, or is empty, skip the check
+   (nothing to check; matches today's behavior of keeping an unparseable mobile off the Contact entirely).
+3. **If erased:** do not create a Contact. Call `this.#attention('erased_patient', a)` (a new `AttentionItem` kind,
+   added to the union at unite-sync.ts:61-69) instead — same shape as the existing `no_pin` attention item, so it
+   surfaces through the already-built M3-08 attention queue, not a new notification path. The appointment is skipped
+   this poll and every poll after, the same way a `no_pin` appointment already is (no booking, no Contact, no link);
+   a human has to act (the M3-08 queue), not the sync job, to decide what the clinic actually does about a returning
+   erased patient.
+4. If `deps.keys` is undefined (not configured for this tenant/environment), skip the check and keep today's
+   behavior — do not fail closed here, because unlike `recordErasure` (which refuses to erase without a key), a
+   missing key here would make `#add` throw on every unmatched appointment, which is worse than the bug it fixes.
+   Recommend the owner confirm this trade-off (see below).
+
+## Acceptance criteria
+
+- An erased patient's phone, re-appearing on a Unite appointment with no PIN match, produces an `erased_patient`
+  attention item and **no new Contact, no booking, no link row** — not even a disabled or flagged one.
+- A non-erased patient's unmatched appointment still creates a Contact exactly as today (no regression).
+- An appointment whose mobile does not parse as a phone number is unaffected (same as today: no erasure check
+  possible, Contact still created without a phone point).
+- `firstLoad` and later-poll syncs behave the same way (the erasure check does not depend on `origin`).
+
+## Tests (AGENTS.md "always test": this touches patient data, data loss, and an external system — mandatory, not optional)
+
+- One test: an erased Contact's fingerprinted phone reappears in a Unite appointment with no PIN match → attention
+  item recorded, no Contact/booking/link created. (The "it refuses" half of "one test that it works, one that it
+  refuses".)
+- One test: an unmatched appointment with a phone that was never erased still creates a Contact as today (the
+  "it works" half — a regression guard on existing behavior).
+- Reuse `test/unite-sync.test.ts`'s existing fixtures and `FingerprintKeys` test helper (check `test/retention.test.ts`
+  or `lead-intake` tests for the pattern) rather than inventing a new one.
+- No isolation test needed beyond what the suite already does for Contact creation (the fingerprint lookup is scoped
+  by `tx.tenantId` already, inside `isErasedValue`) — this is a behavior change inside an existing tenant-scoped path,
+  not a new table or route.
+
+## Owner decisions (recommendation first, taken as recommended unless the owner says otherwise)
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Missing `FingerprintKeys` (not configured for a tenant/environment) | Skip the check, keep today's behavior (recreate). Fail-open here, not fail-closed — the alternative is the sync job throwing on every unmatched appointment for that tenant, which is a worse outage than the bug being fixed. Flag it as a go-live gate instead (same list as items 44(b)/(c)): no tenant should go live without `FingerprintKeys` configured. |
+| 2 | What the clinic does once `erased_patient` is in the attention queue | Out of scope for this task — M3-08's existing attention-queue UI/workflow handles it; no new UI here. If the owner wants a different resolution (e.g. auto-notify a specific role), say so and it becomes its own task. |
+| 3 | Branching | One small branch off `main` (not part of `m9-*`), merged by its own PR the moment it is done and green — this is independent of M9's build order per STAGE17 item 44. |
+
+## Scope note
+
+This task does **not** touch `migrations/current.sql`, does **not** add a new table, and does **not** change the API
+contract — it is a behavior fix inside one existing module, reusing an existing cross-tenant-safe helper
+(`isErasedValue`). No `/new-tenant-table`, no migration-reviewer, no `db:commit` needed. `isolation-auditor` should
+still review it once, since it touches `src/modules/integration` tenant data access, per AGENTS.md's "after any
+change to... work kinds, routes or tenant data access."
