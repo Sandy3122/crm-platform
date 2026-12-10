@@ -733,6 +733,7 @@ export interface SyncAttentionItemTable {
     | 'unknown_status'
     | 'bad_time'
     | 'no_pin'
+    | 'erased_patient'
     | 'reopened'
     | 'attendance_reverted'
     | 'operation_conflict'

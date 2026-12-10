@@ -1,1 +1,11 @@
 -- Write the migration here. Expand/contract only (PADR-025).
+
+-- Pre-M9 hotfix (docs/build/TASKS-M9-HOTFIX.md): a Unite appointment with no PIN match whose phone an erasure
+-- fingerprinted creates nothing and opens an `erased_patient` attention item instead (PADR-042). Expand only: the kind
+-- list grows by one value, so every existing row still passes and no reader of the old list breaks. Drop-and-add keeps
+-- this file safe to run again (graphile-migrate re-applies current.sql on every watch).
+alter table platform.sync_attention_item drop constraint if exists sync_attention_item_kind_check;
+alter table platform.sync_attention_item
+  add constraint sync_attention_item_kind_check
+  check (kind in ('missing', 'needs_attention', 'possible_rebooking', 'unknown_status', 'bad_time', 'no_pin',
+                  'erased_patient', 'reopened', 'attendance_reverted', 'operation_conflict', 'operation_unknown'));
