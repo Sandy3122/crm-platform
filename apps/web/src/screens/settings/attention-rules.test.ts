@@ -15,14 +15,14 @@ import {
 
 describe('tabs', () => {
   it('puts every kind in exactly one named tab', () => {
-    expect(KINDS).toHaveLength(10);
+    expect(KINDS).toHaveLength(11);
     expect(tabOf('missing')).toBe('missing');
     expect(tabOf('needs_attention')).toBe('decision');
     expect(tabOf('operation_conflict')).toBe('decision');
     expect(tabOf('operation_unknown')).toBe('decision');
     expect(tabOf('possible_rebooking')).toBe('rebooking');
     expect(tabOf('unknown_status')).toBe('unknown');
-    for (const k of ['bad_time', 'no_pin', 'reopened', 'attendance_reverted'] as const) {
+    for (const k of ['bad_time', 'no_pin', 'erased_patient', 'reopened', 'attendance_reverted'] as const) {
       expect(tabOf(k)).toBe('other');
     }
   });
