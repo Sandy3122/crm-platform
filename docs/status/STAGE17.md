@@ -141,6 +141,9 @@ close files) and the milestone releases to `prod`. New owner items: 30 to 35 in 
   Close files: `docs/status/M6-CLOSE.md`, `M7-CLOSE.md`, `M8-CLOSE.md`.
 - **Releases: the owner decided on 2026-12-07 to hold `prod`.** No `prod` branch and no release tags until M1's A2
   and A11 decisions are settled.
+- **Hold lifted 2026-12-10/11 (owner): the A2 and A11 decisions are settled** (A2: item 39, owner decided A2 blocks
+  go-live, recorded; A11 gaps already moved to M9 per the note at line ~467). `prod` and release tags for M1-M8 may
+  now be created. This does not waive item 44's independent-review findings, which are tracked separately.
 - New owner items: 36 to 42 in the owner-decision list below.
 - The "Active task file" paragraph below is history: M6-02's permission half, which it calls not built, was built
   on 2026-12-04 and M6-02 is done.
