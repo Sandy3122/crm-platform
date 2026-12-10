@@ -213,6 +213,10 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     bus: runtime.bus,
     secrets,
     hosts: config.unite,
+    // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: the check is skipped
+    ...(config.retention.fingerprintRootKey
+      ? { keys: fingerprintKeys(config.retention.fingerprintRootKey) }
+      : {}),
     // operations alerts: an event code and ids in the log, and a counter (PADR-059): never a name, a PIN or a URL
     alerts: createUniteAlerts({ logger: rootLogger, metrics: new MetricsRegistry() }),
   });

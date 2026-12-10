@@ -26,6 +26,8 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { uuidv7 } from '../../platform/ids.ts';
+import { normalizePhone } from '../../platform/locale/index.ts';
+import { type FingerprintKeys, isErasedValue } from '../../platform/retention/index.ts';
 import {
   type ApplyInput,
   fingerprint,
@@ -62,6 +64,7 @@ export interface AttentionItem {
     | 'unknown_status'
     | 'bad_time'
     | 'no_pin'
+    | 'erased_patient'
     | 'reopened'
     | 'attendance_reverted'
     | 'missing'
@@ -81,6 +84,11 @@ export interface UniteSyncDeps {
   bus: EventBus;
   /** M3-08: where attention items go; the default drops them (nothing is lost: the link row keeps the raw state) */
   onAttention?: (tx: TenantTx, item: AttentionItem) => Promise<void>;
+  /**
+   * The erasure fingerprint keys (PADR-041/042): an unmatched appointment whose phone an erasure fingerprinted creates
+   * nothing. Left out (no root key configured), the check is skipped and today's behaviour stays (fail open).
+   */
+  keys?: FingerprintKeys | undefined;
 }
 
 const mapStatus = (
@@ -356,8 +364,29 @@ class Applier {
     return this.#visitTypes.get(raw) ?? this.#fallbackServiceId;
   }
 
-  /** The Contact of a PIN at this clinic: by the External Reference only (a phone match never merges, PADR-079). */
-  async #contactFor(a: UniteAppointment, cctx: ContactCtx): Promise<string> {
+  /**
+   * Was the appointment's mobile fingerprinted by an erasure in this tenant (PADR-042)? The same check lead intake makes
+   * (`isErasedValue`), on the number as `addContactPoint` would keep it. No keys, or no readable number: nothing to ask.
+   */
+  async #isErasedMobile(a: UniteAppointment): Promise<boolean> {
+    const keys = this.#deps.keys;
+    const mobile = a.PatientMobile.trim();
+    if (!keys || mobile.length === 0) return false;
+    const loc = await this.#tx.db
+      .selectFrom('platform.location')
+      .select('phone_country')
+      .where('id', '=', this.#in.locationId)
+      .executeTakeFirst();
+    const country = loc?.phone_country ?? (mobile.startsWith('+') ? 'AE' : '');
+    const phone = normalizePhone(mobile, country)?.e164;
+    return phone !== undefined && (await isErasedValue(this.#tx, keys, 'phone', phone));
+  }
+
+  /**
+   * The Contact of a PIN at this clinic: by the External Reference only (a phone match never merges, PADR-079). Null
+   * when there is no match and the mobile belongs to an erased person: nothing is created (PADR-042).
+   */
+  async #contactFor(a: UniteAppointment, cctx: ContactCtx): Promise<string | null> {
     const key = {
       connectionId: this.#in.connection.id,
       kind: UNITE_PIN_KIND,
@@ -383,6 +412,7 @@ class Applier {
       }
     }
     if (id) return id;
+    if (await this.#isErasedMobile(a)) return null;
     const name = a.PatientName.trim().slice(0, 200) || 'Unknown patient';
     const created = await createContact(cctx, { name, locationId: this.#in.locationId });
     await addExternalRef(cctx, created.id, key);
@@ -423,6 +453,8 @@ class Applier {
       ...(this.#origin === 'sync' ? { events: { bus: this.#deps.bus } } : {}),
     };
     const contactId = await this.#contactFor(a, cctx);
+    // an erased person is never brought back by a sync: a person decides (no Contact, booking, link or event)
+    if (contactId === null) return this.#attention('erased_patient', a);
     const state: ExternalBookingState = {
       locationId: this.#in.locationId,
       serviceId: await this.#serviceFor(a.VisitType),
