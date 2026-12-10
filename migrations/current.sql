@@ -4,6 +4,8 @@
 -- fingerprinted creates nothing and opens an `erased_patient` attention item instead (PADR-042). Expand only: the kind
 -- list grows by one value, so every existing row still passes and no reader of the old list breaks. Drop-and-add keeps
 -- this file safe to run again (graphile-migrate re-applies current.sql on every watch).
+-- A long sync transaction holding the table must not make this wait and block every write behind it: give up instead.
+set local lock_timeout = '5s';
 alter table platform.sync_attention_item drop constraint if exists sync_attention_item_kind_check;
 alter table platform.sync_attention_item
   add constraint sync_attention_item_kind_check
