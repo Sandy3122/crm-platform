@@ -144,15 +144,20 @@ CLOSED (none of A4's other seven criteria are touched by this milestone, so they
 - [ ] Five consecutive green runs recorded as evidence.
 Reviewers: proof-runner, independent-reviewer.
 
-## M9-07 Migration: IP allow-list table
+## M9-07 Migration: IP allow-list table — DONE 2026-12-11 (branch m9-07-ip-allowlist)
 Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 5
 Steps: `platform.tenant_ip_allowlist` (tenant_id, cidr, label, created_at; RLS forced, standard policy, unique on
 (tenant_id, cidr)); a small validated-settings module (`src/platform/security/ip-allowlist.ts`, following
 `locale/settings.ts`'s pattern: typed shape, `validateSettings`, never a free-text CIDR reaching the enforcement
 point unchecked).
-- [ ] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
-- [ ] An invalid CIDR is refused by the validator before it reaches the table.
+- [x] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
+- [x] An invalid CIDR is refused by the validator before it reaches the table.
 Reviewers: migration-reviewer, isolation-auditor.
+Built as: `platform.tenant_ip_allowlist(tenant_id, id, cidr [native cidr type], label, created_at)`, primary key
+(tenant_id, id), unique (tenant_id, cidr), schema_version bumped to 50. `src/platform/security/ip-allowlist.ts`
+validates CIDRs with a hand-written parser (no new dependency) before any insert; errors carry only field:code pairs,
+never the address. A1 proof: `test/proofs/a1-m9-ip-allowlist.test.ts`. Migration not yet committed (`db:commit` is the
+owner's action). Not yet wired to any route — that is M9-08.
 
 ## M9-08 IP allow-list enforcement
 Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
