@@ -207,6 +207,9 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets: secrets !== undefined,
   }))
     log.warn('messaging.config_incomplete', { reason_code: code });
+  // no erasure key: the Unite sync cannot tell an erased patient returning on an unmatched appointment (go-live gate)
+  if (!config.retention.fingerprintRootKey)
+    log.warn('unite.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // the Unite poll (the API registers the same kind to enqueue it)
   registerUniteKinds(runtime.registry, {
     clock,
