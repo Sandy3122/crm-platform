@@ -105,7 +105,7 @@ const HOUR = 3_600_000;
 const registry = new WorkRegistry();
 const bus = new EventBus(registry, clock);
 const permissions = registerConversationPermissions(registerContactPermissions(platformPermissions()));
-const PROBLEM_CODES_TODAY = 56;
+const PROBLEM_CODES_TODAY = 57;
 
 const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
   paths: Record<string, Record<string, unknown>>;
