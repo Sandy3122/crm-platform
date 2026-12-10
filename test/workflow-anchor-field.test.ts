@@ -158,7 +158,12 @@ const setField = (fx: Fx, def: FieldDefinition, recordId: string, value: string 
   });
 const archiveField = (fx: Fx, def: FieldDefinition) =>
   t.db.withTenant(fx.tenant.tenantId, (tx) =>
-    archiveFieldDefinition(tx, clock, { actorType: 'system', actorId: null, correlationId: uuidv7() }, def.id),
+    archiveFieldDefinition(
+      tx,
+      clock,
+      { actorType: 'system', actorId: null, correlationId: uuidv7() },
+      def.id,
+    ),
   );
 
 /** "Send a follow-up one hour after the date in the field." */
