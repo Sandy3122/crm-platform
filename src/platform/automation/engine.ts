@@ -26,7 +26,13 @@ import { PLANS, type PlanLimits } from '../limits/index.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import { type ConditionStep, conditionShapeError, evaluateCondition } from './conditions.ts';
+import {
+  type ConditionStep,
+  conditionShapeError,
+  evaluateCondition,
+  fieldAnchorValue,
+  parseFieldRef,
+} from './conditions.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
 import {
@@ -61,8 +67,19 @@ const DAY = 24 * HOUR;
 
 /** The engine's own guards; modules add more through `AutomationRegistry.registerGuard` (A4 (a)). */
 export type Guard = 'booking_active' | 'not_rebooked' | 'missing_in_external';
-/** The record fields a wait can be anchored on (M6-04d added the visit's end). */
-export type Anchor = 'booking.starts_at' | 'booking.ends_at';
+/**
+ * The record fields a wait can be anchored on (M6-04d added the visit's end). M9-01 added two:
+ * - `booking_attendee.attended_at`: when a seat of the run's visit was marked attended (the one attendee-status time
+ *   that exists; for a group visit, the latest attended seat). Named after where the value lives; a booking trigger
+ *   only. A visit with no attended seat has no such time: the run is blocked, never counted from now.
+ * - a date field of the trigger's own record, by its catalogue id `<entity>.cf_<32 hex>` (the text a `field` condition
+ *   uses): a `datetime` field, read from the typed field index with the condition's fail-closed rules.
+ */
+export type Anchor =
+  | 'booking.starts_at'
+  | 'booking.ends_at'
+  | 'booking_attendee.attended_at'
+  | `${string}.cf_${string}`;
 export type Step =
   | { id: string; type: 'wait_anchor'; anchor: Anchor; offsetMs: number }
   /**
@@ -260,7 +277,25 @@ const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
 const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
 const GUARDS = BUILT_IN_GUARDS;
-const ANCHORS: readonly string[] = ['booking.starts_at', 'booking.ends_at'] satisfies Anchor[];
+/** The anchors that are a time of the visit itself; any other anchor is a date field (`parseFieldRef`). */
+const VISIT_ANCHORS: readonly string[] = [
+  'booking.starts_at',
+  'booking.ends_at',
+  'booking_attendee.attended_at',
+] satisfies Anchor[];
+/** The visit's own times: a moved visit moves them, and the send path compares a handed-off step with them. */
+const VISIT_TIMES: readonly string[] = ['booking.starts_at', 'booking.ends_at'] satisfies Anchor[];
+/**
+ * The events, besides `booking.rescheduled`, after which a sleeping anchored wait reads its anchor again (M9-01): a seat
+ * marked attended (or put back) moves `booking_attendee.attended_at`, and `<entity>.field_changed` (published by the
+ * owning module when a custom value really changed) moves a date-field anchor of that record. The engine hears them
+ * because a trigger for each is registered (`src/app/workflow-triggers.ts`), like any trigger event.
+ */
+const ATTENDANCE_EVENTS: readonly string[] = [
+  'attendance.attended',
+  'attendance.no_show',
+  'attendance.seat_cancelled',
+];
 /**
  * A fixed wait and an event wait's timeout: at least a minute, at most 60 days. Well inside the 90 days a run's step
  * lines are kept (`STEP_RETENTION_DAYS`), so the `wait_started` line an event is ordered against always exists while
@@ -316,7 +351,16 @@ export function validateDefinition(
     if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
     ids.add(s.id);
     if (s.type === 'wait_anchor') {
-      if (!ANCHORS.includes(s.anchor)) bad('steps.anchor', 'unknown');
+      const field =
+        typeof s.anchor === 'string' && !VISIT_ANCHORS.includes(s.anchor) ? parseFieldRef(s.anchor) : null;
+      if (typeof s.anchor !== 'string' || (!VISIT_ANCHORS.includes(s.anchor) && !field))
+        bad('steps.anchor', 'unknown');
+      // a date field of the trigger's own record (whether it is there, readable and a datetime needs the database:
+      // `assertAnchorsPublishable`); the attended time only of a visit
+      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+      if (field && field.entityType !== triggerEntity) bad('steps.anchor', 'wrong_entity');
+      if (s.anchor === 'booking_attendee.attended_at' && triggerEntity !== 'booking')
+        bad('steps.anchor', 'wrong_entity');
       if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
         bad('steps.offset_ms', 'invalid');
     } else if (s.type === 'wait') {
@@ -617,9 +661,32 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       locationId: b.location_id,
     };
   };
-  /** The value of the field a wait is anchored on. */
+  /** A visit time a wait is anchored on (`VISIT_TIMES`), from a booking already read. */
   const anchorField = (b: { startsAt: Date; endsAt: Date }, anchor: Anchor): Date =>
     anchor === 'booking.ends_at' ? b.endsAt : b.startsAt;
+  /**
+   * The value a wait is anchored on, for the run's own record, or why it cannot be read (`blocked_*`). The one reader
+   * for the timer, the re-anchor and the deadline caps. A visit time comes from the booking (`booking` when the caller
+   * has it, else read; a missing booking is an error as before); the attended time from the visit's seats; a date field
+   * from the typed field index, with the field condition's rules (`fieldAnchorValue`).
+   */
+  const anchorOf = async (
+    tx: TenantTx,
+    run: { entity_type: string; entity_id: string },
+    anchor: Anchor,
+    booking?: { startsAt: Date; endsAt: Date },
+  ): Promise<Date | { blocked: string }> => {
+    if (VISIT_TIMES.includes(anchor))
+      return anchorField(booking ?? (await bookingOf(tx, run.entity_id)), anchor);
+    if (anchor === 'booking_attendee.attended_at') {
+      const r = await sql<{ at: Date | null }>`
+        select max(attended_at) as at from platform.booking_attendee
+         where booking_id = ${run.entity_id} and status = 'attended'`.execute(tx.db);
+      const at = r.rows[0]?.at;
+      return at ? new Date(at) : { blocked: 'blocked_anchor_empty' };
+    }
+    return fieldAnchorValue(tx, anchor, { entityType: run.entity_type, entityId: run.entity_id });
+  };
 
   /**
    * The first guard of a step that no longer holds, or null when all do. A booking guard on a run without a booking
@@ -693,6 +760,47 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (r.rows[0]) await armPrune(tx, r.rows[0].correlation_id, now);
   };
 
+  /**
+   * Stops a run that cannot go on safely: state `blocked` with the reason code (`blocked_*`), the same as a chain
+   * stopped at its depth. Fail closed, audited, logged, never read as empty (`05d` 90). Used for a condition that cannot
+   * be judged and for an anchored wait whose anchor cannot be read (M9-01).
+   */
+  const blockRun = async (
+    tx: TenantTx,
+    run: RunRow,
+    workflowId: string,
+    stepId: string,
+    reason: string,
+    stepIndex: number,
+    now: Date,
+  ): Promise<void> => {
+    await recordStep(tx, run.id, stepId, reason);
+    await finish(tx, run.id, 'blocked', reason);
+    await audit(tx, {
+      actorType: 'automation',
+      actorId: workflowId,
+      action: 'workflow.run_blocked',
+      entityType: 'workflow_run',
+      entityId: run.id,
+      correlationId: run.correlation_id,
+      data: { reason, step: stepId },
+    });
+    deps.log?.warn('automation.run_blocked', { reason_code: reason, ref_id: workflowId, count: stepIndex });
+    // M6-04's open half: a run that stopped because a condition could not be judged is a run that will never send
+    // what the clinic set it up to send, so a PERSON has to know. A blocked condition is a SETUP problem, the same for
+    // every run of that workflow, so the notice is raised once a DAY per workflow and reason, not once per run: a
+    // workflow that blocks on every visit must not bury the front desk in Tasks. The reason code only: a step id is a
+    // value a tenant typed.
+    await deps.notify?.(tx, {
+      code: 'automation.run_blocked',
+      workflowId,
+      runId: run.id,
+      correlationId: run.correlation_id,
+      key: `wf_run_blocked:${workflowId}:${reason}:${DAY_KEY(now)}`,
+      data: { reason },
+    });
+  };
+
   const limitFor = async (tx: TenantTx, wf: WorkflowRow, now: Date): Promise<number> => {
     if (now.getTime() - new Date(wf.created_at).getTime() < AUTOMATION_CAPS.newWorkflowDays * DAY)
       return breaker.fixedCapPerHour;
@@ -747,7 +855,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         deadline: Date | null;
       }>`select deadline from platform.workflow_run where id = ${run.id}`.execute(tx.db)
     ).rows[0]?.deadline;
-    const visit = anchorField(await bookingOf(tx, run.entity_id), last.anchor).getTime();
+    // an anchor that cannot be read now cuts nothing here; the stored deadline still holds
+    const at = await anchorOf(tx, run, last.anchor);
+    const visit = at instanceof Date ? at.getTime() : own;
     return new Date(Math.min(own, visit, stored ? new Date(stored).getTime() : own));
   };
 
@@ -765,7 +875,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    */
   const capToAnchor = async (
     tx: TenantTx,
-    run: { id: string; entity_id: string },
+    run: { id: string; entity_type: string; entity_id: string },
     steps: readonly Step[],
     i: number,
     booking?: { startsAt: Date; endsAt: Date },
@@ -774,7 +884,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     for (let k = i - 1; k >= 0 && last === undefined; k--)
       if (steps[k]?.type === 'wait_anchor') last = steps[k];
     if (last?.type !== 'wait_anchor' || last.offsetMs > 0) return;
-    const visit = anchorField(booking ?? (await bookingOf(tx, run.entity_id)), last.anchor);
+    const visit = await anchorOf(tx, run, last.anchor, booking);
+    if (!(visit instanceof Date)) return; // nothing to cut to: the stored deadline stays (conservative)
     await sql`update platform.workflow_run set deadline = ${visit}
                where id = ${run.id} and (deadline is null or deadline > ${visit})`.execute(tx.db);
   };
@@ -811,27 +922,42 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
 
   // ---- event consumer: re-anchor sleeping runs, then start runs -----------------------------------------------------
   async function reanchor(tx: TenantTx, ev: EventRow, now: Date): Promise<void> {
-    if (ev.type !== 'booking.rescheduled') return;
+    // which anchors this event can move: a reschedule the visit's times, a seat's attendance the attended time, a
+    // `<entity>.field_changed` the date fields of that record (M9-01). Any other event moves nothing.
+    const moved = ev.type === 'booking.rescheduled';
+    const attendance = ev.entity_type === 'booking' && ATTENDANCE_EVENTS.includes(ev.type);
+    const fieldChanged = ev.type === `${ev.entity_type}.field_changed`;
+    if (!moved && !attendance && !fieldChanged) return;
     // the run's own pinned version (M6-04d change 7), every run locked once, in id order
     const runs = await sql<RunRow & { definition: WorkflowDefinition; trigger_event: string }>`
       select r.*, ${PINNED_DEFINITION} as definition,
              (case when v.workflow_id is not null then v.trigger_event else w.trigger_event end) as trigger_event
       ${PINNED_FROM}
-      where r.state = 'waiting' and r.entity_type = 'booking' and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
+      where r.state = 'waiting' and r.entity_type = ${ev.entity_type} and r.entity_id = ${ev.entity_id} and ${PINNED_OK}
       order by r.id
       for update of r`.execute(tx.db);
     if (runs.rows.length === 0) return;
-    const booking = await bookingOf(tx, ev.entity_id);
+    const booking = moved ? await bookingOf(tx, ev.entity_id) : undefined;
     for (const run of runs.rows) {
       const step = run.definition.steps[run.step_index];
       // A fixed or event wait (or a held step after one) counts from when it was reached and does not follow the
       // record; but a visit moved EARLIER still cuts the deadline of a run past a reminder before it.
       if (step?.type !== 'wait_anchor') {
-        await capToAnchor(tx, run, run.definition.steps, run.step_index, booking);
+        if (moved) await capToAnchor(tx, run, run.definition.steps, run.step_index, booking);
         continue;
       }
       if (run.anchor_value === null) continue; // not reached yet: the timer reads the record when it gets there
-      const anchor = anchorField(booking, step.anchor);
+      const follows =
+        moved ||
+        (attendance ? step.anchor === 'booking_attendee.attended_at' : !VISIT_ANCHORS.includes(step.anchor));
+      if (!follows) continue;
+      const anchor = await anchorOf(tx, run, step.anchor, booking);
+      if (!(anchor instanceof Date)) {
+        // cleared, archived or unreadable since the run went to sleep: the timer wakes NOW and blocks the run with
+        // its named reason (one place blocks a run), so the old time never acts
+        await moveTimer(tx, run.id, now, ev.correlation_id);
+        continue;
+      }
       const due = new Date(anchor.getTime() + step.offsetMs);
       await sql`update platform.workflow_run set anchor_value = ${anchor},
                 deadline = ${deadlineFor(anchor, step.offsetMs, run.trigger_event)},
@@ -1139,8 +1265,14 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         for (let i = run.step_index; i < steps.length; i++) {
           const step = steps[i] as Step;
           if (step.type === 'wait_anchor') {
-            const b = await bookingOf(tx, run.entity_id);
-            anchor = anchorField(b, step.anchor);
+            // an anchor with no value or one that cannot be read (a date field cleared, archived or unreadable; a
+            // visit nobody attended) blocks the run with its reason: never counted from now, never fired early
+            const at = await anchorOf(tx, run, step.anchor);
+            if (!(at instanceof Date)) {
+              await blockRun(tx, run, wf.id, step.id, at.blocked, i, now);
+              return done();
+            }
+            anchor = at;
             const due = new Date(anchor.getTime() + step.offsetMs);
             dueAt = due;
             await sql`update platform.workflow_run set step_index = ${i}, anchor_value = ${anchor},
@@ -1244,35 +1376,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               await finish(tx, run.id, 'exited', 'condition_false');
               return done();
             }
-            await recordStep(tx, run.id, step.id, verdict.blocked);
-            await finish(tx, run.id, 'blocked', verdict.blocked);
-            await audit(tx, {
-              actorType: 'automation',
-              actorId: wf.id,
-              action: 'workflow.run_blocked',
-              entityType: 'workflow_run',
-              entityId: run.id,
-              correlationId: run.correlation_id,
-              data: { reason: verdict.blocked, step: step.id },
-            });
-            deps.log?.warn('automation.run_blocked', {
-              reason_code: verdict.blocked,
-              ref_id: wf.id,
-              count: i,
-            });
-            // M6-04's open half: a run that stopped because a condition could not be judged is a run that will
-            // never send what the clinic set it up to send, so a PERSON has to know. A blocked condition is a SETUP
-            // problem, the same for every run of that workflow, so the notice is raised once a DAY per workflow and
-            // reason, not once per run: a workflow that blocks on every visit must not bury the front desk in
-            // Tasks. The reason code only: a step id is a value a tenant typed.
-            await deps.notify?.(tx, {
-              code: 'automation.run_blocked',
-              workflowId: wf.id,
-              runId: run.id,
-              correlationId: run.correlation_id,
-              key: `wf_run_blocked:${wf.id}:${verdict.blocked}:${DAY_KEY(now)}`,
-              data: { reason: verdict.blocked },
-            });
+            await blockRun(tx, run, wf.id, step.id, verdict.blocked, i, now);
             return done();
           }
           // a visit moved earlier while the run waited (or held this step) is followed before the deadline is read
@@ -1692,9 +1796,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // visit start the words were written for is compared.
       const b = await bookingOf(tx, run.entity_id);
       const startsAt = ISO(b.startsAt);
+      // Only a visit time is compared here: an attended time or a date field is not a time the message names.
       const anchorNow =
         lastWait?.type === 'wait_anchor'
-          ? ISO(anchorField(b, lastWait.anchor))
+          ? VISIT_TIMES.includes(lastWait.anchor)
+            ? ISO(anchorField(b, lastWait.anchor))
+            : undefined
           : lastWait === undefined
             ? startsAt
             : undefined;
