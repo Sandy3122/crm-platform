@@ -7,6 +7,14 @@
 //      fires early or at a stale time
 //   Isolation: another tenant's custom field is never readable as an anchor; the same test proves tenant B's own
 //   field anchors fine, so it cannot pass by seeing nothing.
+// The attended-time anchor `booking_attendee.attended_at` (a booking trigger only), each with its tests at the end:
+//   4. a workflow anchored on it acts at the time the attendee was marked attended (plus the offset), never at the
+//      visit's start time
+//   5. a visit nobody attended blocks the run with `blocked_anchor_empty`; only an `attended` seat counts
+//   6. in a group visit the LATEST attended seat is the anchor, read at the start and re-read when another seat is
+//      marked attended while the run sleeps
+//   7. it is refused at publish on a trigger that is not about a booking (never silently ignored)
+//   Isolation: another tenant's seats are never read as the attended time, even for the same booking id.
 //
 // The contract these tests state (the builder may not change it without the criteria changing):
 //   * a `wait_anchor` step's `anchor` may be a field catalogue id, `<entity>.cf_<32 hex>` (`catalogueId` in the fields
@@ -15,8 +23,9 @@
 //   * the value is read from the typed field index, so only a filterable (or unique) field can anchor;
 //   * a field change tells the engine through the record's `<entity>.field_changed` event (the one the owning module
 //     already publishes); the engine subscribes to it because a trigger for it is registered.
-// Not covered here: the attendee-status anchors (the task file names `checked_in_at` / `completed_at`, which are not
-// columns of `booking_attendee`; only `attended_at` exists), and a date-only (`date` type) field, whose instant needs
+// Not covered here: the other attendee-status anchors (the task file names `checked_in_at` / `completed_at`, which are
+// not columns of `booking_attendee`; only `attended_at` exists), an attendee put back after being attended (the
+// seat state machine does not allow leaving `attended`), and a date-only (`date` type) field, whose instant needs
 // a time-of-day and zone rule the plan does not state yet.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -26,8 +35,9 @@ import {
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
 import { AutomationRegistry } from '../src/platform/automation/registry.ts';
+import { createBooking, recordAttendance } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import type { TenantTx } from '../src/platform/db/index.ts';
+import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EventBus } from '../src/platform/events/index.ts';
 import {
   applyFieldValues,
@@ -76,6 +86,29 @@ automation.registerTrigger({
   module: 'tests',
   eventType: 'inquiry.field_changed',
   entityType: 'inquiry',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: 30 * DAY },
+  idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'start',
+});
+// the visit triggers: a start event of a test's own, and the real attendance event (the one that also re-anchors a
+// sleeping run when another seat is marked attended; it is heard because a trigger for it is registered)
+const BOOKING_START = 'm9.booking_event';
+automation.registerTrigger({
+  name: 'm9_booking_event',
+  module: 'tests',
+  eventType: BOOKING_START,
+  entityType: 'booking',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: 30 * DAY },
+  idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'start',
+});
+automation.registerTrigger({
+  name: 'm9_attendance_attended',
+  module: 'tests',
+  eventType: 'attendance.attended',
+  entityType: 'booking',
   guards: ['record_state'],
   expiry: { dropAfterMs: 30 * DAY },
   idempotencyKey: 'run_step_anchor',
@@ -173,12 +206,12 @@ const followUpAfter = (def: FieldDefinition, offsetMs = HOUR): WorkflowDefinitio
     { id: 'act', type: 'action', action: 'assign' },
   ],
 });
-const publish = (fx: Fx, definition: WorkflowDefinition) =>
+const publish = (fx: Fx, definition: WorkflowDefinition, triggerEvent: string = START) =>
   inTenant(fx, (tx, access) =>
     publishWorkflow(
       tx,
       { clock, access, automation, actor: fx.publisher, correlationId: uuidv7() },
-      { name: `anchor-${uuidv7()}`, triggerEvent: START, definition },
+      { name: `anchor-${uuidv7()}`, triggerEvent, definition },
     ),
   );
 const refusedCode = (p: Promise<unknown>) =>
@@ -202,12 +235,12 @@ async function advanceTo(at: Date) {
   clock.set(at);
   await drain();
 }
-const emit = async (fx: Fx, type: string, recordId: string, version: number) => {
+const emit = async (fx: Fx, type: string, recordId: string, version: number, entityType = 'inquiry') => {
   await t.db.withTenant(fx.tenant.tenantId, (tx) =>
     bus.emit(tx, {
       type,
       origin: 'user',
-      entityType: 'inquiry',
+      entityType,
       entityId: recordId,
       entityVersion: version,
       correlationId: uuidv7(),
@@ -390,5 +423,295 @@ describe("M9-01 another tenant's custom field is never readable as an anchor", (
     await advanceTo(plus(valueB, HOUR + MIN));
     expect(acted.filter((x) => x.workflowId === wfB.id)).toHaveLength(1);
     expect(acted.filter((x) => x.workflowId === wfA.id)).toHaveLength(1); // still exactly one
+  });
+});
+
+// ---- the attended-time anchor `booking_attendee.attended_at` -----------------------------------------------------------
+
+const ATTENDED = 'booking_attendee.attended_at' as const;
+/** "Ask for a review two hours after the patient was marked attended." */
+const afterAttended = (offsetMs = 2 * HOUR): WorkflowDefinition => ({
+  steps: [
+    { id: 'wait', type: 'wait_anchor', anchor: ATTENDED, offsetMs },
+    { id: 'act', type: 'action', action: 'assign' },
+  ],
+});
+const bookingEvents = () => ({ bus, origin: 'user' as const, correlationId: uuidv7() });
+
+/** A visit with `seats` attendees (invented contact ids), starting `startsAt`, made through the real booking module. */
+async function visitWithSeats(
+  fx: Fx,
+  startsAt: Date,
+  seats: number,
+): Promise<{ id: string; seats: string[] }> {
+  const { location, service } = await t.db.withTenant(fx.tenant.tenantId, async ({ db }) => {
+    const l = await db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
+    const s = await db
+      .insertInto('platform.booking_service')
+      .values({ name: `Group ${++seq}`, duration_minutes: 30, group_capacity: 5 })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { location: l.id, service: s.id };
+  });
+  const resource = await t.db.withTenant(
+    fx.tenant.tenantId,
+    async ({ db }) =>
+      (
+        await db
+          .insertInto('platform.bookable_resource')
+          .values({ location_id: location, name: `Chair ${++seq}` })
+          .returning('id')
+          .executeTakeFirstOrThrow()
+      ).id,
+  );
+  const id = await inTenant(
+    fx,
+    async (tx, access) =>
+      (
+        await createBooking(
+          tx,
+          { clock, access, events: bookingEvents() },
+          {
+            locationId: location,
+            serviceId: service,
+            startsAt,
+            resourceIds: [resource],
+            contactIds: Array.from({ length: seats }, () => uuidv7()),
+          },
+        )
+      ).id,
+  );
+  return { id, seats: await seatsOf(fx, id) };
+}
+const seatsOf = (fx: Fx, bookingId: string) =>
+  t.db.withTenant(fx.tenant.tenantId, async (tx) =>
+    (
+      await sql<{ id: string }>`
+        select id from platform.booking_attendee where booking_id = ${bookingId} order by id`.execute(tx.db)
+    ).rows.map((r) => r.id),
+  );
+/** Marks one seat (`attended`, `no_show`, ...) at the platform clock's NOW, through the real command. */
+const markSeat = (
+  fx: Fx,
+  bookingId: string,
+  attendeeId: string,
+  action: 'attended' | 'no_show' | 'confirm' = 'attended',
+) =>
+  inTenant(fx, (tx) =>
+    recordAttendance(
+      tx,
+      { clock, sourceOf: () => ({ kind: 'scheduling' }), events: bookingEvents() },
+      { bookingId, attendeeId, action },
+    ),
+  );
+const bookingRunOf = (fx: Fx, bookingId: string) =>
+  t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
+    db
+      .selectFrom('platform.workflow_run')
+      .select(['state', 'reason', 'anchor_value'])
+      .where('entity_id', '=', bookingId)
+      .executeTakeFirstOrThrow(),
+  );
+/** The one refusal a publish gives: where and why (`accepted` when it was not refused). */
+const refusal = (p: Promise<unknown>) =>
+  p.then(
+    () => ({ field: 'accepted', code: 'accepted' }),
+    (e) =>
+      e instanceof ProblemError
+        ? { field: e.extra?.errors?.[0]?.field ?? e.code, code: e.extra?.errors?.[0]?.code ?? e.code }
+        : { field: 'other', code: 'other' },
+  );
+
+describe('M9-01 a workflow anchored on the attended time acts when the patient was marked attended', () => {
+  it('acts once, at attended time + offset, not at the visit start + offset', async () => {
+    const fx = await fixture('att-fires');
+    const start = inDays(1);
+    const visit = await visitWithSeats(fx, start, 1);
+    const wf = await publish(fx, afterAttended(HOUR), 'attendance.attended');
+
+    // the patient is marked attended twenty minutes after the visit began
+    const attendedAt = plus(start, 20 * MIN);
+    clock.set(attendedAt);
+    await markSeat(fx, visit.id, visit.seats[0] as string);
+    await drain();
+    expect(await bookingRunOf(fx, visit.id)).toMatchObject({ state: 'waiting', reason: null });
+    expect(new Date((await bookingRunOf(fx, visit.id)).anchor_value as Date).toISOString()).toBe(
+      attendedAt.toISOString(),
+    );
+
+    // the visit start + offset has passed (it would send now if the anchor were the start): nothing
+    await advanceTo(plus(start, HOUR + MIN));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(0);
+    await advanceTo(plus(attendedAt, HOUR - MIN));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(0);
+
+    await advanceTo(plus(attendedAt, HOUR + MIN));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(1);
+    expect((await bookingRunOf(fx, visit.id)).state).toBe('completed');
+    await advanceTo(plus(attendedAt, 10 * DAY)); // later wake-ups add nothing
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(1);
+  });
+});
+
+describe('M9-01 a visit nobody attended blocks the run with blocked_anchor_empty', () => {
+  it('seats booked, confirmed or no_show only: blocked at once, nothing sent, not even much later', async () => {
+    const fx = await fixture('att-empty');
+    const visit = await visitWithSeats(fx, inDays(1), 3);
+    const [noShow, confirmed] = [visit.seats[0] as string, visit.seats[1] as string];
+    await markSeat(fx, visit.id, noShow, 'no_show'); // a seat that moved, but did not attend
+    await markSeat(fx, visit.id, confirmed, 'confirm');
+    const wf = await publish(fx, afterAttended(HOUR), BOOKING_START);
+
+    await emit(fx, BOOKING_START, visit.id, 1, 'booking');
+    expect(await bookingRunOf(fx, visit.id)).toMatchObject({
+      state: 'blocked',
+      reason: 'blocked_anchor_empty',
+    });
+    await advanceTo(plus(clock.now(), 40 * DAY));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(0);
+    expect((await bookingRunOf(fx, visit.id)).state).toBe('blocked');
+  });
+});
+
+describe('M9-01 in a group visit the attended anchor is the LATEST attended seat', () => {
+  it('two seats attended before the run reads it: acts at the later seat + offset, not the earlier', async () => {
+    const fx = await fixture('att-group-start');
+    const visit = await visitWithSeats(fx, inDays(1), 2);
+    const wf = await publish(fx, afterAttended(2 * HOUR), BOOKING_START);
+    const first = plus(inDays(1), 10 * MIN);
+    const second = plus(first, 30 * MIN);
+    clock.set(first);
+    await markSeat(fx, visit.id, visit.seats[0] as string);
+    clock.set(second);
+    await markSeat(fx, visit.id, visit.seats[1] as string);
+
+    await emit(fx, BOOKING_START, visit.id, 1, 'booking');
+    expect(new Date((await bookingRunOf(fx, visit.id)).anchor_value as Date).toISOString()).toBe(
+      second.toISOString(),
+    );
+    await advanceTo(plus(first, 2 * HOUR + MIN)); // the earlier seat's time + offset: nothing
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(0);
+    await advanceTo(plus(second, 2 * HOUR + MIN));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(1);
+  });
+
+  it('a second seat marked attended while the run sleeps moves the wait later, and it acts once', async () => {
+    const fx = await fixture('att-group-moves');
+    const visit = await visitWithSeats(fx, inDays(1), 2);
+    const wf = await publish(fx, afterAttended(2 * HOUR), 'attendance.attended');
+    const first = plus(inDays(1), 10 * MIN);
+    const second = plus(first, 30 * MIN);
+
+    clock.set(first);
+    await markSeat(fx, visit.id, visit.seats[0] as string);
+    await drain();
+    expect(new Date((await bookingRunOf(fx, visit.id)).anchor_value as Date).toISOString()).toBe(
+      first.toISOString(),
+    );
+
+    clock.set(second);
+    await markSeat(fx, visit.id, visit.seats[1] as string);
+    await drain();
+    expect(new Date((await bookingRunOf(fx, visit.id)).anchor_value as Date).toISOString()).toBe(
+      second.toISOString(),
+    );
+
+    await advanceTo(plus(first, 2 * HOUR + MIN)); // the first seat's time has passed: still asleep
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(0);
+    expect((await bookingRunOf(fx, visit.id)).state).toBe('waiting');
+    await advanceTo(plus(second, 2 * HOUR + MIN));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(1);
+    await advanceTo(plus(second, 10 * DAY));
+    expect(acted.filter((a) => a.workflowId === wf.id)).toHaveLength(1);
+  });
+});
+
+describe('M9-01 the attended anchor is for booking triggers only', () => {
+  it('refused at publish on an Inquiry trigger, named by field and code; accepted on a booking trigger', async () => {
+    const fx = await fixture('att-entity');
+    const onInquiry = await refusal(publish(fx, afterAttended(), START));
+    expect(onInquiry.field).toBe('steps.anchor');
+    expect(onInquiry.code).not.toBe('accepted');
+    expect(onInquiry.code).not.toBe('other');
+
+    // the control: the same definition on a visit trigger publishes, so the refusal above is about the trigger
+    expect(await refusal(publish(fx, afterAttended(), BOOKING_START))).toEqual({
+      field: 'accepted',
+      code: 'accepted',
+    });
+    expect(await refusal(publish(fx, afterAttended(), 'attendance.attended'))).toEqual({
+      field: 'accepted',
+      code: 'accepted',
+    });
+  });
+});
+
+describe("M9-01 another tenant's seats are never read as the attended time", () => {
+  /** The same booking id in tenant B, as a second tenant's own visit with `seats` seats (the key is tenant + id). */
+  async function sameIdVisit(b: Fx, like: string, seats: number): Promise<string[]> {
+    await t.db.withTenant(b.tenant.tenantId, async (tx) => {
+      const l = await tx.db.selectFrom('platform.location').select('id').executeTakeFirstOrThrow();
+      const s = await tx.db
+        .insertInto('platform.booking_service')
+        .values({ name: `Iso ${++seq}`, duration_minutes: 30 })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const at = inDays(1);
+      await sql`insert into platform.booking (id, location_id, service_id, starts_at, ends_at, capacity)
+                values (${like}, ${l.id}, ${s.id}, ${at}, ${plus(at, 30 * MIN)}, 5)`.execute(tx.db);
+      for (let i = 0; i < seats; i++)
+        await sql`insert into platform.booking_attendee (booking_id, contact_id)
+                  values (${like}, ${uuidv7()})`.execute(tx.db);
+    });
+    return seatsOf(b, like);
+  }
+
+  it("B's visit with the same id as A's attended visit is blocked; B's own attended seat anchors B at B's time", async () => {
+    const a = await fixture('att-iso-a');
+    const b = await fixture('att-iso-b');
+    const wfA = await publish(a, afterAttended(HOUR), BOOKING_START);
+    const wfB = await publish(b, afterAttended(HOUR), BOOKING_START);
+
+    // phase 1: A's visit has an attended seat; B's visit, with the SAME id, has none
+    const visitA = await visitWithSeats(a, inDays(1), 1);
+    await sameIdVisit(b, visitA.id, 1);
+    const attendedA = plus(inDays(1), 5 * MIN);
+    clock.set(attendedA);
+    await markSeat(a, visitA.id, visitA.seats[0] as string);
+    await emit(a, BOOKING_START, visitA.id, 1, 'booking');
+    await emit(b, BOOKING_START, visitA.id, 1, 'booking');
+    expect((await bookingRunOf(a, visitA.id)).state).toBe('waiting');
+    expect(await bookingRunOf(b, visitA.id)).toMatchObject({
+      state: 'blocked',
+      reason: 'blocked_anchor_empty',
+    });
+
+    // phase 2, the control: another shared id where BOTH tenants attended, B hours later than A
+    const visitA2 = await visitWithSeats(a, inDays(2), 1);
+    const seatsB2 = await sameIdVisit(b, visitA2.id, 1);
+    const atA = plus(clock.now(), 10 * MIN);
+    const atB = plus(atA, 3 * HOUR);
+    clock.set(atA);
+    await markSeat(a, visitA2.id, visitA2.seats[0] as string);
+    await emit(a, BOOKING_START, visitA2.id, 1, 'booking');
+    clock.set(atB);
+    await markSeat(b, visitA2.id, seatsB2[0] as string);
+    await emit(b, BOOKING_START, visitA2.id, 1, 'booking');
+    expect(new Date((await bookingRunOf(a, visitA2.id)).anchor_value as Date).toISOString()).toBe(
+      atA.toISOString(),
+    );
+    expect(new Date((await bookingRunOf(b, visitA2.id)).anchor_value as Date).toISOString()).toBe(
+      atB.toISOString(),
+    );
+
+    // the clock is now at B's attended time: A's time + offset has passed, B's has not
+    const sentBy = (id: string, entity: string) =>
+      acted.filter((x) => x.workflowId === id && x.entityId === entity);
+    expect(sentBy(wfA.id, visitA2.id)).toHaveLength(1);
+    expect(sentBy(wfB.id, visitA2.id)).toHaveLength(0);
+    await advanceTo(plus(atB, HOUR + MIN));
+    expect(sentBy(wfB.id, visitA2.id)).toHaveLength(1);
+    expect(sentBy(wfA.id, visitA2.id)).toHaveLength(1);
+    expect(sentBy(wfB.id, visitA.id)).toHaveLength(0); // B never acted for the visit it never attended
   });
 });
