@@ -16,6 +16,7 @@ export type Kind =
   | 'unknown_status'
   | 'bad_time'
   | 'no_pin'
+  | 'erased_patient'
   | 'reopened'
   | 'attendance_reverted'
   | 'operation_conflict'
@@ -34,6 +35,7 @@ export const KINDS: readonly Kind[] = [
   'unknown_status',
   'bad_time',
   'no_pin',
+  'erased_patient',
   'reopened',
   'attendance_reverted',
   'operation_conflict',
@@ -51,6 +53,7 @@ const TAB_OF: Record<Kind, Exclude<TabId, 'all'>> = {
   unknown_status: 'unknown',
   bad_time: 'other',
   no_pin: 'other',
+  erased_patient: 'other',
   reopened: 'other',
   attendance_reverted: 'other',
 };

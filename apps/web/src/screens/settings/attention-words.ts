@@ -44,6 +44,8 @@ export function kindTitle(kind: Kind): string {
       return t('attention.kind.badTime', 'Time could not be read');
     case 'no_pin':
       return t('attention.kind.noPin', 'No PIN in Unite');
+    case 'erased_patient':
+      return t('attention.kind.erasedPatient', 'Erased person in Unite');
     case 'reopened':
       return t('attention.kind.reopened', 'Reopened in Unite');
     case 'attendance_reverted':
@@ -92,6 +94,12 @@ export function kindSays(kind: Kind): string {
       return t(
         'attention.says.noPin',
         'This {booking} has no PIN in Unite, so it cannot be matched to a person.',
+        { booking },
+      );
+    case 'erased_patient':
+      return t(
+        'attention.says.erasedPatient',
+        'Unite has a new {booking} for a phone number that belonged to an erased person. Nothing was added here.',
         { booking },
       );
     case 'reopened':

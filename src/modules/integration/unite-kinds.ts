@@ -3,6 +3,7 @@
 // either is missing the polls hold quietly (`UniteNotConfigured`): nothing is counted as a failure, nothing is called.
 import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
+import type { FingerprintKeys } from '../../platform/retention/index.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import {
   createUniteHttpApi,
@@ -27,6 +28,8 @@ export interface UniteKindOptions {
   /** absent: no connection can be polled (no credential can be read) */
   secrets?: SecretStore | undefined;
   hosts?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /** the erasure fingerprint keys: an erased person's phone on an unmatched appointment creates nothing (PADR-042) */
+  keys?: FingerprintKeys | undefined;
   /** ops alerts: the worker passes the logger and counter backed implementation; the API process needs none */
   alerts?: (UniteAlerts & WatchAlerts) | undefined;
   /** the gap between two calls of one connection; default 500 ms (two a second, PADR-022); tests may set 0 */
@@ -83,6 +86,7 @@ export function registerUniteKinds(registry: WorkRegistry, o: UniteKindOptions):
         registry,
         bus: o.bus,
         ...(o.onAttention ? { onAttention: o.onAttention } : {}),
+        ...(o.keys ? { keys: o.keys } : {}),
       }),
     }),
   );

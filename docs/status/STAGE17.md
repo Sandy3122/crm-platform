@@ -492,11 +492,21 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 41. **DONE 2026-12-07: regenerated for engine m8.2 (commit f79b0a1); the clinic review stays owner item 7 in `M8-CLOSE.md`.** Original wording: (2026-12-07, M8 close) **Regenerate `docs/status/SEARCH-VARIANT-SEED.md` before the clinic reviews it:** its header names engine m8.1, but the engine is now m8.2. Recommendation: regenerate first, then the review (owner item 7 in `M8-CLOSE.md`).
 42. **DONE 2026-12-07: `AGENTS.md` now says PADR-090** (PADR-089 was taken by the at-most-once decision). Original wording: (2026-12-07, M6 close) **`AGENTS.md` still says "Next number: PADR-086"**; 086, 087 and 088 are accepted and the next free number is **PADR-089** (the highest heading in `05f` is PADR-088). Recommendation: let the agent correct that line (`AGENTS.md` is a rule file).
 43. **DECIDED 2026-12-10 (owner: separate "Platform admin" role, variant E2) (`05f` §24, PADR-090 ACCEPTED).** **A standing "Platform admin" for development and test only.** One developer login with a new "Platform admin" system role (its own catalogue of every permission, not a reuse of "Tenant admin") in every local tenant, refused unless `NODE_ENV` is development or test, on an undeliverable `.invalid` address, created only by the local seed. PADR-023 is unchanged: production still has no standing cross-tenant access. Not yet built.
-44. **OPEN 2026-12-10 (independent review before the first `prod` release).** Three go-live items have no milestone or task naming them (none blocks the `prod` marker itself, since that is only a release label, not a deployment):
-    (a) **CRITICAL, name a task now:** `src/modules/integration/unite-sync.ts:385-388` — when a Unite appointment has no matching PIN reference, the sync creates a brand-new Contact from Unite's name and mobile, with no check against the erasure ledger. An erased patient's data can come back on the next sync with no warning. The owner already decided this must be built before the first real tenant (`M3-CLOSE.md` lines 51, 67, item 2); nothing is built and no task owns it.
+44. **OPEN 2026-12-10 (independent review before the first `prod` release).** Four go-live items have no milestone or task naming them (none blocks the `prod` marker itself, since that is only a release label, not a deployment):
+    (a) **CLOSED 2026-12-11** (`docs/build/TASKS-M9-HOTFIX.md`, migration 000051, schema 51, merged to main): an
+    erased patient's phone, reappearing on a Unite appointment with no PIN match, now opens an `erased_patient`
+    attention item instead of recreating the Contact. A composition test proves the worker actually wires the
+    erasure key into the real poll (not just the isolated applier). **Residual, recorded as its own follow-up, not
+    blocking:** the check is phone-fingerprint only — a shared family phone, an empty/changed mobile in Unite, or a
+    PIN reused without a matching fingerprinted phone can still let a returning erased patient be recreated. Unite's
+    real identity key is the PIN, which erasure deletes without fingerprinting. Next step: fingerprint the Unite PIN
+    reference itself in the erasure ledger.
     (b) the production secret store (M4-CLOSE.md gap 2, AWS Secrets Manager go-live item).
-    (c) `CRM_HTTP_TRUST_PROXY_HOPS` defaults to 0 (`src/platform/config/index.ts:201`; M5-CLOSE.md gap 13).
-    Recommendation: open a task for (a) immediately (independent of any milestone's build order), and fold (b) and (c) into the go-live checklist before any AWS deployment. Also: `PROOFS.md:14` still shows A4 as plain PARTIAL though `STAGE17.md:467` already moved its gaps to M9 — cosmetic, fix at the next `/sync-knowledge`.
+    (c) `CRM_HTTP_TRUST_PROXY_HOPS` defaults to 0 (`src/platform/config/index.ts:201`; M5-CLOSE.md gap 13). **Partly
+    closed by M9-09 (2026-12-11):** the API now refuses to start in production if this is left unset; it does not
+    yet refuse an explicit but wrong value (e.g. `0` behind a real load balancer) — still a go-live checklist item.
+    (d) `CRM_ERASURE_FINGERPRINT_KEY` must be set for the worker (`src/platform/config/index.ts:194`; `docs/build/TASKS-M9-HOTFIX.md` owner decision 1). Without it, the Unite sync skips the erasure check (fail open) and cannot catch an erased patient returning on an unmatched appointment; the worker logs `unite.erasure_check_disabled` at start. Still open — no startup refusal built for this one, by the hotfix's own owner-approved trade-off (failing closed here would make the worker throw on every unmatched appointment for a tenant with no key).
+    Recommendation: fold (b), (c) and (d) into the go-live checklist before any AWS deployment. Also: `PROOFS.md:14` still shows A4 as plain PARTIAL though `STAGE17.md:467` already moved its gaps to M9 — cosmetic, fix at the next `/sync-knowledge`.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first

@@ -1,0 +1,184 @@
+// Pre-M9 hotfix (docs/build/TASKS-M9-HOTFIX.md), isolation-audit finding M1: the WORKER's own composition hands the
+// configured erasure fingerprint key through `registerUniteKinds` to the Unite sync applier. test/unite-sync.test.ts
+// builds the applier by hand with `keys`, which proves the erasure check but not the wiring; this test boots
+// `composeWorkerRuntime` (as worker.ts builds it) with `CRM_ERASURE_FINGERPRINT_KEY` set, runs a real poll through the
+// kind the worker registered, and asks what the database holds afterwards.
+//
+// What it proves: an unmatched appointment (no PIN match) whose phone is in the tenant's erasure ledger raises an
+// `erased_patient` attention item and creates no Contact, booking or link; in the same poll an appointment with a phone
+// nobody erased arrives normally (so the poll really ran: the test cannot pass by seeing nothing).
+// What it does not prove: the no-key behaviour of the worker (it logs a warning and skips the check), and the API
+// process composition (it does not run the poll). Only Unite is simulated: a local HTTP server in front of the
+// simulator, because the worker has no fetch hook for Unite. Synthetic data only; no live endpoint.
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { composeWorkerRuntime } from '../src/app/worker.ts';
+import { bindLocation, createConnection } from '../src/modules/integration/connections.ts';
+import { TestClock } from '../src/platform/clock/index.ts';
+import { loadConfig } from '../src/platform/config/index.ts';
+import { sql } from '../src/platform/db/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger } from '../src/platform/log/index.ts';
+import { fingerprintKeys, isErasedValue, recordErasure } from '../src/platform/retention/index.ts';
+import type { Runtime } from '../src/platform/runtime/index.ts';
+import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
+import { type UniteAppointment, UniteSimulator } from '../src/platform/unite/index.ts';
+import { WorkerPool } from '../src/platform/work/index.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { fakeUnite } from './support/fake-unite.ts';
+
+const ROOT_KEY = Buffer.alloc(32, 11);
+const ERASED_PHONE = '+971500009101';
+const OTHER_PHONE = '+971500009102';
+const MIN = 60_000;
+const clock = new TestClock('2026-06-02T06:00:00Z'); // 10:00 on 2 June in Dubai
+
+let t: TestDb;
+let server: Server;
+let worker: Runtime;
+let tenantId = '';
+let locationId = '';
+
+const appt = (id: string, phone: string, over: Partial<UniteAppointment> = {}): UniteAppointment => ({
+  AppointmentId: id,
+  ClinicId: 'C-1',
+  DoctorId: 'D-1',
+  PatientPIN: `P-${id}`,
+  PatientName: `Patient ${id}`,
+  PatientMobile: phone,
+  StartTime: '2026-06-02 11:00',
+  EndTime: '2026-06-02 11:30',
+  StatusCode: 'AAC',
+  VisitType: 'Check-up',
+  ...over,
+});
+
+beforeAll(async () => {
+  t = await createTestDb({ appPoolSize: 8 });
+  // Unite: the simulator behind the fake's wire format, served over a local socket for the worker's real fetch
+  const sim = new UniteSimulator();
+  const fake = fakeUnite(sim);
+  sim.seedClinics([{ ClinicId: 'C-1', Name: 'Clinic One' }]);
+  sim.seedDoctors([{ DoctorId: 'D-1', ClinicId: 'C-1', Name: 'Dr One' }]);
+  sim.seed('C-1', [
+    appt('Wired-Erased', ERASED_PHONE, { PatientName: 'Returning Erased' }),
+    appt('Wired-Control', OTHER_PHONE, {
+      PatientName: 'Returning Control',
+      StartTime: '2026-06-02 12:00',
+      EndTime: '2026-06-02 12:30',
+    }),
+  ]);
+  server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', async () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      const r = await fake.fetch(`http://127.0.0.1${req.url ?? '/'}`, {
+        method: req.method ?? 'GET',
+        headers: req.headers as Record<string, string>,
+        ...(body ? { body } : {}),
+      });
+      res.writeHead(r.status, { 'content-type': 'application/json' });
+      res.end(await r.text());
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const unite = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // the worker, exactly as worker.ts builds it, with the erasure root key and the Unite host in its configuration
+  const config = loadConfig({
+    ...process.env,
+    CRM_HTTP_PORT: '0',
+    CRM_ERASURE_FINGERPRINT_KEY: ROOT_KEY.toString('base64'),
+    UNITE_SANDBOX_URL: unite,
+  } as NodeJS.ProcessEnv);
+  expect(config.retention.fingerprintRootKey).toBeDefined(); // the fixture: the key really is configured
+  const secrets = new InMemorySecretStore();
+  const logger = createLogger({ clock, destination: { write: () => true } as never });
+  worker = composeWorkerRuntime({ config, db: t.db, clock, logger, secrets });
+
+  const A = await makeTenant(t.db, 'Unite Wiring', 'AE');
+  tenantId = A.tenantId;
+  locationId = A.locationIds[0] as string;
+  const ref = await secrets.put(
+    'unite_connection',
+    JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+  );
+  await t.db.withTenant(tenantId, async (tx) => {
+    const c = {
+      tx,
+      clock,
+      registry: worker.registry,
+      actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+      origin: 'user' as const,
+    };
+    const conn = await createConnection(c, { name: 'Wiring', environment: 'sandbox', credentialRef: ref });
+    await bindLocation(c, conn.id, { locationId, externalClinicId: 'C-1' });
+    // a person erased earlier: the ledger holds the fingerprint of this phone (derived from the same root key)
+    await recordErasure({ tx, clock, actor: c.actor }, fingerprintKeys(ROOT_KEY), {
+      entityType: 'contact',
+      recordId: uuidv7(),
+      phones: [ERASED_PHONE],
+    });
+  });
+}, 120_000);
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+  await t?.dispose();
+});
+
+const count = (table: string, where = sql`true`) =>
+  t.db.withTenant(tenantId, async ({ db }) =>
+    Number(
+      (await sql<{ n: number }>`select count(*)::int as n from ${sql.raw(table)} where ${where}`.execute(db))
+        .rows[0]?.n,
+    ),
+  );
+
+describe('the worker composition wires the erasure key to the Unite sync', () => {
+  it('a poll run by the registered kind raises erased_patient for an erased phone and creates no Contact, while another phone arrives', async () => {
+    // the fixture: the ledger answers for this phone in this tenant and not for the other (a red below is the wiring's)
+    const keys = fingerprintKeys(ROOT_KEY);
+    expect(await t.db.withTenant(tenantId, (tx) => isErasedValue(tx, keys, 'phone', ERASED_PHONE))).toBe(
+      true,
+    );
+    expect(await t.db.withTenant(tenantId, (tx) => isErasedValue(tx, keys, 'phone', OTHER_PHONE))).toBe(
+      false,
+    );
+
+    const pools = (['a', 'b'] as const).map(
+      (pool) =>
+        new WorkerPool(t.db, worker.registry, clock, { pool, workerId: `wired-${pool}`, concurrency: 1 }),
+    );
+    for (let step = 0; step < 4; step++) {
+      clock.advance(5 * MIN);
+      for (let i = 0; i < 400; i++) {
+        let ran = 0;
+        for (const p of pools) ran += (await p.runOnce()).length;
+        if (ran === 0) break;
+      }
+    }
+
+    // the poll really ran through the worker's kind: the appointment with a phone nobody erased arrived as data
+    expect(await count('platform.booking_external_link', sql`appointment_id = 'Wired-Control'`)).toBe(1);
+    expect(await count('contact.contact', sql`name = 'Returning Control' and status = 'active'`)).toBe(1);
+    // the erased phone: held for a person, nothing created
+    const items = await t.db.withTenant(
+      tenantId,
+      async ({ db }) =>
+        (
+          await sql<{ kind: string; appointment_id: string }>`
+          select kind, appointment_id from platform.sync_attention_item order by created_at`.execute(db)
+        ).rows,
+    );
+    expect(items.filter((i) => i.kind === 'erased_patient').map((i) => i.appointment_id)).toEqual([
+      'Wired-Erased',
+    ]);
+    expect(await count('contact.contact', sql`name = 'Returning Erased'`)).toBe(0);
+    expect(await count('contact.external_ref', sql`value = 'P-Wired-Erased'`)).toBe(0);
+    expect(await count('contact.contact_point', sql`value = ${ERASED_PHONE}`)).toBe(0);
+    expect(await count('platform.booking_external_link', sql`appointment_id = 'Wired-Erased'`)).toBe(0);
+  }, 120_000);
+});

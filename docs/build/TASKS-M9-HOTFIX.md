@@ -78,8 +78,47 @@ Unite sync is an importer too (PADR-046) and currently does not ask. This is the
 
 ## Scope note
 
-This task does **not** touch `migrations/current.sql`, does **not** add a new table, and does **not** change the API
-contract — it is a behavior fix inside one existing module, reusing an existing cross-tenant-safe helper
-(`isErasedValue`). No `/new-tenant-table`, no migration-reviewer, no `db:commit` needed. `isolation-auditor` should
-still review it once, since it touches `src/modules/integration` tenant data access, per AGENTS.md's "after any
-change to... work kinds, routes or tenant data access."
+Corrected during the build (2026-12-11). The first draft said "no migration, no API change". That was wrong. Every
+attention item is stored as a row in `platform.sync_attention_item`, and the `kind` column has a fixed CHECK list from
+committed migration 000035. The attention-kind type in `src/platform/db/schema.ts` mirrors that list. So
+`erased_patient` could not be stored: the first try failed typecheck and hit `sync_attention_item_kind_check` at run
+time. Raising the item only through `onAttention` would have dropped it silently, because production never sets that
+callback. The fix therefore needs:
+
+- **Migration (expand only):** `migrations/current.sql` drops `sync_attention_item_kind_check` and adds it back with
+  `erased_patient`. No new table, no new policy. It needs `migration-reviewer`, then the **owner's** `npm run db:commit`
+  before the merge.
+- **API contract:** `erased_patient` is added to `UniteAttentionKind` in `api/openapi.yaml`, with the two generated
+  type files regenerated, and to `ATTENTION_KINDS` in `src/modules/integration/routes.ts`. The local oasdiff run
+  reports 2 ERR `response-property-enum-value-added` (`GET /v1/integrations/unite/attention` and
+  `POST /v1/integrations/unite/attention/{id}/resolve`). The fix is the same as M2-08's widened enum: two lines in
+  `api/oasdiff-ignore.txt`, which need the **owner's approval** (it is a release-gate file).
+- **Staff UI:** the kind gets its title and sentence in `apps/web/src/screens/settings/attention-words.ts`, and is placed
+  in the "Other" tab in `attention-rules.ts`. Only "Mark as seen" (`dismissed`) fits it.
+- **Wiring:** `src/app/worker.ts` passes the fingerprint keys to `registerUniteKinds`. Only the worker runs polls: "Sync
+  now" only reschedules the poll item. The API's `compose.ts` registers the kinds only to enqueue them, so it needs no
+  keys.
+
+`isolation-auditor` should still review it once, since it touches `src/modules/integration` tenant data access, per
+AGENTS.md's "after any change to... work kinds, routes or tenant data access."
+
+## Status: DONE (2026-12-11)
+
+Built as specced. `isErasedValue` is checked (phone fingerprint, tenant-scoped twice over: a per-tenant HKDF key and
+RLS on `platform.erasure_fingerprint`) before `#contactFor` creates a Contact on the no-PIN-match path; when it
+matches, an `erased_patient` attention item opens instead and nothing is created. Migration committed as 000051
+(schema 51); `api/oasdiff-ignore.txt` widened by 2 lines (owner-approved, same pattern as M2-08). isolation-auditor
+found no isolation defect; the one Medium it asked for before merge — no test proved the worker actually wires a
+configured `FingerprintKeys` into the Unite poll (a future refactor could silently drop it with every existing test
+staying green) — is now closed by `test/unite-erasure-composition.test.ts`, which runs the real worker composition
+end to end against a fake Unite server.
+
+**Not closed, recorded as follow-up (isolation-auditor's Medium M2 — do not mark STAGE17 44(a) fully closed):** the
+check is phone-fingerprint only. A returning erased patient still gets recreated when (a) the phone was shared with
+another Contact at erasure time (fingerprints only "own" points), (b) the Unite record's mobile is empty or
+unparseable, or (c) the patient's mobile changed in Unite. Unite's real identity key is the PIN, and erasure deletes
+the PIN reference without fingerprinting it. Recommended next step: fingerprint the Unite PIN reference (connection +
+clinic + PIN) in the erasure ledger and check it too on the no-match path — its own task, not part of this hotfix.
+
+Also recorded, Low, not blocking: a dismissed `erased_patient` item reopens on every poll while the appointment
+stays unmatched (same existing behavior as `no_pin`/`bad_time` — not new, not regressed).
