@@ -247,6 +247,7 @@ export const NAV: NavItem[] = [
             m('nav.customFields', 'Custom fields'),
             'custom_fields.manage',
           ),
+          page('products', 'products', m('nav.products', 'Products'), 'deals.manage'),
         ],
       },
       {
