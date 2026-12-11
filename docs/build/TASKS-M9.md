@@ -277,10 +277,16 @@ found the RLS policy runs before the unique index, so a cross-tenant SKU-probe i
 tests, 0 failures. PR #177.
 
 ## M9-11 Product CRUD and optional Deal line-item reference
-Depends on: M9-10 · Migration: no · Decisions: owner decision 6
-Steps: create/read/update/deactivate routes for products (staff permission on the owning module); a Deal's existing
-line-item shape gains an optional `product_id` reference (additive field, no breaking change); referencing a
-deactivated or another tenant's product is refused.
+Depends on: M9-10 · Migration: yes (corrected 2026-12-11 — see note) · Decisions: owner decision 6
+Steps: create/read/update/deactivate routes for products (staff permission on the owning module); `deal.deal` gains
+an optional `product_id` reference (additive column, no breaking change to the API); referencing a deactivated or
+another tenant's product is refused.
+
+**Correction (2026-12-11):** the task text's "Migration: no" is wrong — adding `deal.deal.product_id` is a schema
+change, and deactivating a product needs a column-level UPDATE grant on `deal.product` (M9-10 granted select+insert
+only). Also "a Deal's existing line-item shape" never existed as a built concept (`deal.deal` only ever carried one
+flat `amount_minor`/`currency` pair, confirmed when M9-10 was researched) — the owner's actual decision is a single
+optional `product_id` column directly on `deal.deal`, not a new line-item table.
 - [ ] A product can be created, listed and deactivated; a deactivated product cannot be newly referenced by a line
   item (existing references are untouched — history is not rewritten).
 - [ ] A line item can reference no product (free-text line, unchanged behaviour) or a product of the caller's own
