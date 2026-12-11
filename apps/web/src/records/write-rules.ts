@@ -102,11 +102,13 @@ export const dotted = (field: string): string => field.replaceAll('/', '.');
 export function placeFieldErrors(
   fieldErrors: readonly FieldProblem[],
   place: (serverField: string) => string | null,
+  /** a screen's own words for a code (the shared words say "person" for `duplicate`); null for the shared ones */
+  words?: (serverField: string, code: string) => string | null,
 ): { placed: Record<string, string[]>; unplaced: string[] } {
   const placed: Record<string, string[]> = {};
   const unplaced: string[] = [];
   for (const { field, code } of fieldErrors) {
-    const message = fieldMessage(code);
+    const message = words?.(field, code) ?? fieldMessage(code);
     const target = place(field);
     if (target) {
       const list = placed[target] ?? [];

@@ -47,6 +47,13 @@ export interface WriteOptions<B, W> {
    * for a merged record moves it to the survivor, and either would take the sheet (and its message) away.
    */
   deferRefresh?: boolean;
+  /** the screen's own words for a field error code (null for the shared words in api/errors.ts) */
+  fieldWords?: (serverField: string, code: string) => string | null;
+  /**
+   * A refusal the screen answers itself (a question to ask before the action may go on, as the lock-out dialog
+   * does): return true and nothing is shown or counted as a failure, and the lists are not read again.
+   */
+  answers?: (error: ApiError) => boolean;
   /** words of the screen's own for a refusal (it can use the tenant's record words); null for the default */
   messageFor?: (error: ApiError) => string | null;
 }
@@ -84,6 +91,13 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
   );
 
   const fail = (error: unknown) => {
+    if (error instanceof ApiError && latest.current.answers?.(error)) {
+      // the screen asks its own question: no message, no failure counted, nothing read again
+      setNotice(null);
+      setLocked(false);
+      setMergedInto(null);
+      return;
+    }
     setFailures((n) => n + 1);
     setNotice(null);
     setLocked(false);
@@ -102,7 +116,11 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
       else void refresh();
     }
     if (error.fieldErrors.length > 0) {
-      const { placed, unplaced } = placeFieldErrors(error.fieldErrors, latest.current.place);
+      const { placed, unplaced } = placeFieldErrors(
+        error.fieldErrors,
+        latest.current.place,
+        latest.current.fieldWords,
+      );
       if (Object.keys(placed).length > 0) {
         errors.applyProblem({ errors: placed }, error.status);
         if (unplaced.length > 0) setNotice(unplaced.join(' '));
