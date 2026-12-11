@@ -141,6 +141,9 @@ close files) and the milestone releases to `prod`. New owner items: 30 to 35 in 
   Close files: `docs/status/M6-CLOSE.md`, `M7-CLOSE.md`, `M8-CLOSE.md`.
 - **Releases: the owner decided on 2026-12-07 to hold `prod`.** No `prod` branch and no release tags until M1's A2
   and A11 decisions are settled.
+- **Hold lifted 2026-12-10/11 (owner): the A2 and A11 decisions are settled** (A2: item 39, owner decided A2 blocks
+  go-live, recorded; A11 gaps already moved to M9 per the note at line ~467). `prod` and release tags for M1-M8 may
+  now be created. This does not waive item 44's independent-review findings, which are tracked separately.
 - New owner items: 36 to 42 in the owner-decision list below.
 - The "Active task file" paragraph below is history: M6-02's permission half, which it calls not built, was built
   on 2026-12-04 and M6-02 is done.
@@ -472,6 +475,18 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
 36. **DECIDED 2026-12-07 (owner: "take the recommended decision"): accepted as built (`05f` §19.1 note on point 3c).** Original wording: (2026-12-07, M7 close) **PADR-085 point 3c:** it asked for its own `report_timeout` problem code and a log line when a breakdown read stops at 10 s. Built: the generic 503 `database_unavailable` with `Retry-After`, no log line. Decide before `release/M7`. Recommendation: accept as built (the caller gets the same answer, and a new code trips the `oasdiff` gate), or build it.
 37. **DECIDED 2026-12-07 (owner: "take the recommended decision"): yes, weekly: work kind `reporting.weekly_full_rebuild`, Sunday 01:00 UTC per tenant; DONE, merged as PR #159 (isolation audit: no high or medium).** Original wording: (2026-12-07, M7 close, MEDIUM) **A periodic full-rebuild trigger for reports (A6 gap (e)):** the nightly repair covers only the last 3 months (`src/platform/reporting/engine.ts:28`, 289-292), so a change to an older month needs a manual `all` rebuild. Recommendation: schedule a full rebuild per tenant at a quiet time (for example weekly).
 38. **DECIDED 2026-12-07 (owner: "take the recommended decision"): M9.** The at-most-once part of gap (g) is closed by PADR-089 (`05f` §23). Original wording: (2026-12-07, M6 close) **Name a milestone for A4 gaps (a), (g) and (i)** (date-field and attendee-status anchors, "time relative to a date field", the fast-path exit on a new booking, the "only when field X changed" filter; the at-most-once decision; a staff-confirmed `rebooked` for one seat of a group session and a reason on a Unite-cancelled seat). Until then A4 stays plain PARTIAL. Recommendation: name one.
+    M9 progress (2026-12-11): M9-07 (IP allow-list migration and validated-settings module, merged to main) and
+    M9-08 (enforcement on authenticated requests, merged to main, PR #171) both done. M9-09 (IP Restrictions
+    settings screen, PR #173) done, including a management API that M9-08 didn't build and an audited ops recovery
+    tool (`npm run ops:clear-ip-allowlist`, docs/runbooks/ip-allowlist-lockout.md) for the self-lockout case an
+    independent-reviewer found — see `docs/build/TASKS-M9.md` M9-09 for the full story. Migration committed and
+    merged to main (000050, PR #174): `platform.tenant_ip_allowlist`, schema 50, the M9-09 `grant delete`, and a
+    `lock_timeout` guard. `current.sql` is empty on main again. `SUPPORTED_SCHEMA.min` is 50 — since M9-08, every
+    authenticated `/v1` request reads `platform.tenant_ip_allowlist`, so a database on schema 49 would 500 on every
+    authenticated request; this no longer applies now that 000050 is committed and `npm run db:watch` applies it.
+    Production go-live note: `CRM_HTTP_TRUST_PROXY_HOPS` must be set explicitly (M9-09 added a startup refusal for
+    an unset value) to the real number of trusted proxies before any tenant turns this feature on. See
+    `docs/build/TASKS-M9.md` M9-07, M9-08, M9-09.
 39. **DECIDED 2026-12-07 (owner: "take the recommended decision"): yes, A2 blocks go-live** (recorded in `05f` §8.1 Risks). Original wording: (2026-12-07, PADR-074 amendment 1) **Should A2 block go-live if no result-handing kind exists by then?** Recommendation: yes (PADR-073 point 7 already blocks go-live on an open proof); decide it on the record when go-live is planned.
 40. **DONE 2026-12-07: heading corrected to ACCEPTED 2026-11-30.** Original wording: (2026-12-07, M7 close, low) **The PADR-085 heading** (`05f` §19, line 1827) still says PROPOSED while its status line says ACCEPTED 2026-11-30. Recommendation: let the agent correct the heading.
 41. **DONE 2026-12-07: regenerated for engine m8.2 (commit f79b0a1); the clinic review stays owner item 7 in `M8-CLOSE.md`.** Original wording: (2026-12-07, M8 close) **Regenerate `docs/status/SEARCH-VARIANT-SEED.md` before the clinic reviews it:** its header names engine m8.1, but the engine is now m8.2. Recommendation: regenerate first, then the review (owner item 7 in `M8-CLOSE.md`).

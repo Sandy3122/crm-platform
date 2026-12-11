@@ -13,7 +13,7 @@ import {
 } from 'react-aria-components';
 import { useNavigate } from 'react-router';
 import { logout } from '@/api/auth';
-import { ApiError } from '@/api/errors';
+import { ApiError, isForbidden } from '@/api/errors';
 import { Icon } from '@/components/ui/icon';
 import { Kbd } from '@/components/ui/kbd';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
@@ -85,7 +85,7 @@ function LocationsInfo() {
   const single = rows.length === 1 ? rows[0] : undefined;
   const current = rows.length > 1 ? (rows.find((l) => l.id === chosenId) ?? undefined) : single;
   const label = current?.name ?? t('topbar.locations.button', 'Locations');
-  const refused = locations.error instanceof ApiError && locations.error.status === 403;
+  const refused = locations.error instanceof ApiError && isForbidden(locations.error);
   const status = 'px-2 py-1.5 text-[length:var(--text-sm)] text-[var(--color-muted)]';
   return (
     <DialogTrigger>

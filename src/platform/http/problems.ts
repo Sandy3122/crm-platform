@@ -13,6 +13,8 @@ export const PROBLEMS = {
   forbidden: { status: 403, title: 'Forbidden' },
   tenant_suspended: { status: 403, title: 'Tenant suspended' },
   csrf_token_invalid: { status: 403, title: 'CSRF token missing or wrong' },
+  ip_not_allowed: { status: 403, title: 'Request address is not on the tenant allow-list' },
+  ip_lockout: { status: 409, title: 'The change would block your own address; confirm it to go ahead' },
   field_owned_by_external_system: { status: 422, title: 'Field owned by an external system' },
   plan_limit_reached: { status: 403, title: 'Plan limit reached' },
   field_not_permitted: { status: 403, title: 'Field not permitted' },

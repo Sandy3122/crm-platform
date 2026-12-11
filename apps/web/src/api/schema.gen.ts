@@ -2194,6 +2194,50 @@ export interface paths {
         patch: operations["updateCustomFieldDefinition"];
         trace?: never;
     };
+    "/v1/security/ip-allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tenant's IP allow-list
+         * @description Needs `security.manage`. Every entry of the tenant's list, ordered by block. An empty `data` means the tenant is unrestricted. `caller_ip` is the caller's own address as the API sees it (the address the allow-list is checked against), so a client can warn before a change that would block it. The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["listIpAllowlist"];
+        put?: never;
+        /**
+         * Add one CIDR block to the tenant's IP allow-list
+         * @description Needs `security.manage`. The block is stored in canonical form (`192.0.2.0/24`, `2001:db8::/32`). A malformed block answers 400 `bad_request` with errors[] field `cidr` code `invalid`; an address with bits beyond the prefix (`192.0.2.5/24`) code `host_bits_set`; a block already listed code `duplicate`; a list of 100 entries code `too_many_entries`; a blank label field `label` code `invalid`. A change that would leave the caller's own address outside the resulting list answers 409 `ip_lockout` and stores nothing, unless the body has `acknowledge_lockout: true` (only the boolean true counts).
+         */
+        post: operations["addIpAllowlistEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/security/ip-allowlist/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one entry from the tenant's IP allow-list
+         * @description Needs `security.manage` (checked before the entry is looked up). Another tenant's entry, an unknown and a malformed id all answer the same 404. A removal that would leave the caller's own address outside a list that still has entries answers 409 `ip_lockout` and removes nothing, unless the query has `acknowledge_lockout=true`. Removing the last entry makes the tenant unrestricted, so it never needs the acknowledgement.
+         */
+        delete: operations["removeIpAllowlistEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -4528,6 +4572,26 @@ export interface components {
             retire_option_ids?: string[];
             /** @enum {string} */
             status?: "archived";
+        };
+        IpAllowlistEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @description An IPv4 or IPv6 CIDR block in canonical form, for example 192.0.2.0/24. */
+            cidr: string;
+            label: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        IpAllowlist: {
+            data: components["schemas"]["IpAllowlistEntry"][];
+            /** @description The caller's own address, as the allow-list check sees it. */
+            caller_ip: string;
+        };
+        IpAllowlistEntryCreate: {
+            cidr: string;
+            label?: string | null;
+            /** @description Must be true to store a block that leaves the caller's own address outside the list. */
+            acknowledge_lockout?: boolean;
         };
         InviteAcceptRequest: {
             token: string;
@@ -11701,6 +11765,101 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listIpAllowlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list and the caller's own address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpAllowlist"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    addIpAllowlistEntry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IpAllowlistEntryCreate"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpAllowlistEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeIpAllowlistEntry: {
+        parameters: {
+            query?: {
+                acknowledge_lockout?: "true" | "false";
+            };
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

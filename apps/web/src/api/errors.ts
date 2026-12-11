@@ -54,6 +54,18 @@ export class ApiError extends Error {
   }
 }
 
+/** 403 `ip_not_allowed` (M9-08): the workspace limits access to listed addresses and this one is not on the list. */
+export const isIpBlocked = (e: { status: number; code?: string | null }): boolean =>
+  e.status === 403 && e.code === 'ip_not_allowed';
+
+/**
+ * A 403 that is about a permission. Screens word "you do not have permission" only when this is true: an address
+ * refusal is also a 403, but sending the person to their role would be the wrong advice (the default words of
+ * `problemMessage` say what to do).
+ */
+export const isForbidden = (e: { status: number; code?: string | null }): boolean =>
+  e.status === 403 && e.code !== 'ip_not_allowed';
+
 type ProblemBody = { code?: unknown; title?: unknown; errors?: unknown; merged_into?: unknown };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -205,6 +217,11 @@ export function problemMessage(e: ApiError): string {
         : t('api.problem.rateLimited', 'Too many requests. Try again in a moment.');
     case 'forbidden':
       return t('api.problem.forbidden', 'You do not have permission to do this.');
+    case 'ip_not_allowed':
+      return t(
+        'api.problem.ipNotAllowed',
+        'Your address is not on this workspace’s allowed list. Sign in from an allowed address or ask an administrator.',
+      );
     case 'tenant_suspended':
       return t('api.problem.suspended', 'This organisation’s account is suspended.');
     case 'not_found':

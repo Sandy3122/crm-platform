@@ -8,7 +8,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['release-*']
+    tags: ['release/*']
   schedule:
     - cron: '0 2 * * *' # nightly browser gate (a11y, contrast, keyboard, network, rtl), UTC
   workflow_dispatch: {} # run the browser gate on demand (e.g. before a release)

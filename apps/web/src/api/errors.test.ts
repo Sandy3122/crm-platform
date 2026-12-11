@@ -3,7 +3,7 @@
 // Plain node: relative imports only.
 import { i18n } from '@lingui/core';
 import { describe, expect, it } from 'vitest';
-import { ApiError, apiErrorFrom, fieldMessage, problemMessage } from './errors';
+import { ApiError, apiErrorFrom, fieldMessage, isForbidden, isIpBlocked, problemMessage } from './errors';
 
 i18n.loadAndActivate({ locale: 'en', messages: {} });
 
@@ -243,5 +243,15 @@ describe('bookings: the codes a move meets (M2-11)', () => {
     expect(problemMessage(problem(400, 'overbooked_cannot_move'))).toBe(
       fieldMessage('overbooked_cannot_move'),
     );
+  });
+
+  it('an address refusal is a 403 that is never worded as a missing permission', () => {
+    const ip = problem(403, 'ip_not_allowed');
+    expect(isIpBlocked(ip)).toBe(true);
+    expect(isForbidden(ip)).toBe(false);
+    expect(isForbidden(problem(403, 'forbidden'))).toBe(true);
+    expect(isIpBlocked(problem(403, 'forbidden'))).toBe(false);
+    // the words screens fall back to name the address, not the role
+    expect(problemMessage(ip)).toMatch(/address is not on this workspace/i);
   });
 });

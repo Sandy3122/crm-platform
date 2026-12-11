@@ -91,7 +91,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14 and 2026-12-07): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07 and M9-09): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -107,6 +107,15 @@ motion. No entrance animations, parallax or decorative motion.
   - archive a custom field (it cannot be turned back on; the main button is the red one);
   - remove a lead-form mapping, remove a Facebook Page, delete a saved view (each the red button);
   - deactivate a team member (access ends at their next request; the red button);
+  - change the IP restrictions in a way that could cut people off (M9-09; owner decision 2026-12-11): the main button is
+    the red one. It asks in three cases. (1) Adding the first range: the workspace goes from open to restricted, so
+    everyone outside the range loses access. (2) Removing a range while others remain: the people it covered lose
+    access at their next request ("People signing in from {cidr} lose access at their next request"). Both ask before
+    anything is sent, because the screen knows the list. (3) The change would leave the caller's own address outside
+    the list: the server decides (409 `ip_lockout`), the screen asks (naming the caller's address) and, on confirming,
+    sends the same request again with `acknowledge_lockout`. It also catches this if the list on screen was stale.
+    Adding to a list that already has ranges and removing the last range only loosen or add access, so they do not
+    ask for the first two reasons;
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many

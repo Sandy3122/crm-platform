@@ -2,7 +2,7 @@
 // SIGINT (rolling deploys send SIGTERM).
 
 import { systemClock } from '../platform/clock/index.ts';
-import { loadConfig } from '../platform/config/index.ts';
+import { assertApiProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
 import { createLogger } from '../platform/log/index.ts';
@@ -13,6 +13,8 @@ import { createDevFileMailer } from './dev-mail.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
+// fail at start, not silently per request: an unset proxy-hop count breaks the IP allow-list for every caller
+assertApiProductionConfig();
 const logger = createLogger({ clock: systemClock });
 const log = logger.with({ tenantId: 'platform', correlationId: 'api-process' });
 const db = new Database(config.db);

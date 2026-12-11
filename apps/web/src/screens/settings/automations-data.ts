@@ -7,7 +7,7 @@
 // no version header on these routes); each submit carries one Idempotency-Key, so a double click is one change.
 import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
-import type { ApiError } from '@/api/errors';
+import { type ApiError, isForbidden } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { useCursorList } from '@/records/hooks';
 import { t } from '@/records/t';
@@ -121,7 +121,8 @@ export function useContactTagList() {
 
 /** The words of a refusal the shared ones do not cover; null means the shared words are right. */
 export function refusalWords(error: ApiError): string | null {
-  if (error.status === 403) {
+  // an address refusal (403 ip_not_allowed) is not a permission: null leaves it to the shared words
+  if (isForbidden(error)) {
     return t(
       'automations.error.notPermitted',
       'You do not have permission to do this. Publishing also needs every permission the automation’s own steps need.',
