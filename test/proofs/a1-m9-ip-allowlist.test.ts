@@ -62,7 +62,7 @@ describe(`A1 coverage: ${TABLE}`, () => {
     });
   });
 
-  it('the application may select and insert only: no UPDATE, DELETE or TRUNCATE', async () => {
+  it('the application may select, insert and delete only: no UPDATE or TRUNCATE', async () => {
     const root = await t.raw('postgres');
     const r = await root.query(
       `select has_table_privilege('crm_app', $1, 'SELECT') as sel,
@@ -72,7 +72,7 @@ describe(`A1 coverage: ${TABLE}`, () => {
               has_table_privilege('crm_app', $1, 'TRUNCATE') as trunc`,
       [TABLE],
     );
-    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: false, trunc: false });
+    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: true, trunc: false });
   });
 
   it('each tenant sees its own rows only', async () => {
@@ -94,11 +94,11 @@ describe(`A1 coverage: ${TABLE}`, () => {
         sql`update platform.tenant_ip_allowlist set label = 'Taken' where tenant_id = ${A}`.execute(tx.db),
       ),
     ).rejects.toThrow(/permission denied/);
-    await expect(
-      t.db.withTenant(B, (tx) =>
-        sql`delete from platform.tenant_ip_allowlist where tenant_id = ${A}`.execute(tx.db),
-      ),
-    ).rejects.toThrow(/permission denied/);
+    // DELETE is granted (M9-09), so the guard is row-level security: B's delete matches no row of A's.
+    const del = await t.db.withTenant(B, (tx) =>
+      sql`delete from platform.tenant_ip_allowlist where tenant_id = ${A}`.execute(tx.db),
+    );
+    expect(Number(del.numAffectedRows ?? 0)).toBe(0);
     expect(await rowsOf(A)).toEqual([{ tenant_id: A, cidr: '192.0.2.0/24' }]);
   });
 
