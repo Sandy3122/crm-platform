@@ -2,7 +2,7 @@
 // docs/runbooks/ip-allowlist-lockout.md). Not an HTTP route; run on an operations host with the API's database settings.
 //
 //   npm run ops:clear-ip-allowlist -- --tenant <tenant uuid> --operator <your handle> --ticket <ticket ref>
-//       shows how many entries the tenant has; changes nothing
+//       shows the tenant's name and state and how many entries it has; changes nothing
 //   npm run ops:clear-ip-allowlist -- --tenant <tenant uuid> --operator <your handle> --ticket <ticket ref> --yes
 //       deletes them all in the tenant's own transaction and writes one audit row (operator, ticket, count)
 //
@@ -59,13 +59,14 @@ try {
     console.error(`No tenant ${args.tenant}. Nothing changed.`);
     process.exitCode = 1;
   } else if (!args.yes) {
+    // the name is for this console only (check it is the clinic on the ticket); it is not in the audit row
     console.log(
-      `Tenant ${args.tenant} has ${result.entries} IP allow-list entr${result.entries === 1 ? 'y' : 'ies'}. Nothing changed.`,
+      `Tenant ${args.tenant} (${JSON.stringify(result.name)}, ${result.state}) has ${result.entries} IP allow-list entr${result.entries === 1 ? 'y' : 'ies'}. Nothing changed.`,
     );
-    console.log('Run the same command again with --yes to remove them all.');
+    console.log('Check the name is the clinic on the ticket, then run the same command again with --yes.');
   } else {
     console.log(
-      `Removed ${result.removed} IP allow-list entr${result.removed === 1 ? 'y' : 'ies'} from tenant ${args.tenant}. The tenant is unrestricted now.`,
+      `Removed ${result.removed} IP allow-list entr${result.removed === 1 ? 'y' : 'ies'} from tenant ${args.tenant} (${JSON.stringify(result.name)}, ${result.state}). The tenant is unrestricted now.`,
     );
     console.log(
       `Audit row: action security.ip_allowlist.cleared_by_operator, correlation id ${correlationId}`,

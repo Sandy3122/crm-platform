@@ -5,7 +5,8 @@
 // (runbook: docs/runbooks/ip-allowlist-lockout.md).
 // Runs inside that tenant's own transaction (row level security keeps every other tenant's rows out of reach) and
 // writes one audit row in the same transaction: who (the operator's handle), why (the ticket), how many entries went.
-// No address is read, logged or audited.
+// No address is read, logged or audited. The tenant's name and state come back for the operator's own console only, so
+// a mistyped id shows up as the wrong clinic before `--yes`; they are never logged or audited.
 import { audit } from '../audit/index.ts';
 import type { Database } from '../db/index.ts';
 
@@ -24,7 +25,7 @@ export interface ClearIpAllowlistInput {
 
 export type ClearIpAllowlistResult =
   | { tenantFound: false }
-  | { tenantFound: true; entries: number; removed: number };
+  | { tenantFound: true; name: string; state: string; entries: number; removed: number };
 
 export class ClearIpAllowlistInputError extends Error {}
 
@@ -39,7 +40,7 @@ export async function clearIpAllowlistAsOperator(
     // the application role sees only the tenant row of its own context: no row = no such tenant
     const tenant = await tx.db
       .selectFrom('platform.tenant')
-      .select('id')
+      .select(['name', 'state'])
       .where('id', '=', tx.tenantId)
       .executeTakeFirst();
     if (!tenant) return { tenantFound: false };
@@ -49,7 +50,8 @@ export async function clearIpAllowlistAsOperator(
       .where('tenant_id', '=', tx.tenantId)
       .executeTakeFirstOrThrow();
     const entries = Number(before.n);
-    if (input.dryRun) return { tenantFound: true, entries, removed: 0 };
+    const found = { tenantFound: true as const, name: tenant.name, state: tenant.state };
+    if (input.dryRun) return { ...found, entries, removed: 0 };
     const deleted = await tx.db
       .deleteFrom('platform.tenant_ip_allowlist')
       .where('tenant_id', '=', tx.tenantId)
@@ -64,6 +66,6 @@ export async function clearIpAllowlistAsOperator(
       correlationId: input.correlationId,
       data: { entries_removed: removed, operator: input.operator, ticket: input.ticket },
     });
-    return { tenantFound: true, entries, removed };
+    return { ...found, entries, removed };
   });
 }

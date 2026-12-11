@@ -37,8 +37,11 @@ describe('clearIpAllowlistAsOperator on a real PostgreSQL 18', () => {
   });
 
   it("1. clears the named tenant's list and audits it; a dry run changes nothing", async () => {
+    // the name and state are returned so the operator can see which clinic the id is (never audited, below)
     expect(await clearIpAllowlistAsOperator(t.db, input(a, true))).toEqual({
       tenantFound: true,
+      name: 'Recovery Tenant A',
+      state: 'active',
       entries: 2,
       removed: 0,
     });
@@ -47,6 +50,8 @@ describe('clearIpAllowlistAsOperator on a real PostgreSQL 18', () => {
     const run = input(a);
     expect(await clearIpAllowlistAsOperator(t.db, run)).toEqual({
       tenantFound: true,
+      name: 'Recovery Tenant A',
+      state: 'active',
       entries: 2,
       removed: 2,
     });
