@@ -210,7 +210,7 @@ Built as: a new management API (M9-09's own scope gap, not a separate task — M
 enforcement) at `GET/POST/DELETE /v1/security/ip-allowlist`, permission `security.manage` registered in the
 platform catalogue, new 409 Problem code `ip_lockout`. Needed one small migration addition on top of M9-07's table:
 `grant delete on platform.tenant_ip_allowlist to crm_app;` plus a `lock_timeout` guard, both reviewed clean by
-migration-reviewer (COMMIT verdict) — still only drafted in `current.sql`, pending the owner's `db:commit`.
+migration-reviewer (COMMIT verdict) — committed as migration 000050 and merged to main (PR #174).
 
 Owner decision taken mid-build: confirmation now fires whenever a change could cut off OTHER staff, not just the
 caller — adding the very first range (0→1, previously unrestricted) or removing a range while others remain
