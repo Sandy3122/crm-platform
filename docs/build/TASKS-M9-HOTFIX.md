@@ -101,3 +101,24 @@ callback. The fix therefore needs:
 
 `isolation-auditor` should still review it once, since it touches `src/modules/integration` tenant data access, per
 AGENTS.md's "after any change to... work kinds, routes or tenant data access."
+
+## Status: DONE (2026-12-11)
+
+Built as specced. `isErasedValue` is checked (phone fingerprint, tenant-scoped twice over: a per-tenant HKDF key and
+RLS on `platform.erasure_fingerprint`) before `#contactFor` creates a Contact on the no-PIN-match path; when it
+matches, an `erased_patient` attention item opens instead and nothing is created. Migration committed as 000051
+(schema 51); `api/oasdiff-ignore.txt` widened by 2 lines (owner-approved, same pattern as M2-08). isolation-auditor
+found no isolation defect; the one Medium it asked for before merge — no test proved the worker actually wires a
+configured `FingerprintKeys` into the Unite poll (a future refactor could silently drop it with every existing test
+staying green) — is now closed by `test/unite-erasure-composition.test.ts`, which runs the real worker composition
+end to end against a fake Unite server.
+
+**Not closed, recorded as follow-up (isolation-auditor's Medium M2 — do not mark STAGE17 44(a) fully closed):** the
+check is phone-fingerprint only. A returning erased patient still gets recreated when (a) the phone was shared with
+another Contact at erasure time (fingerprints only "own" points), (b) the Unite record's mobile is empty or
+unparseable, or (c) the patient's mobile changed in Unite. Unite's real identity key is the PIN, and erasure deletes
+the PIN reference without fingerprinting it. Recommended next step: fingerprint the Unite PIN reference (connection +
+clinic + PIN) in the erasure ledger and check it too on the no-match path — its own task, not part of this hotfix.
+
+Also recorded, Low, not blocking: a dismissed `erased_patient` item reopens on every poll while the appointment
+stays unmatched (same existing behavior as `no_pin`/`bad_time` — not new, not regressed).
