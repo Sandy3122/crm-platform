@@ -1048,6 +1048,8 @@ export interface BookingAttendeeTable {
   attended_at: Timestamp | null;
   /** M6-04a: why this seat was cancelled; null = not recorded (a Unite cancellation). Only on a cancelled seat. */
   cancel_reason_code: ColumnType<CancelReasonCode | null, CancelReasonCode | null | undefined>;
+  /** M9-04: on a seat that was given up, the seat the same person took instead (same tenant by the composite key) */
+  rebooked_attendee_id: ColumnType<string | null, string | null | undefined>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
 }

@@ -13,7 +13,9 @@
 // M9-11: `min` moves to 53. `createDeal` always writes `product_id`, and the new product routes read
 // `version` unconditionally, so this build fails (42703, unknown column) on schema 51 or 52 — unlike M9-10,
 // where nothing read the new table yet.
-export const SUPPORTED_SCHEMA = { min: 53, latest: 53 } as const;
+// M9-04: both move to 54. The attendee link route writes booking_attendee.rebooked_attendee_id, which schema 53 does
+// not have, so that route would fail (42703) on 53.
+export const SUPPORTED_SCHEMA = { min: 54, latest: 54 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
