@@ -10,8 +10,8 @@
 //   precedent): Deals that already name a product keep it, and Reactivate undoes it. Active products come first.
 // - Writes go through useWrite: one Idempotency-Key per submit, `If-Match` from the row's version on a PATCH.
 import { useQuery } from '@tanstack/react-query';
-import { Package, Pencil, Plus } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { Package, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { type ReactNode, type Ref, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
@@ -22,11 +22,12 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { formatMoney, type MoneyInput, moneyInputValue, parseMoneyInput } from '@/lib/format';
+import { entityLabel } from '@/nav/labels';
 import { isCurrencyCode, normaliseCurrency } from '@/records/currency';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { etagOfVersion } from './choice-rules';
 import { SettingsPage } from './frame';
@@ -123,7 +124,12 @@ export function Component() {
         id: 'name',
         accessorFn: (r) => r.name,
         header: t('settings.products.col.name', 'Name'),
-        cell: ({ row }) => <span className="font-medium text-[var(--color-ink)]">{row.original.name}</span>,
+        // the table cell is nowrap + truncate; a long name wraps here so it cannot push Edit and Deactivate off-screen
+        cell: ({ row }) => (
+          <span className="block min-w-48 max-w-[40ch] whitespace-normal break-words font-medium text-[var(--color-ink)]">
+            {row.original.name}
+          </span>
+        ),
       },
       {
         id: 'sku',
@@ -158,9 +164,13 @@ export function Component() {
     [],
   );
 
+  const deal1 = lower(entityLabel('deal', 'one'));
+  const deals = lower(entityLabel('deal', 'many'));
   const add = t('settings.products.add', 'Add product');
-  const addButton = (
-    <Button onPress={() => setCreating(true)}>
+  // the header button stays once the list has a row, so it is where focus goes after the first product is added
+  const headerAddRef = useRef<HTMLButtonElement>(null);
+  const addButton = (ref?: Ref<HTMLButtonElement>) => (
+    <Button ref={ref} onPress={() => setCreating(true)}>
       <Icon icon={Plus} name="Plus" className="size-4" />
       {add}
     </Button>
@@ -170,11 +180,12 @@ export function Component() {
       title={t('settings.products.title', 'Products')}
       description={t(
         'settings.products.description',
-        'The products and services a deal can name, with a price for each.',
+        'The products and services a {deal} can name, with a price for each.',
+        { deal: deal1 },
       )}
       {...(query.status === 'success' ? { count: rows.length } : {})}
       // no way to add when the list itself was refused or could not be read
-      actions={query.status === 'error' ? undefined : addButton}
+      actions={query.status === 'error' ? undefined : addButton(headerAddRef)}
     >
       <RecordList
         query={query}
@@ -187,9 +198,9 @@ export function Component() {
             title={t('settings.products.empty.title', 'No products yet')}
             description={t(
               'settings.products.empty.description',
-              'Add the first product, then pick it on a deal.',
+              'Add the products and services you offer, with a price for each.',
             )}
-            action={addButton}
+            action={addButton()}
           />
         }
       >
@@ -235,7 +246,8 @@ export function Component() {
         <p className={`${QUIET} mt-3`}>
           {t(
             'settings.products.deactivateHelp',
-            'Deactivating keeps a product on the deals that already use it, but it can no longer be picked on a new one.',
+            'Deactivating keeps a product on the {deals} that already use it, but it can no longer be picked on a new one.',
+            { deals },
           )}
         </p>
       </RecordList>
@@ -254,6 +266,9 @@ export function Component() {
           onSaved={() => {
             setCreating(false);
             toast(t('settings.products.created', 'Product added'));
+            // the empty-state button that opened the sheet is gone once the list has a row, so the sheet has nowhere
+            // to hand focus back to: move it to the header button after the sheet has closed
+            setTimeout(() => headerAddRef.current?.focus(), 0);
           }}
         />
       </FormSheet>
@@ -263,7 +278,8 @@ export function Component() {
         title={t('settings.products.edit.title', 'Edit product')}
         description={t(
           'settings.products.edit.description',
-          'Deals that already use this product keep it as it is.',
+          '{Deals} keep their own amounts. A new name shows on every {deal} that names this product.',
+          { Deals: entityLabel('deal', 'many'), deal: deal1 },
         )}
         fields={3}
       >
@@ -354,9 +370,25 @@ function ToggleButton({ row }: { row: Product }) {
             : t('settings.products.reactivate', 'Reactivate')}
       </Button>
       {write.message ? (
-        <p role="alert" className="max-w-64 text-end text-[length:var(--text-xs)] text-[var(--color-danger)]">
-          {write.message}
-        </p>
+        <>
+          <p
+            role="alert"
+            className="max-w-64 whitespace-normal text-end text-[length:var(--text-xs)] text-[var(--color-danger)]"
+          >
+            {write.message}
+          </p>
+          {write.conflict ? (
+            // 412: the row was changed elsewhere; read the list again so the next press carries the new version
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => void write.refresh().then(() => write.reset())}
+            >
+              <Icon icon={RefreshCw} name="RefreshCw" className="size-4" />
+              {t('form.reload', 'Reload')}
+            </Button>
+          ) : null}
+        </>
       ) : null}
     </div>
   );
