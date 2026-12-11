@@ -479,11 +479,11 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     M9-08 (enforcement on authenticated requests, merged to main, PR #171) both done. M9-09 (IP Restrictions
     settings screen, PR #173) done, including a management API that M9-08 didn't build and an audited ops recovery
     tool (`npm run ops:clear-ip-allowlist`, docs/runbooks/ip-allowlist-lockout.md) for the self-lockout case an
-    independent-reviewer found — see `docs/build/TASKS-M9.md` M9-09 for the full story. Migration still only
-    drafted in `current.sql` (schema 50, plus a `grant delete` and a `lock_timeout` guard from M9-09), pending the
-    owner's `db:commit` — **now load-bearing, not just a new table**: since M9-08, every authenticated `/v1`
-    request reads `platform.tenant_ip_allowlist`, so `SUPPORTED_SCHEMA.min` is 50. A deploy of `main` to a database
-    still on schema 49 would 500 on every authenticated request until the migration is committed and applied.
+    independent-reviewer found — see `docs/build/TASKS-M9.md` M9-09 for the full story. Migration committed and
+    merged to main (000050, PR #174): `platform.tenant_ip_allowlist`, schema 50, the M9-09 `grant delete`, and a
+    `lock_timeout` guard. `current.sql` is empty on main again. `SUPPORTED_SCHEMA.min` is 50 — since M9-08, every
+    authenticated `/v1` request reads `platform.tenant_ip_allowlist`, so a database on schema 49 would 500 on every
+    authenticated request; this no longer applies now that 000050 is committed and `npm run db:watch` applies it.
     Production go-live note: `CRM_HTTP_TRUST_PROXY_HOPS` must be set explicitly (M9-09 added a startup refusal for
     an unset value) to the real number of trusted proxies before any tenant turns this feature on. See
     `docs/build/TASKS-M9.md` M9-07, M9-08, M9-09.
