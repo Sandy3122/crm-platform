@@ -12,12 +12,14 @@
 //  * lock-out   an `alertdialog` (the one ConfirmDialog): Cancel is first and has the initial focus, the main button is last
 //  * when asked (owner decision 2026-12-11): the first range added (0 -> 1) and any removal that leaves the list non-empty ask
 //               BEFORE sending, whether or not the caller stays inside; removing the last range and adding to a non-empty list
-//               ask nothing (the server's 409 `ip_lockout` is still the fallback when the caller's own address is left out)
+//               ask nothing. Confirming that question sends the write UNACKNOWLEDGED, so the server's own check decides about the
+//               caller: only a 409 `ip_lockout` opens the precise "lock yourself out" question, and only confirming it sends
+//               `acknowledge_lockout`. The same 409 is the fallback when the list on screen was stale.
 // What the tests do NOT pin: wording of messages, whether the screen asks the server first or checks `caller_ip` itself.
 import type { Page } from '@playwright/test';
 import { expect, expectWrite, SESSION, test } from './fixtures';
 import { expectNoSeriousViolations, storageText, themedPage } from './support/forms';
-import { entry, ipWorld, OTHER_RANGE, OWN_RANGE, PAGE, THIRD_RANGE } from './support/ip-restrictions';
+import { CALLER, entry, ipWorld, OTHER_RANGE, OWN_RANGE, PAGE, THIRD_RANGE } from './support/ip-restrictions';
 import { forbidden, mockApi } from './support/synthetic';
 
 const KEY = '/v1/security/ip-allowlist';
@@ -46,7 +48,7 @@ test.describe('IP restrictions', () => {
     await expect(rowOf(page, THIRD_RANGE)).toBeVisible();
   });
 
-  test('adding the first range asks first even when it holds the caller: nothing is sent until confirmed, then exactly the range and label', async ({ page }) => {
+  test('adding the first range asks first even when it holds the caller: nothing is sent until confirmed, then exactly the range and label, unacknowledged', async ({ page }) => {
     const w = ipWorld(); // empty: unrestricted today; the first range restricts everyone outside it
     await mockApi(page, w.routes);
     await page.goto(PAGE);
@@ -62,8 +64,9 @@ test.describe('IP restrictions', () => {
     expectWrite(w.collection.sent[0], {
       method: 'POST',
       path: KEY,
-      body: { cidr: OWN_RANGE, label: 'Head office', acknowledge_lockout: true },
+      body: { cidr: OWN_RANGE, label: 'Head office' }, // the caller is inside: the server needs no acknowledgement
     });
+    expect(w.acknowledgedPosts()).toHaveLength(0);
     expect(w.entries).toHaveLength(1);
     // the typed range and the address of the caller are not kept by the browser, and the session secrets are not on the page
     const kept = await storageText(page);
@@ -137,7 +140,7 @@ test.describe('IP restrictions', () => {
     await expect(rowOf(page, OWN_RANGE)).toBeVisible();
     expect(w.item.sent).toHaveLength(1);
     expectWrite(w.item.sent[0], { method: 'DELETE', path: `${KEY}/${entry(2, OTHER_RANGE).id}` });
-    expect(w.acknowledgedDeletes()).toHaveLength(1);
+    expect(w.acknowledgedDeletes(), 'the caller stays inside: the server needs no acknowledgement').toHaveLength(0);
     expect(w.entries.map((e) => e.cidr)).toEqual([OWN_RANGE]);
   });
 
@@ -154,21 +157,38 @@ test.describe('IP restrictions', () => {
     expect(w.entries).toHaveLength(0);
   });
 
-  test('a list that would leave the caller outside asks first: Cancel saves nothing, confirming saves it acknowledged', async ({ page }) => {
+  test('a first range that leaves the caller outside: the others question, then the server says 409 and the precise lock-out question; only confirming that sends it acknowledged', async ({ page }) => {
     const w = ipWorld(); // empty: unrestricted today; the first range that excludes the caller locks them out
     await mockApi(page, w.routes);
     await page.goto(PAGE);
     await addRange(page, OTHER_RANGE, 'Branch router');
     await expect(dialog(page)).toBeVisible();
-    expect(w.entries, 'nothing is saved while the question is open').toHaveLength(0);
+    await expect(dialog(page)).not.toContainText('lock yourself out');
+    expect(w.collection.sent, 'nothing is sent while the first question is open').toHaveLength(0);
     await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog(page)).toHaveCount(0);
+    expect(w.collection.sent).toHaveLength(0);
     expect(w.entries).toHaveLength(0);
-    expect(w.acknowledgedPosts()).toHaveLength(0);
     await expect(rowOf(page, OTHER_RANGE)).toHaveCount(0);
 
     await addRange(page, OTHER_RANGE, 'Branch router'); // the same range again, this time confirmed
     await expect(dialog(page)).toBeVisible();
+    await dialog(page).getByRole('button').last().click();
+    // the first send carried no acknowledgement; the server refused it, so the precise question is now open
+    await expect(dialog(page)).toContainText('lock yourself out');
+    await expect(dialog(page)).toContainText(CALLER);
+    expect(w.collection.sent).toHaveLength(1);
+    expectWrite(w.collection.sent[0], { method: 'POST', path: KEY, body: { cidr: OTHER_RANGE, label: 'Branch router' } });
+    expect(w.entries, 'nothing is saved while the lock-out question is open').toHaveLength(0);
+    // Cancel on the precise question keeps the list empty
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    expect(w.entries).toHaveLength(0);
+    expect(w.acknowledgedPosts()).toHaveLength(0);
+
+    await addRange(page, OTHER_RANGE, 'Branch router');
+    await dialog(page).getByRole('button').last().click();
+    await expect(dialog(page)).toContainText('lock yourself out');
     await dialog(page).getByRole('button').last().click();
     await expect(dialog(page)).toHaveCount(0);
     await expect(rowOf(page, OTHER_RANGE)).toContainText('Branch router');
@@ -181,19 +201,33 @@ test.describe('IP restrictions', () => {
     expect(w.entries.map((e) => e.cidr)).toEqual([OTHER_RANGE]);
   });
 
-  test('removing the only range that holds the caller asks first: Cancel keeps it, confirming removes it acknowledged', async ({ page }) => {
+  test('removing the only range that holds the caller: the others question, then 409 and the precise question; Cancel keeps it, confirming removes it acknowledged', async ({ page }) => {
     const w = ipWorld([entry(1, OWN_RANGE, 'Head office'), entry(2, OTHER_RANGE, 'Branch router')]);
     await mockApi(page, w.routes);
     await page.goto(PAGE);
     await page.getByRole('button', { name: `Remove ${OWN_RANGE}` }).click();
     await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).not.toContainText('lock yourself out');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(rowOf(page, OWN_RANGE)).toBeVisible();
+    expect(w.item.sent).toHaveLength(0);
+    expect(w.entries).toHaveLength(2);
+
+    await page.getByRole('button', { name: `Remove ${OWN_RANGE}` }).click();
+    await dialog(page).getByRole('button').last().click();
+    await expect(dialog(page)).toContainText('lock yourself out');
+    expect(w.item.sent, 'one unacknowledged DELETE, refused by the server').toHaveLength(1);
+    expect(w.acknowledgedDeletes()).toHaveLength(0);
+    expect(w.entries).toHaveLength(2);
     await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog(page)).toHaveCount(0);
     await expect(rowOf(page, OWN_RANGE)).toBeVisible();
     expect(w.entries).toHaveLength(2);
-    expect(w.acknowledgedDeletes()).toHaveLength(0);
 
     await page.getByRole('button', { name: `Remove ${OWN_RANGE}` }).click();
+    await dialog(page).getByRole('button').last().click();
+    await expect(dialog(page)).toContainText('lock yourself out');
     await dialog(page).getByRole('button').last().click();
     await expect(rowOf(page, OWN_RANGE)).toHaveCount(0);
     expect(w.acknowledgedDeletes()).toHaveLength(1);
@@ -245,6 +279,12 @@ test.describe('IP restrictions', () => {
     await expect(dialog(page)).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(dialog(page).getByRole('button').last()).toBeFocused();
+    await page.keyboard.press('Enter');
+    // the server refused the unacknowledged send: the precise question opens and starts on Cancel again
+    await expect(dialog(page)).toContainText('lock yourself out');
+    await expect(dialog(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
+    expect(w.acknowledgedPosts()).toHaveLength(0);
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await expect(rowOf(page, OTHER_RANGE)).toBeVisible();
     expect(w.acknowledgedPosts()).toHaveLength(1);
