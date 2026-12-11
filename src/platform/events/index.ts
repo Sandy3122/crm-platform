@@ -36,9 +36,10 @@ export interface EventInput {
   chainDepth?: number;
   /**
    * Small and coded (M9-02): ids and codes only, never free text, a value or personal data (the event is thin,
-   * PADR-005). Today only the field-changed events use it: `{ changedFields: [<catalogue id>, ...] }`.
+   * PADR-005). Only the field-changed events use it: the catalogue ids (`<entity>.cf_<32 hex>`) of the fields the
+   * update changed. Narrow on purpose: a new key is a deliberate type change, checked against that rule.
    */
-  data?: Record<string, string | string[]>;
+  data?: { changedFields?: string[] };
 }
 
 export interface Subscription {

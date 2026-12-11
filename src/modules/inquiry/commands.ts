@@ -20,7 +20,7 @@ import { audit } from '../../platform/audit/index.ts';
 import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { Origin, SourceCategory } from '../../platform/db/schema.ts';
-import type { EventBus } from '../../platform/events/index.ts';
+import type { EventBus, EventInput } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
   applyFieldValues,
@@ -305,7 +305,7 @@ async function emit(
   type: string,
   id: string,
   version: number,
-  data?: Record<string, string[]>,
+  data?: EventInput['data'],
 ): Promise<void> {
   if (!c.bus || !EVENT_ORIGINS.has(c.origin)) return;
   await c.bus.emit(c.tx, {
