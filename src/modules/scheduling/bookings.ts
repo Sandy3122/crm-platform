@@ -25,6 +25,7 @@ import {
   cancelBooking,
   createBooking,
   createReservation,
+  linkAttendeeRebooking,
   recordAttendance,
   releaseReservation,
   rescheduleBooking,
@@ -809,6 +810,48 @@ export function registerBookingRoutes(
       },
     );
   }
+
+  // M9-04: link a seat given up in a group session that goes on to the seat the same person took instead. The only
+  // field is the link; `rebooked` on the seat follows from it and is never set by hand.
+  app.patch<{ Params: { id: string; attendeeId: string }; Body: { rebooked_attendee_id: string } }>(
+    '/v1/bookings/:id/attendees/:attendeeId',
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['rebooked_attendee_id'],
+          additionalProperties: NOTHING,
+          properties: { rebooked_attendee_id: ID },
+        },
+        response: { 200: attendanceSchema },
+      },
+    },
+    async (req, rep) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await anyManage(p);
+        if (req.validationError) throw invalid(req.validationError);
+        const cur = await manageableBooking(p, req.params.id);
+        const attendeeId = idOr404(req.params.attendeeId);
+        const changed = await linkAttendeeRebooking(
+          p.tx,
+          { clock, canSee: (locationId) => p.access.can(VIEW, locationId) },
+          { bookingId: cur.id, attendeeId, newAttendeeId: idOr404(req.body.rebooked_attendee_id) },
+        );
+        // the seat id only: never the person, the new seat's booking or a time
+        if (changed)
+          await wrote(req, p, cur.id, 'booking.attendee_rebooked', 'updated', { attendee_id: attendeeId });
+        const a = await p.tx.db
+          .selectFrom('platform.booking_attendee')
+          .select(['id', 'status'])
+          .where('id', '=', attendeeId)
+          .executeTakeFirstOrThrow();
+        const now = await bookingOf(p, cur.id);
+        return { status: 200, body: { id: a.id, status: a.status, version: now.version } };
+      });
+      return reply(rep, r);
+    },
+  );
 
   // ---- short holds on a slot (05e:181): not a Booking, no status; 10 minutes unless the service says otherwise --------
 

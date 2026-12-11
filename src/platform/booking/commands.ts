@@ -225,8 +225,10 @@ export async function addAttendee(
     .set({
       status: 'booked',
       attended_at: null,
-      // a reason belongs to a cancelled seat (readers count it only there): the seat coming back drops it
+      // a reason belongs to a cancelled seat (readers count it only there): the seat coming back drops it, and the
+      // link to the seat that replaced it (M9-04) goes with it
       cancel_reason_code: null,
+      rebooked_attendee_id: null,
       overbooked: beyond,
       overbook_reason: beyond ? (input.overbook?.reason ?? null) : null,
       updated_at: deps.clock.now(),
@@ -413,6 +415,58 @@ export async function linkRebooking(
 }
 
 export const REBOOKED = 'rebooked';
+
+/**
+ * M9-04 (A4 gap (i)): one person gave up their seat in a group session that goes on, and took a seat elsewhere. The
+ * link is stored on the seat they left and stamps `rebooked` on that seat only; the other seats and the new seat are
+ * not changed. The new seat is looked up in this tenant only: unknown (or another tenant's) answers 404, the same
+ * for both, and so does a seat at a Location the caller may not see (`canSee`). Returns false when the seat already
+ * names this new seat (nothing changed, nothing to audit). The caller has already checked the rights for the leaving
+ * seat's booking and that its Location is Scheduling-owned.
+ */
+export async function linkAttendeeRebooking(
+  tx: TenantTx,
+  deps: { clock: Clock; canSee: (locationId: string) => Promise<boolean> },
+  input: { bookingId: string; attendeeId: string; newAttendeeId: string },
+): Promise<boolean> {
+  const b = await lockBooking(tx, input.bookingId);
+  const seat = await tx.db
+    .selectFrom('platform.booking_attendee')
+    .select(['id', 'contact_id', 'status', 'rebooked_attendee_id'])
+    .where('id', '=', input.attendeeId)
+    .where('booking_id', '=', b.id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!seat) throw new ProblemError('not_found');
+  if (seat.status !== 'cancelled')
+    throw new ProblemError('bad_request', { errors: [{ field: 'attendee', code: 'not_cancelled' }] });
+  if (input.newAttendeeId === seat.id)
+    throw new ProblemError('bad_request', { errors: [{ field: 'rebooked_attendee_id', code: 'invalid' }] });
+  const next = await tx.db
+    .selectFrom('platform.booking_attendee as a')
+    .innerJoin('platform.booking as nb', 'nb.id', 'a.booking_id')
+    .select(['a.id', 'a.contact_id', 'a.status', 'nb.location_id'])
+    .where('a.id', '=', input.newAttendeeId)
+    .executeTakeFirst();
+  if (!next || !(await deps.canSee(next.location_id))) throw new ProblemError('not_found');
+  // the new seat must be the same person's (naming someone else's seat would silence a message they are owed) and
+  // must still be live (a cancelled or missed seat replaces nothing)
+  if (next.contact_id !== seat.contact_id)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'rebooked_attendee_id', code: 'other_person' }],
+    });
+  if (next.status === 'cancelled' || next.status === 'no_show')
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'rebooked_attendee_id', code: 'not_booked' }],
+    });
+  if (seat.rebooked_attendee_id === next.id) return false;
+  await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({ rebooked_attendee_id: next.id, cancel_reason_code: REBOOKED, updated_at: deps.clock.now() })
+    .where('id', '=', seat.id)
+    .execute();
+  return true;
+}
 
 /** the cancellation reasons a caller may record (05b:266); `rebooked` is set only by the platform (linkRebooking) */
 export const STAFF_CANCEL_REASON_CODES = ['patient', 'clinic'] as const;
