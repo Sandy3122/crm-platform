@@ -1666,6 +1666,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's products
+         * @description Needs `deals.view` anywhere in the tenant. The tenant's whole product list, active and deactivated, by name.
+         */
+        get: operations["listProducts"];
+        put?: never;
+        /**
+         * Add a product to the tenant's list
+         * @description Needs `deals.manage` for the whole tenant: the product list is configuration, not a Location's own. The price is in minor units of the ISO 4217 currency. The SKU is optional, unique in the tenant (a SKU already in the list is 400 on `sku`) and never changes once set.
+         */
+        post: operations["createProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change or deactivate a product
+         * @description Needs `deals.manage` for the whole tenant and `If-Match` (428 without, 412 when stale). The name, price, currency and active flag change; the SKU does not. Nothing deletes a product: `active: false` deactivates it, so no Deal can newly name it, and the Deals that already name it keep it. Another tenant's product answers like an unknown id (404).
+         */
+        patch: operations["updateProduct"];
+        trace?: never;
+    };
     "/v1/contacts/{id}/deals": {
         parameters: {
             query?: never;
@@ -5149,6 +5193,11 @@ export interface components {
             lost_reason: string | null;
             /** Format: uuid */
             assignee_membership_id: string | null;
+            /**
+             * Format: uuid
+             * @description The one product this Deal names, or null.
+             */
+            product_id: string | null;
             custom_fields: {
                 [key: string]: unknown;
             };
@@ -5195,6 +5244,35 @@ export interface components {
         };
         DealSubjectLinkList: {
             data: components["schemas"]["DealSubjectLink"][];
+        };
+        /** @description One product of the tenant's list (Deal module configuration). */
+        Product: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Unique in the tenant; never changes once set. */
+            sku: string | null;
+            price_minor: number;
+            currency: string;
+            /** @description Deactivated: no Deal can newly name it; Deals that name it keep it. */
+            active: boolean;
+            /** @description Raised by one on every change; the If-Match value. */
+            version: number;
+        };
+        ProductList: {
+            data: components["schemas"]["Product"][];
+        };
+        ProductCreate: {
+            name: string;
+            sku?: string | null;
+            price_minor: number;
+            currency: string;
+        };
+        ProductUpdate: {
+            name?: string;
+            price_minor?: number;
+            currency?: string;
+            active?: boolean;
         };
         BreakGlassGrant: {
             /** Format: uuid */
@@ -10223,6 +10301,8 @@ export interface operations {
                     amount_minor: number;
                     currency: string;
                     assignee_membership_id?: string;
+                    /** @description An active product of the tenant (400 `inactive` or `unknown` otherwise), or null for none. */
+                    product_id?: string | null;
                     custom_fields?: {
                         [key: string]: unknown;
                     };
@@ -10300,6 +10380,8 @@ export interface operations {
                     amount_minor?: number;
                     currency?: string;
                     assignee_membership_id?: string | null;
+                    /** @description Null clears it. A new product must be active and the tenant's own (400 `inactive` or `unknown`); the product the Deal already names is kept even after it is deactivated. */
+                    product_id?: string | null;
                     custom_fields?: {
                         [key: string]: unknown;
                     };
@@ -10622,6 +10704,108 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listProducts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's products */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductCreate"];
+            };
+        };
+        responses: {
+            /** @description The new product */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Product"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductUpdate"];
+            };
+        };
+        responses: {
+            /** @description The product */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Product"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
