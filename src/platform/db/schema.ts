@@ -1823,6 +1823,8 @@ export interface DealTable {
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
+  /** M9-11: the one product this Deal names, if any (composite key to deal.product) */
+  product_id: Generated<string | null>;
 }
 
 export interface DealPartyTable {
@@ -1846,16 +1848,19 @@ export interface DealSubjectLinkTable {
   created_at: ColumnType<Date, Date | string, never>;
 }
 
-/** deal.product (M9-10): the tenant's product list; select and insert only until M9-11 adds the routes */
+/** deal.product (M9-10, M9-11): the tenant's product list; the SKU is never updated (no UPDATE grant on it) */
 export interface DealProductTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   name: string;
-  sku: string | null;
+  sku: ColumnType<string | null, string | null | undefined, never>;
   price_minor: ColumnType<string, number | string | bigint, number | string | bigint>;
   currency: string;
   active: Generated<boolean>;
   created_at: ColumnType<Date, Date | string, never>;
+  /** M9-11: raised by one on every change (If-Match) */
+  version: Generated<number>;
+  updated_at: Generated<Date>;
 }
 
 export interface DB {

@@ -53,6 +53,7 @@ const pgCode = async (p: Promise<unknown>) => {
 const UNIQUE_VIOLATION = '23505';
 const CHECK_VIOLATION = '23514';
 const RLS_VIOLATION = '42501';
+const INSUFFICIENT_PRIVILEGE = '42501';
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -147,6 +148,49 @@ describe('isolation', () => {
       [TABLE],
     );
     expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: false, trunc: false });
+  });
+});
+
+describe('M9-11 update grants (the application may change a product and a Deal’s product, and nothing more)', () => {
+  it('update is granted per column: name, price, currency and active yes; sku, id and tenant_id no; delete never; deal.deal gets product_id', async () => {
+    const root = await t.raw('postgres');
+    const allowed = async (table: string, column: string) =>
+      (await root.query(`select has_column_privilege('crm_app', $1, $2, 'UPDATE') as ok`, [table, column]))
+        .rows[0]?.ok;
+    for (const column of ['name', 'price_minor', 'currency', 'active'])
+      expect(await allowed(TABLE, column), column).toBe(true);
+    for (const column of ['sku', 'id', 'tenant_id']) expect(await allowed(TABLE, column), column).toBe(false);
+    expect(await allowed('deal.deal', 'product_id')).toBe(true);
+    const del = await root.query(`select has_table_privilege('crm_app', $1, 'DELETE') as ok`, [TABLE]);
+    expect(del.rows[0]?.ok).toBe(false);
+    // the same thing as the application sees it: a rename works, a SKU change is refused for lack of privilege
+    const id = await insertProduct(A, { name: 'Grant probe', sku: 'GRANT-1' });
+    expect(
+      await pgCode(q(A, sql`update deal.product set name = 'Renamed', active = false where id = ${id}`)),
+    ).toBe('ok');
+    expect(await pgCode(q(A, sql`update deal.product set sku = 'GRANT-2' where id = ${id}`))).toBe(
+      INSUFFICIENT_PRIVILEGE,
+    );
+    expect((await q<{ sku: string }>(A, sql`select sku from deal.product where id = ${id}`))[0]?.sku).toBe(
+      'GRANT-1',
+    );
+  });
+
+  it('tenant B cannot update or deactivate A’s product at SQL level: the policy hides the row, so nothing changes; B’s own product can be changed', async () => {
+    const aId = await insertProduct(A, { name: 'Hidden from B', sku: 'HIDE-A' });
+    const bId = await insertProduct(B, { name: 'Own to B', sku: 'HIDE-B' });
+    const changed = async (tenant: T, id: string) =>
+      (
+        await q<{ id: string }>(
+          tenant,
+          sql`update deal.product set active = false where id = ${id} returning id`,
+        )
+      ).length;
+    expect(await changed(B, aId)).toBe(0);
+    expect(await changed(B, bId)).toBe(1);
+    expect(
+      (await q<{ active: boolean }>(A, sql`select active from deal.product where id = ${aId}`))[0]?.active,
+    ).toBe(true);
   });
 });
 

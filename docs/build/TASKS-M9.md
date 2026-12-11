@@ -277,16 +277,43 @@ found the RLS policy runs before the unique index, so a cross-tenant SKU-probe i
 tests, 0 failures. PR #177.
 
 ## M9-11 Product CRUD and optional Deal line-item reference
-Depends on: M9-10 · Migration: no · Decisions: owner decision 6
-Steps: create/read/update/deactivate routes for products (staff permission on the owning module); a Deal's existing
-line-item shape gains an optional `product_id` reference (additive field, no breaking change); referencing a
-deactivated or another tenant's product is refused.
-- [ ] A product can be created, listed and deactivated; a deactivated product cannot be newly referenced by a line
+Depends on: M9-10 · Migration: yes (corrected 2026-12-11 — see note) · Decisions: owner decision 6
+Steps: create/read/update/deactivate routes for products (staff permission on the owning module); `deal.deal` gains
+an optional `product_id` reference (additive column, no breaking change to the API); referencing a deactivated or
+another tenant's product is refused.
+
+**Correction (2026-12-11):** the task text's "Migration: no" is wrong — adding `deal.deal.product_id` is a schema
+change, and deactivating a product needs a column-level UPDATE grant on `deal.product` (M9-10 granted select+insert
+only). Also "a Deal's existing line-item shape" never existed as a built concept (`deal.deal` only ever carried one
+flat `amount_minor`/`currency` pair, confirmed when M9-10 was researched) — the owner's actual decision is a single
+optional `product_id` column directly on `deal.deal`, not a new line-item table.
+- [x] A product can be created, listed and deactivated; a deactivated product cannot be newly referenced by a line
   item (existing references are untouched — history is not rewritten).
-- [ ] A line item can reference no product (free-text line, unchanged behaviour) or a product of the caller's own
+- [x] A line item can reference no product (free-text line, unchanged behaviour) or a product of the caller's own
   tenant only.
-- [ ] oasdiff: no breaking change (additive field only).
+- [x] oasdiff: no breaking change in substance (additive field + new paths), but `Deal` has `additionalProperties:
+  false` so adding `product_id` to the response trips oasdiff's literal check — 3 lines added to
+  `api/oasdiff-ignore.txt`, owner-approved, same pattern as M2-08 and the pre-M9 hotfix.
 Isolation: another tenant's product can never be referenced. Reviewers: isolation-auditor.
+
+**Built as (2026-12-11):** tenant-wide (no Location) CRUD at `GET/POST /v1/products`, `PATCH /v1/products/:id` in
+`src/modules/deal/products.ts` + `product-routes.ts`, reusing the existing `deals.view`/`deals.manage` permission
+keys (no new permission key). `deal.deal` gains a nullable `product_id`, validated by a new `assertProduct` helper
+in `commands.ts` (mirrors `assertLocation`/`assertMembership`): null skips; unknown or another tenant's product
+gives `bad('product_id','unknown')` (same answer either way — RLS makes them indistinguishable, which is the point);
+inactive gives `bad('product_id','inactive')`. The inactive check runs ONLY when `product_id` is newly set or
+changed — an update that leaves it alone never re-validates, so a product deactivated after a Deal already named it
+does not break that Deal (the "existing references are untouched" criterion). `assertProduct`'s select uses
+`.forShare()` to close a race an isolation-auditor found (a deactivation landing between the check and the write).
+Migration 000053: `deal.product` gains `version`/`updated_at` (for If-Match), `deal.deal` gains the nullable
+`product_id` with a composite FK `(tenant_id, product_id) → deal.product (tenant_id, id)` — the DB-level backstop
+below the app check, confirmed refusing a cross-tenant pointer even written directly (23503). `sku` is deliberately
+excluded from `deal.product`'s update grant (immutable once set, same reasoning as `contact.tag_definition.code`).
+`SUPPORTED_SCHEMA.min` moves to 53 (not just `latest`, unlike M9-10) — this build reads the new columns
+unconditionally (`createDeal` always writes `product_id`; the product routes read `version`), caught by
+migration-reviewer's first pass. isolation-auditor: SAFE TO MERGE, two Lows (the race, now fixed; a missing
+Location-scoped-manager-refused test, now added — 10/10 in `test/product-api.test.ts`). Full suite: 297 files, 5002
+tests, 0 failures. PR #178.
 
 ## M9-12 Product Catalogue settings screen
 Depends on: M9-11 · Migration: no · Decisions: PADR-070 staff UI

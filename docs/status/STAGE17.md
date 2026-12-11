@@ -490,8 +490,9 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     Also the pre-M9 hotfix (STAGE17 item 44(a), Unite erasure recreation bug) is built and merged to main (PR #176):
     migration 000051, schema 51, a new `erased_patient` attention item instead of silently recreating an erased
     patient's Contact. See item 44 below for the residual gap this does not close.
-    M9-10 (product entity, `deal.product`, migration 000052, schema 52) done and merged to main (PR #177) — see
-    `docs/build/TASKS-M9.md` M9-10 for the full story. M9-11 to M9-13 remain.
+    M9-10 (product entity, `deal.product`, migration 000052, schema 52) done and merged to main (PR #177). M9-11
+    (product CRUD routes, `deal.deal.product_id`, migration 000053, schema 53, PR #178) done — see
+    `docs/build/TASKS-M9.md` M9-10 and M9-11 for the full story. M9-12 (staff UI) and M9-13 (exit) remain.
 39. **DECIDED 2026-12-07 (owner: "take the recommended decision"): yes, A2 blocks go-live** (recorded in `05f` §8.1 Risks). Original wording: (2026-12-07, PADR-074 amendment 1) **Should A2 block go-live if no result-handing kind exists by then?** Recommendation: yes (PADR-073 point 7 already blocks go-live on an open proof); decide it on the record when go-live is planned.
 40. **DONE 2026-12-07: heading corrected to ACCEPTED 2026-11-30.** Original wording: (2026-12-07, M7 close, low) **The PADR-085 heading** (`05f` §19, line 1827) still says PROPOSED while its status line says ACCEPTED 2026-11-30. Recommendation: let the agent correct the heading.
 41. **DONE 2026-12-07: regenerated for engine m8.2 (commit f79b0a1); the clinic review stays owner item 7 in `M8-CLOSE.md`.** Original wording: (2026-12-07, M8 close) **Regenerate `docs/status/SEARCH-VARIANT-SEED.md` before the clinic reviews it:** its header names engine m8.1, but the engine is now m8.2. Recommendation: regenerate first, then the review (owner item 7 in `M8-CLOSE.md`).

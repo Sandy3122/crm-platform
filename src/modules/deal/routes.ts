@@ -50,6 +50,8 @@ const DEFAULT_LIMIT = 50;
 const ID = { type: 'string', maxLength: 200 } as const;
 /** a body id: never empty (a JSON null coerced to '' is refused with 400, not looked up) */
 const BODY_ID = { type: 'string', minLength: 1, maxLength: 200 } as const;
+/** M9-11: a Deal's optional product; null means none (and clears it on PATCH) */
+const PRODUCT_ID = { type: ['string', 'null'], minLength: 1, maxLength: 200 } as const;
 const CODE = { type: 'string', pattern: '^[a-z][a-z0-9_.:-]{0,63}$' } as const;
 const AMOUNT = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
 const CURRENCY = { type: 'string', pattern: '^[A-Z]{3}$' } as const;
@@ -73,6 +75,7 @@ const dealSchema = {
     'outcome_reason',
     'lost_reason',
     'assignee_membership_id',
+    'product_id',
     'custom_fields',
     'version',
     'created_at',
@@ -90,6 +93,7 @@ const dealSchema = {
     outcome_reason: { type: ['string', 'null'] },
     lost_reason: { type: ['string', 'null'] },
     assignee_membership_id: { type: ['string', 'null'] },
+    product_id: { type: ['string', 'null'] },
     custom_fields: { type: 'object', additionalProperties: true },
     version: { type: 'integer' },
     created_at: { type: 'string' },
@@ -151,7 +155,7 @@ function decodeCursor(cursor: string): string {
 const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
 
 /** PADR-013: the version is a strong ETag and If-Match is required (428 when missing). */
-function ifMatch(req: FastifyRequest): number {
+export function ifMatch(req: FastifyRequest): number {
   if (!req.headers['if-match']) throw new ProblemError('precondition_required');
   const m = /^"(\d{1,9})"$/.exec(String(req.headers['if-match']));
   if (!m) return bad('if-match', 'invalid');
@@ -159,7 +163,7 @@ function ifMatch(req: FastifyRequest): number {
 }
 
 /** A stale write: 412 with the current version as the ETag. */
-async function staleAs412<T>(reply: FastifyReply, fn: () => Promise<T>): Promise<T | FastifyReply> {
+export async function staleAs412<T>(reply: FastifyReply, fn: () => Promise<T>): Promise<T | FastifyReply> {
   try {
     return await fn();
   } catch (e) {
@@ -234,6 +238,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
       outcome_reason: r.outcomeReason,
       lost_reason: r.lostReason,
       assignee_membership_id: r.assigneeMembershipId,
+      product_id: r.productId,
       custom_fields: Object.fromEntries(
         Object.entries(projectCustomValues(defs, { grants, catalogue }, r.customValues)).map(([id, v]) => [
           byId.get(id) ?? id,
@@ -431,6 +436,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
     amount_minor: number;
     currency: string;
     assignee_membership_id?: string;
+    product_id?: string | null;
     custom_fields?: Record<string, unknown>;
   }
   app.post<{ Body: CreateBody }>(
@@ -447,6 +453,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
             amount_minor: AMOUNT,
             currency: CURRENCY,
             assignee_membership_id: BODY_ID,
+            product_id: PRODUCT_ID,
             custom_fields: { type: 'object', maxProperties: 100, additionalProperties: true },
           },
         },
@@ -469,6 +476,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
           ...(b.assignee_membership_id !== undefined
             ? { assigneeMembershipId: b.assignee_membership_id }
             : {}),
+          ...(b.product_id !== undefined ? { productId: b.product_id } : {}),
           ...(custom ? { custom } : {}),
         }).catch(mapField);
         return { status: 201, body: { id: rec.id, version: rec.version } };
@@ -496,6 +504,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
       amount_minor?: number;
       currency?: string;
       assignee_membership_id?: string | null;
+      product_id?: string | null;
       custom_fields?: Record<string, unknown>;
     };
   }>(
@@ -511,6 +520,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
             amount_minor: AMOUNT,
             currency: CURRENCY,
             assignee_membership_id: { type: ['string', 'null'], minLength: 1, maxLength: 200 },
+            product_id: PRODUCT_ID,
             custom_fields: { type: 'object', maxProperties: 100, additionalProperties: true },
           },
         },
@@ -535,6 +545,7 @@ export function registerDealRoutes(app: FastifyInstance, pipeline: Pipeline, dep
             ...(b.assignee_membership_id !== undefined
               ? { assigneeMembershipId: b.assignee_membership_id }
               : {}),
+            ...(b.product_id !== undefined ? { productId: b.product_id } : {}),
             ...(custom ? { custom } : {}),
             expectedVersion,
           }).catch(mapField);
