@@ -10,6 +10,9 @@
 //               a write that would leave the caller outside a non-empty list: 409 `ip_lockout` unless acknowledged
 //  * controls   fields "Address range" and "Label", button "Add address range", per row a button "Remove <cidr>"
 //  * lock-out   an `alertdialog` (the one ConfirmDialog): Cancel is first and has the initial focus, the main button is last
+//  * when asked (owner decision 2026-12-11): the first range added (0 -> 1) and any removal that leaves the list non-empty ask
+//               BEFORE sending, whether or not the caller stays inside; removing the last range and adding to a non-empty list
+//               ask nothing (the server's 409 `ip_lockout` is still the fallback when the caller's own address is left out)
 // What the tests do NOT pin: wording of messages, whether the screen asks the server first or checks `caller_ip` itself.
 import type { Page } from '@playwright/test';
 import { expect, expectWrite, SESSION, test } from './fixtures';
@@ -43,21 +46,58 @@ test.describe('IP restrictions', () => {
     await expect(rowOf(page, THIRD_RANGE)).toBeVisible();
   });
 
-  test('adding a valid range sends exactly the range and label, lists it, and asks nothing when the range holds the caller', async ({ page }) => {
-    const w = ipWorld();
+  test('adding the first range asks first even when it holds the caller: nothing is sent until confirmed, then exactly the range and label', async ({ page }) => {
+    const w = ipWorld(); // empty: unrestricted today; the first range restricts everyone outside it
     await mockApi(page, w.routes);
     await page.goto(PAGE);
     await addRange(page, OWN_RANGE, 'Head office');
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).toContainText(OWN_RANGE);
+    expect(w.collection.sent, 'nothing is sent while the question is open').toHaveLength(0);
+    expect(w.entries).toHaveLength(0);
+    await dialog(page).getByRole('button').last().click();
+    await expect(dialog(page)).toHaveCount(0);
     await expect(rowOf(page, OWN_RANGE)).toContainText('Head office');
-    await expect(dialog(page)).toHaveCount(0); // negative control for the lock-out test: no question when the caller stays inside
     expect(w.collection.sent).toHaveLength(1);
-    expectWrite(w.collection.sent[0], { method: 'POST', path: KEY, body: { cidr: OWN_RANGE, label: 'Head office' } });
+    expectWrite(w.collection.sent[0], {
+      method: 'POST',
+      path: KEY,
+      body: { cidr: OWN_RANGE, label: 'Head office', acknowledge_lockout: true },
+    });
     expect(w.entries).toHaveLength(1);
     // the typed range and the address of the caller are not kept by the browser, and the session secrets are not on the page
     const kept = await storageText(page);
     expect(kept).not.toContain('203.0.113');
     expect(await page.getByRole('main').innerText()).not.toContain(SESSION.csrf_token);
     expect(new URL(page.url()).search).toBe('');
+  });
+
+  test('adding to a list that already has a range asks nothing (purely additive); only a stale list that leaves the caller out still asks, from the server\'s 409', async ({ page }) => {
+    const w = ipWorld([entry(1, OWN_RANGE, 'Head office')]);
+    await mockApi(page, w.routes);
+    await page.goto(PAGE);
+    await addRange(page, OTHER_RANGE, 'Branch router'); // 1 -> 2, the caller stays inside
+    await expect(rowOf(page, OTHER_RANGE)).toContainText('Branch router');
+    await expect(dialog(page)).toHaveCount(0);
+    expect(w.collection.sent).toHaveLength(1);
+    expectWrite(w.collection.sent[0], { method: 'POST', path: KEY, body: { cidr: OTHER_RANGE, label: 'Branch router' } });
+    expect(w.acknowledgedPosts()).toHaveLength(0);
+    expect(w.entries).toHaveLength(2);
+
+    // fallback: the list the screen drew is stale (the server's list has no range for the caller), so the server answers 409
+    const stale = ipWorld([entry(1, OTHER_RANGE, 'Branch router')]);
+    const other = await page.context().newPage();
+    await mockApi(other, stale.routes);
+    await other.goto(PAGE);
+    stale.entries.splice(0, stale.entries.length); // gone on the server after the screen drew it
+    stale.entries.push(entry(2, THIRD_RANGE), entry(3, OTHER_RANGE)); // still without the caller
+    await addRange(other, '192.0.2.128/25');
+    await expect(dialog(other)).toBeVisible();
+    expect(stale.entries, 'nothing is saved while the question is open').toHaveLength(2);
+    await dialog(other).getByRole('button').last().click();
+    await expect(dialog(other)).toHaveCount(0);
+    expect(stale.acknowledgedPosts()).toHaveLength(1);
+    expect(stale.entries).toHaveLength(3);
   });
 
   test('an invalid range shows an error on the field and saves nothing', async ({ page }) => {
@@ -77,17 +117,41 @@ test.describe('IP restrictions', () => {
     expect(w.acknowledgedPosts()).toHaveLength(0);
   });
 
-  test('removing a range that keeps the caller inside runs at once and drops the row', async ({ page }) => {
+  test('removing a range from a list that keeps others asks first, even when the caller stays inside: Cancel keeps it, confirming removes it', async ({ page }) => {
     const w = ipWorld([entry(1, OWN_RANGE, 'Head office'), entry(2, OTHER_RANGE, 'Branch router')]);
     await mockApi(page, w.routes);
     await page.goto(PAGE);
     await page.getByRole('button', { name: `Remove ${OTHER_RANGE}` }).click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).toContainText(OTHER_RANGE);
+    expect(w.item.sent, 'nothing is sent while the question is open').toHaveLength(0);
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(rowOf(page, OTHER_RANGE)).toBeVisible();
+    expect(w.item.sent).toHaveLength(0);
+    expect(w.entries).toHaveLength(2);
+
+    await page.getByRole('button', { name: `Remove ${OTHER_RANGE}` }).click();
+    await dialog(page).getByRole('button').last().click();
     await expect(rowOf(page, OTHER_RANGE)).toHaveCount(0);
     await expect(rowOf(page, OWN_RANGE)).toBeVisible();
-    await expect(dialog(page)).toHaveCount(0);
     expect(w.item.sent).toHaveLength(1);
     expectWrite(w.item.sent[0], { method: 'DELETE', path: `${KEY}/${entry(2, OTHER_RANGE).id}` });
+    expect(w.acknowledgedDeletes()).toHaveLength(1);
     expect(w.entries.map((e) => e.cidr)).toEqual([OWN_RANGE]);
+  });
+
+  test('removing the last range asks nothing (it only loosens access) and runs at once', async ({ page }) => {
+    const w = ipWorld([entry(1, OTHER_RANGE, 'Branch router')]); // the caller is outside it: the list is already locking them out
+    await mockApi(page, w.routes);
+    await page.goto(PAGE);
+    await page.getByRole('button', { name: `Remove ${OTHER_RANGE}` }).click();
+    await expect(rowOf(page, OTHER_RANGE)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+    expect(w.item.sent).toHaveLength(1);
+    expectWrite(w.item.sent[0], { method: 'DELETE', path: `${KEY}/${entry(1, OTHER_RANGE).id}` });
+    expect(w.acknowledgedDeletes()).toHaveLength(0);
+    expect(w.entries).toHaveLength(0);
   });
 
   test('a list that would leave the caller outside asks first: Cancel saves nothing, confirming saves it acknowledged', async ({ page }) => {
