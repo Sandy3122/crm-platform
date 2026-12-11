@@ -1,5 +1,7 @@
 -- Write the migration here. Expand/contract only (PADR-025).
 
+set local lock_timeout = '5s';
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- M9-07: the tenant's IP allow-list (PADR-017, owner decision 5). Expand only: one new table, nothing else changes,
 -- so an older release ignores it and keeps running.
