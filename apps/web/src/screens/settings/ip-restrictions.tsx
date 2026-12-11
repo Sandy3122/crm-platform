@@ -1,0 +1,431 @@
+// Settings > Account > IP restrictions (M9-09). API: GET/POST /v1/security/ip-allowlist, DELETE .../{id}; needs
+// `security.manage` (a refusal shows the not-permitted state, and the form is not drawn). An empty list means every
+// address may sign in; the first range added turns the restriction on for the whole tenant.
+// - The server owns the lock-out rule: a write that would leave the caller's own address outside a list that still
+//   has ranges answers 409 `ip_lockout` and stores nothing. The screen then asks first (the one ConfirmDialog, red
+//   main button) and sends the same write again with `acknowledge_lockout`. Cancel and Escape send nothing. A removal
+//   or an add that keeps the caller inside never asks. The screen does not work out CIDR maths itself, so IPv4, IPv6
+//   and the server's own rules cannot disagree with it.
+// - The caller's address (`caller_ip`) is shown on the screen only; it is never kept in storage, a URL or a title.
+import { useQuery } from '@tanstack/react-query';
+import { ShieldCheck, Trash2 } from 'lucide-react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { api, unwrap } from '@/api/client';
+import type { ApiError } from '@/api/errors';
+import type { components } from '@/api/schema.gen';
+import { FormErrorSummary, FormErrorsProvider, FormField } from '@/components/patterns/form-pattern';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
+import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { toast } from '@/components/ui/toast';
+import { ConfirmDialog } from '@/records/confirm-dialog';
+import { EmptyPlace } from '@/records/display';
+import { firstInvalid } from '@/records/form-sheet';
+import { RecordList } from '@/records/record-states';
+import { t } from '@/records/t';
+import { useWrite } from '@/records/write';
+import { SettingsPage } from './frame';
+
+type Entry = components['schemas']['IpAllowlistEntry'];
+
+const RESOURCE = 'ip-allowlist';
+const LABEL_MAX = 100;
+
+interface AddBody {
+  cidr: string;
+  label?: string;
+}
+
+/** What the lock-out question is about, kept until the person answers it. */
+type Ask = { kind: 'add'; body: AddBody } | { kind: 'remove'; entry: Entry };
+
+const isLockout = (error: ApiError): boolean => error.status === 409 && error.code === 'ip_lockout';
+
+/** Words for this screen's field codes (the shared words say "person" for `duplicate`). */
+export function ipFieldWords(field: string, code: string): string | null {
+  if (code === 'host_bits_set') {
+    return t(
+      'settings.ip.error.hostBits',
+      'This address has more detail than the range allows. Use the first address of the range, for example 192.0.2.0/24 instead of 192.0.2.5/24.',
+    );
+  }
+  if (code === 'duplicate') return t('settings.ip.error.duplicate', 'This range is already in the list.');
+  if (code === 'too_many_entries') {
+    return t('settings.ip.error.tooMany', 'The list is full (100 ranges). Remove one before adding another.');
+  }
+  if (code === 'invalid' && field === 'cidr') {
+    return t('settings.ip.error.invalid', 'Enter an address range such as 192.0.2.0/24 or 2001:db8::/32.');
+  }
+  if (code === 'invalid' && field === 'label') {
+    return t('settings.ip.error.label', 'Enter a label, or leave it empty.');
+  }
+  return null;
+}
+
+const place = (field: string): string | null => (field === 'cidr' || field === 'label' ? field : null);
+
+const remove = (id: string, acknowledge: boolean, key: string) =>
+  api().DELETE('/v1/security/ip-allowlist/{id}', {
+    params: {
+      path: { id },
+      query: acknowledge ? { acknowledge_lockout: 'true' } : {},
+      header: { 'Idempotency-Key': key },
+    },
+  });
+
+export function Component() {
+  const query = useQuery({
+    queryKey: [RESOURCE],
+    retry: false,
+    queryFn: async () => unwrap(await api().GET('/v1/security/ip-allowlist')),
+  });
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [asking, setAsking] = useState<Ask | null>(null);
+  const [open, setOpen] = useState(false);
+  const entries = query.data?.data ?? [];
+
+  const ask = (what: Ask) => {
+    setAsking(what);
+    setOpen(true);
+  };
+
+  return (
+    <SettingsPage
+      title={t('settings.ip.title', 'IP restrictions')}
+      description={t(
+        'settings.ip.description',
+        'Limit sign-in to the address ranges you list. With no ranges, every address is allowed.',
+      )}
+      headingRef={headingRef}
+      {...(query.status === 'success' ? { count: entries.length } : {})}
+    >
+      <RecordList query={query} isEmpty={false} empty={null} padded={false}>
+        {query.data ? (
+          <Body
+            entries={entries}
+            callerIp={query.data.caller_ip}
+            asking={asking}
+            open={open}
+            onAsk={ask}
+            onCloseAsk={() => setOpen(false)}
+            onRemoved={() => headingRef.current?.focus()}
+          />
+        ) : null}
+      </RecordList>
+    </SettingsPage>
+  );
+}
+
+function Body({
+  entries,
+  callerIp,
+  asking,
+  open,
+  onAsk,
+  onCloseAsk,
+  onRemoved,
+}: {
+  entries: Entry[];
+  callerIp: string;
+  asking: Ask | null;
+  open: boolean;
+  onAsk: (what: Ask) => void;
+  onCloseAsk: () => void;
+  onRemoved: () => void;
+}) {
+  const [cidr, setCidr] = useState('');
+  const [label, setLabel] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const lastAdd = useRef<AddBody | null>(null);
+
+  const clearForm = () => {
+    setCidr('');
+    setLabel('');
+  };
+
+  const add = useWrite<AddBody, Entry>({
+    resource: RESOURCE,
+    precondition: 'none',
+    place,
+    fieldWords: ipFieldWords,
+    answers: (error) => {
+      if (!isLockout(error) || !lastAdd.current) return false;
+      onAsk({ kind: 'add', body: lastAdd.current });
+      return true;
+    },
+    send: (body, h) =>
+      api().POST('/v1/security/ip-allowlist', {
+        params: { header: { 'Idempotency-Key': h.idempotencyKey } },
+        body,
+      }),
+  });
+
+  // the same write again, now that the person has been told what it costs
+  const acknowledged = useWrite<Ask, unknown>({
+    resource: RESOURCE,
+    precondition: 'none',
+    place: () => null,
+    send: (what, h) =>
+      what.kind === 'add'
+        ? api().POST('/v1/security/ip-allowlist', {
+            params: { header: { 'Idempotency-Key': h.idempotencyKey } },
+            body: { ...what.body, acknowledge_lockout: true },
+          })
+        : remove(what.entry.id, true, h.idempotencyKey),
+  });
+
+  // after a refusal: the first field to fix, else the message
+  useEffect(() => {
+    if (add.failures === 0) return;
+    (firstInvalid(formRef.current) ?? alertRef.current)?.focus();
+  }, [add.failures]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const range = cidr.trim();
+    if (range === '') {
+      add.errors.applyProblem(
+        { errors: { cidr: [t('settings.ip.error.required', 'Enter an address range.')] } },
+        400,
+      );
+      requestAnimationFrame(() => firstInvalid(formRef.current)?.focus());
+      return;
+    }
+    if (label.trim().length > LABEL_MAX) {
+      add.errors.applyProblem(
+        {
+          errors: {
+            label: [
+              t('settings.ip.error.labelLong', 'Use {max} characters or fewer.', { max: String(LABEL_MAX) }),
+            ],
+          },
+        },
+        400,
+      );
+      requestAnimationFrame(() => firstInvalid(formRef.current)?.focus());
+      return;
+    }
+    const body: AddBody = { cidr: range, ...(label.trim() ? { label: label.trim() } : {}) };
+    lastAdd.current = body;
+    const done = await add.submit(body);
+    if (done) {
+      clearForm();
+      toast(t('settings.ip.added', 'Range added'));
+    }
+  };
+
+  const confirmAsk = async () => {
+    if (!asking) return;
+    const done = await acknowledged.submit(asking);
+    if (done === null) return;
+    onCloseAsk();
+    if (asking.kind === 'add') {
+      clearForm();
+      toast(t('settings.ip.added', 'Range added'));
+    } else {
+      toast(t('settings.ip.removed', 'Range removed'));
+      onRemoved();
+    }
+  };
+
+  const adding = asking?.kind === 'add';
+  const cidrOf = asking ? (asking.kind === 'add' ? asking.body.cidr : asking.entry.cidr) : '';
+
+  return (
+    <div className="flex flex-col gap-6">
+      <FormErrorsProvider errors={add.errors}>
+        <form
+          ref={formRef}
+          noValidate
+          onSubmit={(event) => void submit(event)}
+          className="flex max-w-3xl flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+        >
+          <h2 className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
+            {t('settings.ip.add.heading', 'Add an address range')}
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField
+              name="cidr"
+              label={t('settings.ip.cidr', 'Address range')}
+              description={t('settings.ip.cidr.help', 'For example 192.0.2.0/24, or 2001:db8::/32.')}
+              value={cidr}
+              onChange={setCidr}
+              validationBehavior="aria"
+            >
+              <Input autoComplete="off" autoCapitalize="none" spellCheck={false} dir="ltr" />
+            </FormField>
+            <FormField
+              name="label"
+              label={t('settings.ip.label', 'Label')}
+              description={t(
+                'settings.ip.label.help',
+                'Optional. Say where this range is, for example Head office.',
+              )}
+              value={label}
+              onChange={setLabel}
+              validationBehavior="aria"
+            >
+              <Input autoComplete="off" />
+            </FormField>
+          </div>
+          <FormErrorSummary ref={alertRef} message={add.message} />
+          <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+            {t(
+              'settings.ip.caller',
+              'You are signing in from {address}. Keep a range that includes it, or you will be locked out.',
+              { address: callerIp },
+            )}
+          </p>
+          <div>
+            {/* not a `isPending` Button: its announcement is an element named like the button, and "Address range"
+                is also this button's name, so it would be read as a second field of that name. A busy flag and a
+                status line say the same thing. */}
+            <Button type="submit" aria-busy={add.pending}>
+              {add.pending ? (
+                <>
+                  <Spinner decorative size="sm" tone="current" />
+                  {t('settings.ip.adding', 'Adding…')}
+                </>
+              ) : (
+                t('settings.ip.add', 'Add address range')
+              )}
+            </Button>
+            <span role="status" className="sr-only">
+              {add.pending ? t('settings.ip.adding', 'Adding…') : ''}
+            </span>
+          </div>
+        </form>
+      </FormErrorsProvider>
+
+      {entries.length === 0 ? (
+        <EmptyPlace
+          icon={ShieldCheck}
+          iconName="ShieldCheck"
+          title={t('settings.ip.empty.title', 'No address ranges yet')}
+          description={t(
+            'settings.ip.empty.description',
+            'Anyone with a sign-in can use the CRM from any address. Add a range to allow only those addresses.',
+          )}
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]">
+          <Table aria-label={t('settings.ip.table', 'Allowed ranges')}>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">{t('settings.ip.col.cidr', 'Address range')}</TableHead>
+                <TableHead scope="col">{t('settings.ip.col.label', 'Label')}</TableHead>
+                <TableHead scope="col">
+                  <span className="sr-only">{t('settings.ip.col.actions', 'Actions')}</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((entry) => (
+                <Row key={entry.id} entry={entry} onAsk={onAsk} onRemoved={onRemoved} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={open && asking !== null}
+        onClose={() => {
+          acknowledged.reset();
+          onCloseAsk();
+        }}
+        title={
+          adding
+            ? t('settings.ip.lockout.add.title', 'Add {cidr} and lock yourself out?', { cidr: cidrOf })
+            : t('settings.ip.lockout.remove.title', 'Remove {cidr} and lock yourself out?', { cidr: cidrOf })
+        }
+        description={t(
+          'settings.ip.lockout.description',
+          'Your address, {address}, would be outside the list. You would be locked out at your next request, and only someone signing in from an allowed address could change the list back.',
+          { address: callerIp },
+        )}
+        confirmLabel={
+          adding
+            ? t('settings.ip.lockout.add.confirm', 'Add range')
+            : t('settings.ip.lockout.remove.confirm', 'Remove range')
+        }
+        pendingLabel={adding ? t('settings.ip.adding', 'Adding…') : t('settings.ip.removing', 'Removing…')}
+        destructive
+        write={acknowledged}
+        onConfirm={() => void confirmAsk()}
+        fallbackFocus={() => (adding ? null : document.querySelector<HTMLElement>('h1'))}
+      />
+    </div>
+  );
+}
+
+function Row({
+  entry,
+  onAsk,
+  onRemoved,
+}: {
+  entry: Entry;
+  onAsk: (what: Ask) => void;
+  onRemoved: () => void;
+}) {
+  const write = useWrite<Record<string, never>, unknown>({
+    resource: RESOURCE,
+    precondition: 'none',
+    place: () => null,
+    answers: (error) => {
+      if (!isLockout(error)) return false;
+      onAsk({ kind: 'remove', entry });
+      return true;
+    },
+    send: (_body, h) => remove(entry.id, false, h.idempotencyKey),
+  });
+  return (
+    <TableRow>
+      <TableCell>
+        <code dir="ltr" className="text-[length:var(--text-sm)]">
+          {entry.cidr}
+        </code>
+      </TableCell>
+      <TableCell>
+        {entry.label ? (
+          <span className="break-words text-[var(--color-ink)]">{entry.label}</span>
+        ) : (
+          <Badge variant="outline">{t('settings.ip.noLabel', 'No label')}</Badge>
+        )}
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-col items-end gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            isPending={write.pending}
+            aria-label={t('settings.ip.remove.named', 'Remove {cidr}', { cidr: entry.cidr })}
+            onPress={() =>
+              void write.submit({}).then((done) => {
+                if (done !== null) {
+                  toast(t('settings.ip.removed', 'Range removed'));
+                  onRemoved();
+                }
+              })
+            }
+          >
+            <Icon icon={Trash2} name="Trash2" className="size-4" />
+            {write.pending ? t('settings.ip.removing', 'Removing…') : t('settings.ip.remove', 'Remove')}
+          </Button>
+          {write.message ? (
+            <p
+              role="alert"
+              className="max-w-64 text-end text-[length:var(--text-xs)] text-[var(--color-danger)]"
+            >
+              {write.message}
+            </p>
+          ) : null}
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
