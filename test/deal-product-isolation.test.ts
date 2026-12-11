@@ -112,6 +112,42 @@ describe('isolation', () => {
     );
     expect(await pgCode(insertProduct(B, { name: 'Own write' }))).toBe('ok');
   });
+
+  it('tenant B naming A’s tenant id and one of A’s existing SKUs gets the policy refusal, never a duplicate-key answer', async () => {
+    // a duplicate-key (23505) answer here would tell B that A already holds this SKU; the policy must refuse first
+    expect(await pgCode(insertProduct(A, { name: 'Probe target', sku: 'PROBE-1' }))).toBe('ok');
+    const code = await pgCode(insertProduct(B, { name: 'Probe', sku: 'PROBE-1', tenantId: A.tenantId }));
+    expect(code).toBe(RLS_VIOLATION);
+    expect(code).not.toBe(UNIQUE_VIOLATION);
+    // the same SKU in B's own tenant is a different row and is accepted
+    expect(await pgCode(insertProduct(B, { name: 'Own probe', sku: 'PROBE-1' }))).toBe('ok');
+  });
+
+  it('without a tenant context nothing is visible, and the application holds select and insert only', async () => {
+    // both tenants hold rows, so zero rows without a context is not "empty table"
+    expect(
+      (await q<{ n: number }>(A, sql`select count(*)::int as n from deal.product`))[0]?.n,
+    ).toBeGreaterThan(0);
+    expect(
+      (await q<{ n: number }>(B, sql`select count(*)::int as n from deal.product`))[0]?.n,
+    ).toBeGreaterThan(0);
+    const n = await t.db.withPlatform((tx) =>
+      sql<{ n: string }>`select count(*) as n from deal.product`.execute(tx.db),
+    );
+    expect(Number(n.rows[0]?.n)).toBe(0);
+
+    // deliberately strict: a later task that grants UPDATE (M9-11) has to change this line on purpose
+    const root = await t.raw('postgres');
+    const r = await root.query(
+      `select has_table_privilege('crm_app', $1, 'SELECT') as sel,
+              has_table_privilege('crm_app', $1, 'INSERT') as ins,
+              has_table_privilege('crm_app', $1, 'UPDATE') as upd,
+              has_table_privilege('crm_app', $1, 'DELETE') as del,
+              has_table_privilege('crm_app', $1, 'TRUNCATE') as trunc`,
+      [TABLE],
+    );
+    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: false, trunc: false });
+  });
 });
 
 describe('SKU uniqueness (M9-10 criterion 2)', () => {
