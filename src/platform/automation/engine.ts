@@ -1105,13 +1105,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // M9-03 fast path: a run started by `booking.created` judges its trigger's own booking guards now, so a booking
       // cancelled or rebooked while its event waited in the queue ends the run at once and no wait is ever scheduled.
       // Only the built-in booking guards: a module guard may hold or act on failure, which only the timer does. Same
-      // exit codes as the timer's guard check.
+      // exit codes as the timer's guard check. A booking that cannot be found is not judged here: the run is made and
+      // the timer fails it loudly at wake-up, as before, so the fast path never fails the event for every workflow.
       if (ev.type === 'booking.created') {
         const failed = await failedGuard(
           tx,
           { type: ev.entity_type, id: ev.entity_id },
           guardsOf(ev.type, undefined).filter((g) => g === 'booking_active' || g === 'not_rebooked'),
-        );
+        ).catch((e: unknown) => {
+          if (e instanceof Error && e.message === 'booking_not_found') return null;
+          throw e;
+        });
         if (failed !== null) {
           await finish(tx, runId, 'exited', failed === 'not_rebooked' ? 'rebooked' : 'guard_failed');
           deps.log?.info('automation.run_exited_at_start', { reason_code: failed, ref_id: wf.id });
