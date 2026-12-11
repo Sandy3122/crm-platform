@@ -1846,6 +1846,18 @@ export interface DealSubjectLinkTable {
   created_at: ColumnType<Date, Date | string, never>;
 }
 
+/** deal.product (M9-10): the tenant's product list; select and insert only until M9-11 adds the routes */
+export interface DealProductTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  name: string;
+  sku: string | null;
+  price_minor: ColumnType<string, number | string | bigint, number | string | bigint>;
+  currency: string;
+  active: Generated<boolean>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface DB {
   'platform.tenant': TenantTable;
   'platform.location': LocationTable;
@@ -1932,6 +1944,7 @@ export interface DB {
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;
+  'deal.product': DealProductTable;
   'platform.parameter_version': ParameterVersionTable;
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;

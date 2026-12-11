@@ -259,9 +259,22 @@ standard policy; unique on (tenant_id, sku) when sku is set) under whichever mod
 (read `src/modules/deal/` first to place it correctly, per PADR-017's "configuration lives with the module it
 configures" and the one-module-per-table rule — do not create a new top-level module for a lookup list unless the
 existing Deal module cannot own it).
-- [ ] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
-- [ ] A duplicate SKU inside one tenant is refused; the same SKU in two tenants is fine.
+- [x] `db-catalog` passes; RLS forced with the standard tenant policy; `migration-reviewer` has no open high or medium.
+- [x] A duplicate SKU inside one tenant is refused; the same SKU in two tenants is fine.
 Reviewers: migration-reviewer, isolation-auditor.
+
+**Built as (2026-12-11):** `deal.product` (tenant_id, id, name, sku nullable, price_minor, currency, active,
+created_at), owned by the Deal module — same schema as `deal.deal`, `deal.deal_party`, `deal.subject_link`. This is
+where M9-11 will add a `product_id` column on `deal.deal` (owner decision: single optional column, no new line-item
+table — the task text's "Deal's existing line items" never existed as a built concept; `deal.deal` only carries one
+flat `amount_minor`/`currency` pair). Money follows the repo's existing convention (`price_minor` bigint, not
+`numeric`), not the task's literal "price" wording. `unique (tenant_id, sku)` is a plain unique index (NULLs stay
+distinct, so many products can have no SKU); a CHECK refuses a blank/whitespace SKU. Grants are select+insert only
+(no update/delete yet — M9-11 adds a column-level update grant for `active`). Migration committed as **000052**,
+schema bumped to 52 (`SUPPORTED_SCHEMA.min` stays 51 — nothing reads this table yet). isolation-auditor's review
+found the RLS policy runs before the unique index, so a cross-tenant SKU-probe insert gets 42501 (RLS), never 23505
+— no side channel; a test pins this. 11 tests in `test/proofs/a1-m9-product.test.ts`. Full suite: 296 files, 4989
+tests, 0 failures. PR #177.
 
 ## M9-11 Product CRUD and optional Deal line-item reference
 Depends on: M9-10 · Migration: no · Decisions: owner decision 6
