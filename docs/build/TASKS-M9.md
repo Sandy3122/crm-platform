@@ -319,8 +319,26 @@ tests, 0 failures. PR #178.
 Depends on: M9-11 · Migration: no · Decisions: PADR-070 staff UI
 Steps: Settings > Customization > Products: list, add, edit, deactivate; all states; strings through i18n; run
 `modern-web-guidance` first.
-- [ ] Playwright: accessibility in light theme, keyboard (one sample screen, per the testing budget).
+- [x] Playwright: accessibility in light theme, keyboard (one sample screen, per the testing budget).
 Reviewers: ui-reviewer.
+
+**Built as (2026-12-11):** Settings > Customisation > Products (the app spells it "Customisation", kept consistent
+with the "Words"/"Custom fields" pages already in that group) — `apps/web/src/screens/settings/products.tsx`,
+modeled on `choice-list.tsx`'s list+sheet structure adapted for Products' richer shape. List, add/edit via a
+FormSheet, deactivate/reactivate with no confirm dialog (reversible, matches the ChoiceList precedent), duplicate-
+SKU field error, money via `formatMoney`/`parseMoneyInput` (no float math), currency as a free-typed 3-letter code.
+No new component — reuses `SettingsPage`, `RecordList`, `DataTable`, `FormSheet`, `FormField`, `Badge`, `Button`.
+9 Playwright tests (light theme, LTR only, under the 10-test budget): ordering, empty state, create, validation,
+edit, deactivate/reactivate, forbidden state, axe (list + open sheet), keyboard.
+ui-reviewer ran three passes: first found 1 High (row actions off-screen at 1280px with a long name) + 4 Medium
+(hand-typed "deal" instead of `entityLabel`, two instances of copy promising an unbuilt feature or stating something
+inaccurate, a 412 conflict leaving the user stuck with no recovery, lost focus after creating the first product
+from the empty state) — all fixed. Second pass found the name-wrap fix didn't cover a long SKU or a no-space name,
+plus two smaller gaps in the 412-recovery fix (lost focus after Reload, form-shaped wording for a one-click toggle)
+— all fixed. Third pass confirmed all fixes hold with no regressions. Final verdict: SHIP. One optional polish note
+left open (a short SKU can visually break at its hyphen while the 412 message is showing, cosmetic only) — not
+blocking, not actioned. Full checks clean: typecheck, lint, boundaries, bundle budget (entry 139.44 kB/170 kB, all
+JS 538.54 kB/550 kB). PR #179.
 
 ## M9-13 Exit: review, close
 Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
