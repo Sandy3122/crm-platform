@@ -228,6 +228,30 @@ above; two gaps in the new shared `useWrite` options' test coverage and signatur
 Three Low findings left as follow-up, not blocking: this screen uses the bare `Table` primitive instead of the
 `DataTable` every other Settings list uses; address text in RTL sentences isn't bidi-isolated; one unused export.
 
+independent-reviewer then cross-checked M9-07/08/09 together (not required by any single task, done because the
+pieces interact) and found a real self-lockout trap: the screen's confirmation for "this could cut off other staff"
+was sending the change pre-acknowledged, so the server's precise per-caller check never actually ran except on a
+stale list — the confirmation step was real on screen but not enforced underneath. Fixed: the "affects others"
+confirm now sends unacknowledged first; only a genuine 409 `ip_lockout` from the server opens the precise
+"you will lock yourself out" dialog that then needs its own confirmation.
+
+Owner decision taken on the reviewer's wider finding — a tenant admin can still deliberately confirm their own way
+into locking out the whole tenant (staff included), with no code-level escape hatch — keep that design (it is the
+admin's deliberate choice, same as other destructive settings), but close the "then what" gap:
+- `CRM_HTTP_TRUST_PROXY_HOPS` now must be set explicitly before the API starts in production (an unset value — not
+  an explicit `0` — refuses to start), and the server also warns (`security.caller_ip_internal`, no address logged)
+  whenever a caller's address looks internal in production even at hops 0, which is the most likely way a tenant
+  would silently brick itself on a misconfigured load balancer.
+- A new audited ops-only recovery command, `npm run ops:clear-ip-allowlist`, clears one named tenant's list (dry-run
+  by default, `--yes` required, tenant name/state shown before destructive confirmation, one audit row per use, no
+  personal data, not reachable via any HTTP route or permission) plus a runbook at
+  `docs/runbooks/ip-allowlist-lockout.md` that requires calling back a tenant admin on file (not a contact supplied
+  in the ticket) and a second operator's confirmation before clearing — the allow-list exists to stop exactly the
+  kind of caller who would otherwise ask for it to be cleared.
+Both the screen fix and the recovery tool were themselves isolation-audited (migration-reviewer-equivalent scrutiny
+for the ops tool, since it deletes real tenant data outside the normal request path) with no remaining High or
+Medium findings.
+
 ## M9-10 Migration: product entity
 Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 6
 Steps: `platform.product` or a module-owned table (tenant_id, name, sku, price, currency, active; RLS forced,
