@@ -24,7 +24,7 @@ import { Search } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router';
 import { registerClearable } from '@/api/clear';
-import { ApiError } from '@/api/errors';
+import { ApiError, isForbidden, isIpBlocked, problemMessage } from '@/api/errors';
 import { Icon } from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
@@ -105,7 +105,8 @@ export default function ContactSearchBox() {
       };
     if (found.phase === 'error') {
       const e = found.error;
-      if (e instanceof ApiError && e.status === 403)
+      if (e instanceof ApiError && isIpBlocked(e)) return { kind: 'message', text: problemMessage(e) };
+      if (e instanceof ApiError && isForbidden(e))
         return {
           kind: 'message',
           text: t('search.box.forbidden', 'You do not have access to search {contacts}.', { contacts }),

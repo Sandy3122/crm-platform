@@ -12,7 +12,7 @@ import { Search, SearchX } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
 import { registerClearable } from '@/api/clear';
-import { ApiError } from '@/api/errors';
+import { ApiError, isForbidden, isIpBlocked, problemMessage } from '@/api/errors';
 import { ErrorState, LoadingState, NotPermittedState } from '@/components/patterns/states';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -137,7 +137,15 @@ export function Component() {
       return <Message>{t('settings.held.offline', 'You are offline. Search needs a connection.')}</Message>;
     if (found.phase === 'error') {
       const e = found.error;
-      if (e instanceof ApiError && e.status === 403) return <NotPermittedState />;
+      if (e instanceof ApiError && isForbidden(e)) return <NotPermittedState />;
+      if (e instanceof ApiError && isIpBlocked(e))
+        return (
+          <ErrorState
+            title={t('settings.held.ipBlocked.title', 'This address is not allowed')}
+            description={problemMessage(e)}
+            {...(e.correlationId ? { correlationId: e.correlationId } : {})}
+          />
+        );
       if (e instanceof ApiError && e.status === 429)
         return (
           <ErrorState
