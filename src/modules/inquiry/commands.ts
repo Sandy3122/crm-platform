@@ -24,7 +24,8 @@ import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
   applyFieldValues,
-  customValuesChanged,
+  catalogueId,
+  changedCustomFields,
   deleteFieldIndexRows,
   listFieldDefinitions,
 } from '../../platform/fields/index.ts';
@@ -299,7 +300,13 @@ async function log(c: InquiryCtx, action: string, id: string, version: number, o
 }
 
 /** A business event for reporting and automations; origins that never emit (restore, import ...) emit nothing. */
-async function emit(c: InquiryCtx, type: string, id: string, version: number): Promise<void> {
+async function emit(
+  c: InquiryCtx,
+  type: string,
+  id: string,
+  version: number,
+  data?: Record<string, string[]>,
+): Promise<void> {
   if (!c.bus || !EVENT_ORIGINS.has(c.origin)) return;
   await c.bus.emit(c.tx, {
     type,
@@ -309,6 +316,7 @@ async function emit(c: InquiryCtx, type: string, id: string, version: number): P
     entityVersion: version,
     correlationId: c.actor.correlationId,
     chainDepth: c.chainDepth ?? c.events?.chainDepth ?? 0,
+    ...(data ? { data } : {}),
   });
 }
 
@@ -1068,10 +1076,13 @@ export async function updateInquiry(
   // the search row carries the Location and the Contact's current name (M8-09)
   await indexInquiry(c.tx, c.clock, cur.id);
   await log(c, 'inquiry.updated', cur.id, version, 'updated');
-  // the trigger "a custom field changed" (M6-04f): only when a value really changed; ids and version only, never which
-  // field or its value (a workflow narrows to one field with a `field` condition step)
-  if (customValuesChanged(cur.custom_values as Record<string, unknown>, custom))
-    await emit(c, 'inquiry.field_changed', cur.id, version);
+  // the trigger "a custom field changed" (M6-04f): only when a value really changed. One event per update, naming the
+  // changed fields by catalogue id (M9-02, for a trigger filtered on one field); never a value or a field key
+  const changed = changedCustomFields(cur.custom_values as Record<string, unknown>, custom);
+  if (changed.length > 0)
+    await emit(c, 'inquiry.field_changed', cur.id, version, {
+      changedFields: changed.map((f) => catalogueId({ entityType: 'inquiry', id: f })),
+    });
   return (await getInquiry(c.tx, cur.id)) as InquiryRecord;
 }
 
