@@ -391,6 +391,46 @@ describe('isolation', () => {
     expect(uq.rows).toEqual([{ first: 'tenant_id' }]);
   });
 
+  it('M9-11: deal.deal.product_id is a composite key to deal.product: another tenant’s product is refused even written directly; the same statement is accepted in its own tenant', async () => {
+    const newProduct = (tenant: T, sku: string) =>
+      q<{ id: string }>(
+        tenant,
+        sql`insert into deal.product (name, sku, price_minor, currency) values ('Key probe', ${sku}, 100, 'AED') returning id`,
+      ).then((r) => r[0]?.id as string);
+    const aProduct = await newProduct(A, 'KEY-A');
+    const bProduct = await newProduct(B, 'KEY-B');
+    const a = await dealOf(A, 'Product Key Lead A');
+    const b = await dealOf(B, 'Product Key Lead B');
+    const now = clock.now();
+    // an update of B's own Deal to A's product, and a new Deal of B naming it
+    expect(
+      await pgCode(q(B, sql`update deal.deal set product_id = ${aProduct} where id = ${b.d.id}`)),
+      'update',
+    ).toBe('23503');
+    expect(
+      await pgCode(
+        q(
+          B,
+          sql`insert into deal.deal (inquiry_id, primary_contact_id, location_id, amount_minor, currency, product_id, created_at, updated_at)
+              values (${b.i.id}, ${b.p.id}, ${loc(B)}, 1, 'INR', ${aProduct}, ${now}, ${now})`,
+        ),
+      ),
+      'insert',
+    ).toBe('23503');
+    // the same two statements with the tenant's own product are accepted (so the refusals are the key, not a broken statement)
+    expect(await pgCode(q(B, sql`update deal.deal set product_id = ${bProduct} where id = ${b.d.id}`))).toBe(
+      'ok',
+    );
+    expect(await pgCode(q(A, sql`update deal.deal set product_id = ${aProduct} where id = ${a.d.id}`))).toBe(
+      'ok',
+    );
+    expect(
+      (await q<{ p: string }>(B, sql`select product_id as p from deal.deal where id = ${b.d.id}`))[0]?.p,
+    ).toBe(bProduct);
+    // no product at all stays valid (the column is optional)
+    expect(await pgCode(q(A, sql`update deal.deal set product_id = null where id = ${a.d.id}`))).toBe('ok');
+  });
+
   it('a merge and an erasure in tenant A touch nothing in tenant B (B holds parties and links of its own)', async () => {
     const b = await dealOf(B, 'Untouched Deal Lead B');
     const bGuard = await person(B, 'Untouched Guardian B');
