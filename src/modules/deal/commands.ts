@@ -253,6 +253,8 @@ async function assertProduct(c: DealCtx, productId: string | null | undefined): 
         .selectFrom('deal.product')
         .select(['id', 'active'])
         .where('id', '=', productId)
+        // FOR SHARE: a concurrent deactivation waits until this Deal write commits (or sees it as inactive here)
+        .forShare()
         .executeTakeFirst()
     : undefined;
   if (!p) return bad('product_id', 'unknown');
