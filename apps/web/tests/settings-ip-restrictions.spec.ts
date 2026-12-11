@@ -20,7 +20,7 @@ import { forbidden, mockApi } from './support/synthetic';
 const KEY = '/v1/security/ip-allowlist';
 const rows = (page: Page) => page.getByRole('table').getByRole('row');
 const rowOf = (page: Page, cidr: string) => rows(page).filter({ hasText: cidr });
-const cidrField = (page: Page) => page.getByLabel('Address range');
+const cidrField = (page: Page) => page.getByLabel('Address range', { exact: true });
 const labelField = (page: Page) => page.getByLabel('Label');
 const addButton = (page: Page) => page.getByRole('button', { name: 'Add address range', exact: true });
 const dialog = (page: Page) => page.getByRole('alertdialog');
