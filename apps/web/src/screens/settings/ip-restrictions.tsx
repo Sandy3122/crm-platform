@@ -8,8 +8,11 @@
 //   2. Other staff (owner decision, 2026-12-11): adding the first range turns the restriction on for everyone, and
 //      removing a range from a list that keeps others cuts off the people it covered. The screen knows the list, so
 //      it asks BEFORE sending. Removing the last range, or adding to a list that already has ranges, only loosens
-//      or adds and never asks for this reason. The text also says the caller is out too when their address is
-//      outside the list, so one confirmation covers both and the confirmed send carries `acknowledge_lockout`.
+//      or adds and never asks for this reason. The text speaks of other staff only, in general terms.
+//   The two questions run in sequence. Confirming the `others` question sends the write WITHOUT `acknowledge_lockout`,
+//   so the server's own check (it knows the caller's exact address) still runs. If it answers 409 `ip_lockout`, the
+//   dialog turns into the precise `caller` question, and only confirming that sends the write acknowledged. If the
+//   server accepts, the change is applied and nothing more is asked.
 //   The screen does not work out CIDR maths itself, so IPv4, IPv6 and the server's own rules cannot disagree with it.
 // - The caller's address (`caller_ip`) is shown on the screen only; it is never kept in storage, a URL or a title.
 import { useQuery } from '@tanstack/react-query';
@@ -179,20 +182,28 @@ function Body({
       }),
   });
 
-  // the write again, now that the person has been told what it costs (for both questions: the `others` text also
-  // says that the caller is out too when their address is outside the list)
+  // the write after the person answered a question. `others` (told what it costs other staff): sent WITHOUT the
+  // acknowledgement, so the server decides whether the caller is out too; a 409 `ip_lockout` turns the dialog into the
+  // `caller` question. `caller` (the server said so): only now sent with `acknowledge_lockout`.
   const acknowledged = useWrite<Ask, unknown>({
     resource: RESOURCE,
     precondition: 'none',
     place: () => null,
     fieldWords: ipFieldWords,
-    send: (what, h) =>
-      what.kind === 'add'
+    answers: (error, what) => {
+      if (what.why !== 'others' || !isLockout(error)) return false;
+      onAsk({ ...what, why: 'caller' });
+      return true;
+    },
+    send: (what, h) => {
+      const ack = what.why === 'caller';
+      return what.kind === 'add'
         ? api().POST('/v1/security/ip-allowlist', {
             params: { header: { 'Idempotency-Key': h.idempotencyKey } },
-            body: { ...what.body, acknowledge_lockout: true },
+            body: ack ? { ...what.body, acknowledge_lockout: true } : what.body,
           })
-        : remove(what.entry.id, true, h.idempotencyKey),
+        : remove(what.entry.id, ack, h.idempotencyKey);
+    },
   });
 
   // after a refusal: the first field to fix, else the message
@@ -350,6 +361,7 @@ function Body({
       )}
 
       <ConfirmDialog
+        key={asking?.why ?? 'none'}
         open={open && asking !== null}
         onClose={() => {
           acknowledged.reset();
@@ -371,13 +383,13 @@ function Body({
             ? adding
               ? t(
                   'settings.ip.others.add.description',
-                  'From your next request, only people signing in from {cidr} can use the CRM. Everyone else loses access, you too if your address, {address}, is outside it. Only someone signing in from an allowed address can change the list back.',
-                  { cidr: cidrOf, address: callerIp },
+                  'From your next request, only people signing in from {cidr} can use the CRM. Everyone else loses access. Only someone signing in from an allowed address can change the list back.',
+                  { cidr: cidrOf },
                 )
               : t(
                   'settings.ip.others.remove.description',
-                  'People signing in from {cidr} lose access at their next request, you too if your address, {address}, is inside it.',
-                  { cidr: cidrOf, address: callerIp },
+                  'People who sign in from {cidr} lose access at their next request, unless another range in the list covers them.',
+                  { cidr: cidrOf },
                 )
             : t(
                 'settings.ip.lockout.description',
