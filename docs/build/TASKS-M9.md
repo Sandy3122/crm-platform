@@ -159,19 +159,41 @@ validates CIDRs with a hand-written parser (no new dependency) before any insert
 never the address. A1 proof: `test/proofs/a1-m9-ip-allowlist.test.ts`. Migration not yet committed (`db:commit` is the
 owner's action). Not yet wired to any route — that is M9-08.
 
-## M9-08 IP allow-list enforcement
+## M9-08 IP allow-list enforcement — DONE 2026-12-11 (branch m9-08-ip-enforcement, merged PR #171)
 Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
 Steps: a request-pipeline check, placed after `req.ip` is made trustworthy by `trustProxyHops` (`server.ts:93-98`,
 not a second IP-reading path), that refuses an authenticated request from an address outside the tenant's allow-list
 when the tenant has at least one entry; an empty list means unrestricted (opt-in); the health-check and webhook
 routes are explicitly out of scope (they have their own source checks) and must not be covered by this gate.
-- [ ] A tenant with an empty allow-list is unaffected (regression: every existing auth test still passes unchanged).
-- [ ] A request from outside a configured allow-list is refused (403, not a silent 404 — this is a security control,
+- [x] A tenant with an empty allow-list is unaffected (regression: every existing auth test still passes unchanged).
+- [x] A request from outside a configured allow-list is refused (403, not a silent 404 — this is a security control,
   the caller should know why, unlike a tenant-isolation 404).
-- [ ] A request from inside the allow-list, and from a tenant with no list at all, succeeds.
-- [ ] Webhook and health-check routes are provably untouched by this check (named test, not just "no complaint").
+- [x] A request from inside the allow-list, and from a tenant with no list at all, succeeds.
+- [x] Webhook and health-check routes are provably untouched by this check (named test, not just "no complaint").
 Isolation: one tenant's allow-list can never affect another tenant's requests. Reviewers: isolation-auditor
 (security-relevant: per AGENTS.md "always test" list, this needs real green tests before the task is done).
+
+Built as: the gate sits inside `db.withTenant` in `src/platform/http/auth.ts`, reads the tenant's list with
+`listIpAllowlist` (M9-07's module), and refuses with a new Problem code `ip_not_allowed` (403) that leaks no
+address, CIDR or label. Fails closed on any DB error. `SUPPORTED_SCHEMA.min` raised to 50, since every authenticated
+request now reads `platform.tenant_ip_allowlist` (isolation-auditor H1 — a build on schema 49 would 500 on every
+request, not just fail to see the feature; fixed before merge). 14 tests in `test/http-ip-allowlist.test.ts`, all
+green, plus the exact-code assertion isolation-auditor asked for (L6). isolation-auditor found no isolation
+problems — tenant A's list cannot affect tenant B's request, confirmed under concurrency.
+
+Owner-decision gaps flagged by isolation-auditor, deliberately left for a later task (not required by this task's
+4 criteria, no tenant-data exposure in any of them):
+- Sign-in, OTP and invite redemption are not gated — a caller outside the list can still sign in and spend a
+  one-use invite, then gets 403 on every call after. Confusing UX, not a security hole.
+- `POST /v1/auth/switch` checks the *current* tenant's list, not the target tenant's — a user outside tenant A's
+  list but inside tenant B's gets refused when trying to switch into B, and has to sign in again instead.
+- Logout is itself refused from outside the list, so the session and cookie are not cleared (it stays live if the
+  caller's address returns inside the list within the idle window).
+- IPv4-mapped IPv6 CIDR blocks (`::ffff:a.b.c.d/nn`) never match an IPv4 peer — fails closed (locks out, not a
+  security risk) but could surprise an admin who saves one.
+Go-live checklist item: `CRM_HTTP_TRUST_PROXY_HOPS` must exactly match the real number of trusted proxies in front
+of the app before any tenant turns this feature on — set too low, the allow-list sees the load balancer's address
+for everyone; set too high, a client can spoof an allowed address via `x-forwarded-for`.
 
 ## M9-09 IP Restrictions settings screen
 Depends on: M9-08 · Migration: no · Decisions: PADR-070 staff UI
