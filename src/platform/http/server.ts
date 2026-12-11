@@ -24,6 +24,7 @@ import { registerChangeFeedRoutes } from './routes/changes.ts';
 import { registerCustomFieldRoutes } from './routes/custom-fields.ts';
 import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/gallabox-webhook.ts';
 import { registerInviteRoutes } from './routes/invites.ts';
+import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
@@ -202,6 +203,8 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(deps.registry ? { registry: deps.registry } : {}),
   });
+  // The tenant's IP allow-list settings (M9-09); the pipeline enforces the list on every request (M9-08)
+  registerIpAllowlistRoutes(app, { pipeline, clock });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     registerWebhookRoutes(app, {
