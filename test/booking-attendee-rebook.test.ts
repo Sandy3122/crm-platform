@@ -332,8 +332,11 @@ describe('M9-04 link one seat to its replacement', () => {
       await send('PATCH', front, url(s.seats.x), { rebooked_attendee_id: s.seats.y }),
       'other person',
     );
-    // the new seat must be live: cancel it, then it is no replacement
-    await leave(s.moved, s.seats.xNew);
+    // the new seat must be live: cancel its whole visit (the last person of a booking cannot leave alone), then it is no replacement
+    await ok(
+      await send('POST', front, `/v1/bookings/${s.moved}/cancel`, { reason: 'Synthetic: visit cancelled' }),
+      200,
+    );
     await refused(
       await send('PATCH', front, url(s.seats.x), { rebooked_attendee_id: s.seats.xNew }),
       'cancelled new seat',
