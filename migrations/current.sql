@@ -38,3 +38,8 @@ $m907allow$;
 -- every authenticated request, so this build needs schema 50: SUPPORTED_SCHEMA {min: 50, latest: 50}.
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 50';
+
+-- M9-09: the allow-list management screen removes entries (DELETE /v1/security/ip-allowlist/{id}). Its own statement,
+-- outside the guarded block above, so it also reaches a database where M9-07 already ran; a grant is safe to re-run.
+-- A grant only, no change of shape, so the schema version stays 50.
+grant delete on platform.tenant_ip_allowlist to crm_app;
