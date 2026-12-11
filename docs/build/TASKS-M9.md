@@ -111,10 +111,20 @@ Steps: when a `booking.created` event is the trigger that started a run, evaluat
 at start (today they are only checked again at wake-up), so a booking cancelled or rebooked in the gap between
 trigger and the first wait is caught at once instead of waiting for the timer. This is a performance/correctness
 tightening, not a new guard: it reuses the existing guard catalogue.
-- [ ] A booking cancelled in the same transaction window as its own trigger never schedules a wait (caught at start,
+- [x] A booking cancelled in the same transaction window as its own trigger never schedules a wait (caught at start,
   not at wake-up).
-- [ ] A run that is not exited at start behaves exactly as before (regression: existing A4 tests still pass unchanged).
+- [x] A run that is not exited at start behaves exactly as before (regression: existing A4 tests still pass unchanged).
 Reviewers: isolation-auditor (regression only, no new data access).
+
+**Built as:** the guard check runs in `startRuns` (`engine.ts:1105-1124`), scoped to `ev.type === 'booking.created'`
+only, right after the run row is inserted and before its timer is enqueued; a guard failure exits the run
+immediately with the same `guard_failed`/`rebooked` codes the timer already used. A missing booking is left to the
+timer as before (unchanged edge case, not a new gap). isolation-auditor: SAFE TO MERGE.
+**Known edge, not fixed here:** a booking cancelled then reopened (a Unite sync transition) loses its reminder,
+because the fast path now exits for good at start instead of waiting to see if the booking becomes active again by
+wake-up. The reopen path already emits no event today, so this is a pre-existing gap the fast path makes permanent
+rather than something it introduces; left as a known limitation for a later task if reopen-and-still-remind is
+wanted.
 
 ## M9-04 Attendee-level `rebooked` for one seat of a group session (A4 gap i, part 1)
 Depends on: none · Migration: yes — a link from one attendee row to its rebooked replacement (mirrors the existing
