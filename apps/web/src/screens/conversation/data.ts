@@ -3,7 +3,7 @@
 // Every key starts with `conversations` (or `members`), so one invalidate reads the list, the thread and its messages again.
 import { useQuery } from '@tanstack/react-query';
 import { api, etagOf, unwrap } from '@/api/client';
-import { ApiError } from '@/api/errors';
+import { ApiError, isForbidden } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { useCursorList } from '@/records/hooks';
 
@@ -134,6 +134,9 @@ export function useMembers() {
   return { members: query.data ?? [], available: query.isSuccess && (query.data?.length ?? 0) > 0 };
 }
 
-/** True when the list answered "not yours": 403, or 404 (the same answer as a thread that is not there). */
+/**
+ * True when the list answered "not yours": 403, or 404 (the same answer as a thread that is not there). An address
+ * refusal (403 ip_not_allowed) is not this: it is shown as a failure with its own words.
+ */
 export const isRefused = (error: unknown): boolean =>
-  error instanceof ApiError && (error.status === 403 || error.status === 404);
+  error instanceof ApiError && (isForbidden(error) || error.status === 404);

@@ -255,7 +255,15 @@ export const NAV: NavItem[] = [
         icon: Settings,
         iconName: 'Settings',
         path: 'account',
-        children: [page('profile', 'profile', m('nav.profile', 'Profile'))],
+        children: [
+          page('profile', 'profile', m('nav.profile', 'Profile')),
+          page(
+            'ip-restrictions',
+            'ip-restrictions',
+            m('nav.ipRestrictions', 'IP restrictions'),
+            'security.manage',
+          ),
+        ],
       },
       {
         id: 'automations',

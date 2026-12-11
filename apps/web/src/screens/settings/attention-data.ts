@@ -8,7 +8,7 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { api, unwrap } from '@/api/client';
-import { type ApiError, apiErrorFrom } from '@/api/errors';
+import { type ApiError, apiErrorFrom, isForbidden } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { NAV } from '@/nav/config';
 import { useCursorList } from '@/records/hooks';
@@ -110,7 +110,8 @@ export function refusalWords(error: ApiError): string | null {
       'That action does not fit this item. The list now shows the latest.',
     );
   }
-  if (error.status === 403) {
+  // an address refusal (403 ip_not_allowed) is not a permission: null leaves it to the shared words
+  if (isForbidden(error)) {
     return t(
       'attention.error.forbidden',
       'You can see this list but not resolve items. Ask someone who manages integrations.',

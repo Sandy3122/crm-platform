@@ -50,7 +50,10 @@ export interface Config {
     readinessTimeoutMs: number;
     /** how long a duplicate Idempotency-Key waits for the first request before answering 409 */
     idempotencyLockTimeoutMs: number;
-    /** load-balancer hops in front of the API whose X-Forwarded-For is believed (0 = none); sign-in limits key on the client address */
+    /**
+     * load-balancer hops in front of the API whose X-Forwarded-For is believed (0 = none); sign-in limits and the IP
+     * allow-list key on the client address. Must be set explicitly in production (`assertApiProductionConfig`).
+     */
     trustProxyHops?: number;
     /**
      * The public https base URL of this platform, without a trailing slash (CRM_PUBLIC_BASE_URL): the webhook address
@@ -178,6 +181,22 @@ function publicBaseUrl(value: string | undefined): string | undefined {
  */
 export function isProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV === 'production';
+}
+
+/**
+ * Settings the API process (not the worker, not a tool) must be given on purpose in production; throws naming the
+ * setting, never its value. Called once at API start, after `loadConfig`.
+ * CRM_HTTP_TRUST_PROXY_HOPS: behind the load balancer, leaving it unset (default 0) makes req.ip the balancer's own
+ * address for every caller, so the IP allow-list (M9-08) either matches everyone or locks everyone out, silently.
+ * Any explicit value, 0 included (no balancer), is accepted: only "never decided" is refused.
+ */
+export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isProductionEnv(env)) return;
+  const hops = env.CRM_HTTP_TRUST_PROXY_HOPS;
+  if (hops === undefined || hops.trim() === '')
+    throw new Error(
+      'CRM_HTTP_TRUST_PROXY_HOPS must be set in production: the number of load balancers in front of the API (0 when there is none)',
+    );
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

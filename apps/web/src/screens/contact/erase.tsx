@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { forgetCachedRecords } from '@/api/clear';
 import { api } from '@/api/client';
+import { isForbidden } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { toast } from '@/components/ui/toast';
 import { formatDateOnly } from '@/lib/format';
@@ -59,7 +60,7 @@ export default function EraseDialog({
         );
       if (error.status === 410)
         return t('contacts.erase.gone', 'This {contact} is already erased.', { contact: one });
-      if (error.status === 403)
+      if (isForbidden(error))
         return t('contacts.erase.forbidden', 'You do not have permission to erase a {contact}.', {
           contact: one,
         });

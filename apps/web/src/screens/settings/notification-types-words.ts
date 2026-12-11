@@ -4,6 +4,7 @@
 // The five types are the platform's own (src/platform/notifications/index.ts). A code this file does not know is
 // still shown readably, so a sixth type could be added without the screen going blank.
 import { i18n } from '@lingui/core';
+import { isForbidden } from '@/api/errors';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 
@@ -177,7 +178,8 @@ export function refusalWords(error: { status: number; code?: string | null }): s
       'This could not be done: the message type may already be in that state. The page now shows the latest state.',
     );
   }
-  if (error.status === 403) {
+  // an address refusal (403 ip_not_allowed) is not a permission: null leaves it to the shared words
+  if (isForbidden(error)) {
     return t('notifications.error.notPermitted', 'You do not have permission to change standard messages.');
   }
   return null;

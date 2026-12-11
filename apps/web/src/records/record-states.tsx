@@ -30,6 +30,15 @@ export function RecordProblem({ error, onRetry }: { error: unknown; onRetry?: ()
   switch (outcomeOf(error)) {
     case 'forbidden':
       return <NotPermittedState />;
+    case 'ip_blocked':
+      // not a permission and not worth a retry: the address is outside the workspace's list (M9-08)
+      return (
+        <ErrorState
+          title={msg({ id: 'record.ipBlocked.title', message: 'This address is not allowed' })}
+          description={error instanceof ApiError ? problemMessage(error) : undefined}
+          correlationId={error instanceof ApiError ? (error.correlationId ?? undefined) : undefined}
+        />
+      );
     case 'not_found':
       // One wording for an unknown id and for another tenant's record: the answer is the same 404.
       return (

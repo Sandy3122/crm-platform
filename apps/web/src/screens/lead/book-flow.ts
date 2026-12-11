@@ -5,6 +5,7 @@
 // The order of calls (one Idempotency-Key each): POST /v1/bookings, GET /v1/bookings/{id} (the 201 has no attendee
 // ids), POST /v1/inquiries/{id}/attendee-links. No slot hold is used: a hold occupies the slot and the booking's own
 // create would then answer slot_conflict.
+import { isForbidden, isIpBlocked } from '../../api/errors';
 import type { components } from '../../api/schema.gen';
 import { lower, t } from '../../records/t';
 
@@ -99,7 +100,7 @@ export const slotGone = (r: Refusal): boolean =>
 /** Words for a refused create that need a record word. null: the default words of api/errors.ts. */
 export function bookRefusal(error: Refusal, w: BookWords, overbooking: boolean): string | null {
   if (error.code === 'field_owned_by_external_system') return externalCreateWord(w);
-  if (error.status === 403 && overbooking) {
+  if (isForbidden(error) && overbooking) {
     return t('leads.book.overbookForbidden', 'You are not allowed to overbook.');
   }
   if (offersOverbook(error) && !overbooking) {
@@ -143,6 +144,16 @@ export type LinkOutcome = { kind: 'stands'; message: string } | { kind: 'retry' 
 export function linkOutcome(r: Refusal, w: BookWords): LinkOutcome {
   const lead = lower(w.lead);
   const stands = (message: string): LinkOutcome => ({ kind: 'stands', message });
+  // the address refusal is not about this link: the words say the address, and that the booking was made
+  if (isIpBlocked(r)) {
+    return stands(
+      t(
+        'leads.book.linkIpBlocked',
+        'Your address is not on this workspace’s allowed list, so the {booking} was made but not linked to this {lead}. Sign in from an allowed address or ask an administrator.',
+        { booking: lower(w.booking), lead },
+      ),
+    );
+  }
   if (r.status === 403) {
     return stands(
       t(

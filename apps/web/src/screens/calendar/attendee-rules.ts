@@ -1,7 +1,7 @@
 // What can be done to a person on a booking, and the words for it (M2-12). Plain node: relative imports only, so the
 // rules are unit tested (attendee-rules.test.ts). The record word ("booking") is passed in by the caller, because the
 // tenant can rename it (words.ts); the API's own codes for a refusal are listed in api/errors.ts.
-import type { ApiError } from '../../api/errors';
+import { type ApiError, isForbidden } from '../../api/errors';
 import { lower, t } from '../../records/t';
 
 export type AttendeeStatus = 'booked' | 'confirmed' | 'attended' | 'no_show' | 'cancelled';
@@ -79,7 +79,7 @@ export const isCapacityFull = (error: ApiError | null): boolean =>
  */
 export function attendeeRefusal(error: ApiError, ctx: { overbook: boolean; booking: string }): string | null {
   const booking = lower(ctx.booking);
-  if (error.status === 403 && ctx.overbook) {
+  if (isForbidden(error) && ctx.overbook) {
     return t('calendar.people.noOverbook', 'You are not allowed to overbook.');
   }
   if (error.code === 'booking_cancelled') {

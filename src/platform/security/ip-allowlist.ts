@@ -174,13 +174,47 @@ export function validateSettings(input: unknown): IpAllowlistSettings {
  * Returns false when the same block (in canonical form) is already listed; the stored row is left as it is.
  */
 export async function addIpAllowlistEntry(tx: Tx, input: unknown, clock: Clock): Promise<boolean> {
-  const entry = validateEntry(input);
-  const result = await tx
+  return (await insertIpAllowlistEntry(tx, validateEntry(input), clock)) !== null;
+}
+
+/** One stored entry with its id and creation time (the settings screen's row). */
+export interface IpAllowlistRow extends IpAllowlistEntry {
+  id: string;
+  created_at: Date;
+}
+
+/**
+ * Stores one already validated entry (from `validateEntry`). Returns the stored row, or null when the same block (in
+ * canonical form) is already listed; the stored row is then left as it is.
+ */
+export async function insertIpAllowlistEntry(
+  tx: Tx,
+  entry: IpAllowlistEntry,
+  clock: Clock,
+): Promise<IpAllowlistRow | null> {
+  const row = await tx
     .insertInto('platform.tenant_ip_allowlist')
     .values({ cidr: entry.cidr, label: entry.label, created_at: clock.now() })
     .onConflict((oc) => oc.columns(['tenant_id', 'cidr']).doNothing())
+    .returning(['id', 'cidr', 'label', 'created_at'])
     .executeTakeFirst();
-  return Number(result.numInsertedOrUpdatedRows ?? 0n) > 0;
+  return row ? { ...row, created_at: new Date(row.created_at) } : null;
+}
+
+/** The current tenant's entries with their ids, in the same stable order as `listIpAllowlist`. */
+export async function listIpAllowlistRows(tx: Tx): Promise<IpAllowlistRow[]> {
+  const rows = await tx
+    .selectFrom('platform.tenant_ip_allowlist')
+    .select(['id', 'cidr', 'label', 'created_at'])
+    .orderBy('cidr')
+    .execute();
+  return rows.map((r) => ({ ...r, created_at: new Date(r.created_at) }));
+}
+
+/** Removes one entry of the current tenant. False when no such entry is visible (unknown, or another tenant's). */
+export async function removeIpAllowlistEntry(tx: Tx, id: string): Promise<boolean> {
+  const result = await tx.deleteFrom('platform.tenant_ip_allowlist').where('id', '=', id).executeTakeFirst();
+  return Number(result.numDeletedRows) > 0;
 }
 
 /**
@@ -225,6 +259,26 @@ export function ipMatchesCidr(address: string, cidr: string): boolean {
 /** Whether a client address may call the API under this list: an empty list allows every address (opt-in). */
 export function ipAllowedBy(address: string, entries: readonly Pick<IpAllowlistEntry, 'cidr'>[]): boolean {
   return entries.length === 0 || entries.some((e) => ipMatchesCidr(address, e.cidr));
+}
+
+// private (RFC 1918, RFC 4193), loopback and link-local ranges: never a real staff member's internet address
+const INTERNAL_BLOCKS = [
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '::1/128',
+  'fc00::/7',
+  'fe80::/10',
+];
+
+/**
+ * Whether a client address is a private, loopback or link-local one. Behind a load balancer such an address as req.ip
+ * means the proxy-hop count is wrong (req.ip is a balancer, not the caller), so the allow-list cannot work.
+ */
+export function isInternalAddress(address: string): boolean {
+  return INTERNAL_BLOCKS.some((cidr) => ipMatchesCidr(address, cidr));
 }
 
 /** The current tenant's list, in a stable order. Empty means unrestricted. */

@@ -4,10 +4,22 @@ export {
   canonicalCidr,
   type FieldError,
   type IpAllowlistEntry,
+  type IpAllowlistRow,
   type IpAllowlistSettings,
   IpAllowlistValidationError,
+  insertIpAllowlistEntry,
+  ipAllowedBy,
+  isInternalAddress,
   listIpAllowlist,
+  listIpAllowlistRows,
   MAX_ENTRIES,
+  removeIpAllowlistEntry,
   validateEntry,
   validateSettings,
 } from './ip-allowlist.ts';
+export {
+  type ClearIpAllowlistInput,
+  ClearIpAllowlistInputError,
+  type ClearIpAllowlistResult,
+  clearIpAllowlistAsOperator,
+} from './recovery.ts';

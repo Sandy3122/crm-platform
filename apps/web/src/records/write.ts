@@ -47,6 +47,15 @@ export interface WriteOptions<B, W> {
    * for a merged record moves it to the survivor, and either would take the sheet (and its message) away.
    */
   deferRefresh?: boolean;
+  /** the screen's own words for a field error code (null for the shared words in api/errors.ts) */
+  fieldWords?: (serverField: string, code: string) => string | null;
+  /**
+   * A refusal the screen answers itself (a question to ask before the action may go on, as the lock-out dialog
+   * does). It does two things: it acts on the refusal (the screen opens its question, using `body`, the body that
+   * was actually sent), and its answer says whether the refusal is handled. Return true and nothing is shown or
+   * counted as a failure, and the lists are not read again.
+   */
+  answers?: (error: ApiError, body: B) => boolean;
   /** words of the screen's own for a refusal (it can use the tenant's record words); null for the default */
   messageFor?: (error: ApiError) => string | null;
 }
@@ -83,7 +92,14 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
     [queryClient],
   );
 
-  const fail = (error: unknown) => {
+  const fail = (error: unknown, body: B) => {
+    if (error instanceof ApiError && latest.current.answers?.(error, body)) {
+      // the screen asks its own question: no message, no failure counted, nothing read again
+      setNotice(null);
+      setLocked(false);
+      setMergedInto(null);
+      return;
+    }
     setFailures((n) => n + 1);
     setNotice(null);
     setLocked(false);
@@ -102,7 +118,11 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
       else void refresh();
     }
     if (error.fieldErrors.length > 0) {
-      const { placed, unplaced } = placeFieldErrors(error.fieldErrors, latest.current.place);
+      const { placed, unplaced } = placeFieldErrors(
+        error.fieldErrors,
+        latest.current.place,
+        latest.current.fieldWords,
+      );
       if (Object.keys(placed).length > 0) {
         errors.applyProblem({ errors: placed }, error.status);
         if (unplaced.length > 0) setNotice(unplaced.join(' '));
@@ -136,7 +156,7 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
     setMergedInto(null);
     if (edit && !etag) {
       // nothing to check the change against: the contract needs If-Match, so nothing is sent
-      fail(new ApiError({ status: 428, code: 'precondition_required' }));
+      fail(new ApiError({ status: 428, code: 'precondition_required' }), body);
       return null;
     }
     inFlight.current = true;
@@ -150,7 +170,7 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
         );
       } catch (error) {
         keys.settle(isUnknownOutcome(error) ? 'unknown' : 'known');
-        fail(error);
+        fail(error, body);
         return null;
       }
       keys.settle('known');

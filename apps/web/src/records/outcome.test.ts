@@ -15,6 +15,10 @@ describe('outcomeOf', () => {
     expect(outcomeOf(err(410, 'record_erased'))).toBe('erased');
   });
 
+  it('a 403 for an address outside the workspace list is its own state, not "not permitted"', () => {
+    expect(outcomeOf(err(403, 'ip_not_allowed'))).toBe('ip_blocked');
+  });
+
   it('does not tell unknown from not-yours: every 404 code is the same state', () => {
     expect(outcomeOf(err(404, 'not_found'))).toBe(outcomeOf(err(404, 'whatever_the_server_says')));
   });

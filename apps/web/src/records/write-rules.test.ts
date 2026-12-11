@@ -130,6 +130,23 @@ describe('placeFieldErrors', () => {
     const { placed } = placeFieldErrors([{ field: 'name', code: 'something_new' }], place);
     expect(placed.name?.[0]).toMatch(/check/i);
   });
+
+  it("the screen's own words win over the shared words for a code it words", () => {
+    const own = (_field: string, code: string) =>
+      code === 'duplicate' ? 'This range is already in the list.' : null;
+    const { placed, unplaced } = placeFieldErrors([{ field: 'name', code: 'duplicate' }], place, own);
+    expect(placed.name).toEqual(['This range is already in the list.']);
+    expect(unplaced).toEqual([]);
+  });
+
+  it('a code the screen does not word (null or undefined) falls back to the shared words', () => {
+    const shared = placeFieldErrors([{ field: 'name', code: 'duplicate' }], place);
+    for (const none of [() => null, () => undefined as unknown as null]) {
+      const { placed } = placeFieldErrors([{ field: 'name', code: 'duplicate' }], place, none);
+      expect(placed.name).toEqual(shared.placed.name);
+    }
+    expect(shared.placed.name?.[0]).toMatch(/person/i);
+  });
 });
 
 describe('isWrongState: a 400 that says the record is not in the state the action needs', () => {

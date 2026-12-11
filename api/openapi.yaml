@@ -75,6 +75,11 @@ tags:
     description: >
       The tenant's own typed fields on Contacts, Inquiries, Companies and Deals. Values live on the record under the
       field's key; a definition is never deleted (archive is one way) and its key is never reused.
+  - name: Security
+    description: >
+      The tenant's security settings (PADR-017). First: the tenant-wide IP allow-list. An empty list means every
+      address may call the API; a non-empty one refuses an authenticated request from any other address with 403
+      `ip_not_allowed`. Responses and errors never echo an address the caller sent.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -4688,6 +4693,91 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/security/ip-allowlist:
+    get:
+      operationId: listIpAllowlist
+      tags: [Security]
+      summary: List the tenant's IP allow-list
+      description: >
+        Needs `security.manage`. Every entry of the tenant's list, ordered by block. An empty `data` means the
+        tenant is unrestricted. `caller_ip` is the caller's own address as the API sees it (the address the
+        allow-list is checked against), so a client can warn before a change that would block it. The answer is
+        never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The list and the caller's own address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IpAllowlist' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: addIpAllowlistEntry
+      tags: [Security]
+      summary: Add one CIDR block to the tenant's IP allow-list
+      description: >
+        Needs `security.manage`. The block is stored in canonical form (`192.0.2.0/24`, `2001:db8::/32`). A
+        malformed block answers 400 `bad_request` with errors[] field `cidr` code `invalid`; an address with bits
+        beyond the prefix (`192.0.2.5/24`) code `host_bits_set`; a block already listed code `duplicate`; a list of
+        100 entries code `too_many_entries`; a blank label field `label` code `invalid`. A change that would leave
+        the caller's own address outside the resulting list answers 409 `ip_lockout` and stores nothing, unless the
+        body has `acknowledge_lockout: true` (only the boolean true counts).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IpAllowlistEntryCreate' }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IpAllowlistEntry' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/security/ip-allowlist/{id}:
+    delete:
+      operationId: removeIpAllowlistEntry
+      tags: [Security]
+      summary: Remove one entry from the tenant's IP allow-list
+      description: >
+        Needs `security.manage` (checked before the entry is looked up). Another tenant's entry, an unknown and a
+        malformed id all answer the same 404. A removal that would leave the caller's own address outside a list
+        that still has entries answers 409 `ip_lockout` and removes nothing, unless the query has
+        `acknowledge_lockout=true`. Removing the last entry makes the tenant unrestricted, so it never needs the
+        acknowledgement.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: acknowledge_lockout
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -9200,6 +9290,32 @@ components:
           maxItems: 100
           items: { type: string }
         status: { type: string, enum: [archived] }
+    IpAllowlistEntry:
+      type: object
+      required: [id, cidr, label, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        cidr: { type: string, description: 'An IPv4 or IPv6 CIDR block in canonical form, for example 192.0.2.0/24.' }
+        label: { type: [string, 'null'], maxLength: 100 }
+        created_at: { type: string, format: date-time }
+    IpAllowlist:
+      type: object
+      required: [data, caller_ip]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/IpAllowlistEntry' } }
+        caller_ip: { type: string, description: "The caller's own address, as the allow-list check sees it." }
+    IpAllowlistEntryCreate:
+      type: object
+      required: [cidr]
+      additionalProperties: false
+      properties:
+        cidr: { type: string }
+        label: { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        acknowledge_lockout:
+          type: boolean
+          description: Must be true to store a block that leaves the caller's own address outside the list.
     InviteAcceptRequest:
       type: object
       required: [token]
@@ -9273,6 +9389,7 @@ components:
             - tenant_suspended
             - csrf_token_invalid
             - ip_not_allowed
+            - ip_lockout
             - field_owned_by_external_system
             - plan_limit_reached
             - field_not_permitted
