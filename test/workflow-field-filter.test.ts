@@ -401,6 +401,29 @@ describe('M9-02 publishing a trigger on a field the publisher cannot read is ref
     expect(await outcome(publish(A, adminA, 'inquiry', catalogueId(retired)))).toEqual(refused);
   });
 
+  it('a field that is unreadable AND not indexed is unknown_field, never not_indexed: readability is checked first', async () => {
+    const both = await t.db.withTenant(A.tenantId, (tx) =>
+      createFieldDefinition(
+        tx,
+        clock,
+        catalogue,
+        { actorType: 'system', actorId: null, correlationId: uuidv7() },
+        {
+          entityType: 'inquiry',
+          key: 'private_unindexed',
+          label: 'private_unindexed',
+          type: 'number',
+          permission: 'sensitive_data.view',
+          filterable: false,
+        },
+      ),
+    );
+    expect(await outcome(publish(A, adminA, 'inquiry', catalogueId(both)))).toEqual({
+      field: FILTER_PATH,
+      code: 'unknown_field',
+    });
+  });
+
   it("a contact's field cannot filter an inquiry trigger: wrong_entity", async () => {
     expect(await outcome(publish(A, adminA, 'inquiry', catalogueId(field(A, 'contact', 'score'))))).toEqual({
       field: FILTER_PATH,
