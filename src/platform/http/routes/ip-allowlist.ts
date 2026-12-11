@@ -65,6 +65,16 @@ const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
+/** A body or query that failed the schema: 400 with the schema's own paths and keywords, never what was sent. */
+function invalid(err: Error & { validation?: { instancePath: string; keyword: string }[] }): ProblemError {
+  return new ProblemError('bad_request', {
+    errors: (err.validation ?? []).map((v) => ({
+      field: v.instancePath.replace(/^\//, '') || 'request',
+      code: v.keyword,
+    })),
+  });
+}
+
 /** The field codes of a refused entry; the message and the codes never carry the address. */
 function validated(body: unknown): IpAllowlistEntry {
   try {
@@ -126,6 +136,8 @@ export function registerIpAllowlistRoutes(
   app.post<{ Body: { cidr: string; label?: string | null; acknowledge_lockout?: boolean } }>(
     BASE,
     {
+      // the body is checked inside the pipeline, after the session, its CSRF token and the permission
+      attachValidation: true,
       schema: {
         body: {
           type: 'object',
@@ -144,6 +156,7 @@ export function registerIpAllowlistRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await p.access.require(MANAGE);
+        if (req.validationError) throw invalid(req.validationError);
         const entry = validated({ cidr: req.body.cidr, label: req.body.label });
         const rows = await listIpAllowlistRows(p.tx.db);
         if (rows.some((x) => x.cidr === entry.cidr)) bad('cidr', 'duplicate');
@@ -162,6 +175,7 @@ export function registerIpAllowlistRoutes(
   app.delete<{ Params: { id: string }; Querystring: { acknowledge_lockout?: 'true' | 'false' } }>(
     `${BASE}/:id`,
     {
+      attachValidation: true,
       schema: {
         querystring: {
           type: 'object',
@@ -173,6 +187,7 @@ export function registerIpAllowlistRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await p.access.require(MANAGE);
+        if (req.validationError) throw invalid(req.validationError);
         // row level security hides another tenant's entry: it answers exactly like an unknown or malformed id
         const rows = isUuid(req.params.id) ? await listIpAllowlistRows(p.tx.db) : [];
         if (!rows.some((x) => x.id === req.params.id)) throw new ProblemError('not_found');
