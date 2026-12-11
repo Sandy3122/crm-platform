@@ -21,7 +21,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
-import { makeSession, stable, withSession } from './support/api.ts';
+import { grantPermissions, makeSession, stable, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 declare global {
@@ -58,7 +58,7 @@ let noDealsA: string;
 let managerB: string;
 let seq = 0;
 
-async function member(tenantId: string, perms: string[]): Promise<string> {
+async function member(tenantId: string, perms: string[], locationId?: string): Promise<string> {
   const identityId = uuidv7();
   await t.db.withPlatform(async (tx) => {
     await tx.db
@@ -74,6 +74,10 @@ async function member(tenantId: string, perms: string[]): Promise<string> {
       .executeTakeFirstOrThrow();
     return row.id;
   });
+  if (locationId) {
+    await grantPermissions(t.db, tenantId, { kind: 'membership', id: membershipId }, perms, locationId);
+    return makeSession(t.db, tenantId, membershipId, clock.now(), []);
+  }
   return makeSession(t.db, tenantId, membershipId, clock.now(), perms);
 }
 
@@ -248,6 +252,17 @@ describe('products over HTTP', () => {
     ).toBe(403);
     expect((await patchProduct(viewerA, p, { active: false })).status).toBe(403);
     expect((await get(noDealsA, '/v1/products')).status).toBe(403);
+    expect((await listProducts(managerA)).find((x) => x.id === p.id)?.active).toBe(true);
+  });
+
+  it('a deals.manage grant scoped to one Location is not enough to write products (403): the product list is tenant-wide', async () => {
+    const oneLocation = await member(A.tenantId, MANAGE, A.locationIds[0]);
+    const p = await newProduct(managerA);
+    expect(
+      (await send('POST', oneLocation, '/v1/products', { name: 'Scoped', price_minor: 1, currency: 'AED' }))
+        .status,
+    ).toBe(403);
+    expect((await patchProduct(oneLocation, p, { active: false })).status).toBe(403);
     expect((await listProducts(managerA)).find((x) => x.id === p.id)?.active).toBe(true);
   });
 });
