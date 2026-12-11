@@ -1,6 +1,7 @@
 # Tasks — M9
 
-Status: PLANNED 2026-12-11 (draft for the owner's approval; no code yet). Source: `docs/status/STAGE17.md` item 38
+Status: IN PROGRESS 2026-12-11 (M9-01 found already built on main from before this session; M9-07 to M9-12 built and
+merged this session; M9-02 to M9-06 and M9-13 remain). Source: `docs/status/STAGE17.md` item 38
 (name a milestone for A4 gaps (a), (g), (i)) and the "Ledsak comparison gaps" item (scope IP Restrictions and
 Product Catalogue into M9); `docs/status/PROOFS.md` A4 row (line 14) and A4 gap table (lines 118-140); PADR-089
 (`05f` §23, already closes the at-most-once half of gap (g) — not reopened here); PADR-017 (configuration
@@ -73,7 +74,7 @@ Facts the owner must supply: none to start M9-01.
 
 ---
 
-## M9-01 Date-field and attendee-status anchors (A4 gap a, part 1)
+## M9-01 Date-field and attendee-status anchors (A4 gap a, part 1) — DONE (merged PR #167, before this session)
 Depends on: none · Migration: no (new trigger logic, no new column) · Decisions: PADR-051, A4 gap (a)
 Steps: (1) a trigger anchor kind that reads a date-typed custom field's value (or `attended_at`, the one
 attendee-status timestamp that exists on `booking_attendee`) instead of the booking's start time; (2) the timer
@@ -82,11 +83,16 @@ value changes before the timer fires; (3) a field with no value or an unreadable
 silent skip); (4) publishing a trigger anchored on a field the publisher cannot read, or a field from another
 tenant, is refused with the same `unknown_field` code the existing field conditions already use — not a generic
 `unknown` anchor-kind error.
-- [ ] A workflow anchored on a date field fires at the field's value, not the booking time.
-- [ ] Changing the anchor field before the timer fires re-anchors the wait (same mechanism as a booking reschedule).
-- [ ] A null or unreadable anchor field blocks the run with a named reason, never crashes or fires early.
+- [x] A workflow anchored on a date field fires at the field's value, not the booking time.
+- [x] Changing the anchor field before the timer fires re-anchors the wait (same mechanism as a booking reschedule).
+- [x] A null or unreadable anchor field blocks the run with a named reason, never crashes or fires early.
 Isolation: another tenant's custom field is never readable as an anchor, and is refused with `unknown_field` at
 publish, not merely unreadable at runtime. Reviewers: isolation-auditor.
+
+**Found already built (2026-12-11):** this session discovered M9-01 was fully implemented and merged to main via
+PR #167 (`src/platform/automation/engine.ts`'s `wait_anchor` step, `conditions.ts`'s `fieldAnchorValue`,
+`publish-check.ts`'s `assertAnchorsPublishable`) with its own test file `test/workflow-anchor-field.test.ts` —
+this checkbox update is the only thing this session did for M9-01; the code itself predates this session's work.
 
 ## M9-02 "Time relative to a date field" trigger and the field-changed filter (A4 gap a, part 2)
 Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
