@@ -8,7 +8,9 @@
 // so this build no longer works on schema 49.
 // Pre-M9 hotfix: the worker writes the new erased_patient attention kind, which an older schema's CHECK
 // constraint refuses (23514) — so this build needs the wider CHECK from schema 51.
-export const SUPPORTED_SCHEMA = { min: 51, latest: 51 } as const;
+// M9-10: `latest` moves to 52 because the deal.product migration is now the newest migration, not because
+// anything reads the table yet (M9-11 adds the routes). `min` stays 51: a build on schema 51 still works.
+export const SUPPORTED_SCHEMA = { min: 51, latest: 52 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

@@ -4,8 +4,9 @@ set local lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- M9-10: the tenant's product list (PADR-017, owner decision 6). Expand only: one new table, nothing else changes,
--- so an older release ignores it and keeps running. Nothing reads it yet (M9-11 adds the routes), so the schema
--- version stays 51.
+-- so an older release ignores it and keeps running. The migration still moves the schema version to 52 (statement
+-- at the end): `latest` tracks the newest migration. Nothing reads the table yet (M9-11 adds the routes), so `min`
+-- stays 51.
 --
 -- Owned by the Deal module (same schema as deal.deal): products are what a Deal's line items will point at, and
 -- configuration lives with the module it configures. Money follows deal.deal: minor units, never negative, an
@@ -34,3 +35,9 @@ begin
   grant select, insert on deal.product to crm_app;
 end
 $m910product$;
+
+-- M9-10: the schema this migration leaves behind, the next after 000051. Its own statement, outside the guarded
+-- block above (that block returns early on a re-apply). Nothing reads deal.product yet, so builds on schema 51
+-- keep working: SUPPORTED_SCHEMA {min: 51, latest: 52}.
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 52';
