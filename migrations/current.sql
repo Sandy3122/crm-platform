@@ -11,3 +11,8 @@ alter table platform.sync_attention_item
   add constraint sync_attention_item_kind_check
   check (kind in ('missing', 'needs_attention', 'possible_rebooking', 'unknown_status', 'bad_time', 'no_pin',
                   'erased_patient', 'reopened', 'attendance_reverted', 'operation_conflict', 'operation_unknown'));
+
+-- The schema this migration leaves behind, the next after 000050. A worker on an older schema cannot write
+-- `erased_patient` (constraint violation 23514), so the readiness check must require this version too.
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 51';
