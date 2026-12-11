@@ -633,15 +633,6 @@ export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFie
 }
 
 /**
- * Whether a write really changed a custom value (M6-04 "field changed" trigger): some field id is set in one and not
- * the other, or holds another value. Writing the same value again is no change, so it starts no workflow. Values are
- * compared, never returned or logged.
- */
-export function customValuesChanged(before: Json, after: Json): boolean {
-  return changedCustomFields(before, after).length > 0;
-}
-
-/**
  * The definition ids whose value a write really changed, sorted (M9-02: the field-changed event carries them, as
  * catalogue ids, so a workflow can start only when ONE field changed). Ids only: values are compared, never returned.
  */
