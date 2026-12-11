@@ -115,6 +115,8 @@ describe('a request from outside a configured allow-list is refused with 403', (
       expect(body.status).toBe(403);
       // a registered Problem code (a new one needs the oasdiff line approved in GitHub CI), and it is not the isolation 404
       expect(body.code).not.toBe('not_found');
+      // exactly the allow-list code, not the generic `forbidden` (also 403)
+      expect(body.code).toBe('ip_not_allowed');
       expect(PROBLEMS[body.code as keyof typeof PROBLEMS]?.status).toBe(403);
     }
   });
