@@ -1,11 +1,16 @@
 // Settings > Account > IP restrictions (M9-09). API: GET/POST /v1/security/ip-allowlist, DELETE .../{id}; needs
 // `security.manage` (a refusal shows the not-permitted state, and the form is not drawn). An empty list means every
 // address may sign in; the first range added turns the restriction on for the whole tenant.
-// - The server owns the lock-out rule: a write that would leave the caller's own address outside a list that still
-//   has ranges answers 409 `ip_lockout` and stores nothing. The screen then asks first (the one ConfirmDialog, red
-//   main button) and sends the same write again with `acknowledge_lockout`. Cancel and Escape send nothing. A removal
-//   or an add that keeps the caller inside never asks. The screen does not work out CIDR maths itself, so IPv4, IPv6
-//   and the server's own rules cannot disagree with it.
+// - Two reasons to ask first (the one ConfirmDialog, red main button; Cancel and Escape send nothing):
+//   1. The caller: the server owns this rule. A write that would leave the caller's own address outside a list that
+//      still has ranges answers 409 `ip_lockout` and stores nothing; the screen then asks and sends the same write
+//      again with `acknowledge_lockout`.
+//   2. Other staff (owner decision, 2026-12-11): adding the first range turns the restriction on for everyone, and
+//      removing a range from a list that keeps others cuts off the people it covered. The screen knows the list, so
+//      it asks BEFORE sending. Removing the last range, or adding to a list that already has ranges, only loosens
+//      or adds and never asks for this reason. The text also says the caller is out too when their address is
+//      outside the list, so one confirmation covers both and the confirmed send carries `acknowledge_lockout`.
+//   The screen does not work out CIDR maths itself, so IPv4, IPv6 and the server's own rules cannot disagree with it.
 // - The caller's address (`caller_ip`) is shown on the screen only; it is never kept in storage, a URL or a title.
 import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck, Trash2 } from 'lucide-react';
@@ -18,14 +23,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { firstInvalid } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
-import { t } from '@/records/t';
+import { num, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { SettingsPage } from './frame';
 
@@ -33,14 +37,19 @@ type Entry = components['schemas']['IpAllowlistEntry'];
 
 const RESOURCE = 'ip-allowlist';
 const LABEL_MAX = 100;
+/** the server's limit on ranges per workspace (`too_many_entries`) */
+const MAX_ENTRIES = 100;
 
 interface AddBody {
   cidr: string;
   label?: string;
 }
 
-/** What the lock-out question is about, kept until the person answers it. */
-type Ask = { kind: 'add'; body: AddBody } | { kind: 'remove'; entry: Entry };
+/**
+ * What the question is about, kept until the person answers it. `why`: `caller` (the server said the caller's own
+ * address would be outside the list) or `others` (the change could cut off other staff).
+ */
+type Ask = { why: 'caller' | 'others' } & ({ kind: 'add'; body: AddBody } | { kind: 'remove'; entry: Entry });
 
 const isLockout = (error: ApiError): boolean => error.status === 409 && error.code === 'ip_lockout';
 
@@ -54,7 +63,13 @@ export function ipFieldWords(field: string, code: string): string | null {
   }
   if (code === 'duplicate') return t('settings.ip.error.duplicate', 'This range is already in the list.');
   if (code === 'too_many_entries') {
-    return t('settings.ip.error.tooMany', 'The list is full (100 ranges). Remove one before adding another.');
+    return t(
+      'settings.ip.error.tooMany',
+      'The list is full ({max} ranges). Remove one before adding another.',
+      {
+        max: num(MAX_ENTRIES),
+      },
+    );
   }
   if (code === 'invalid' && field === 'cidr') {
     return t('settings.ip.error.invalid', 'Enter an address range such as 192.0.2.0/24 or 2001:db8::/32.');
@@ -97,7 +112,7 @@ export function Component() {
       title={t('settings.ip.title', 'IP restrictions')}
       description={t(
         'settings.ip.description',
-        'Limit sign-in to the address ranges you list. With no ranges, every address is allowed.',
+        'Limit access to the CRM to the address ranges you list. With no ranges, every address is allowed.',
       )}
       headingRef={headingRef}
       {...(query.status === 'success' ? { count: entries.length } : {})}
@@ -140,7 +155,6 @@ function Body({
   const [label, setLabel] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
-  const lastAdd = useRef<AddBody | null>(null);
 
   const clearForm = () => {
     setCidr('');
@@ -152,9 +166,10 @@ function Body({
     precondition: 'none',
     place,
     fieldWords: ipFieldWords,
-    answers: (error) => {
-      if (!isLockout(error) || !lastAdd.current) return false;
-      onAsk({ kind: 'add', body: lastAdd.current });
+    // the safety net: the list on screen was stale and this add would leave the caller outside
+    answers: (error, body) => {
+      if (!isLockout(error)) return false;
+      onAsk({ kind: 'add', body, why: 'caller' });
       return true;
     },
     send: (body, h) =>
@@ -164,11 +179,13 @@ function Body({
       }),
   });
 
-  // the same write again, now that the person has been told what it costs
+  // the write again, now that the person has been told what it costs (for both questions: the `others` text also
+  // says that the caller is out too when their address is outside the list)
   const acknowledged = useWrite<Ask, unknown>({
     resource: RESOURCE,
     precondition: 'none',
     place: () => null,
+    fieldWords: ipFieldWords,
     send: (what, h) =>
       what.kind === 'add'
         ? api().POST('/v1/security/ip-allowlist', {
@@ -210,7 +227,13 @@ function Body({
       return;
     }
     const body: AddBody = { cidr: range, ...(label.trim() ? { label: label.trim() } : {}) };
-    lastAdd.current = body;
+    if (entries.length === 0) {
+      // the first range turns the restriction on for everyone: ask before anything is sent
+      add.errors.clear();
+      // one frame later: opened inside the Enter key's own event, the dialog loses its initial focus on Cancel
+      requestAnimationFrame(() => onAsk({ kind: 'add', body, why: 'others' }));
+      return;
+    }
     const done = await add.submit(body);
     if (done) {
       clearForm();
@@ -233,6 +256,7 @@ function Body({
   };
 
   const adding = asking?.kind === 'add';
+  const others = asking?.why === 'others';
   const cidrOf = asking ? (asking.kind === 'add' ? asking.body.cidr : asking.entry.cidr) : '';
 
   return (
@@ -276,27 +300,14 @@ function Body({
           <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t(
               'settings.ip.caller',
-              'You are signing in from {address}. Keep a range that includes it, or you will be locked out.',
+              'Your address right now is {address}. Keep a range that includes it, or you will be locked out.',
               { address: callerIp },
             )}
           </p>
           <div>
-            {/* not a `isPending` Button: its announcement is an element named like the button, and "Address range"
-                is also this button's name, so it would be read as a second field of that name. A busy flag and a
-                status line say the same thing. */}
-            <Button type="submit" aria-busy={add.pending}>
-              {add.pending ? (
-                <>
-                  <Spinner decorative size="sm" tone="current" />
-                  {t('settings.ip.adding', 'Adding…')}
-                </>
-              ) : (
-                t('settings.ip.add', 'Add address range')
-              )}
+            <Button type="submit" isPending={add.pending}>
+              {add.pending ? t('settings.ip.adding', 'Adding…') : t('settings.ip.add', 'Add address range')}
             </Button>
-            <span role="status" className="sr-only">
-              {add.pending ? t('settings.ip.adding', 'Adding…') : ''}
-            </span>
           </div>
         </form>
       </FormErrorsProvider>
@@ -325,7 +336,13 @@ function Body({
             </TableHeader>
             <TableBody>
               {entries.map((entry) => (
-                <Row key={entry.id} entry={entry} onAsk={onAsk} onRemoved={onRemoved} />
+                <Row
+                  key={entry.id}
+                  entry={entry}
+                  count={entries.length}
+                  onAsk={onAsk}
+                  onRemoved={onRemoved}
+                />
               ))}
             </TableBody>
           </Table>
@@ -339,15 +356,35 @@ function Body({
           onCloseAsk();
         }}
         title={
-          adding
-            ? t('settings.ip.lockout.add.title', 'Add {cidr} and lock yourself out?', { cidr: cidrOf })
-            : t('settings.ip.lockout.remove.title', 'Remove {cidr} and lock yourself out?', { cidr: cidrOf })
+          others
+            ? adding
+              ? t('settings.ip.others.add.title', 'Limit access to {cidr}?', { cidr: cidrOf })
+              : t('settings.ip.others.remove.title', 'Remove {cidr}?', { cidr: cidrOf })
+            : adding
+              ? t('settings.ip.lockout.add.title', 'Add {cidr} and lock yourself out?', { cidr: cidrOf })
+              : t('settings.ip.lockout.remove.title', 'Remove {cidr} and lock yourself out?', {
+                  cidr: cidrOf,
+                })
         }
-        description={t(
-          'settings.ip.lockout.description',
-          'Your address, {address}, would be outside the list. You would be locked out at your next request, and only someone signing in from an allowed address could change the list back.',
-          { address: callerIp },
-        )}
+        description={
+          others
+            ? adding
+              ? t(
+                  'settings.ip.others.add.description',
+                  'From your next request, only people signing in from {cidr} can use the CRM. Everyone else loses access, you too if your address, {address}, is outside it. Only someone signing in from an allowed address can change the list back.',
+                  { cidr: cidrOf, address: callerIp },
+                )
+              : t(
+                  'settings.ip.others.remove.description',
+                  'People signing in from {cidr} lose access at their next request, you too if your address, {address}, is inside it.',
+                  { cidr: cidrOf, address: callerIp },
+                )
+            : t(
+                'settings.ip.lockout.description',
+                'Your address, {address}, would be outside the list. You would be locked out at your next request, and only someone signing in from an allowed address could change the list back.',
+                { address: callerIp },
+              )
+        }
         confirmLabel={
           adding
             ? t('settings.ip.lockout.add.confirm', 'Add range')
@@ -365,10 +402,13 @@ function Body({
 
 function Row({
   entry,
+  count,
   onAsk,
   onRemoved,
 }: {
   entry: Entry;
+  /** how many ranges the list holds now */
+  count: number;
   onAsk: (what: Ask) => void;
   onRemoved: () => void;
 }) {
@@ -376,9 +416,10 @@ function Row({
     resource: RESOURCE,
     precondition: 'none',
     place: () => null,
+    // the safety net: the list on screen was stale and this removal would leave the caller outside
     answers: (error) => {
       if (!isLockout(error)) return false;
-      onAsk({ kind: 'remove', entry });
+      onAsk({ kind: 'remove', entry, why: 'caller' });
       return true;
     },
     send: (_body, h) => remove(entry.id, false, h.idempotencyKey),
@@ -404,14 +445,20 @@ function Row({
             size="sm"
             isPending={write.pending}
             aria-label={t('settings.ip.remove.named', 'Remove {cidr}', { cidr: entry.cidr })}
-            onPress={() =>
+            onPress={() => {
+              if (count > 1) {
+                // others who sign in from this range lose access: ask before anything is sent. Removing the last
+                // range only loosens the list, so it goes at once.
+                onAsk({ kind: 'remove', entry, why: 'others' });
+                return;
+              }
               void write.submit({}).then((done) => {
                 if (done !== null) {
                   toast(t('settings.ip.removed', 'Range removed'));
                   onRemoved();
                 }
-              })
-            }
+              });
+            }}
           >
             <Icon icon={Trash2} name="Trash2" className="size-4" />
             {write.pending ? t('settings.ip.removing', 'Removing…') : t('settings.ip.remove', 'Remove')}
