@@ -638,9 +638,16 @@ export async function applyFieldValues(tx: TenantTx, clock: Clock, req: ApplyFie
  * compared, never returned or logged.
  */
 export function customValuesChanged(before: Json, after: Json): boolean {
+  return changedCustomFields(before, after).length > 0;
+}
+
+/**
+ * The definition ids whose value a write really changed, sorted (M9-02: the field-changed event carries them, as
+ * catalogue ids, so a workflow can start only when ONE field changed). Ids only: values are compared, never returned.
+ */
+export function changedCustomFields(before: Json, after: Json): string[] {
   const ids = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
-  for (const id of ids) if (!sameValue(before?.[id], after?.[id])) return true;
-  return false;
+  return [...ids].filter((id) => !sameValue(before?.[id], after?.[id])).sort();
 }
 
 /**

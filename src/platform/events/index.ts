@@ -34,6 +34,11 @@ export interface EventInput {
   correlationId: string;
   causationId?: string;
   chainDepth?: number;
+  /**
+   * Small and coded (M9-02): ids and codes only, never free text, a value or personal data (the event is thin,
+   * PADR-005). Today only the field-changed events use it: `{ changedFields: [<catalogue id>, ...] }`.
+   */
+  data?: Record<string, string | string[]>;
 }
 
 export interface Subscription {
@@ -72,6 +77,8 @@ export class EventBus {
         correlation_id: e.correlationId,
         causation_id: e.causationId ?? null,
         chain_depth: e.chainDepth ?? 0,
+        // left out when absent, so the column keeps its null default
+        data: e.data === undefined ? undefined : JSON.stringify(e.data),
       })
       .returning('id')
       .executeTakeFirstOrThrow();
