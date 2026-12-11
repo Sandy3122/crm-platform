@@ -1058,6 +1058,15 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     }
     // M9-02: the fields this update changed (a field-changed event only); none for any other event
     const changed = Array.isArray(ev.data?.changedFields) ? (ev.data.changedFields as unknown[]) : [];
+    // A field-changed event without the list (written by a copy older than schema 54, during a rolling deploy) starts
+    // no filtered workflow: never silent, so the skip is logged once for the event.
+    const filtered = wfs.rows.filter((wf) => wf.definition.triggerFilter !== undefined).length;
+    if (ev.type.endsWith('.field_changed') && !Array.isArray(ev.data?.changedFields) && filtered > 0)
+      deps.log?.warn('automation.filter_no_data', {
+        reason_code: 'filter_no_data',
+        ref_id: ev.id,
+        count: filtered,
+      });
     for (const wf of wfs.rows) {
       // The trigger filter: a workflow meant for one field starts nothing when the update left that field alone. No
       // run row at all (not exited, not blocked): for this workflow nothing happened.

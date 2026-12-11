@@ -97,6 +97,8 @@ export async function assertTriggerFilterPublishable(
   if (ref === undefined) return;
   const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
   const def = await publishableField(tx, access, ref, trigger?.entityType);
+  // `not_indexed` is accepted here, which is safe ONLY because `publishableField` checks readability BEFORE the index:
+  // a field the publisher cannot read answers `unknown_field` first. Keep that order.
   if (def === 'wrong_entity' || def === 'unknown_field')
     throw new ProblemError('bad_request', { errors: [{ field: 'triggerFilter.changedField', code: def }] });
 }
