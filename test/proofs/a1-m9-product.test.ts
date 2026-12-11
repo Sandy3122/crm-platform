@@ -8,9 +8,9 @@
 // No routes exist yet (M9-11 adds them), so everything goes through the one tenant-transaction helper with plain SQL.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sql } from '../src/platform/db/index.ts';
-import { uuidv7 } from '../src/platform/ids.ts';
-import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { sql } from '../../src/platform/db/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
 let t: TestDb;
 let A: Awaited<ReturnType<typeof makeTenant>>;
