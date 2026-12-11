@@ -91,7 +91,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14 and 2026-12-07): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07 and M9-09): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -107,6 +107,10 @@ motion. No entrance animations, parallax or decorative motion.
   - archive a custom field (it cannot be turned back on; the main button is the red one);
   - remove a lead-form mapping, remove a Facebook Page, delete a saved view (each the red button);
   - deactivate a team member (access ends at their next request; the red button);
+  - save or remove an IP restriction that would leave your own address outside the list (M9-09): you would be locked
+    out at your next request, so the main button is the red one. The server decides (409 `ip_lockout`), the screen
+    asks and, on confirming, sends the same request again with `acknowledge_lockout`. Adding or removing a range that
+    keeps your own address inside, and removing the last range, never ask;
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Settings > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
