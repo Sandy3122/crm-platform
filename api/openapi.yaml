@@ -6306,6 +6306,42 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/bookings/{id}/attendees/{attendeeId}:
+    patch:
+      operationId: linkBookingAttendeeRebooking
+      tags: [Bookings]
+      summary: Link a seat that was given up to the seat the same person took instead
+      description: >
+        Needs `bookings.manage` for the booking's Location. For one person who left a group session that goes on and took a seat in another visit: the seat they left (already taken out with the cancel action, else 400 `bad_request` `not_cancelled`) names their new seat in `rebooked_attendee_id`. That seat alone gets the cancellation reason `rebooked`; the other people in the session and the new seat are not changed. The new seat must be the same person's (400 `bad_request` `other_person`), must not be cancelled or missed (400 `bad_request` `not_booked`) and cannot be the seat itself (400 `bad_request` `invalid`). A new seat that does not exist, belongs to another organisation or sits at a Location the caller cannot see answers 404 `not_found`, all alike. The reason code cannot be set by hand here: any other field is 400 `bad_request`. Naming the same new seat again changes nothing. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingAttendeeRebook' }
+      responses:
+        '200':
+          description: The attendee’s state and the booking’s version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingAttendance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/bookings/{id}/attendees/{attendeeId}/confirm:
     post:
       operationId: confirmBookingAttendee
@@ -10918,6 +10954,16 @@ components:
           description: Who cancelled this seat. `rebooked` is set only by the platform and is refused here.
           type: string
           enum: [patient, clinic]
+    BookingAttendeeRebook:
+      type: object
+      required: [rebooked_attendee_id]
+      additionalProperties: false
+      properties:
+        rebooked_attendee_id:
+          description: The seat the same person took instead (an attendee id in another visit). Sets the reason `rebooked` on this seat.
+          type: string
+          minLength: 1
+          maxLength: 64
     BookingAttendeeCreate:
       type: object
       required: [contact_id]
