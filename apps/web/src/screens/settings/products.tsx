@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Package, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { type ReactNode, type Ref, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '@/api/client';
+import type { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { FormField } from '@/components/patterns/form-pattern';
@@ -126,7 +127,7 @@ export function Component() {
         header: t('settings.products.col.name', 'Name'),
         // the table cell is nowrap + truncate; a long name wraps here so it cannot push Edit and Deactivate off-screen
         cell: ({ row }) => (
-          <span className="block min-w-48 max-w-[40ch] whitespace-normal break-words font-medium text-[var(--color-ink)]">
+          <span className="block min-w-48 max-w-[40ch] whitespace-normal wrap-anywhere font-medium text-[var(--color-ink)]">
             {row.original.name}
           </span>
         ),
@@ -308,7 +309,10 @@ function Status({ active }: { active: boolean }) {
 
 function Sku({ value }: { value: string | null }) {
   return value ? (
-    <code dir="ltr" className="text-[length:var(--text-sm)]">
+    <code
+      dir="ltr"
+      className="block max-w-[20ch] whitespace-normal wrap-anywhere text-[length:var(--text-sm)]"
+    >
       {value}
     </code>
   ) : (
@@ -345,12 +349,22 @@ function ToggleButton({ row }: { row: Product }) {
     recordId: row.id,
     etag: etagOfVersion(row.version),
     place: () => null,
+    // nothing was typed here, so the form wording ("what you typed stays") would mislead
+    messageFor: (error: ApiError) =>
+      error.status === 412
+        ? t(
+            'settings.products.toggle.changed',
+            'Someone else changed this product. Reload to see the latest, then try again.',
+          )
+        : null,
     send: (body, h) => update(row, body, h),
   });
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const deactivate = row.active;
   return (
     <div className="flex flex-col items-end gap-1">
       <Button
+        ref={buttonRef}
         variant="ghost"
         size="sm"
         isPending={write.pending}
@@ -382,7 +396,13 @@ function ToggleButton({ row }: { row: Product }) {
             <Button
               size="sm"
               variant="outline"
-              onPress={() => void write.refresh().then(() => write.reset())}
+              onPress={() =>
+                void write.refresh().then(() => {
+                  write.reset();
+                  // the Reload button is gone after reset; hand focus back to the toggle
+                  buttonRef.current?.focus();
+                })
+              }
             >
               <Icon icon={RefreshCw} name="RefreshCw" className="size-4" />
               {t('form.reload', 'Reload')}
