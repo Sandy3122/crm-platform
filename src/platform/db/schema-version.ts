@@ -10,7 +10,9 @@
 // constraint refuses (23514) — so this build needs the wider CHECK from schema 51.
 // M9-10: `latest` moves to 52 because the deal.product migration is now the newest migration, not because
 // anything reads the table yet (M9-11 adds the routes). `min` stays 51: a build on schema 51 still works.
-export const SUPPORTED_SCHEMA = { min: 51, latest: 52 } as const;
+// M9-11: `latest` moves to 53 (deal.product.version/updated_at, deal.deal.product_id, update grants). `min` stays 51:
+// the new columns are additive, and only the new product routes and the Deal's product_id read them.
+export const SUPPORTED_SCHEMA = { min: 51, latest: 53 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
