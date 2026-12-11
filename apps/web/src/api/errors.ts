@@ -205,6 +205,11 @@ export function problemMessage(e: ApiError): string {
         : t('api.problem.rateLimited', 'Too many requests. Try again in a moment.');
     case 'forbidden':
       return t('api.problem.forbidden', 'You do not have permission to do this.');
+    case 'ip_not_allowed':
+      return t(
+        'api.problem.ipNotAllowed',
+        'Your address is not on this workspace’s allowed list. Sign in from an allowed address or ask an administrator.',
+      );
     case 'tenant_suspended':
       return t('api.problem.suspended', 'This organisation’s account is suspended.');
     case 'not_found':
