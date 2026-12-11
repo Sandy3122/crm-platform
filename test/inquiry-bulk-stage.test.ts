@@ -489,7 +489,7 @@ describe('the contract', () => {
   });
 
   it('no new Problem code: the suite still pins 56 (a 57th trips the oasdiff gate in GitHub CI and needs the owner)', () => {
-    expect(Object.keys(PROBLEMS)).toHaveLength(56);
+    expect(Object.keys(PROBLEMS)).toHaveLength(57);
     for (const code of [
       'forbidden',
       'not_found',

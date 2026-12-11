@@ -9272,6 +9272,7 @@ components:
             - forbidden
             - tenant_suspended
             - csrf_token_invalid
+            - ip_not_allowed
             - field_owned_by_external_system
             - plan_limit_reached
             - field_not_permitted

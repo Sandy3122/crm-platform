@@ -34,7 +34,7 @@ end
 $m907allow$;
 
 -- M9-07: the schema this migration leaves behind, the next after 000049. Its own statement, outside the guarded
--- block above (that block returns early on a re-apply). Nothing reads the new table on a request path yet, so this
--- build still works on schema 49: SUPPORTED_SCHEMA {min: 49, latest: 50}.
+-- block above (that block returns early on a re-apply). Since M9-08 the IP allow-list gate reads the new table on
+-- every authenticated request, so this build needs schema 50: SUPPORTED_SCHEMA {min: 50, latest: 50}.
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 50';

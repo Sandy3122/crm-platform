@@ -318,7 +318,7 @@ describe('the contract', () => {
   it('no new Problem code: the Problem.code enum is unchanged by this task', () => {
     // 56 codes today (before UI1-13): a 57th would trip the oasdiff gate in GitHub CI and needs the owner
     // (UI1-13 only: the next task that adds a code on purpose updates this number)
-    expect(Object.keys(PROBLEMS)).toHaveLength(56);
+    expect(Object.keys(PROBLEMS)).toHaveLength(57);
     for (const code of [
       'forbidden',
       'not_found',

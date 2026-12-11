@@ -1,5 +1,5 @@
 // The request pipeline for /v1 (PADR-019, 039, 044): credential → tenant → tenant transaction → Membership
-// or service-client check inside it → handler. The tenant comes only from the credential (the session
+// or service-client check inside it → tenant IP allow-list → handler. The tenant comes only from the credential (the session
 // cookie's tenant part is a selector: authority is the hash of the secret found under that tenant's row
 // level security; a bearer token carries one tenant). A tenant header that disagrees is a 400; a requested
 // record never chooses the tenant. Whatever is wrong with a credential answers the same 401.
@@ -9,6 +9,7 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import { type Access, createAccess, type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
+import { ipAllowedBy, listIpAllowlist } from '../security/ip-allowlist.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
   fingerprint,
@@ -231,6 +232,11 @@ export function createPipeline(deps: {
         const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
         if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
+        // M9-08 (PADR-017): the tenant's IP allow-list, read under this tenant's row level security, so one tenant's
+        // list never touches another's requests. req.ip is the one client address, made trustworthy by
+        // trustProxyHops in server.ts. Only after authentication: an unknown caller still gets the plain 401 and
+        // learns nothing about a tenant. The 403 names neither the address nor the list.
+        if (!ipAllowedBy(req.ip, await listIpAllowlist(tx.db))) throw new ProblemError('ip_not_allowed');
         if (principal.kind === 'membership') limiter.ui(tenantId);
         const access = createAccess({
           tx,
