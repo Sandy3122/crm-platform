@@ -96,6 +96,15 @@ function guardLockout(
   if (!acknowledged && !ipAllowedBy(req.ip, after)) throw new ProblemError('ip_lockout');
 }
 
+/**
+ * Whether req.ip as the caller's address points at a wrong proxy-hop count: an internal address behind trusted
+ * balancers (hops too low), or in production at all (hops 0 behind the real balancer makes req.ip its private address
+ * for every caller). A plain internal address outside production with hops 0 is a developer machine: no warning.
+ */
+export function callerIpLooksMisconfigured(ip: string, trustProxyHops: number, production: boolean): boolean {
+  return (trustProxyHops > 0 || production) && isInternalAddress(ip);
+}
+
 const auditChange = (p: PipelineContext, req: FastifyRequest, action: string, id: string, size: number) =>
   audit(p.tx, {
     actorType: p.principal.kind,
@@ -109,9 +118,9 @@ const auditChange = (p: PipelineContext, req: FastifyRequest, action: string, id
 
 export function registerIpAllowlistRoutes(
   app: FastifyInstance,
-  deps: { pipeline: Pipeline; clock: Clock; log: BoundLogger; trustProxyHops: number },
+  deps: { pipeline: Pipeline; clock: Clock; log: BoundLogger; trustProxyHops: number; production: boolean },
 ): void {
-  const { pipeline, clock, log, trustProxyHops } = deps;
+  const { pipeline, clock, log, trustProxyHops, production } = deps;
 
   app.get(
     BASE,
@@ -129,10 +138,11 @@ export function registerIpAllowlistRoutes(
     async (req, reply) => {
       const body = await pipeline.run(req, async (p) => {
         await p.access.require(MANAGE);
-        // behind trusted balancers req.ip must be a public address; a private or loopback one means the hop count
-        // (CRM_HTTP_TRUST_PROXY_HOPS) is too low and req.ip is a balancer: the screen would offer that as "your
-        // address". A warning for operations, without the address; the response is unchanged.
-        if (trustProxyHops > 0 && isInternalAddress(req.ip))
+        // behind trusted balancers (and always in production) req.ip must be a public address; a private or loopback
+        // one means the hop count (CRM_HTTP_TRUST_PROXY_HOPS) is too low, 0 included, and req.ip is a balancer: the
+        // screen would offer that as "your address". A warning for operations, without the address; the response is
+        // unchanged.
+        if (callerIpLooksMisconfigured(req.ip, trustProxyHops, production))
           log.warn('security.caller_ip_internal', { route: BASE, reason_code: 'check_trust_proxy_hops' });
         return { data: (await listIpAllowlistRows(p.tx.db)).map(toApi), caller_ip: req.ip };
       });

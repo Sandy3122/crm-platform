@@ -3,7 +3,7 @@
 // then the database pools close. There is no HTTP shutdown endpoint.
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
-import type { Config } from '../config/index.ts';
+import { type Config, isProductionEnv } from '../config/index.ts';
 import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
@@ -204,7 +204,13 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
   });
   // The tenant's IP allow-list settings (M9-09); the pipeline enforces the list on every request (M9-08)
-  registerIpAllowlistRoutes(app, { pipeline, clock, log, trustProxyHops: config.trustProxyHops ?? 0 });
+  registerIpAllowlistRoutes(app, {
+    pipeline,
+    clock,
+    log,
+    trustProxyHops: config.trustProxyHops ?? 0,
+    production: isProductionEnv(),
+  });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     registerWebhookRoutes(app, {
