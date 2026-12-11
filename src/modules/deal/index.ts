@@ -30,6 +30,7 @@ export {
   removeDealParty,
 } from './parties.ts';
 export { registerDealPermissions } from './permissions.ts';
+export { type ProductRouteDeps, registerProductRoutes } from './product-routes.ts';
 export { type DealRouteDeps, registerDealRoutes } from './routes.ts';
 export {
   type AddSubjectLinkInput,
