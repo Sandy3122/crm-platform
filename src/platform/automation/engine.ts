@@ -1102,6 +1102,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const runId = ins.rows[0]?.id;
       if (runId) await armPrune(tx, ev.correlation_id, now);
       if (!runId) continue; // one of the two indexes above refused it: nothing more to do, and nothing lost
+      // M9-03 fast path: a run started by `booking.created` judges its trigger's own booking guards now, so a booking
+      // cancelled or rebooked while its event waited in the queue ends the run at once and no wait is ever scheduled.
+      // Only the built-in booking guards: a module guard may hold or act on failure, which only the timer does. Same
+      // exit codes as the timer's guard check.
+      if (ev.type === 'booking.created') {
+        const failed = await failedGuard(
+          tx,
+          { type: ev.entity_type, id: ev.entity_id },
+          guardsOf(ev.type, undefined).filter((g) => g === 'booking_active' || g === 'not_rebooked'),
+        );
+        if (failed !== null) {
+          await finish(tx, runId, 'exited', failed === 'not_rebooked' ? 'rebooked' : 'guard_failed');
+          deps.log?.info('automation.run_exited_at_start', { reason_code: failed, ref_id: wf.id });
+          continue;
+        }
+      }
       await enqueue(tx, registry, clock, {
         kind: WORKFLOW_TIMER_KIND,
         correlationId: ev.correlation_id,
