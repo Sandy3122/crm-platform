@@ -14,10 +14,16 @@ the tenant is unrestricted again (an empty list means "no restriction").
   number of load balancers in front of the API. Fix that setting and restart the API; do not clear anyone's list. The
   API log line `security.caller_ip_internal` points to the same problem.
 
-## 2. Identify the tenant
+## 2. Identify the tenant, and verify who is asking
 
 - Get the tenant id (a uuid) from the support ticket or the provisioning records. Never guess it from a name.
-- Confirm with the person who asked that they speak for that tenant (a known admin of the tenant, on a known channel).
+- The allow-list exists to keep out exactly the kind of caller who would ask you to clear it. A ticket, an email, or
+  a phone call naming "a known channel" is not enough on its own, because all three can be faked by someone who has
+  only stolen staff credentials, not real access to the clinic's network.
+  - Call back a tenant admin using the contact on file in the provisioning records — never a number or address the
+    ticket itself supplies.
+  - Have a second operator confirm the tenant id and the request before anyone runs `--yes`.
+  - This is the same reason a second operator on `recovery` or `restore` jobs matters elsewhere in this project.
 
 ## 3. Run the recovery command
 
@@ -36,10 +42,14 @@ npm run ops:clear-ip-allowlist -- --tenant <tenant uuid> --operator <your handle
 
 - `--operator` is your operator handle (for example `ops-01`), never your name or e-mail address. `--ticket` is the
   support ticket reference. Both are short codes (letters, digits, `. _ : -`) and are stored in the tenant's audit log.
+- Both runs print the tenant's name and state (`Tenant <uuid> ("<name>", <state>) has N entries`). Check the name
+  against the ticket before you add `--yes` — this is the check that catches a mistyped or wrong tenant id.
 - The command touches exactly one tenant. It removes every entry of that tenant's list in the tenant's own transaction
   and writes one audit row (`security.ip_allowlist.cleared_by_operator`: operator, ticket, number removed) in the same
   transaction. It prints the correlation id of that row; put it in the ticket.
 - "No tenant ..." means the id is wrong: nothing was changed.
+- The removed ranges are not kept anywhere and cannot be restored by this command (only by a point-in-time restore).
+  The tenant admin has to re-enter them from scratch in step 5.
 
 ## 4. Verify
 
