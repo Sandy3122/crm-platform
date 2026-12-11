@@ -393,6 +393,21 @@ describe('M9-04 isolation and rights', () => {
     expect(await stored(A, s.seats.x)).toEqual({ status: 'cancelled', code: null, link: null });
     expect(await stored(B, seatQ)).toEqual({ status: 'booked', code: null, link: null });
 
+    // the database itself refuses it too, even for a write that skips the route: the key is (tenant_id, id), so B's
+    // seat id is no seat in A (23503). A's own new seat in the same write is accepted (control), then put back.
+    const direct = (target: string) =>
+      t.db.withTenant(A.tenantId, async (tx) => {
+        await sql`update platform.booking_attendee set rebooked_attendee_id = ${target} where id = ${s.seats.x}`.execute(
+          tx.db,
+        );
+        await sql`update platform.booking_attendee set rebooked_attendee_id = null where id = ${s.seats.x}`.execute(
+          tx.db,
+        );
+      });
+    await expect(direct(seatQ)).rejects.toMatchObject({ code: '23503' });
+    await direct(s.seats.xNew);
+    expect(await stored(A, s.seats.x)).toEqual({ status: 'cancelled', code: null, link: null });
+
     // and the other way round: B cannot reach A's booking or seat by id
     for (const [bookingId, seatId] of [
       [s.session, s.seats.x],

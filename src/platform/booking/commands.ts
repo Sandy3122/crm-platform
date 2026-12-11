@@ -432,7 +432,7 @@ export async function linkAttendeeRebooking(
   const b = await lockBooking(tx, input.bookingId);
   const seat = await tx.db
     .selectFrom('platform.booking_attendee')
-    .select(['id', 'contact_id', 'status', 'rebooked_attendee_id'])
+    .select(['id', 'contact_id', 'status', 'cancel_reason_code', 'rebooked_attendee_id'])
     .where('id', '=', input.attendeeId)
     .where('booking_id', '=', b.id)
     .forUpdate()
@@ -459,7 +459,9 @@ export async function linkAttendeeRebooking(
     throw new ProblemError('bad_request', {
       errors: [{ field: 'rebooked_attendee_id', code: 'not_booked' }],
     });
-  if (seat.rebooked_attendee_id === next.id) return false;
+  // nothing to do only when BOTH already hold: a link left behind by an older build (which cleared the code but not the
+  // link when the person came back) must not stop the code being stamped again
+  if (seat.rebooked_attendee_id === next.id && seat.cancel_reason_code === REBOOKED) return false;
   await tx.db
     .updateTable('platform.booking_attendee')
     .set({ rebooked_attendee_id: next.id, cancel_reason_code: REBOOKED, updated_at: deps.clock.now() })
