@@ -8,6 +8,7 @@ import { i18n } from '@lingui/core';
 import { Lock } from 'lucide-react';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
+import { isForbidden } from '@/api/errors';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,7 +67,7 @@ export function ReferralSection({
     precondition: 'none',
     place: () => null,
     messageFor: (error) => {
-      setRefused(error.status === 403);
+      setRefused(isForbidden(error));
       return null;
     },
     send: (_body, h) =>
