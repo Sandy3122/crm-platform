@@ -38,6 +38,7 @@ import {
   dealMergeMover,
   registerDealPermissions,
   registerDealRoutes,
+  registerProductRoutes,
 } from '../modules/deal/index.ts';
 import {
   inquiryContactChangeHook,
@@ -469,6 +470,8 @@ export function composeApi(deps: {
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
+  // The tenant's product list (M9-11): Deal module configuration, under the Deal permissions (no new keys)
+  registerProductRoutes(server.app, server.pipeline, { clock, registry });
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
   registerSchedulingRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store

@@ -41,6 +41,8 @@ export interface DealRecord {
   outcomeReason: DealOutcomeReason | null;
   lostReason: string | null;
   assigneeMembershipId: string | null;
+  /** M9-11: the one product this Deal names, or null (a free-text Deal, unchanged behaviour) */
+  productId: string | null;
   customValues: Record<string, unknown>;
   version: number;
   createdAt: Date;
@@ -78,6 +80,7 @@ export interface DealRow {
   outcome_reason: DealOutcomeReason | null;
   lost_reason: string | null;
   assignee_membership_id: string | null;
+  product_id: string | null;
   custom_values: unknown;
   version: number;
   created_at: Date;
@@ -96,6 +99,7 @@ const toRecord = (r: DealRow): DealRecord => ({
   outcomeReason: r.outcome_reason,
   lostReason: r.lost_reason,
   assigneeMembershipId: r.assignee_membership_id,
+  productId: r.product_id ?? null,
   customValues: (r.custom_values as Record<string, unknown> | null) ?? {},
   version: r.version,
   createdAt: new Date(r.created_at),
@@ -236,6 +240,25 @@ async function assertMembership(c: DealCtx, membershipId: string | null | undefi
   if (!ok) bad('assignee_membership_id', 'unknown');
 }
 
+/**
+ * M9-11: a product a Deal may NEWLY name. Null or absent: nothing to check. Another tenant's product and an unknown id
+ * are refused the same way (row-level security hides the other tenant's row; the composite key refuses it anyway); a
+ * deactivated product is refused too. The caller asks this only for a new reference, never for one the Deal already
+ * holds: deactivating a product does not rewrite history.
+ */
+async function assertProduct(c: DealCtx, productId: string | null | undefined): Promise<void> {
+  if (productId === null || productId === undefined) return;
+  const p = isUuid(productId)
+    ? await c.tx.db
+        .selectFrom('deal.product')
+        .select(['id', 'active'])
+        .where('id', '=', productId)
+        .executeTakeFirst()
+    : undefined;
+  if (!p) return bad('product_id', 'unknown');
+  if (!p.active) bad('product_id', 'inactive');
+}
+
 export interface CreateDealInput {
   inquiryId: string;
   /** default: the Inquiry's Location */
@@ -243,6 +266,8 @@ export interface CreateDealInput {
   amountMinor: number;
   currency: string;
   assigneeMembershipId?: string | null;
+  /** M9-11: an active product of the tenant, or null/absent for none */
+  productId?: string | null;
   custom?: DealCustomWrite;
 }
 
@@ -269,6 +294,7 @@ export async function createDeal(c: DealCtx, input: CreateDealInput): Promise<De
   if (inq.contact_id !== seen.contact_id) throw new ProblemError('record_merged');
   const locationId = await assertLocation(c, input.locationId ?? inq.location_id);
   await assertMembership(c, input.assigneeMembershipId);
+  await assertProduct(c, input.productId);
   const id = uuidv7();
   const now = c.clock.now();
   const custom = input.custom
@@ -292,6 +318,7 @@ export async function createDeal(c: DealCtx, input: CreateDealInput): Promise<De
       amount_minor: amount,
       currency,
       assignee_membership_id: input.assigneeMembershipId ?? null,
+      product_id: input.productId ?? null,
       custom_values: JSON.stringify(custom) as never,
       created_at: now,
       updated_at: now,
@@ -306,18 +333,27 @@ export interface UpdateDealInput {
   amountMinor?: number;
   currency?: string;
   assigneeMembershipId?: string | null;
+  /** M9-11: null clears; a new product is checked (active, own tenant), the one already held is not */
+  productId?: string | null;
   custom?: DealCustomWrite;
   /** refuse the change when the stored version is different (a lost update) */
   expectedVersion?: number;
 }
 
-/** Only the Location, amount, currency, assignee and custom fields change here; the outcome through close/reopen. */
+/**
+ * Only the Location, amount, currency, assignee, product and custom fields change here; the outcome through
+ * close/reopen.
+ */
 export async function updateDeal(c: DealCtx, id: string, input: UpdateDealInput): Promise<DealRecord> {
   const amount = input.amountMinor !== undefined ? checkAmount(input.amountMinor) : undefined;
   const currency = input.currency !== undefined ? checkCurrency(input.currency) : undefined;
   const cur = await lockDealAndContact(c, id, input.expectedVersion);
   const locationId = input.locationId !== undefined ? await assertLocation(c, input.locationId) : undefined;
   await assertMembership(c, input.assigneeMembershipId);
+  // only a NEW reference is checked: leaving product_id out, or sending the one already held, never fails even when
+  // that product was deactivated since (history is not rewritten)
+  if (input.productId !== undefined && input.productId !== cur.product_id)
+    await assertProduct(c, input.productId);
   const custom = input.custom
     ? await applyFieldValues(c.tx, c.clock, {
         entityType: 'deal',
@@ -339,6 +375,7 @@ export async function updateDeal(c: DealCtx, id: string, input: UpdateDealInput)
       ...(input.assigneeMembershipId !== undefined
         ? { assignee_membership_id: input.assigneeMembershipId }
         : {}),
+      ...(input.productId !== undefined ? { product_id: input.productId } : {}),
       ...(custom !== undefined ? { custom_values: JSON.stringify(custom) as never } : {}),
       version,
       updated_at: c.clock.now(),
