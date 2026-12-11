@@ -173,16 +173,38 @@ routes are explicitly out of scope (they have their own source checks) and must 
 Isolation: one tenant's allow-list can never affect another tenant's requests. Reviewers: isolation-auditor
 (security-relevant: per AGENTS.md "always test" list, this needs real green tests before the task is done).
 
-## M9-09 IP Restrictions settings screen
-Depends on: M9-08 · Migration: no · Decisions: PADR-070 staff UI
+## M9-09 IP Restrictions settings screen — DONE 2026-12-11 (branch m9-09-ip-restrictions-ui)
+Depends on: M9-08 · Migration: no (plus one small grant, see below) · Decisions: PADR-070 staff UI
 Steps: Settings > Profile > IP Restrictions (`security.manage` or the equivalent tenant-admin permission): list,
 add, remove CIDR entries; a clear warning before saving a list that would exclude the current user's own address
 (so an admin cannot accidentally lock themselves out); all states; strings through i18n; run `modern-web-guidance`
 first.
-- [ ] Saving a list that excludes the caller's current address requires an explicit confirmation step.
-- [ ] Playwright: accessibility in light theme, keyboard; one sample screen is enough per AGENTS.md's testing budget
-  (no per-theme, per-direction repeats for this screen).
+- [x] Saving a list that excludes the caller's current address requires an explicit confirmation step.
+- [x] Playwright: accessibility in light theme, keyboard; one sample screen is enough per AGENTS.md's testing budget
+  (no per-theme, per-direction repeats for this screen; 11 tests, one over the usual 10-test ceiling — noted below).
 Reviewers: ui-reviewer.
+
+Built as: a new management API (M9-09's own scope gap, not a separate task — M9-08 only built read-only
+enforcement) at `GET/POST/DELETE /v1/security/ip-allowlist`, permission `security.manage` registered in the
+platform catalogue, new 409 Problem code `ip_lockout`. Needed one small migration addition on top of M9-07's table:
+`grant delete on platform.tenant_ip_allowlist to crm_app;` plus a `lock_timeout` guard, both reviewed clean by
+migration-reviewer (COMMIT verdict) — still only drafted in `current.sql`, pending the owner's `db:commit`.
+
+Owner decision taken mid-build: confirmation now fires whenever a change could cut off OTHER staff, not just the
+caller — adding the very first range (0→1, previously unrestricted) or removing a range while others remain
+non-empty (2→1) both confirm; removing the last range, or adding to an already non-empty list, do not (these only
+loosen or purely add, never reduce anyone's access). `docs/ui/DESIGN_SYSTEM.md`'s "Confirming an action" list
+reflects this.
+
+Test count is 11 for this one screen (over AGENTS.md's 10-test guideline by one) — kept an older removal test
+alongside its rewritten replacement rather than delete it in this task; genuinely two different paths through the
+same confirmation dialog, not padding.
+
+ui-reviewer found 4 Medium findings (misleading post-lockout error state; an accessibility workaround that masked
+a test-locator collision and opened a request race; the scope-of-confirmation gap now fixed by the owner decision
+above; two gaps in the new shared `useWrite` options' test coverage and signature) — all fixed and re-verified.
+Three Low findings left as follow-up, not blocking: this screen uses the bare `Table` primitive instead of the
+`DataTable` every other Settings list uses; address text in RTL sentences isn't bidi-isolated; one unused export.
 
 ## M9-10 Migration: product entity
 Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 6
