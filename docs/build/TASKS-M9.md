@@ -95,15 +95,45 @@ PR #167 (`src/platform/automation/engine.ts`'s `wait_anchor` step, `conditions.t
 this checkbox update is the only thing this session did for M9-01; the code itself predates this session's work.
 
 ## M9-02 "Time relative to a date field" trigger and the field-changed filter (A4 gap a, part 2)
-Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
+Depends on: M9-01 · Migration: yes — 000054, `platform.business_event.data` (nullable jsonb, ids only) ·
+Decisions: PADR-051, A4 gap (a)
 Steps: (1) a trigger kind that starts when a named date field is set or changes, offset by a signed duration (before
 or after); (2) a trigger filter "only when field X changed" so an unrelated field update on the same record does not
 re-fire a trigger meant for one field; (3) both validated at publish against the field catalogue (unreadable or
 unknown fields refused, as every other condition already is).
-- [ ] A trigger fires when its named field changes and not when a different field on the same record changes.
-- [ ] The relative-offset trigger computes the same wait forward and backward from the field's value.
-- [ ] Publishing a trigger on a field the publisher cannot read is refused (same rule as existing field conditions).
-Isolation: none beyond M9-01 (no new table). Reviewers: isolation-auditor.
+- [x] A trigger fires when its named field changes and not when a different field on the same record changes.
+- [x] The relative-offset trigger computes the same wait forward and backward from the field's value.
+- [x] Publishing a trigger on a field the publisher cannot read is refused (same rule as existing field conditions).
+Isolation: none beyond M9-01 (no new table). Reviewers: isolation-auditor, migration-reviewer.
+
+**Built as (2026-12-12):** step (1) is the M9-01 field anchor (a `wait_anchor` on a date field, signed offset); the
+new test in `test/workflow-anchor-field.test.ts` proves it is the same wait forward and backward. Step (2): a
+definition may carry `triggerFilter: { changedField: <entity>.cf_<32 hex> }` on a `contact.field_changed` or
+`inquiry.field_changed` trigger (`src/platform/automation/engine.ts`). Those events are still ONE per update and now
+carry `data.changedFields` (the catalogue ids of the fields the update really changed, from
+`changedCustomFields` in `src/platform/fields/index.ts`; never a value or a field key). `startRuns` skips a filtered
+workflow whose field is not in that list: no run row at all, not exited, not blocked. A workflow without a filter
+behaves as before. Step (3): `assertTriggerFilterPublishable` (`publish-check.ts`) uses the same `publishableField`
+as conditions and anchors, at publish, publishDraft and resume: a field the publisher cannot read, one that is not
+there, an archived one or another tenant's answers `unknown_field`; a field of another record type `wrong_entity`. An
+unindexed field is allowed (the filter reads no value); this is safe only because readability is checked before the
+index. A filter on a trigger that is not a field-changed one is refused (`triggerFilter`, `not_available`).
+Migration 000054: `platform.business_event.data` (nullable jsonb, small and coded, ids only); `EventInput.data` is
+typed `{ changedFields?: string[] }` so it cannot widen to free text by accident. Schema `{min: 54, latest: 54}`:
+every custom-field change writes the column and the workflow consumer reads it for every event. Tests:
+`test/workflow-field-filter.test.ts`.
+
+**Deploy-ordering constraint (migration-reviewer, accepted):** for this release, deploy the WORKER copies before or
+together with the API copies, never after. An older worker ignores the unknown `triggerFilter` key, so while it is
+still live a filtered workflow would start on ANY field change of its record (a message meant for one field could
+reach a patient). The reverse case (an older API copy writes a field-changed event without `changedFields`) makes the
+new engine start no filtered workflow; it is logged as `automation.filter_no_data` (warn, with the event id and the
+number of filtered workflows), never silent. Put this on the release checklist.
+
+**Known follow-up (out of scope for M9-02 as defined):** `triggerFilter` cannot yet be set over HTTP. The route
+schema in `src/platform/automation/routes.ts` and `WorkflowDefinition` in `api/openapi.yaml` both accept only `steps`
+(as for `syncGraceMs` and `emits`), so the filter works through the commands but not from the API or a builder UI.
+Exposing it is an optional request property (not a breaking change for oasdiff); it needs its own task.
 
 ## M9-03 Fast-path exit on a new booking (A4 gap a, part 3)
 Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
