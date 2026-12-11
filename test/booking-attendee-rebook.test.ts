@@ -424,6 +424,29 @@ describe('M9-04 isolation and rights', () => {
     await ok(await link(scoped, there.id, seatM, { rebooked_attendee_id: seatOfContact(thereNew, m) }), 200);
     expect(await stored(A, seatM)).toMatchObject({ code: 'rebooked', link: seatOfContact(thereNew, m) });
   });
+
+  it('a replacement seat at a Location the caller cannot see answers like an unknown seat (404, the same body), and the leaving seat is not changed', async () => {
+    // the same person has a seat in a group session at loc2 (which `scoped` manages) and a live seat at loc (which not)
+    const [m, n] = [await contactOf(front, loc2), await contactOf(front, loc2)] as [string, string];
+    const there = await visit({ locationId: loc2, contacts: [m, n], day: '2026-12-20' });
+    const hidden = await visit({ locationId: loc, contacts: [m], serviceId: soloSvc, day: '2026-12-21' });
+    const seatM = seatOfContact(there, m);
+    const seatAtLoc = seatOfContact(hidden, m);
+    await ok(await send('POST', scoped, `/v1/bookings/${there.id}/attendees/${seatM}/cancel`), 200);
+    const cantSee = await link(scoped, there.id, seatM, { rebooked_attendee_id: seatAtLoc });
+    const unknown = await link(scoped, there.id, seatM, { rebooked_attendee_id: uuidv7() });
+    const [cb, ub] = [await cantSee.json(), await unknown.json()] as [Json, Json];
+    expect({ status: cantSee.status, code: cb.code }).toEqual({ status: 404, code: 'not_found' });
+    expect({ status: unknown.status, code: ub.code }).toEqual({ status: 404, code: 'not_found' });
+    expect(cb.title).toBe(ub.title);
+    expect(cb.detail).toBe(ub.detail);
+    expect(JSON.stringify(cb)).not.toContain(seatAtLoc);
+    expect(await stored(A, seatM)).toEqual({ status: 'cancelled', code: null, link: null });
+    expect(await stored(A, seatAtLoc)).toEqual({ status: 'booked', code: null, link: null });
+    // the seat exists and is linkable by a caller who can see both Locations: the 404 above was about reach
+    await ok(await link(front, there.id, seatM, { rebooked_attendee_id: seatAtLoc }), 200);
+    expect(await stored(A, seatM)).toMatchObject({ code: 'rebooked', link: seatAtLoc });
+  });
 });
 
 describe('M9-04 contract', () => {
