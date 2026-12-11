@@ -261,6 +261,26 @@ export function ipAllowedBy(address: string, entries: readonly Pick<IpAllowlistE
   return entries.length === 0 || entries.some((e) => ipMatchesCidr(address, e.cidr));
 }
 
+// private (RFC 1918, RFC 4193), loopback and link-local ranges: never a real staff member's internet address
+const INTERNAL_BLOCKS = [
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '::1/128',
+  'fc00::/7',
+  'fe80::/10',
+];
+
+/**
+ * Whether a client address is a private, loopback or link-local one. Behind a load balancer such an address as req.ip
+ * means the proxy-hop count is wrong (req.ip is a balancer, not the caller), so the allow-list cannot work.
+ */
+export function isInternalAddress(address: string): boolean {
+  return INTERNAL_BLOCKS.some((cidr) => ipMatchesCidr(address, cidr));
+}
+
 /** The current tenant's list, in a stable order. Empty means unrestricted. */
 export async function listIpAllowlist(tx: Tx): Promise<IpAllowlistEntry[]> {
   const rows = await tx

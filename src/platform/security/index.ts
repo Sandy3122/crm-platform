@@ -9,6 +9,7 @@ export {
   IpAllowlistValidationError,
   insertIpAllowlistEntry,
   ipAllowedBy,
+  isInternalAddress,
   listIpAllowlist,
   listIpAllowlistRows,
   MAX_ENTRIES,
@@ -16,3 +17,9 @@ export {
   validateEntry,
   validateSettings,
 } from './ip-allowlist.ts';
+export {
+  type ClearIpAllowlistInput,
+  ClearIpAllowlistInputError,
+  type ClearIpAllowlistResult,
+  clearIpAllowlistAsOperator,
+} from './recovery.ts';

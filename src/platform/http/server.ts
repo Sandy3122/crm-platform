@@ -204,7 +204,7 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
   });
   // The tenant's IP allow-list settings (M9-09); the pipeline enforces the list on every request (M9-08)
-  registerIpAllowlistRoutes(app, { pipeline, clock });
+  registerIpAllowlistRoutes(app, { pipeline, clock, log, trustProxyHops: config.trustProxyHops ?? 0 });
   if (deps.webhooks) {
     if (!deps.registry) throw new Error('webhooks need the work registry (inbox processing is a work item)');
     registerWebhookRoutes(app, {

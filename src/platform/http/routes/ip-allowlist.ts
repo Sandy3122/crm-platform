@@ -13,12 +13,14 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import { isUuid } from '../../ids.ts';
+import type { BoundLogger } from '../../log/index.ts';
 import {
   type IpAllowlistEntry,
   type IpAllowlistRow,
   IpAllowlistValidationError,
   insertIpAllowlistEntry,
   ipAllowedBy,
+  isInternalAddress,
   listIpAllowlistRows,
   MAX_ENTRIES,
   removeIpAllowlistEntry,
@@ -107,9 +109,9 @@ const auditChange = (p: PipelineContext, req: FastifyRequest, action: string, id
 
 export function registerIpAllowlistRoutes(
   app: FastifyInstance,
-  deps: { pipeline: Pipeline; clock: Clock },
+  deps: { pipeline: Pipeline; clock: Clock; log: BoundLogger; trustProxyHops: number },
 ): void {
-  const { pipeline, clock } = deps;
+  const { pipeline, clock, log, trustProxyHops } = deps;
 
   app.get(
     BASE,
@@ -127,6 +129,11 @@ export function registerIpAllowlistRoutes(
     async (req, reply) => {
       const body = await pipeline.run(req, async (p) => {
         await p.access.require(MANAGE);
+        // behind trusted balancers req.ip must be a public address; a private or loopback one means the hop count
+        // (CRM_HTTP_TRUST_PROXY_HOPS) is too low and req.ip is a balancer: the screen would offer that as "your
+        // address". A warning for operations, without the address; the response is unchanged.
+        if (trustProxyHops > 0 && isInternalAddress(req.ip))
+          log.warn('security.caller_ip_internal', { route: BASE, reason_code: 'check_trust_proxy_hops' });
         return { data: (await listIpAllowlistRows(p.tx.db)).map(toApi), caller_ip: req.ip };
       });
       return reply.header('cache-control', 'no-store').send(body);
