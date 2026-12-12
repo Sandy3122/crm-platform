@@ -19,6 +19,12 @@ export interface Config {
    */
   secondFactorKey?: Buffer | undefined;
   /**
+   * M10-05 (PADR-092, 041): the platform key that signs service-client access tokens, and where those tokens come from.
+   * Absent: no token endpoint and no bearer verifier (every bearer call is 401); production refuses to start the API
+   * (`assertApiProductionConfig`). The real key lives in the secret store; creating it is the owner's go-live action.
+   */
+  serviceTokens?: ServiceTokenConfig | undefined;
+  /**
    * DEVELOPMENT ONLY: the file a sign-in code is written to instead of an e-mail (git-ignored, local, mode 0600).
    * Accepted only when NODE_ENV is `development` or `test`; every other value (unset, production, staging) refuses it.
    */
@@ -93,6 +99,113 @@ export interface Config {
     eraser: DbRoleConfig;
     /** the connection-setup role (crm_connector): only the connect-WhatsApp command uses it (PADR-081) */
     connector: DbRoleConfig;
+  };
+}
+
+/** A JSON Web Key as read from configuration (RFC 7517 members; checked again where it is imported). */
+export interface ConfigJwk {
+  kty?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  n?: string;
+  e?: string;
+  /** present on a private key only */
+  d?: string;
+}
+
+/**
+ * M10-05 (PADR-092): the platform's service-token settings. `issuer` and `audience` go into (and are required of) every
+ * access token; `endpointUrl` is the token endpoint's configured public URL, which a client assertion's `aud` must name
+ * (never one built from the request's Host header). `signingKey` is the current PRIVATE JWK with its `signingKid`; the
+ * optional previous key (its public part is used) keeps tokens it signed verifiable through the platform's own rotation.
+ */
+export interface ServiceTokenConfig {
+  issuer: string;
+  audience: string;
+  endpointUrl: string;
+  signingKey: ConfigJwk;
+  signingKid: string;
+  previousKey?: ConfigJwk | undefined;
+  previousKid?: string | undefined;
+}
+
+export const DEFAULT_SERVICE_TOKEN_AUDIENCE = 'crm-api';
+
+const SERVICE_TOKEN_REQUIRED = [
+  'CRM_SERVICE_TOKEN_SIGNING_KEY',
+  'CRM_SERVICE_TOKEN_SIGNING_KEY_KID',
+  'CRM_SERVICE_TOKEN_ISSUER',
+  'CRM_SERVICE_TOKEN_ENDPOINT_URL',
+] as const;
+
+function jwkSetting(value: string, name: string, requirePrivate: boolean): ConfigJwk {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error(`${name} must be a JSON Web Key (JSON)`);
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error(`${name} must be a JSON Web Key object`);
+  const jwk = parsed as ConfigJwk;
+  if (typeof jwk.kty !== 'string') throw new Error(`${name} must name its key type (kty)`);
+  if (requirePrivate && typeof jwk.d !== 'string') throw new Error(`${name} must be a private key`);
+  return jwk;
+}
+
+function kidSetting(value: string | undefined, name: string): string {
+  if (!value || !/^[A-Za-z0-9._-]{1,64}$/.test(value))
+    throw new Error(`${name} must be 1-64 letters, digits, . _ or -`);
+  return value;
+}
+
+function urlSetting(value: string, name: string, env: NodeJS.ProcessEnv): string {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new Error(`${name} must be an absolute URL`);
+  }
+  const local = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+  if ((u.protocol !== 'https:' && !(local && u.protocol === 'http:')) || u.username || u.password || u.hash)
+    throw new Error(`${name} must be an https URL without credentials or fragment`);
+  return value;
+}
+
+/** All four required settings together, or none (then no token endpoint). Throws naming a setting, never its value. */
+function serviceTokens(env: NodeJS.ProcessEnv): ServiceTokenConfig | undefined {
+  const given = SERVICE_TOKEN_REQUIRED.filter((n) => (env[n] ?? '') !== '');
+  if (given.length === 0) return undefined;
+  if (given.length !== SERVICE_TOKEN_REQUIRED.length)
+    throw new Error(`${SERVICE_TOKEN_REQUIRED.join(', ')} must be set together`);
+  const previousRaw = env.CRM_SERVICE_TOKEN_SIGNING_KEY_PREVIOUS;
+  const previousKey = previousRaw
+    ? jwkSetting(previousRaw, 'CRM_SERVICE_TOKEN_SIGNING_KEY_PREVIOUS', false)
+    : undefined;
+  return {
+    issuer: urlSetting(env.CRM_SERVICE_TOKEN_ISSUER as string, 'CRM_SERVICE_TOKEN_ISSUER', env),
+    audience: env.CRM_SERVICE_TOKEN_AUDIENCE || DEFAULT_SERVICE_TOKEN_AUDIENCE,
+    endpointUrl: urlSetting(
+      env.CRM_SERVICE_TOKEN_ENDPOINT_URL as string,
+      'CRM_SERVICE_TOKEN_ENDPOINT_URL',
+      env,
+    ),
+    signingKey: jwkSetting(
+      env.CRM_SERVICE_TOKEN_SIGNING_KEY as string,
+      'CRM_SERVICE_TOKEN_SIGNING_KEY',
+      true,
+    ),
+    signingKid: kidSetting(env.CRM_SERVICE_TOKEN_SIGNING_KEY_KID, 'CRM_SERVICE_TOKEN_SIGNING_KEY_KID'),
+    ...(previousKey
+      ? {
+          previousKey,
+          previousKid: kidSetting(
+            env.CRM_SERVICE_TOKEN_SIGNING_KEY_PREVIOUS_KID,
+            'CRM_SERVICE_TOKEN_SIGNING_KEY_PREVIOUS_KID',
+          ),
+        }
+      : {}),
   };
 }
 
@@ -250,6 +363,13 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
     throw new Error(
       'CRM_HTTP_TRUST_PROXY_HOPS must be set in production: the number of load balancers in front of the API (0 when there is none)',
     );
+  // M10-05 (PADR-092): without the platform signing key, issuer and token endpoint URL no partner can authenticate, and
+  // a per-process key would differ between API copies: refuse to start rather than run with service clients broken
+  for (const name of SERVICE_TOKEN_REQUIRED)
+    if ((env[name] ?? '').trim() === '')
+      throw new Error(
+        `${name} must be set in production: service-client tokens are signed and checked with it`,
+      );
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -257,6 +377,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     identity: identityKeys(env),
     secondFactorKey: secondFactorKeyApart(env),
+    serviceTokens: serviceTokens(env),
     devMailFile: devMailFile(env),
     devSecrets: devSecrets(env),
     unite: {
