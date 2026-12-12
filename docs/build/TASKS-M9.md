@@ -228,10 +228,26 @@ Depends on: M9-01 to M9-05 · Migration: no · Decisions: PADR-073
 Steps: extend `test/proofs/a4-workflow.test.ts` for the three closed gap-(a) parts and the two gap-(i) parts; re-run
 A4 five times in a row; update `docs/status/PROOFS.md`'s A4 row to say which gap-(a) and gap-(i) items are now
 CLOSED (none of A4's other seven criteria are touched by this milestone, so they are not expected to move).
-- [ ] A4 moves from PARTIAL-with-named-gaps to PARTIAL-with-fewer-gaps, honestly stated: what remains open (if
+- [x] A4 moves from PARTIAL-with-named-gaps to PARTIAL-with-fewer-gaps, honestly stated: what remains open (if
   anything beyond this scope) is named in `PROOFS.md`, not silently dropped.
-- [ ] Five consecutive green runs recorded as evidence.
+- [x] Five consecutive green runs recorded as evidence.
 Reviewers: proof-runner, independent-reviewer.
+
+**Built as:** extended `test/proofs/a4-workflow.test.ts` from 66 to 71 tests, replacing the old raw-SQL stand-in
+for `rebooked` with the real `linkAttendeeRebooking` call and adding real end-to-end coverage for the attended-time
+anchor (M9-01), a date-field anchor plus the `triggerFilter` (M9-01+M9-02), the fast-path exit on `booking.created`
+(M9-03, proven safe by switching that one trigger's fixture guards to the real production ones and confirming all
+66 older tests still pass unchanged), the attendee-level rebooking link through the real HTTP PATCH route (M9-04),
+and a Unite-cancelled seat's staff-set reason surviving repeat syncs (M9-05). proof-runner: PASS, 5 clean runs
+(71/71 each), fixed a stale test count in `PROOFS.md`. independent-reviewer: PASS with one MEDIUM — the
+attended-time test could not tell "anchored on `attended_at`" apart from "anchored on the run's start time" since
+both landed on the same instant; fixed by moving the clock 10 minutes between marking attendance and draining, so
+the two times genuinely diverge (re-verified: reverting the fix makes the mutation the reviewer used pass again).
+Also fixed a minor test precision gap (each left seat's notice is now checked under its own run, not the first
+run found for the workflow). `docs/status/PROOFS.md`'s A4 row states, item by item, what the M9 milestone closed
+and what stays open (date-only fields, `triggerFilter` over HTTP, the worker-before-API deploy order, a
+cancel-then-reopen losing its reminder, the funnel not yet reading the attendee-level link) — A4 stays PARTIAL,
+not relabelled PASS, since criteria outside M9's scope were never touched.
 
 ## M9-07 Migration: IP allow-list table — DONE 2026-12-11 (branch m9-07-ip-allowlist)
 Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 5
@@ -245,8 +261,8 @@ Reviewers: migration-reviewer, isolation-auditor.
 Built as: `platform.tenant_ip_allowlist(tenant_id, id, cidr [native cidr type], label, created_at)`, primary key
 (tenant_id, id), unique (tenant_id, cidr), schema_version bumped to 50. `src/platform/security/ip-allowlist.ts`
 validates CIDRs with a hand-written parser (no new dependency) before any insert; errors carry only field:code pairs,
-never the address. A1 proof: `test/proofs/a1-m9-ip-allowlist.test.ts`. Migration not yet committed (`db:commit` is the
-owner's action). Not yet wired to any route — that is M9-08.
+never the address. A1 proof: `test/proofs/a1-m9-ip-allowlist.test.ts`. Migration committed as **000050** (shared
+with M9-08/M9-09's additions on the same table). Not wired to any route by this task — that is M9-08.
 
 ## M9-08 IP allow-list enforcement — DONE 2026-12-11 (branch m9-08-ip-enforcement, merged PR #171)
 Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
