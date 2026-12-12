@@ -101,13 +101,56 @@ export class Grants {
   }
 }
 
-/** Loads the caller's live grants. A permission that is no longer in the catalogue grants nothing. */
+/**
+ * The fixed "Support (read-only)" template of a platform operator (M10-02, PADR-023), tenant-wide. A literal list, not a
+ * rule: the view-tier codes of the platform catalogue (catalogue.ts) minus `retention_hold.view`, `revenue.view`
+ * (hidden under Q-018), `sensitive_data.view`, `health_data.view` and `clinical_record.view` (owner decision b: an
+ * operator never reads health data or clinical records). A new `.view` code reaches operators only by being added
+ * here, on review. Module codes (contacts.view and the like) are deliberately not in it.
+ */
+export const OPERATOR_SUPPORT_PERMISSIONS: readonly string[] = Object.freeze([
+  'changes.view',
+  'locations.view',
+  'referral_report.view',
+  'reports.view',
+  'workflows.view',
+]);
+
+/**
+ * Loads the caller's live grants. A permission that is no longer in the catalogue grants nothing. An operator
+ * Membership gets the fixed Support template and nothing else: role assignments never widen it (no write, no health
+ * data, whatever role it is given).
+ */
 export async function loadGrants(
   tx: TenantTx,
   catalogue: PermissionCatalogue,
   actor: Actor,
   now: Date,
 ): Promise<Grants> {
+  if (actor.kind === 'membership') {
+    const m = await tx.db
+      .selectFrom('iam.membership')
+      .select(['kind', 'status', 'removed_at', 'expires_at'])
+      .where('id', '=', actor.id)
+      .executeTakeFirst();
+    if (m?.kind === 'operator') {
+      // an operator has no role rows for a removal to delete, so it fails closed here instead: a Membership that is
+      // removed, revoked or past its end grants nothing, whoever asks (a live session, a job, a re-check at delivery)
+      const live =
+        m.status === 'active' &&
+        m.removed_at === null &&
+        m.expires_at !== null &&
+        new Date(m.expires_at).getTime() > now.getTime();
+      if (!live) return new Grants([], actor.id);
+      return new Grants(
+        OPERATOR_SUPPORT_PERMISSIONS.filter((p) => catalogue.has(p)).map((permission) => ({
+          permission,
+          scope: { type: 'tenant' },
+        })),
+        actor.id,
+      );
+    }
+  }
   const col = actor.kind === 'membership' ? 'a.membership_id' : 'a.service_client_id';
   const rows = await tx.db
     .selectFrom('iam.role_assignment as a')

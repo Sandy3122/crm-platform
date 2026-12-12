@@ -33,12 +33,14 @@ export {
   Grants,
   type LocationFilter,
   loadGrants,
+  OPERATOR_SUPPORT_PERMISSIONS,
 } from './grants.ts';
 export {
   addPermissionToRole,
   assignRole,
   createRole,
   lockTenantAdmins,
+  operatorApprovalDecision,
   type RoleCtx,
   type RoleDecision,
   replaceAssignments,

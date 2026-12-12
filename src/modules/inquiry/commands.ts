@@ -481,6 +481,8 @@ async function assertMembership(c: InquiryCtx, membershipId: string | null | und
         .select('id')
         .where('id', '=', membershipId)
         .where('status', '=', 'active')
+        // only staff own work: a platform operator's Membership is temporary support access (M10-02)
+        .where('kind', '=', 'staff')
         .executeTakeFirst()
     : undefined;
   if (!ok) bad('assignee_membership_id', 'unknown');

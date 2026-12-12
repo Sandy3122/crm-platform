@@ -188,6 +188,21 @@ export async function replaceAssignments(
   return { ok: true };
 }
 
+/**
+ * The escalation rule for operator access (M10-02, PADR-007/040): approving gives an operator a fixed set of permissions
+ * tenant-wide, so the approver must hold every one of them tenant-wide (the same `covers` test as assigning a role).
+ * A denial is audited (`access.escalation_denied`) and returned: return it, do not throw, so the audit row commits.
+ * Writes nothing on success.
+ */
+export async function operatorApprovalDecision(
+  c: RoleCtx,
+  permissions: readonly string[],
+): Promise<RoleDecision> {
+  if (permissions.some((p) => !covers(c.actorGrants, p, { type: 'tenant' })))
+    return deny(c, 'escalation', 'approve_operator_access', [...permissions]);
+  return { ok: true };
+}
+
 const scopeKey = (roleId: string, scope: GrantScope) =>
   `${roleId.toLowerCase()}@${scope.type === 'location' ? scope.locationId.toLowerCase() : scope.type === 'treating_doctor' ? 'treating' : '*'}`;
 

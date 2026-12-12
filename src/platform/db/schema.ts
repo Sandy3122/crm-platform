@@ -557,6 +557,24 @@ export interface BreakGlassGrantTable {
   last_alerted_at: Timestamp | null;
 }
 
+// M10-02 (PADR-023): a platform operator's request for time-limited, read-only access to one tenant. "Expired" is not
+// a status: an approved row whose expires_at has passed is expired (derived at read time).
+export interface OperatorAccessRequestTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  requested_by: string;
+  reason_code: string;
+  ticket_code: string;
+  requested_minutes: Generated<number>;
+  status: Generated<'pending' | 'approved' | 'denied' | 'revoked'>;
+  membership_id: string | null;
+  decided_by: string | null;
+  decided_at: Timestamp | null;
+  expires_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+  created_at: Generated<Date>;
+}
+
 // Scheduling configuration (M2-02, PADR-061). Times are local wall-clock 'HH:MM:SS' (no zone, no offset); the zone is
 // the Location's. Weekday is ISO 1 (Monday) to 7 (Sunday). Days are SQL `date` columns, first and last day included:
 // the driver returns a JavaScript Date for them (read them as `first_day::text` for 'YYYY-MM-DD'); writes take either.
@@ -1966,6 +1984,7 @@ export interface DB {
   'iam.role_assignment': RoleAssignmentTable;
   'iam.service_relationship': ServiceRelationshipTable;
   'iam.break_glass_grant': BreakGlassGrantTable;
+  'iam.operator_access_request': OperatorAccessRequestTable;
   'iam.session': SessionTable;
   'iam.membership_invite': MembershipInviteTable;
   'iam.service_client': ServiceClientTable;

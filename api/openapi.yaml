@@ -80,6 +80,13 @@ tags:
       The tenant's security settings (PADR-017). First: the tenant-wide IP allow-list. An empty list means every
       address may call the API; a non-empty one refuses an authenticated request from any other address with 403
       `ip_not_allowed`. Responses and errors never echo an address the caller sent.
+  - name: Operator access
+    description: >
+      Time-limited, read-only access of a platform operator to this tenant (PADR-023). The operator asks through the
+      platform's operations tool (there is no API route for the request); the tenant's admin approves, denies or
+      revokes it here. Access lasts the requested minutes (default 120, at most 480) from the approval and ends by
+      itself; while it lasts the operator holds a fixed read-only list of permissions that never includes health
+      data, clinical records, sensitive data, revenue or retention holds.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -4878,6 +4885,109 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-requests:
+    get:
+      operationId: listOperatorAccessRequests
+      tags: [Operator access]
+      summary: List the tenant's operator access requests
+      description: >
+        Needs `operator_access.manage`. The tenant's requests, newest first (at most 500): open, approved, denied and
+        revoked, with who decided and when. An approved request whose `expires_at` has passed has ended (there is no
+        separate status). The answer is never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessRequestList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-requests/{id}/approve:
+    post:
+      operationId: approveOperatorAccessRequest
+      tags: [Operator access]
+      summary: Approve an operator access request
+      description: >
+        Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. The approver must also hold every permission of the operator's read-only list tenant-wide, or the answer is 403. The access starts now and ends after the requested minutes. A request that is not open answers 409 `operator_access_not_open`; an operator who is staff of this tenant, or whose earlier access has not ended, 409 `operator_access_conflict`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The request after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-requests/{id}/deny:
+    post:
+      operationId: denyOperatorAccessRequest
+      tags: [Operator access]
+      summary: Deny an operator access request
+      description: >
+        Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. A request that is not open answers 409 `operator_access_not_open`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The request after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-requests/{id}/revoke:
+    post:
+      operationId: revokeOperatorAccessRequest
+      tags: [Operator access]
+      summary: Revoke running operator access
+      description: >
+        Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. Ends the operator's access and every session of it at once. A request that is pending, denied, revoked or already ended answers 409 `operator_access_not_open`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The request after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessRequest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -9442,6 +9552,30 @@ components:
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/IpAllowlistEntry' } }
         caller_ip: { type: string, description: "The caller's own address, as the allow-list check sees it." }
+    OperatorAccessRequest:
+      type: object
+      required: [id, operator_issuer, operator_subject, status, reason_code, ticket_code, requested_minutes, membership_id, decided_by, decided_at, expires_at, revoked_at, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        operator_issuer: { type: string, description: "The sign-in issuer of the operator who asked (a platform operator issuer)." }
+        operator_subject: { type: string, description: "The operator's id at that issuer, so the admin can see who asks before deciding." }
+        status: { type: string, enum: [pending, approved, denied, revoked] }
+        reason_code: { type: string, description: 'A short code, never free text.' }
+        ticket_code: { type: string, pattern: '^[A-Z]{2,10}-[0-9]{1,10}$', description: "The operator's support ticket reference, such as OPS-1234." }
+        requested_minutes: { type: integer, minimum: 1, maximum: 480 }
+        membership_id: { type: [string, 'null'], format: uuid, description: "The operator's Membership, once approved." }
+        decided_by: { type: [string, 'null'], format: uuid, description: 'The Membership that approved or denied it.' }
+        decided_at: { type: [string, 'null'], format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time, description: 'When approved access ends.' }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    OperatorAccessRequestList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/OperatorAccessRequest' } }
     IpAllowlistEntryCreate:
       type: object
       required: [cidr]
@@ -9566,6 +9700,8 @@ components:
             - slot_conflict
             - capacity_full
             - booking_cancelled
+            - operator_access_not_open
+            - operator_access_conflict
             - request_in_progress
             - cursor_expired
             - idempotency_key_reused

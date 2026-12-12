@@ -56,6 +56,11 @@ export const PROBLEMS = {
   slot_conflict: { status: 409, title: 'The resource is already booked or held for that time' },
   capacity_full: { status: 409, title: 'The session is full' },
   booking_cancelled: { status: 409, title: 'The booking is cancelled' },
+  operator_access_not_open: { status: 409, title: 'The operator access request is already decided or ended' },
+  operator_access_conflict: {
+    status: 409,
+    title: 'The operator is staff of this tenant or already has access that has not ended',
+  },
   precondition_failed: { status: 412, title: 'The record changed since you read it' },
   precondition_required: { status: 428, title: 'If-Match header required' },
   request_in_progress: { status: 409, title: 'A request with this Idempotency-Key is still running' },

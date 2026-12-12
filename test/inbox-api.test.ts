@@ -105,7 +105,7 @@ const HOUR = 3_600_000;
 const registry = new WorkRegistry();
 const bus = new EventBus(registry, clock);
 const permissions = registerConversationPermissions(registerContactPermissions(platformPermissions()));
-const PROBLEM_CODES_TODAY = 58;
+const PROBLEM_CODES_TODAY = 60; // M10-02 added operator_access_not_open and operator_access_conflict
 
 const spec = yaml.load(readFileSync('api/openapi.yaml', 'utf8')) as {
   paths: Record<string, Record<string, unknown>>;

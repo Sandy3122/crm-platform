@@ -542,6 +542,22 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     owner's own words, and none were given. Detail and the three recommended answers used: `docs/build/
     TASKS-M10.md` M10-01. M10-01 marked done on that basis; M10-02 (operator access requests) starts next on
     branch `m10-01-own-words-check` (to be renamed/continued per task).
+47. **M10-02 done 2026-12-12 (`/orchestrate`, branch `m10-02-operator-access-requests`).** Operator access
+    requests (request/approve/revoke, PADR-023): migration schema 56 (`iam.operator_access_request`), the
+    operator-issuer allow-list, a fixed read-only Support template in `loadGrants`, routes, and
+    `tools/ops/request-operator-access.ts` (the "request" step is deliberately not an HTTP route — no operator
+    sign-in exists yet). Two review rounds on the plan (CHANGES both times, real gaps — a broken 8h-cap, an
+    undefined auth path), then isolation-auditor found 3 medium findings (all fixed), and independent-reviewer's
+    mutation testing caught 2 isolation fixes that had landed in code but had no test actually proving them —
+    both added and confirmed. **migration-reviewer ran slow (55 minutes, a full test run), was wrongly abandoned
+    as stuck, and db:commit went ahead before it returned**: it then came back with a real HIGH (the new table
+    had no A1 isolation-proof coverage) and MEDIUM (no `lock_timeout` on an `iam.membership` ALTER, a table read
+    on every request). The just-run db:commit was undone with the owner's approval (nothing pushed yet), both
+    fixed, re-verified, and db:commit redone cleanly — committed as schema 56. Owner decisions: audit
+    criterion satisfied by the request list alone (fuller PADR-023 activity view deferred as a named
+    follow-up, not yet scheduled); operator read scope narrowed to changes/locations/referral_report/reports/
+    workflows.view only (no contacts/companies/inquiries/tasks/clinical/health data). Full detail:
+    `docs/build/TASKS-M10.md` M10-02.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
