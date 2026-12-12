@@ -34,6 +34,12 @@ export interface EventInput {
   correlationId: string;
   causationId?: string;
   chainDepth?: number;
+  /**
+   * Small and coded (M9-02): ids and codes only, never free text, a value or personal data (the event is thin,
+   * PADR-005). Only the field-changed events use it: the catalogue ids (`<entity>.cf_<32 hex>`) of the fields the
+   * update changed. Narrow on purpose: a new key is a deliberate type change, checked against that rule.
+   */
+  data?: { changedFields?: string[] };
 }
 
 export interface Subscription {
@@ -72,6 +78,8 @@ export class EventBus {
         correlation_id: e.correlationId,
         causation_id: e.causationId ?? null,
         chain_depth: e.chainDepth ?? 0,
+        // left out when absent, so the column keeps its null default
+        data: e.data === undefined ? undefined : JSON.stringify(e.data),
       })
       .returning('id')
       .executeTakeFirstOrThrow();

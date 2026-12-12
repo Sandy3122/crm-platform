@@ -39,8 +39,8 @@ import type { FeedOrigin as Origin } from '../src/platform/db/schema.ts';
 import {
   catalogueFor,
   catalogueId,
+  changedCustomFields,
   createFieldDefinition,
-  customValuesChanged,
   type FieldDefinition,
 } from '../src/platform/fields/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
@@ -367,10 +367,10 @@ describe('field changed', () => {
   });
 
   it('a value whose object keys come back in another order is no change; another value is', () => {
-    expect(customValuesChanged({ f: { a: 1, b: [1, 2] } }, { f: { b: [1, 2], a: 1 } })).toBe(false);
-    expect(customValuesChanged({ f: { a: 1 } }, { f: { a: 2 } })).toBe(true);
-    expect(customValuesChanged({ f: [1, 2] }, { f: [2, 1] })).toBe(true);
-    expect(customValuesChanged({ f: 1 }, {})).toBe(true);
+    expect(changedCustomFields({ f: { a: 1, b: [1, 2] } }, { f: { b: [1, 2], a: 1 } })).toEqual([]);
+    expect(changedCustomFields({ f: { a: 1 } }, { f: { a: 2 } })).toEqual(['f']);
+    expect(changedCustomFields({ f: [1, 2] }, { f: [2, 1] })).toEqual(['f']);
+    expect(changedCustomFields({ f: 1 }, {})).toEqual(['f']);
   });
 
   it('an update that changes no custom field publishes contact.updated but no field_changed', async () => {

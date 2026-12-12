@@ -115,6 +115,12 @@ export interface WorkflowDefinition {
   syncGraceMs?: number;
   /** event types the actions cause; used by the publish-time cycle check */
   emits?: string[];
+  /**
+   * M9-02 (A4 gap a, part 2): on a `<entity>.field_changed` trigger, start a run only when the update changed THIS
+   * field (a catalogue id, `<entity>.cf_<32 hex>`, as a condition or an anchor names it). An update that changed only
+   * other fields starts no run at all. Absent: every field change starts a run, as before.
+   */
+  triggerFilter?: { changedField: string };
   steps: Step[];
 }
 
@@ -256,6 +262,8 @@ interface WorkflowVersionRow {
 interface EventRow {
   id: string;
   type: string;
+  /** small and coded (`EventInput.data`); the field-changed events carry `changedFields` */
+  data: { changedFields?: unknown } | null;
   origin: string;
   entity_type: string;
   entity_id: string;
@@ -332,7 +340,7 @@ export function validateDefinition(
   };
   if (!automation.triggers().some((t) => t.eventType === triggerEvent)) bad('trigger_event', 'unknown');
   if (typeof d !== 'object' || d === null) bad('definition', 'invalid');
-  const extra = Object.keys(d).filter((k) => !['steps', 'syncGraceMs', 'emits'].includes(k));
+  const extra = Object.keys(d).filter((k) => !['steps', 'syncGraceMs', 'emits', 'triggerFilter'].includes(k));
   if (extra.length) bad('definition', 'unknown_field');
   if (!Array.isArray(d.steps) || d.steps.length === 0) bad('steps', 'required');
   if (d.steps.length > MAX_STEPS) bad('steps', 'too_many');
@@ -346,6 +354,20 @@ export function validateDefinition(
     !(Array.isArray(d.emits) && d.emits.length <= 20 && d.emits.every((e) => CODE.test(e)))
   )
     bad('emits', 'invalid');
+  if (d.triggerFilter !== undefined) {
+    // M9-02: one field of the trigger's own record; whether it is there and readable needs the database
+    // (`assertTriggerFilterPublishable`). Only a field-changed event says which fields changed.
+    const f = d.triggerFilter as unknown;
+    const ref =
+      typeof f === 'object' && f !== null && !Array.isArray(f) && Object.keys(f).join() === 'changedField'
+        ? (f as { changedField: unknown }).changedField
+        : undefined;
+    const field = typeof ref === 'string' ? parseFieldRef(ref) : null;
+    if (!field) bad('triggerFilter.changedField', 'invalid');
+    if (!triggerEvent.endsWith('.field_changed')) bad('triggerFilter', 'not_available');
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    if (field?.entityType !== triggerEntity) bad('triggerFilter.changedField', 'wrong_entity');
+  }
   const ids = new Set<string>();
   for (const s of d.steps) {
     if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
@@ -1034,7 +1056,22 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         return;
       }
     }
+    // M9-02: the fields this update changed (a field-changed event only); none for any other event
+    const changed = Array.isArray(ev.data?.changedFields) ? (ev.data.changedFields as unknown[]) : [];
+    // A field-changed event without the list (written by a copy older than schema 54, during a rolling deploy) starts
+    // no filtered workflow: never silent, so the skip is logged once for the event.
+    const filtered = wfs.rows.filter((wf) => wf.definition.triggerFilter !== undefined).length;
+    if (ev.type.endsWith('.field_changed') && !Array.isArray(ev.data?.changedFields) && filtered > 0)
+      deps.log?.warn('automation.filter_no_data', {
+        reason_code: 'filter_no_data',
+        ref_id: ev.id,
+        count: filtered,
+      });
     for (const wf of wfs.rows) {
+      // The trigger filter: a workflow meant for one field starts nothing when the update left that field alone. No
+      // run row at all (not exited, not blocked): for this workflow nothing happened.
+      const only = wf.definition.triggerFilter?.changedField;
+      if (only !== undefined && !changed.includes(only)) continue;
       // The origin rule: an automation-made event starts only workflows published as chained. By design, no record.
       if (ev.origin === 'automation' && !wf.allow_chained) continue;
       // The depth limit is different: a workflow that WOULD have run is stopped, so the stop is on the run history
@@ -1150,7 +1187,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const eventId = d.refId;
       return ctx.inTenant(async (tx) => {
         const r = await sql<EventRow>`
-          select id, type, origin, entity_type, entity_id, correlation_id, chain_depth, entity_version
+          select id, type, origin, entity_type, entity_id, correlation_id, chain_depth, entity_version, data
           from platform.business_event where id = ${eventId}`.execute(tx.db);
         const ev = r.rows[0];
         if (!ev) return { status: 'dead' as const, errorCode: 'event_not_found' };
