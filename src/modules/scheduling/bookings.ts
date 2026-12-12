@@ -9,7 +9,8 @@
 //    reason) goes past a taken slot, never outside the hours.
 //  - the caller's rights: `bookings.view` / `bookings.manage` per Location (decision of M2-06). A caller with no right
 //    for a Location and no view of it gets the same 404 as for an unknown one; a viewer without the right gets 403.
-//  - a Location whose bookings are external (Unite) refuses every write here: 422 `field_owned_by_external_system`.
+//  - a Location whose bookings are external (Unite) refuses every write here: 422 `field_owned_by_external_system`;
+//    the one exception is the staff reason on a cancelled seat (M9-05), which is the clinic's note, not Unite's field.
 //  - attendees are Contacts the caller may see (404 otherwise), not merged (409) and not erased (410).
 //  - the change feed (entity `booking`) and one audit row per write, with ids, versions and codes only (never the
 //    cancel reason, the overbook reason, a name or a time).
@@ -31,6 +32,7 @@ import {
   rescheduleBooking,
   STAFF_CANCEL_REASON_CODES,
   type StaffCancelReasonCode,
+  setAttendeeCancelReason,
 } from '../../platform/booking/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -306,15 +308,23 @@ export function registerBookingRoutes(
   const anyManage = async (p: PipelineContext) => {
     if (!(await p.access.grants()).hasAny(MANAGE)) throw new ProblemError('forbidden');
   };
-  /** A Location the caller may change bookings at: 404 when unknown or not even visible, 403 for a viewer. */
-  async function manageLocation(p: PipelineContext, locationId: string): Promise<string> {
+  /**
+   * A Location the caller may change bookings at: 404 when unknown or not even visible, 403 for a viewer; 422 when
+   * its bookings are external, unless `externalOk` (a write that is the clinic's own note, never a field the external
+   * system owns: only the M9-05 staff reason on a cancelled seat).
+   */
+  async function manageLocation(
+    p: PipelineContext,
+    locationId: string,
+    o: { externalOk?: boolean } = {},
+  ): Promise<string> {
     const loc = idOr404(locationId);
     if (!(await getLocation(p.tx, loc))) return notFound();
     if (!(await p.access.can(MANAGE, loc))) {
       if (await p.access.can(VIEW, loc)) throw new ProblemError('forbidden');
       return notFound();
     }
-    await assertSchedulingOwns(p.tx, loc);
+    if (!o.externalOk) await assertSchedulingOwns(p.tx, loc);
     return loc;
   }
   async function bookingOf(p: PipelineContext, id: string): Promise<BookingRow> {
@@ -332,11 +342,15 @@ export function registerBookingRoutes(
     if (!(await p.access.can(VIEW, b.location_id))) return notFound();
     return b;
   }
-  /** A booking the caller may change; its Location must be Scheduling-owned. */
-  async function manageableBooking(p: PipelineContext, id: string): Promise<BookingRow> {
+  /** A booking the caller may change; its Location must be Scheduling-owned (unless `externalOk`, see manageLocation). */
+  async function manageableBooking(
+    p: PipelineContext,
+    id: string,
+    o: { externalOk?: boolean } = {},
+  ): Promise<BookingRow> {
     await anyManage(p);
     const b = await bookingOf(p, id);
-    await manageLocation(p, b.location_id);
+    await manageLocation(p, b.location_id, o);
     return b;
   }
 
@@ -811,18 +825,26 @@ export function registerBookingRoutes(
     );
   }
 
-  // M9-04: link a seat given up in a group session that goes on to the seat the same person took instead. The only
-  // field is the link; `rebooked` on the seat follows from it and is never set by hand.
-  app.patch<{ Params: { id: string; attendeeId: string }; Body: { rebooked_attendee_id: string } }>(
+  // One field per call:
+  //  - M9-04 `rebooked_attendee_id`: link a seat given up in a group session that goes on to the seat the same person
+  //    took instead; `rebooked` on the seat follows from it and is never set by hand. Scheduling-owned Locations only.
+  //  - M9-05 `cancel_reason_code` (`patient` or `clinic`): who cancelled a seat whose code is still null, typically one
+  //    Unite cancelled (Unite sends no reason). The clinic's own note, not a field Unite owns, so this one write is
+  //    also taken on a Location bound to Unite.
+  app.patch<{
+    Params: { id: string; attendeeId: string };
+    Body: { rebooked_attendee_id?: string; cancel_reason_code?: StaffCancelReasonCode };
+  }>(
     '/v1/bookings/:id/attendees/:attendeeId',
     {
       attachValidation: true,
       schema: {
         body: {
           type: 'object',
-          required: ['rebooked_attendee_id'],
+          minProperties: 1,
+          maxProperties: 1,
           additionalProperties: NOTHING,
-          properties: { rebooked_attendee_id: ID },
+          properties: { rebooked_attendee_id: ID, cancel_reason_code: REASON_CODE },
         },
         response: { 200: attendanceSchema },
       },
@@ -831,16 +853,29 @@ export function registerBookingRoutes(
       const r = await pipeline.runWrite(req, async (p) => {
         await anyManage(p);
         if (req.validationError) throw invalid(req.validationError);
-        const cur = await manageableBooking(p, req.params.id);
+        const code = req.body.cancel_reason_code;
+        const cur = await manageableBooking(p, req.params.id, { externalOk: code !== undefined });
         const attendeeId = idOr404(req.params.attendeeId);
-        const changed = await linkAttendeeRebooking(
-          p.tx,
-          { clock, canSee: (locationId) => p.access.can(VIEW, locationId) },
-          { bookingId: cur.id, attendeeId, newAttendeeId: idOr404(req.body.rebooked_attendee_id) },
-        );
-        // the seat id only: never the person, the new seat's booking or a time
-        if (changed)
-          await wrote(req, p, cur.id, 'booking.attendee_rebooked', 'updated', { attendee_id: attendeeId });
+        if (code !== undefined) {
+          await setAttendeeCancelReason(p.tx, { clock }, { bookingId: cur.id, attendeeId, code });
+          // the seat id only: never the person, the reason or a time
+          await wrote(req, p, cur.id, 'booking.attendee_cancel_reason', 'updated', {
+            attendee_id: attendeeId,
+          });
+        } else {
+          const changed = await linkAttendeeRebooking(
+            p.tx,
+            { clock, canSee: (locationId) => p.access.can(VIEW, locationId) },
+            {
+              bookingId: cur.id,
+              attendeeId,
+              newAttendeeId: idOr404(req.body.rebooked_attendee_id as string),
+            },
+          );
+          // the seat id only: never the person, the new seat's booking or a time
+          if (changed)
+            await wrote(req, p, cur.id, 'booking.attendee_rebooked', 'updated', { attendee_id: attendeeId });
+        }
         const a = await p.tx.db
           .selectFrom('platform.booking_attendee')
           .select(['id', 'status'])
