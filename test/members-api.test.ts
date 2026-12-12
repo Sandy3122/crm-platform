@@ -318,7 +318,7 @@ describe('the contract', () => {
   it('no new Problem code: the Problem.code enum is unchanged by this task', () => {
     // 56 codes today (before UI1-13): a 57th would trip the oasdiff gate in GitHub CI and needs the owner
     // (UI1-13 only: the next task that adds a code on purpose updates this number)
-    expect(Object.keys(PROBLEMS)).toHaveLength(58);
+    expect(Object.keys(PROBLEMS)).toHaveLength(60); // M10-02 added operator_access_not_open and operator_access_conflict
     for (const code of [
       'forbidden',
       'not_found',

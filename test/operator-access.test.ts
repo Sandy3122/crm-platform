@@ -615,8 +615,9 @@ describe('isolation: the four routes', () => {
       const unknown = await act(cookieB, NEVER, verb);
       const malformed = await act(cookieB, 'not-a-uuid', verb);
       expect(foreign.status, verb).toBe(404);
-      expect(await problem(foreign)).toEqual(await problem(unknown));
-      expect(await problem(foreign)).toEqual(await problem(malformed));
+      const foreignProblem = await problem(foreign); // a response body can be read once
+      expect(foreignProblem).toEqual(await problem(unknown));
+      expect(foreignProblem).toEqual(await problem(malformed));
     }
     const foreignLive = await act(cookieB, liveA.id, 'revoke');
     expect(foreignLive.status).toBe(404);
