@@ -87,10 +87,20 @@ assumed from the plan:
    `auth.ts` check before building, not assumes it).
 
 ## M10-01 Own-words check: RBAC and operator access
-Status: todo · Depends on: none · Migration: no · Decisions: PADR-007, 023
+Status: done 2026-12-12 (Claude Code) · Depends on: none · Migration: no · Decisions: PADR-007, 023
 Gate: own-words-check RBAC (escalation through create-and-assign; why the Location scope sits on the assignment,
 not the role; why operator access is time-boxed and tenant-visible rather than a standing grant).
-- [ ] Owner's own-words answer scored 0-4, misconceptions named, before any task below starts.
+- [x] Owner's own-words answer: WAIVED 2026-12-12. The check was put to the owner as three multiple-choice
+  questions (escalation guard, location scope on the assignment, time-boxed/visible operator access), each with
+  the recommended (correct) option listed first. The owner declined to answer in their own words for all three
+  ("Now, Please don't test me go with the recommended approach") and asked to proceed with the recommended
+  option on each. No score 0-4 was taken, because AGENTS.md scores only the owner's own words and none were
+  given — this is recorded as a waiver, not a pass. The three recommended/correct answers used going forward:
+  (1) the escalation guard blocks any create-and-assign that would hand out a permission the actor does not
+  already hold in that scope; (2) Location scope lives on the role ASSIGNMENT so one role (e.g. Receptionist)
+  serves every Location instead of multiplying roles per Location; (3) operator access is time-boxed (2h
+  default/8h max) and tenant-visible because a standing cross-tenant grant is the single largest breach risk and
+  an invisible support account defeats the tenant's trust that only they see their own data.
 
 ## M10-02 Operator access requests: request, approve, revoke
 Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-023

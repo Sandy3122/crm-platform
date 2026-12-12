@@ -535,6 +535,13 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     named as a near-term follow-up task, not yet scheduled; and a knowledge-snapshot gap (`docs/knowledge/claude/`
     10b/08b/14 are stuck at the Stage 17/October 2026 snapshot, 8+ milestones behind `docs/status/`) — recommend a
     dedicated `/sync-knowledge` session covering M1 through M10 together, not a patch per milestone.
+46. **M10 build started 2026-12-12 (`/orchestrate`, owner: "go ahead" on the plan, then "go ahead" again when
+    asked to run the M10-01 own-words gate).** M10-01's own-words gate (RBAC and operator access) was put to the
+    owner as three multiple-choice questions; the owner declined to answer in their own words and asked to go with
+    the recommended option on all three. Recorded as a **waiver**, not a score — AGENTS.md scores only the
+    owner's own words, and none were given. Detail and the three recommended answers used: `docs/build/
+    TASKS-M10.md` M10-01. M10-01 marked done on that basis; M10-02 (operator access requests) starts next on
+    branch `m10-01-own-words-check` (to be renamed/continued per task).
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
