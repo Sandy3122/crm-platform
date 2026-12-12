@@ -34,11 +34,12 @@ import {
   type InquiryCtx,
   updateInquiry,
 } from '../src/modules/inquiry/index.ts';
-import type { WorkflowDefinition } from '../src/platform/automation/engine.ts';
+import { createWorkflowEngine, type WorkflowDefinition } from '../src/platform/automation/engine.ts';
 import { createDraft, publishDraft } from '../src/platform/automation/lifecycle.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { type Config, loadConfig } from '../src/platform/config/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
+import { EventBus } from '../src/platform/events/index.ts';
 import {
   archiveFieldDefinition,
   catalogueFor,
@@ -52,7 +53,7 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { createAccess, Grants } from '../src/platform/policy/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
-import { WorkerPool } from '../src/platform/work/index.ts';
+import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
@@ -337,6 +338,94 @@ describe('M9-02 a trigger fires when its named field changes and not when a diff
     expect(raw).not.toContain(String(VALUE));
     expect(raw).not.toContain('"score"');
     expect(raw).not.toContain('Ottoline');
+  });
+});
+
+// ---- rolling deploy: a field-changed event without the list ---------------------------------------------------------
+// M9 milestone review (MEDIUM): an API copy older than schema 54 writes `contact.field_changed` with no
+// `data.changedFields` (the `data` column stays null). A filtered workflow must then start NOTHING (failing closed: a
+// message meant for one field never goes out on any change), and the skip is logged `automation.filter_no_data`.
+// Mutation this must catch: `if (only !== undefined && Array.isArray(ev.data?.changedFields) && !changed.includes(only))`.
+
+describe('M9-02 a field-changed event without changedFields (older API copy) starts no filtered workflow', () => {
+  it('production wiring: the filtered workflow gets no run at all, while an unfiltered one on the same event does', async () => {
+    const onScore = await publish(A, adminA, 'contact', catalogueId(field(A, 'contact', 'score')));
+    const any = await publish(A, adminA, 'contact'); // the control: proves the old-shape event was consumed
+    const rec = await newRecord(A, adminA, 'contact');
+    // what an older copy writes: the event with no `data` at all
+    await t.db.withTenant(A.tenantId, (tx) =>
+      api.bus.emit(tx, {
+        type: 'contact.field_changed',
+        origin: 'user',
+        entityType: 'contact',
+        entityId: rec,
+        entityVersion: 2,
+        correlationId: uuidv7(),
+      }),
+    );
+    const [ev] = await eventsOf(A, rec);
+    expect(ev?.data ?? null).toBeNull(); // really the old shape, not an empty list
+    await consumeAll(A, rec);
+    expect(await runsOf(A, any, rec)).toHaveLength(1);
+    expect(await runsOf(A, onScore, rec)).toEqual([]); // not exited, not blocked: no row
+  });
+
+  it('the skip is logged automation.filter_no_data with the event id, and still no run starts', async () => {
+    const onVisits = await publish(A, adminA, 'contact', catalogueId(field(A, 'contact', 'visits')));
+    const rec = await newRecord(A, adminA, 'contact');
+    const eventId = await t.db.withTenant(A.tenantId, async ({ db }) => {
+      const r = await db
+        .insertInto('platform.business_event')
+        .values({
+          type: 'contact.field_changed',
+          origin: 'user',
+          entity_type: 'contact',
+          entity_id: rec,
+          entity_version: 2,
+          correlation_id: uuidv7(),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return r.id;
+    });
+    // The runtimes give the engine no logger, so an engine with one (same triggers, same database) takes the event.
+    const lines: string[] = [];
+    const log = createLogger({
+      clock,
+      destination: { write: (l: string) => lines.push(l) > 0 } as never,
+    }).with({ tenantId: A.tenantId, correlationId: 'ff-no-data' });
+    const registry = new WorkRegistry();
+    const engine = createWorkflowEngine({
+      clock,
+      registry,
+      bus: new EventBus(registry, clock),
+      automation: worker.automation,
+      executor: async () => {
+        throw new Error('no action may run in this test');
+      },
+      log,
+    });
+    const result = await engine.eventKind.handler({
+      item: { id: uuidv7() },
+      clock,
+      signal: new AbortController().signal,
+      details: async () => ({
+        refType: 'business_event',
+        refId: eventId,
+        membershipId: null,
+        correlationId: uuidv7(),
+      }),
+      inTenant: <T>(fn: (tx: TenantTx) => Promise<T>) => t.db.withTenant(A.tenantId, fn),
+      completeIn: async () => {},
+    } as never);
+    expect(result).toMatchObject({ status: 'done' });
+    expect(await runsOf(A, onVisits, rec)).toEqual([]);
+    const noData = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.event === 'automation.filter_no_data');
+    expect(noData).toHaveLength(1);
+    expect(noData[0]).toMatchObject({ level: 'warn', reason_code: 'filter_no_data', ref_id: eventId });
+    expect(noData[0]?.count).toBeGreaterThanOrEqual(1);
   });
 });
 
