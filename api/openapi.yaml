@@ -9554,13 +9554,15 @@ components:
         caller_ip: { type: string, description: "The caller's own address, as the allow-list check sees it." }
     OperatorAccessRequest:
       type: object
-      required: [id, status, reason_code, ticket_code, requested_minutes, membership_id, decided_by, decided_at, expires_at, revoked_at, created_at]
+      required: [id, operator_issuer, operator_subject, status, reason_code, ticket_code, requested_minutes, membership_id, decided_by, decided_at, expires_at, revoked_at, created_at]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
+        operator_issuer: { type: string, description: "The sign-in issuer of the operator who asked (a platform operator issuer)." }
+        operator_subject: { type: string, description: "The operator's id at that issuer, so the admin can see who asks before deciding." }
         status: { type: string, enum: [pending, approved, denied, revoked] }
         reason_code: { type: string, description: 'A short code, never free text.' }
-        ticket_code: { type: string, description: "The operator's support ticket reference (a short code)." }
+        ticket_code: { type: string, pattern: '^[A-Z]{2,10}-[0-9]{1,10}$', description: "The operator's support ticket reference, such as OPS-1234." }
         requested_minutes: { type: integer, minimum: 1, maximum: 480 }
         membership_id: { type: [string, 'null'], format: uuid, description: "The operator's Membership, once approved." }
         decided_by: { type: [string, 'null'], format: uuid, description: 'The Membership that approved or denied it.' }

@@ -12,6 +12,7 @@
 import type { FastifyInstance } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
+import type { TenantTx } from '../../db/index.ts';
 import { joinOperator, OperatorJoinRefused, removeMembership } from '../../identity/index.ts';
 import { isUuid } from '../../ids.ts';
 import {
@@ -45,9 +46,11 @@ const COLUMNS = [
 const TS = { type: ['string', 'null'] } as const;
 const requestSchema = {
   type: 'object',
-  required: [...COLUMNS],
+  required: [...COLUMNS, 'operator_issuer', 'operator_subject'],
   properties: {
     id: { type: 'string' },
+    operator_issuer: { type: 'string' },
+    operator_subject: { type: 'string' },
     status: { type: 'string' },
     reason_code: { type: 'string' },
     ticket_code: { type: 'string' },
@@ -74,10 +77,17 @@ interface RequestRow {
   revoked_at: Date | null;
   created_at: Date;
 }
+/** a request with the operator who asked: the approving admin sees who it is before deciding */
+interface RequestView extends RequestRow {
+  operator_issuer: string;
+  operator_subject: string;
+}
 
 const iso = (d: Date | null) => (d === null ? null : new Date(d).toISOString());
-const toApi = (r: RequestRow) => ({
+const toApi = (r: RequestView) => ({
   id: r.id,
+  operator_issuer: r.operator_issuer,
+  operator_subject: r.operator_subject,
   status: r.status,
   reason_code: r.reason_code,
   ticket_code: r.ticket_code,
@@ -99,6 +109,27 @@ const ACTION: Record<Verb, string> = {
 };
 
 const notOpen = () => new ProblemError('operator_access_not_open');
+
+/** The tenant's requests with the asking operator's issuer and subject (iam.identity is global: no tenant column). */
+const views = (tx: TenantTx) =>
+  tx.db
+    .selectFrom('iam.operator_access_request as r')
+    .innerJoin('iam.identity as i', 'i.id', 'r.requested_by')
+    .select([
+      'r.id',
+      'r.status',
+      'r.reason_code',
+      'r.ticket_code',
+      'r.requested_minutes',
+      'r.membership_id',
+      'r.decided_by',
+      'r.decided_at',
+      'r.expires_at',
+      'r.revoked_at',
+      'r.created_at',
+      'i.issuer as operator_issuer',
+      'i.subject as operator_subject',
+    ]);
 
 export function registerOperatorAccessRoutes(
   app: FastifyInstance,
@@ -123,13 +154,11 @@ export function registerOperatorAccessRoutes(
     async (req, reply) => {
       const body = await pipeline.run(req, async ({ tx, access }) => {
         await access.require(MANAGE);
-        const rows = await tx.db
-          .selectFrom('iam.operator_access_request')
-          .select([...COLUMNS])
-          .orderBy('created_at', 'desc')
-          .orderBy('id', 'desc')
+        const rows = (await views(tx)
+          .orderBy('r.created_at', 'desc')
+          .orderBy('r.id', 'desc')
           .limit(LIST_LIMIT)
-          .execute();
+          .execute()) as RequestView[];
         return { data: rows.map(toApi) };
       });
       return reply.header('cache-control', 'no-store').send(body);
@@ -222,11 +251,7 @@ export function registerOperatorAccessRoutes(
       correlationId,
       data,
     });
-    const after = (await tx.db
-      .selectFrom('iam.operator_access_request')
-      .select([...COLUMNS])
-      .where('id', '=', cur.id)
-      .executeTakeFirstOrThrow()) as RequestRow;
+    const after = (await views(tx).where('r.id', '=', cur.id).executeTakeFirstOrThrow()) as RequestView;
     return { status: 200, body: toApi(after) };
   }
 
