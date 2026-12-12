@@ -6,7 +6,8 @@
 
 -- 1. iam.operator_access_request: one row per request, kept for the tenant's own view of who had access and when.
 --    * reason_code and ticket_code are short codes (never a name, an e-mail address or free text): the audit log and
---      the tenant's list carry them.
+--      the tenant's list carry them. ticket_code has the support-ticket shape `ABC-123` (2-10 capitals, a hyphen, 1-10
+--      digits), so a bare phone number or an address cannot pass as one.
 --    * requested_minutes: 1..480 (the 8-hour hard cap); expires_at is set on approval, at most 8 hours after the
 --      decision and strictly after it. "Expired" is not a status: it is derived at read time from expires_at.
 --    * the shape of each status is fixed: a pending row has no decision, no expiry, no Membership; a denied row has a
@@ -23,7 +24,7 @@ begin
     id                uuid not null default uuidv7(),
     requested_by      uuid not null references iam.identity (id),
     reason_code       text not null check (reason_code ~ '^[a-z][a-z0-9_]{0,63}$'),
-    ticket_code       text not null check (ticket_code ~ '^[A-Za-z0-9_.:-]{1,64}$'),
+    ticket_code       text not null check (ticket_code ~ '^[A-Z]{2,10}-[0-9]{1,10}$'),
     requested_minutes integer not null default 120 check (requested_minutes between 1 and 480),
     status            text not null default 'pending' check (status in ('pending', 'approved', 'denied', 'revoked')),
     membership_id     uuid,
