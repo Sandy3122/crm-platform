@@ -8,12 +8,15 @@
 // answer the same 404. Each transition locks the request row first (`select ... for update`) and refuses a request
 // that is already decided or has ended with 409 `operator_access_not_open`, so of two simultaneous decisions exactly
 // one wins. Approval also needs the approver to hold every Support-template permission tenant-wide (escalation,
-// PADR-040; the denial is audited and answered 403). Responses and audit rows carry ids, codes and times only.
+// PADR-040; the denial is audited and answered 403). Before that escalation check, approval needs a fresh second factor
+// on the calling session (M10-04, PADR-091): else 403 `second_factor_required`, one audit row, nothing else written.
+// Responses and audit rows carry ids, codes and times only.
 import type { FastifyInstance } from 'fastify';
 import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import type { TenantTx } from '../../db/index.ts';
 import { joinOperator, OperatorJoinRefused, removeMembership } from '../../identity/index.ts';
+import { identityOfMembership, requireFreshSecondFactor } from '../../identity/second-factor.ts';
 import { isUuid } from '../../ids.ts';
 import {
   OPERATOR_SUPPORT_PERMISSIONS,
@@ -190,6 +193,26 @@ export function registerOperatorAccessRoutes(
 
     if (verb === 'approve') {
       if (cur.status !== 'pending') throw notOpen();
+      // M10-04 (PADR-091 point 5): the approver proves who they are before what they may grant is weighed. An active
+      // second factor AND a verification on THIS session within 10 minutes (a stamp of another session or tenant never
+      // counts; no per-tenant switch). Refused by returning, so its one audit row (a reason code only) commits and
+      // nothing else is written: the request stays pending.
+      const identityId = await identityOfMembership(tx, principal.id);
+      const fresh =
+        identityId !== null &&
+        (await requireFreshSecondFactor(tx, { identityId, sessionId: principal.sessionId, now }));
+      if (!fresh) {
+        await audit(tx, {
+          actorType: principal.kind,
+          actorId: principal.id,
+          action: 'operator_access.second_factor_required',
+          entityType: 'operator_access_request',
+          entityId: cur.id,
+          correlationId,
+          data: { reason_code: 'second_factor_required' },
+        });
+        return { status: 403, body: problemBody('second_factor_required') as never };
+      }
       const decision = await operatorApprovalDecision(
         {
           tx,
