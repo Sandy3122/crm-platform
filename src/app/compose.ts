@@ -89,6 +89,7 @@ import {
   tenantHasActivePage,
 } from '../platform/leadads/index.ts';
 import { type BoundLogger, createLogger, type Logger, MetricsRegistry } from '../platform/log/index.ts';
+import type { Mailer } from '../platform/mail/index.ts';
 import {
   assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
@@ -336,6 +337,8 @@ export function composeApi(deps: {
    * credential answers 503 (main.ts passes the development file store only outside production)
    */
   secrets?: SecretStore;
+  /** M10-04: the mail sender of the second factor's change notice (the sign-in one); absent = no notice is sent */
+  mailer?: Mailer;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
   const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
@@ -389,6 +392,21 @@ export function composeApi(deps: {
     // administrators so, because the publish escalation rule is checked again at every resume
     publisherRemoved: runtime.notices.publisherRemoved,
     ...(deps.identity ? { identity: deps.identity } : {}),
+    // M10-04 (PADR-091): TOTP secrets under their own key; wrong codes counted under the identity HMAC key; the change
+    // notice through the sign-in mailer (an event code when it fails, never the address)
+    secondFactor: {
+      ...(config.secondFactorKey ? { sealKey: config.secondFactorKey } : {}),
+      ...(config.identity ? { attemptKey: config.identity.hmacKey } : {}),
+      ...(config.identity && deps.mailer
+        ? {
+            notices: {
+              addressKeys: config.identity,
+              mailer: deps.mailer,
+              onMailFailure: () => log.error('second_factor.mail_failed', { error_code: 'mail_failed' }),
+            },
+          }
+        : {}),
+    },
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured
     ...(config.meta
       ? { webhooks: { appSecret: config.meta.appSecret, verifyToken: config.meta.verifyToken } }
