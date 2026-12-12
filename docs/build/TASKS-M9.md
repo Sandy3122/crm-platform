@@ -1,7 +1,7 @@
 # Tasks — M9
 
-Status: IN PROGRESS 2026-12-11 (M9-01 found already built on main from before this session; M9-07 to M9-12 built and
-merged this session; M9-02 to M9-06 and M9-13 remain). Source: `docs/status/STAGE17.md` item 38
+Status: DONE 2026-12-12 (M9-01 found already built on main from before this session; M9-02 to M9-12 built, reviewed
+and merged; M9-13 closes the milestone with `docs/status/M9-CLOSE.md`). Source: `docs/status/STAGE17.md` item 38
 (name a milestone for A4 gaps (a), (g), (i)) and the "Ledsak comparison gaps" item (scope IP Restrictions and
 Product Catalogue into M9); `docs/status/PROOFS.md` A4 row (line 14) and A4 gap table (lines 118-140); PADR-089
 (`05f` §23, already closes the at-most-once half of gap (g) — not reopened here); PADR-017 (configuration
@@ -446,10 +446,20 @@ blocking, not actioned. Full checks clean: typecheck, lint, boundaries, bundle b
 JS 538.54 kB/550 kB). PR #179.
 
 ## M9-13 Exit: review, close
-Status: in progress 2026-12-12 · Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
+Status: done 2026-12-12 · Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
 Steps: `docs/status/M9-CLOSE.md` (readiness table, any named gaps, owner list); independent milestone review;
 `/stage-close M9`.
-- [ ] `node tools/orchestrate/run.ts milestone M9` has no FAIL; `npm run ci` green except named known reds.
+- [x] `node tools/orchestrate/run.ts milestone M9` has no FAIL; `npm run ci` green except named known reds.
+
+**Built as:** `docs/status/M9-CLOSE.md` (readiness, every named gap, the owner-decision list). Independent
+milestone review found 2 MEDIUM findings (a missing rolling-deploy safety test for M9-02's filter; a stale
+`PROOFS.md` claim), both fixed and re-verified the same day — see M9-CLOSE.md section 7 for the full verdict and
+every LOW finding, including one new gap the review surfaced (`automation.filter_no_data` and the engine's other
+log lines never actually reach a log in production, because `buildRuntime` has no logger wired in — the safety
+skip itself is correct, only the warning is silently swallowed; named as owner item 4, not blocking). Fixed a
+stale commit note in M9-07 and added per-task `Status:` lines across M9-01 to M9-12 so
+`node tools/orchestrate/run.ts milestone M9` reads the milestone correctly (it originally read 0 of 13 done
+because the file had no `Status:` lines at all, only header suffixes and checked boxes).
 
 ## Risks
 
