@@ -2662,3 +2662,164 @@ request is unchanged apart from one extra comparison on the row already read.
 - **Design the seam now:** hashed-secret `auth_method`; contract step to NOT NULL.
 - **Not needed until measurements justify:** `jti` replay store; multiple keys or `jwks_uri`; mTLS.
 
+## 27. PADR-093 — Per-tenant default classification for new free-text custom fields; an explicit classification always wins (REFINEMENT AND AMENDMENT)
+
+Status: **ACCEPTED 2026-12-13**, under the owner's direct instruction given during this milestone, "Please don't
+stop for any kind of approvals for M10" — the same authority basis PADR-091 and PADR-092 were accepted under.
+Drafted PROPOSED by `decision-recorder` (its standing rule: it never self-marks a decision Accepted).
+
+Refines PADR-004 Stage 04 (05a:173, the Erasure bullet's last sentence), the PADR-024 Stage 04 note (05b:182) and
+the PADR-024 consolidated reading (05e:104, "data classification per tenant (health by default on health-vertical
+tenants)"). PADR-024's hosting content is superseded by PADR-060; its classification line was never a mechanism,
+and this decision supplies one. It changes nothing in PADR-036 (field catalogue and visibility, 05c:35-36) or
+PADR-017. It **replaces the task file's citation of PADR-042**: PADR-042 (05c:192-212) is "Retention and erasure
+roles" and has nothing to do with classification. Under 05f > 05e > Part 2 > 05a–05d, it governs where it differs.
+
+### Exact text that changes
+- 05a:173 (snapshot; owner refresh only): "On health-vertical tenants, free-text custom fields default to
+  classification health (PADR-024)." becomes "A free-text custom field created without an explicit classification
+  takes the tenant's free-text default (normal or health); health-vertical tenants are provisioned with health;
+  an explicit classification always wins (PADR-093)."
+- 05b:182 (snapshot; owner refresh only): "on health-vertical tenants, free-text custom fields default to data
+  classification health" becomes "on tenants whose free-text default is health (every health-vertical tenant is
+  provisioned so), free-text custom fields created without an explicit classification are health (PADR-093)". The
+  rest of the note is unchanged.
+- 05e:104 (snapshot; owner refresh only): "data classification per tenant (health by default on health-vertical
+  tenants)" becomes "data classification per tenant (a free-text default setting, health on health-vertical
+  tenants; PADR-093)".
+- 09_CRM_ARCHITECTURE_BLUEPRINT.md:310 (snapshot; owner refresh only): "classification is per tenant, health by
+  default on health-vertical tenants, including free-text custom fields (PADR-004, PADR-024)" becomes "a free-text
+  custom field without an explicit classification takes the tenant's free-text default (health on health-vertical
+  tenants); an explicit classification wins (PADR-004, PADR-093)".
+- `docs/build/TASKS-M10.md:273`: "Decisions: PADR-042, `05e` §4 line 104" becomes "Decisions: PADR-093 (refines
+  PADR-004 Stage 04, PADR-024 Stage 04 note, 05e:104)". Line 276 keeps its criterion and appends "; a non-text
+  field ignores the default; existing fields keep their classification".
+- `AGENTS.md` "Next number" becomes **PADR-094**.
+- Unchanged: the three classifications (`fields.ts:9`); the classification–permission pairing (`fields.ts:28-31`,
+  `register()` 58-71, `createFieldDefinition` 209-218); classification and permission immutable after creation
+  (`custom-fields.ts:60`); code-defined catalogue fields; PADR-042.
+
+### Decision
+1. **Setting.** Each tenant has one value, `free_text_default`, either `'normal'` or `'health'`. It decides the
+   classification of a new **free-text** custom field (`field_type = 'text'`) created without an explicit
+   classification. `'sensitive'` is left out on purpose: no accepted decision asks for it, and widening the CHECK
+   later is a one-line change.
+2. **Storage.** A new tenant table, `platform.field_settings`, owned by the custom-fields platform module
+   (`src/platform/fields`). Columns: `tenant_id uuid primary key default platform.current_tenant_id() references
+   platform.tenant (id)`; `free_text_default text not null default 'normal' check (free_text_default in
+   ('normal','health'))`; `version integer not null default 1`; `updated_at timestamptz not null default now()`.
+   Protected by `call platform.protect_tenant_table(...)`. Grants: `select, insert, update` to `crm_app`, `insert`
+   to `crm_provisioner`. The migration follows 000057's guarded `do` block and bumps `platform.schema_version()`.
+   Not a column on `platform.tenant` (the app has only SELECT there, 000001:59, and its `tenant_self` policy has
+   no WITH CHECK of its own), and not a generic settings table (TASKS-M9.md:35; PADR-017).
+3. **Default for existing and new tenants.** Existing tenants: no row is written, and a missing row reads as
+   `'normal'` — behaviour is exactly as today, nothing is reclassified. New tenants: provisioning
+   (`src/platform/tenancy/index.ts`, next to the `feed_state` insert) writes `'health'`, because the only vertical
+   is dental/healthcare (PADR-004, PADR-024 Stage 04). No vertical flag is added to `platform.tenant`.
+4. **Precedence: explicit always wins.** The API's `classification` member is optional. If present, it is used as
+   sent, including `'normal'` on a health-default tenant and `'health'` on a normal-default tenant. If absent: a
+   `text` field takes the tenant's `free_text_default`; any other type takes `'normal'`, as today.
+5. **One resolver, applied before the tier check.** `resolveNewFieldClassification(tx, fieldType, explicit?)` in
+   the fields module, called by both the route (`custom-fields.ts:267`, before `p.access.require(tier)`) and
+   `createFieldDefinition` (`fields/index.ts:207`, replacing `?? 'normal'`), before the unchanged pairing check —
+   so the default can never produce a health field without its tier permission; the creator gets the existing 403
+   rather than a silent fallback to `'normal'`.
+6. **Scope.** Only tenant-created custom fields through `createFieldDefinition`. Code-defined catalogue fields
+   (`fields.ts`) and vertical fields are fixed in code with their own pairing; the setting never reaches them.
+7. **Not retroactive.** Changing the setting affects only fields created afterwards; classification stays
+   immutable after creation (`custom-fields.ts:60`).
+8. **Who sets it.** `GET`/`PATCH /v1/custom-field-settings` (JSON Merge Patch, required `If-Match`, ETag from
+   `version`), behind `custom_fields.manage` (Tenant admin template). Every change audited (old/new value, codes
+   only). No step-up and no new permission to lower it: any holder of `custom_fields.manage` may already send an
+   explicit `'normal'`, so lowering the default grants no new reach. No new Problem codes.
+9. **Existing dental tenants (owner question, resolved):** turn the setting on now, as a recorded tenant-admin
+   change (an explicit `PATCH` after this ships), not a migration backfill — so the change is visible in the
+   audit trail and does not silently alter behaviour for any tenant mid-migration. Recommended and accepted under
+   the same 2026-12-13 authority; applied once M10-06 merges, for the dev/test seed tenants that model it (there
+   is no production deployment of M10 yet).
+10. **Tests (always tested — permissions, isolation, migration):** explicit `'health'` on a normal-default tenant;
+    explicit `'normal'` on a health-default tenant (both override directions); a `text` field with no
+    classification on a health-default tenant gives health and 403s without `health_data.view`; a non-text field
+    with no classification gives normal regardless of the setting; existing fields unchanged after the setting
+    changes; tenant A's setting neither affects nor is readable by tenant B; the settings route itself (200, 403
+    without permission, 412 on a stale If-Match).
+
+### Five layers
+Core platform capability: `platform.field_settings` and its protection. Reusable platform capability: the
+resolver and the settings route. Tenant configuration: the value of `free_text_default`. Domain logic: none.
+Vertical module: the value written at provisioning for the health vertical (today a provisioning constant, since
+there is one vertical). Code, not configuration: which field types count as free text, the allowed values, the
+classification–permission pairing, immutability after creation.
+
+### Problem/Context
+M10-06 asks for a tenant-level "health data by default" setting and a rule for how it interacts with a field's
+own classification. The accepted text (05a:173, 05b:182, 05e:104, 09:310) says free-text custom fields default to
+health on health-vertical tenants, but never says how: no definition of "health-vertical tenant" exists in code
+(`platform.tenant` has no vertical column), no rule for "explicit", no statement on catalogue fields or on
+retroactivity. Both the route and `createFieldDefinition` hard-code `'normal'` today. The task file cites
+PADR-042, which is unrelated (retention holds).
+
+### Alternatives
+- **A column on `platform.tenant`.** Rejected: `crm_app` has only SELECT there; its permissive policy has no
+  WITH CHECK of its own, so a write path would rest on column grants alone, uncaught by `db-catalog.ts`; also
+  puts the fields module's configuration outside the module.
+- **Apply the default to every field type, not just text.** Rejected: the accepted text says free text
+  specifically (05b:182); applying it to dropdowns like "treatment interest" would hide them from front-desk
+  staff without cause.
+- **Let the tenant default override even an explicit classification.** Rejected: contradicts the task's own
+  criterion and PADR-004's "default" wording; would need a new permission model nothing asks for.
+- **A generic `vertical` flag on the tenant.** Rejected for now: one vertical exists; a flag nobody else reads is
+  speculative ("do not make everything dynamic").
+- **Backfill `'health'` into existing tenants via the migration.** Rejected: silently changes API behaviour for
+  existing tenants (a create that worked yesterday 403s); left as the explicit, audited admin action in point 9.
+- **Silently fall back to `'normal'` when the creator lacks the tier permission.** Rejected: defeats the default
+  silently, the exact failure mode the default exists to prevent.
+
+### Reason
+The smallest mechanism that makes the accepted rule real: one value, owned by the module it configures, behind
+the standard tenant policy, feeding the one place a classification is chosen, with the existing pairing check as
+the only gate — and it changes nothing that exists today.
+
+### Trade-offs
+On a health-default tenant, an admin without `health_data.view` must choose `'normal'` explicitly for a normal
+text field — leaving it out gives 403. New free-text fields on those tenants are hidden and unsearchable by
+default for staff without health access, which is the intended effect. The setting is a convenience, not a
+guarantee: an explicit `'normal'` is always allowed. One extra primary-key read per field creation.
+
+### Risks
+A tenant turning the default off and staff typing clinical details into normal fields — accepted under PADR-004's
+"default" wording, every change audited. Existing dental tenants stay `'normal'` until the admin action in point 9
+runs. A future second create path for custom fields (import, vertical packs) bypassing the resolver — mitigated,
+since `createFieldDefinition` is the only writer of `platform.field_definition`. A UI that always sends a
+classification turns the default into a pre-filled choice — acceptable if the form pre-fills the resolved value.
+
+### Operational Impact
+One expand-only migration (migration-reviewer, then the owner's `db:commit`); no work kind, event, change-feed
+entry or AWS change; one provisioning line for new tenants; no change to `tools/checks/` (standard tenant policy).
+
+### Security/Scalability Impact
+Standard tenant table under `withTenant`, tenant from the session (PADR-019); app keeps read-only access to
+`platform.tenant`; no personal data stored or logged, audit holds codes only; the tier pairing still decides who
+may create health fields; cost is one indexed primary-key read per field creation.
+
+### Future Migration Path
+Widen the CHECK to `'sensitive'` if needed; a second vertical supplies its own provisioning default (a tenant
+vertical flag only if several features need one); per-entity-type defaults if a tenant asks; a guarded
+reclassification flow for existing fields (new field + migration, PADR-004) if real demand appears.
+
+### Sources
+Read 2026-12-13: PostgreSQL 18 `CREATE POLICY` docs (ALL is the default command; with only USING, that clause is
+used for both USING and WITH CHECK). Repository: 05a:150-175; 05b:176-183; 05c:35-36, 192-212; 05e:13,104,137;
+09:310; TASKS-M10.md:272-277; TASKS-M9.md:31-35; `src/platform/policy/fields.ts:9-71`;
+`src/platform/fields/index.ts:174-218`; `src/platform/http/routes/custom-fields.ts:31-60,228-283`;
+`src/platform/db/schema.ts:10-18`; `src/platform/tenancy/index.ts:41-63`; `migrations/committed/000001:42-62,
+243-249`, `000057`; `tools/checks/db-catalog.ts:20-88,149-171`. No vendor, version or price facts are involved.
+
+### Classification
+- **Build for launch:** the `platform.field_settings` table and migration; the resolver in `createFieldDefinition`
+  and the route; the settings route with audit; provisioning writes `'health'`; the tests in point 10; the
+  existing-dental-tenant admin action in point 9.
+- **Design the seam now:** the vertical-supplied provisioning value; widening to `'sensitive'`; a settings-screen
+  toggle (UI task to be scheduled; not in M10-06's criteria).
+- **Not needed until measurements justify:** a tenant vertical flag; per-entity defaults; a reclassification tool.
+
