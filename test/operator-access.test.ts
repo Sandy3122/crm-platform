@@ -796,6 +796,29 @@ describe('the Support (read-only) template', () => {
     expect(staffGrants.has('health_data.view')).toBe(true);
   });
 
+  it('loadGrants called directly (a job, a delivery re-check) gives an expired or revoked operator Membership NO permissions; a live one has them', async () => {
+    const A = await newTenant();
+    const catalogue = platformPermissions();
+    const held = (membershipId: string) =>
+      t.db.withTenant(A.tenantId, async (tx) =>
+        (await loadGrants(tx, catalogue, { kind: 'membership', id: membershipId }, clock.now()))
+          .fingerprint()
+          .split(',')
+          .filter(Boolean),
+      );
+    // expired: the end date passes, nothing else changes (status stays active)
+    const expiring = await approved(A, { minutes: 20 });
+    expect((await held(expiring.membershipId)).length).toBeGreaterThan(0); // control: live
+    clock.advance(21 * MIN);
+    expect((await membershipOf(A, expiring.membershipId))?.status).toBe('active');
+    expect(await held(expiring.membershipId)).toEqual([]);
+    // revoked: removed before its end date
+    const revoking = await approved(A, { minutes: 120 });
+    expect((await held(revoking.membershipId)).length).toBeGreaterThan(0); // control: live
+    expect((await act(await adminCookie(A), revoking.id, 'revoke')).status).toBe(200);
+    expect(await held(revoking.membershipId)).toEqual([]);
+  });
+
   it('a live operator session reading anything behind health_data.view, clinical_record.view or sensitive_data.view gets 403 (owner decision b)', async () => {
     const A = await newTenant();
     const d = await approved(A);
