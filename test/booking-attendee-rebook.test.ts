@@ -13,6 +13,7 @@ import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerContactPermissions, registerContactRoutes } from '../src/modules/contact/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../src/modules/scheduling/index.ts';
+import { createExternalBooking, updateExternalBooking } from '../src/platform/booking/external.ts';
 import { reservationExpireKind } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
@@ -489,6 +490,77 @@ describe('M9-04 isolation and rights', () => {
     // the seat exists and is linkable by a caller who can see both Locations: the 404 above was about reach
     await ok(await link(front, there.id, seatM, { rebooked_attendee_id: seatAtLoc }), 200);
     expect(await stored(A, seatM)).toMatchObject({ code: 'rebooked', link: seatAtLoc });
+  });
+
+  it("still refuses the link on a Location bound to Unite (422 field_owned_by_external_system, nothing stored): M9-05's carve-out for cancel_reason_code does not open rebooked_attendee_id", async () => {
+    // a Location whose bookings live in Unite, and two Unite appointments of one person: the first cancelled by Unite,
+    // the second still booked. Everything the link checks holds (cancelled seat, same person, live new seat, the caller
+    // sees both), so only the Unite ownership can refuse it: a carve-out that opened every body would answer 200 here.
+    const locUnite = await t.db.withTenant(A.tenantId, async ({ db }) => {
+      const id = (
+        await db
+          .insertInto('platform.location')
+          .values({ name: 'Unite clinic', country_code: 'AE', time_zone: 'Asia/Dubai', phone_country: 'AE' })
+          .returning('id')
+          .executeTakeFirstOrThrow()
+      ).id;
+      await db
+        .insertInto('platform.location_booking_connection')
+        .values({ location_id: id, provider: 'unite' })
+        .execute();
+      return id;
+    });
+    const x = await contactOf(front, locUnite);
+    const uniteSeat = async (day: number, cancelled: boolean) => {
+      const resourceId = await t.db.withTenant(A.tenantId, async ({ db }) =>
+        db
+          .insertInto('platform.bookable_resource')
+          .values({ name: `Unite chair ${++seq}`, location_id: locUnite, updated_at: new Date() })
+          .returning('id')
+          .executeTakeFirstOrThrow()
+          .then((r) => r.id),
+      );
+      const startsAt = new Date(Date.UTC(2026, 11, day, 6, 0, 0));
+      const state = {
+        locationId: locUnite,
+        serviceId: groupSvc,
+        resourceId,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 30 * 60_000),
+        bookingStatus: 'booked' as const,
+        attendeeStatus: 'booked' as const,
+      };
+      const made = await t.db.withTenant(A.tenantId, (tx) => createExternalBooking(tx, { clock }, state, x));
+      if (cancelled)
+        await t.db.withTenant(A.tenantId, (tx) =>
+          updateExternalBooking(tx, { clock }, made.bookingId, {
+            ...state,
+            bookingStatus: 'cancelled',
+            attendeeStatus: 'cancelled',
+          }),
+        );
+      return made;
+    };
+    const left = await uniteSeat(22, true);
+    const taken = await uniteSeat(23, false);
+    expect(await stored(A, left.attendeeId)).toEqual({ status: 'cancelled', code: null, link: null });
+    const before = await auditCount(A, left.bookingId);
+
+    const res = await link(front, left.bookingId, left.attendeeId, {
+      rebooked_attendee_id: taken.attendeeId,
+    });
+    const text = await res.text();
+    expect({ status: res.status, code: JSON.parse(text).code }, text).toEqual({
+      status: 422,
+      code: 'field_owned_by_external_system',
+    });
+    expect(await stored(A, left.attendeeId)).toEqual({ status: 'cancelled', code: null, link: null });
+    expect(await stored(A, taken.attendeeId)).toEqual({ status: 'booked', code: null, link: null });
+    expect(await auditCount(A, left.bookingId)).toBe(before);
+
+    // control: on the same seat, M9-05's reason body is taken (200), so the 422 above was about the field, not the seat
+    await ok(await link(front, left.bookingId, left.attendeeId, { cancel_reason_code: 'patient' }), 200);
+    expect(await stored(A, left.attendeeId)).toEqual({ status: 'cancelled', code: 'patient', link: null });
   });
 });
 
