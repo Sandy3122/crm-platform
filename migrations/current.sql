@@ -66,9 +66,12 @@ grant update (status, membership_id, decided_by, decided_at, expires_at, revoked
 -- 2. An operator-kind Membership always has an end date (PADR-023: operator access is time-limited by design).
 --    Checked before this migration: no operator-kind Membership exists (no code path created one before M10-02), so
 --    validating in the same transaction is instant; a row without an end date would make the validation fail loudly
---    rather than be skipped.
+--    rather than be skipped. lock_timeout is local to this transaction (migration-reviewer finding): iam.membership
+--    is read on every authenticated request, so if this ever queued behind a long transaction it must give up
+--    loudly rather than block every request in the system.
 do $operator_expires$
 begin
+  set local lock_timeout = '5s';
   if not exists (select 1 from pg_constraint where conrelid = 'iam.membership'::regclass
                   and conname = 'membership_operator_expires_check') then
     alter table iam.membership add constraint membership_operator_expires_check
