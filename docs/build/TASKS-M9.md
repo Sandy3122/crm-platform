@@ -202,10 +202,24 @@ Depends on: M9-04 · Migration: no (reuses `cancel_reason_code`) · Decisions: A
 Steps: a staff-only route to set `cancel_reason_code` on an attendee whose cancellation came from Unite (which never
 supplies a reason); refuses to overwrite a reason the clinic already set; a later Unite sync never clears or
 replaces a staff-set reason.
-- [ ] Staff can add a reason to a Unite-origin cancelled attendee; a second Unite sync of the same booking does not
+- [x] Staff can add a reason to a Unite-origin cancelled attendee; a second Unite sync of the same booking does not
   erase it.
-- [ ] The route refuses to change a reason that is not a Unite-origin cancel (no silent overwrite of a clinic-set one).
+- [x] The route refuses to change a reason that is not a Unite-origin cancel (no silent overwrite of a clinic-set one).
 Isolation: another tenant's attendee answers like an unknown one. Reviewers: isolation-auditor.
+
+**Built as:** extends M9-04's `PATCH /v1/bookings/:id/attendees/:attendeeId` with an optional `cancel_reason_code`
+(`patient`/`clinic` only, never `rebooked`) instead of a new route, since both are attendee-level staff edits on the
+same resource (`oneOf` in the body schema: exactly one of `rebooked_attendee_id` or `cancel_reason_code`). The real
+blocker was the route's existing Unite-ownership check (422 on any Unite-bound Location) refusing the whole route;
+`manageLocation` now takes an `{externalOk}` option, true only when the request is setting a reason, so a reason can
+be added on a Unite-owned Location while the `rebooked_attendee_id` link (M9-04's own feature) still correctly gets
+422 there (regression-tested). `setAttendeeCancelReason` (`src/platform/booking/commands.ts`) refuses a non-cancelled
+seat (400) and refuses to overwrite any existing code, whether `patient`, `clinic` or `rebooked` (400 `already_set`,
+never reveals which code is already set). The Unite sync side (`external.ts`) needed no change: it already only
+clears a reason when the seat's status moves away from cancelled, never on a repeat poll or time change.
+isolation-auditor: SAFE TO MERGE, 2 LOW findings accepted as-is (writing a reason doesn't re-check Contact
+visibility, matching the existing per-seat cancel route's same gap; a body-schema edge already structurally refused
+by `maxProperties` has no direct test).
 
 ## M9-06 A4 proof re-run on product code
 Depends on: M9-01 to M9-05 · Migration: no · Decisions: PADR-073
