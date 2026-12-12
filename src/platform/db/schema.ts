@@ -4,6 +4,8 @@ import type { ColumnType, Generated } from 'kysely';
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type TenantId = Generated<string>; // defaults from the tenant context; code never sets it
+/** a jsonb JWK: read as an object, written as its JSON text */
+type JwkColumn = ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
 
 export interface TenantTable {
   id: Generated<string>;
@@ -349,6 +351,19 @@ export interface ServiceClientTable {
   status: Generated<'active' | 'disabled'>;
   created_at: Generated<Date>;
   disabled_at: Timestamp | null;
+  // M10-05 (PADR-092, migration 000059): nullable for rows from before it; the application requires them on create
+  name: string | null;
+  purpose: string | null;
+  owner_membership_id: string | null;
+  auth_method: Generated<'private_key_jwt'>;
+  /** the registered PUBLIC JWK (jsonb) */
+  public_jwk: JwkColumn;
+  public_key_thumbprint: string | null;
+  previous_public_jwk: JwkColumn;
+  previous_key_thumbprint: string | null;
+  previous_key_expires_at: Timestamp | null;
+  key_rotated_at: Timestamp | null;
+  row_version: Generated<number>;
 }
 
 export type WorkState =
