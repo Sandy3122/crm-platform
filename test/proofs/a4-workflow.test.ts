@@ -2202,16 +2202,34 @@ describe('A4.(i) — the attendee-level cancellation reason decides a patient me
           { bookingId: g.id, attendeeId: seat, action: 'cancel', reasonCode: 'patient' } as never,
         ),
       );
+    // each person leaving starts its own notice run; each run's key is checked for the seat it was started for (a key
+    // under another seat's run would never reach the send path, so it could not show that seat's own notice is right)
+    const noticeRuns = () =>
+      t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+        const r = await sql<{ id: string; state: string }>`
+          select r.id, r.state from platform.workflow_run r
+            join platform.workflow w on w.id = r.workflow_id
+           where w.name = 'seat-notice' and r.entity_id = ${g.id}
+           order by r.created_at, r.id`.execute(tx.db);
+        return r.rows;
+      });
     await leave(xSeat);
     await drain();
+    const [xRun, ...noneYet] = await noticeRuns();
+    expect(noneYet).toHaveLength(0);
     await leave(wSeat);
     await drain();
-    const noticeRun = await runOfWorkflow(fx, 'seat-notice', g.id);
-    expect(noticeRun).toMatchObject({ state: 'completed' });
-    const noticeKey = (seat: string) => `${noticeRun.id}|send|-|${seat}@${startIso}`;
-    // control, before the link: both people who left are owed the notice
-    expect(await stillValid(fx, noticeKey(xSeat)), 'x before the link').toBe(true);
-    expect(await stillValid(fx, noticeKey(wSeat)), 'w before the link').toBe(true);
+    const all = await noticeRuns();
+    expect(all).toHaveLength(2);
+    expect(all[0]?.id).toBe(xRun?.id);
+    const wRun = all[1];
+    expect(all.map((r) => r.state)).toEqual(['completed', 'completed']);
+    // both runs really handed their send to the send path
+    expect(deliveredFor(g.id)).toEqual(expect.arrayContaining([`${xRun?.id}|send|-`, `${wRun?.id}|send|-`]));
+    const noticeKey = (runId: string | undefined, seat: string) => `${runId}|send|-|${seat}@${startIso}`;
+    // control, before the link: both people who left are owed the notice, each from the run their leaving started
+    expect(await stillValid(fx, noticeKey(xRun?.id, xSeat)), 'x before the link').toBe(true);
+    expect(await stillValid(fx, noticeKey(wRun?.id, wSeat)), 'w before the link').toBe(true);
 
     // x took a seat in another visit; the front desk links it through PATCH /v1/bookings/:id/attendees/:attendeeId
     const later = await groupBook(fx, [x], ahead(9));
@@ -2243,8 +2261,10 @@ describe('A4.(i) — the attendee-level cancellation reason decides a patient me
         .executeTakeFirstOrThrow(),
     );
     expect(session).toEqual({ status: 'booked', rebooked_booking_id: null });
-    expect(await stillValid(fx, noticeKey(xSeat)), 'x moved: no notice').toBe(false);
-    expect(await stillValid(fx, noticeKey(wSeat)), 'w left without moving: the notice goes').toBe(true);
+    expect(await stillValid(fx, noticeKey(xRun?.id, xSeat)), 'x moved: no notice').toBe(false);
+    expect(await stillValid(fx, noticeKey(wRun?.id, wSeat)), 'w left without moving: the notice goes').toBe(
+      true,
+    );
 
     // the session's own reminder is not touched by a seat link: it fires for the visit, and the per-seat send goes to
     // the person who stayed (x's seat is cancelled, so it gets no reminder either way)
@@ -2419,15 +2439,28 @@ describe('A4.(a) M9 — attended-time and date-field anchors, the field filter, 
         { bookingId: b, attendeeId: seat.id, action: 'attended' },
       ),
     );
-    await drain();
+    // the run starts ten minutes AFTER the attended time (the worker picks the event up later), so the attended time,
+    // the run's start and the event's time are three different instants: an anchor that read the run's start instead of
+    // `attended_at` would wait until attendedAt + 70 min and fail below
+    const runStart = plus(attendedAt, 10 * MIN);
+    await advanceTo(runStart);
     const [run, ...rest] = await runRows(fx);
     expect(rest).toHaveLength(0);
     expect(run?.state).toBe('waiting');
+    const created = await t.db.withTenant(fx.tenant.tenantId, async (tx) =>
+      (
+        await sql<{
+          created_at: Date;
+        }>`select created_at from platform.workflow_run where id = ${run?.id}`.execute(tx.db)
+      ).rows.map((r) => new Date(r.created_at).toISOString()),
+    );
+    expect(created, 'the run really started after the attended time').toEqual([runStart.toISOString()]);
     expect(new Date(run?.anchor_value as Date).toISOString()).toBe(attendedAt.toISOString());
     expect(await pendingTimers(fx, run?.id as string)).toEqual([plus(attendedAt, HOUR).toISOString()]);
     // the visit start + one hour passes: a start-anchored follow-up would send now; this one does not
     await advanceTo(plus(start, HOUR + MIN));
     expect(deliveredFor(b)).toHaveLength(0);
+    // one hour and one minute after the attended time, nine minutes BEFORE a run-start anchor would be due
     await advanceTo(plus(attendedAt, HOUR + MIN));
     const sent = deliveredFor(b);
     expect(sent).toHaveLength(1);
