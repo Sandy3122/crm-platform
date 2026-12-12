@@ -290,9 +290,9 @@ describe('the contract', () => {
   });
 
   it('no new Problem code: the Problem.code enum is unchanged by this task', () => {
-    // 61 codes (M10-02 added operator_access_not_open and operator_access_conflict; M10-04 added second_factor_required):
+    // 64 codes (M10-02 added operator_access_not_open and operator_access_conflict; M10-04 added second_factor_required; M10-05 added invalid_client, key_overlap_active, invalid_jwk):
     // a 62nd would trip the oasdiff gate in GitHub CI and needs the owner
-    expect(Object.keys(PROBLEMS)).toHaveLength(61);
+    expect(Object.keys(PROBLEMS)).toHaveLength(64);
     for (const code of [
       'forbidden',
       'not_found',
