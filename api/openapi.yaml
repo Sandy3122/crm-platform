@@ -80,6 +80,11 @@ tags:
       The tenant's security settings (PADR-017). First: the tenant-wide IP allow-list. An empty list means every
       address may call the API; a non-empty one refuses an authenticated request from any other address with 403
       `ip_not_allowed`. Responses and errors never echo an address the caller sent.
+  - name: Second factor
+    description: >
+      The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
+      access, within 10 minutes of a verification on the same session. Any signed-in person; a service client is refused.
+      Every answer is `Cache-Control: no-store`.
   - name: Operator access
     description: >
       Time-limited, read-only access of a platform operator to this tenant (PADR-023). The operator asks through the
@@ -4910,7 +4915,7 @@ paths:
       tags: [Operator access]
       summary: Approve an operator access request
       description: >
-        Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. The approver must also hold every permission of the operator's read-only list tenant-wide, or the answer is 403. The access starts now and ends after the requested minutes. A request that is not open answers 409 `operator_access_not_open`; an operator who is staff of this tenant, or whose earlier access has not ended, 409 `operator_access_conflict`.
+        Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. The approver must have an active second factor and have verified it on this same session within the last 10 minutes (`POST /v1/me/second-factor/verify`), or the answer is 403 `second_factor_required`, one audit row is written and the request stays pending (checked before the next rule). The approver must also hold every permission of the operator's read-only list tenant-wide, or the answer is 403. The access starts now and ends after the requested minutes. A request that is not open answers 409 `operator_access_not_open`; an operator who is staff of this tenant, or whose earlier access has not ended, 409 `operator_access_conflict`.
       parameters:
         - name: id
           in: path
@@ -4984,6 +4989,130 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/totp/enroll:
+    post:
+      operationId: beginTotpEnrollment
+      tags: [Second factor]
+      summary: Begin enrolling an authenticator app
+      description: >
+        Creates a pending credential and answers its secret ONCE, as an `otpauth://` URI (for a QR code) and as Base32
+        (20 random bytes, SHA-1, 6 digits, 30 seconds). Confirm it within 10 minutes with `.../totp/confirm`. The very
+        first credential needs only the signed-in session; when one is already active, this session must have verified
+        within the last 10 minutes (403 `second_factor_required`). At most 2 active credentials: a third answers 400
+        `bad_request` with errors[] field `kind` code `too_many_credentials`. A replay of the same Idempotency-Key answers
+        the id without the secret (begin again).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '201':
+          description: The pending credential and its secret (shown once).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpEnrollment' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/totp/confirm:
+    post:
+      operationId: confirmTotpEnrollment
+      tags: [Second factor]
+      summary: Confirm an authenticator app with its first code
+      description: >
+        Activates a pending credential when the code is right. A wrong code answers 400 `bad_request` with errors[] field
+        `code` code `not_accepted` and counts as a failed attempt (10 in 15 minutes block the person: 429 `rate_limited`);
+        a credential begun more than 10 minutes ago answers field `id` code `expired`. Another person's credential, an
+        unknown and a malformed id answer the same 404. With an active credential already, this session must have
+        verified within the last 10 minutes (403 `second_factor_required`). The person is e-mailed a notice.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpConfirm' }
+      responses:
+        '200':
+          description: The credential is active.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpConfirmed' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/totp/{id}:
+    delete:
+      operationId: removeTotpCredential
+      tags: [Second factor]
+      summary: Remove one of your authenticator apps
+      description: >
+        Revokes the credential (it is kept, marked revoked). Always needs a verification on this session within the last
+        10 minutes, even for the only credential (403 `second_factor_required`). Another person's credential, an unknown
+        and a malformed id answer the same 404. The person is e-mailed a notice.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/me/second-factor/verify:
+    post:
+      operationId: verifySecondFactor
+      tags: [Second factor]
+      summary: Verify your second factor on this session
+      description: >
+        Checks a code from one of the person's active authenticator apps and, when right, stamps THIS session as verified
+        now (no other session and no other tenant). Each code is accepted once. A wrong code answers 400 `bad_request`
+        with errors[] field `code` code `not_accepted` (also when the person has no active credential) and counts as a
+        failed attempt; after 10 in 15 minutes every attempt answers 429 `rate_limited` until the window passes.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondFactorCode' }
+      responses:
+        '200':
+          description: Verified; the session is stamped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondFactorVerified' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -9673,6 +9802,43 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/OperatorAccessLocation' } }
+    TotpEnrollment:
+      type: object
+      required: [id, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, description: Confirm before this time. }
+        otpauth_uri:
+          type: string
+          description: The `otpauth://totp/...` URI for a QR code. Shown once; absent on a replay.
+        secret:
+          type: string
+          description: The same secret in Base32, for typing in by hand. Shown once; absent on a replay.
+    TotpConfirm:
+      type: object
+      required: [id, code]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    TotpConfirmed:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [active] }
+    SecondFactorCode:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    SecondFactorVerified:
+      type: object
+      required: [kind, verified_at]
+      properties:
+        kind: { type: string, enum: [totp] }
+        verified_at: { type: string, format: date-time }
     OperatorAccessLocationCreate:
       type: object
       required: [label]
@@ -9762,6 +9928,7 @@ components:
             - tenant_suspended
             - csrf_token_invalid
             - ip_not_allowed
+            - second_factor_required
             - ip_lockout
             - field_owned_by_external_system
             - plan_limit_reached

@@ -2313,7 +2313,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an operator access request
-         * @description Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. The approver must also hold every permission of the operator's read-only list tenant-wide, or the answer is 403. The access starts now and ends after the requested minutes. A request that is not open answers 409 `operator_access_not_open`; an operator who is staff of this tenant, or whose earlier access has not ended, 409 `operator_access_conflict`.
+         * @description Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. The approver must have an active second factor and have verified it on this same session within the last 10 minutes (`POST /v1/me/second-factor/verify`), or the answer is 403 `second_factor_required`, one audit row is written and the request stays pending (checked before the next rule). The approver must also hold every permission of the operator's read-only list tenant-wide, or the answer is 403. The access starts now and ends after the requested minutes. A request that is not open answers 409 `operator_access_not_open`; an operator who is staff of this tenant, or whose earlier access has not ended, 409 `operator_access_conflict`.
          */
         post: operations["approveOperatorAccessRequest"];
         delete?: never;
@@ -2356,6 +2356,86 @@ export interface paths {
          * @description Needs `operator_access.manage` (checked before the request is looked up). Another tenant's request, an unknown and a malformed id all answer the same 404. Ends the operator's access and every session of it at once. A request that is pending, denied, revoked or already ended answers 409 `operator_access_not_open`.
          */
         post: operations["revokeOperatorAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/totp/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin enrolling an authenticator app
+         * @description Creates a pending credential and answers its secret ONCE, as an `otpauth://` URI (for a QR code) and as Base32 (20 random bytes, SHA-1, 6 digits, 30 seconds). Confirm it within 10 minutes with `.../totp/confirm`. The very first credential needs only the signed-in session; when one is already active, this session must have verified within the last 10 minutes (403 `second_factor_required`). At most 2 active credentials: a third answers 400 `bad_request` with errors[] field `kind` code `too_many_credentials`. A replay of the same Idempotency-Key answers the id without the secret (begin again).
+         */
+        post: operations["beginTotpEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm an authenticator app with its first code
+         * @description Activates a pending credential when the code is right. A wrong code answers 400 `bad_request` with errors[] field `code` code `not_accepted` and counts as a failed attempt (10 in 15 minutes block the person: 429 `rate_limited`); a credential begun more than 10 minutes ago answers field `id` code `expired`. Another person's credential, an unknown and a malformed id answer the same 404. With an active credential already, this session must have verified within the last 10 minutes (403 `second_factor_required`). The person is e-mailed a notice.
+         */
+        post: operations["confirmTotpEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/totp/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one of your authenticator apps
+         * @description Revokes the credential (it is kept, marked revoked). Always needs a verification on this session within the last 10 minutes, even for the only credential (403 `second_factor_required`). Another person's credential, an unknown and a malformed id answer the same 404. The person is e-mailed a notice.
+         */
+        delete: operations["removeTotpCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/second-factor/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify your second factor on this session
+         * @description Checks a code from one of the person's active authenticator apps and, when right, stamps THIS session as verified now (no other session and no other tenant). Each code is accepted once. A wrong code answers 400 `bad_request` with errors[] field `code` code `not_accepted` (also when the person has no active credential) and counts as a failed attempt; after 10 in 15 minutes every attempt answers 429 `rate_limited` until the window passes.
+         */
+        post: operations["verifySecondFactor"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4826,6 +4906,38 @@ export interface components {
         };
         OperatorAccessLocationList: {
             data: components["schemas"]["OperatorAccessLocation"][];
+        };
+        TotpEnrollment: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Confirm before this time.
+             */
+            expires_at: string;
+            /** @description The `otpauth://totp/...` URI for a QR code. Shown once; absent on a replay. */
+            otpauth_uri?: string;
+            /** @description The same secret in Base32, for typing in by hand. Shown once; absent on a replay. */
+            secret?: string;
+        };
+        TotpConfirm: {
+            id: string;
+            code: string;
+        };
+        TotpConfirmed: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "active";
+        };
+        SecondFactorCode: {
+            code: string;
+        };
+        SecondFactorVerified: {
+            /** @enum {string} */
+            kind: "totp";
+            /** Format: date-time */
+            verified_at: string;
         };
         OperatorAccessLocationCreate: {
             label: string;
@@ -12380,6 +12492,148 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    beginTotpEnrollment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The pending credential and its secret (shown once). */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollment"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    confirmTotpEnrollment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirm"];
+            };
+        };
+        responses: {
+            /** @description The credential is active. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmed"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeTotpCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    verifySecondFactor: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondFactorCode"];
+            };
+        };
+        responses: {
+            /** @description Verified; the session is stamped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondFactorVerified"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
