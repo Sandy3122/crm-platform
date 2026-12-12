@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
-import { type Config, isProductionEnv } from '../config/index.ts';
+import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config/index.ts';
 import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
@@ -13,6 +13,7 @@ import type { BoundLogger } from '../log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
+import { createPlatformSigner } from '../security/jwt.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
 import { checkReadiness } from './health.ts';
@@ -32,6 +33,7 @@ import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
+import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -107,6 +109,13 @@ export function buildServer(deps: {
    * to start); in development and tests a missing key is a random per-process one, as with the send recipient key.
    */
   secondFactor?: { sealKey?: Buffer; attemptKey?: Buffer; notices?: SecondFactorNotices };
+  /**
+   * M10-05 (PADR-092): the platform key that signs service-client access tokens, its issuer and audience, and the
+   * configured token-endpoint URL a client assertion must name. Present: `POST /v1/oauth/token` is served (the bearer
+   * verifier given above must trust the same key). Absent: no token endpoint; production refuses to start without it
+   * (`assertApiProductionConfig`).
+   */
+  serviceTokens?: ServiceTokenConfig;
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -237,6 +246,16 @@ export function buildServer(deps: {
     log,
     ...(deps.secondFactor?.notices ? { notices: deps.secondFactor.notices } : {}),
   });
+  // Service clients (M10-05, PADR-092): the tenant admin's routes, and the token endpoint when the platform key is given.
+  // The signing key is imported once; a key that does not import fails listen(), not the first request.
+  const tokens: Promise<ServiceTokenEndpoint> | undefined = deps.serviceTokens
+    ? createPlatformSigner(deps.serviceTokens).then((signer) => ({
+        signer,
+        endpointUrl: (deps.serviceTokens as ServiceTokenConfig).endpointUrl,
+      }))
+    : undefined;
+  tokens?.catch(() => undefined); // surfaced by listen() below, never as an unhandled rejection
+  registerServiceClientRoutes(app, { pipeline, clock, db, limiter, log, tokens });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // Custom field definitions (UI1-12)
@@ -302,6 +321,7 @@ export function buildServer(deps: {
     pipeline,
     limiter,
     async listen() {
+      if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });
       const addr = app.server.address();
       const port = typeof addr === 'object' && addr ? addr.port : config.port;
