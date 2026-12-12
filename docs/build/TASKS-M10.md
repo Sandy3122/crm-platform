@@ -201,7 +201,17 @@ TOTP first, through the credential seam PADR-071 Decision 5 already names, becau
 dependency, per-tenant relying-party config and browser-ceremony UI that don't exist yet).
 - [ ] A Tenant admin without the second factor enrolled cannot approve an operator access request.
 - [ ] Enrollment and verification have their own tests (security-critical, always tested per AGENTS.md).
-Reviewers: isolation-auditor, independent-reviewer.
+Reviewers: isolation-auditor, independent-reviewer, migration-reviewer (new migration).
+
+**Owner answer (2026-12-12, AskUserQuestion, direct):** asked whether the 2026-12-12 standing M10
+build-autonomy instruction ("you don't ask anything for this milestone... proceed without any approvals")
+extends to owner-gated release-file edits (`tools/checks/`, CI, `infra/`, `.claude/`), separately from
+ordinary task checkpoints, since AGENTS.md lists those as "stop and ask, never automatic." Owner answered
+**"Yes, covers this too"** — selecting the recommended option over "No, ask me each time." This covers the
+`tools/checks/db-catalog.ts` `NON_TENANT_TABLES` entry this task needs for `iam.identity_credential`.
+`npm run db:commit` itself remains its own separate ask, per the plan-approver's correct distinction — that
+specific standing authorization line doesn't name `db:commit`, so it stays a per-task checkpoint like M10-02
+and M10-03's were.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
 Status: todo · Depends on: M10-04 · Migration: maybe · Decisions: PADR-091

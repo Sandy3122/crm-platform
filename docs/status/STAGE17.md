@@ -578,6 +578,18 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     database and committed files were always correct). Fixed by dropping and rebuilding `crm_dev` from scratch
     (`setup:dev` + `seed:dev`); no production or committed-file impact. Lesson recorded in `docs/build/TASKS-M10.md`
     M10-03: the supported recovery after deleting a committed migration is `npx graphile-migrate uncommit`, not
+
+49. **M10-04 planning, owner answer recorded 2026-12-12.** PADR-091 accepted (05f §25): TOTP first at the
+    operator-approval gate, passkeys and sign-in enforcement follow as M10-04c/M10-04b before go-live.
+    Asked the owner directly whether the standing M10 build-autonomy instruction extends to owner-gated
+    release files (`tools/checks/`, CI, `infra/`, `.claude/`), separately from ordinary task checkpoints —
+    answer: **yes, covers this too**. Full detail in `docs/build/TASKS-M10.md` M10-04. `db:commit` itself
+    stays its own per-task ask. Plan went through 3 plan-approver rounds: round 1 found a real enrollment-
+    bypass bug (adding/removing a credential needs a fresh second-factor check, not just an authenticated
+    session), a wrong-attempt-counter design that would miscount under a `return`-based refusal, a second
+    AES-256-GCM code path that should have been one, and a reset tool that couldn't reach every tenant
+    (`createTenant`-only admins have no `identity_tenant` row); round 2 fixed all four plus smaller nits and
+    added `migration-reviewer`; round 3: APPROVE.
     a bare `rm -f`. Full detail: `docs/build/TASKS-M10.md` M10-03.
 
 
