@@ -428,6 +428,8 @@ export interface BusinessEventTable {
   causation_id: string | null;
   chain_depth: Generated<number>;
   created_at: Generated<Date>;
+  /** M9-02: small and coded (ids and codes only, never a value or free text); null for most events */
+  data: ColumnType<Record<string, unknown> | null, string | null | undefined, never>;
 }
 
 export interface ProcessedEventTable {

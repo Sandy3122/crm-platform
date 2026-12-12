@@ -13,9 +13,11 @@
 // M9-11: `min` moves to 53. `createDeal` always writes `product_id`, and the new product routes read
 // `version` unconditionally, so this build fails (42703, unknown column) on schema 51 or 52 — unlike M9-10,
 // where nothing read the new table yet.
-// M9-04: both move to 54. The attendee link route writes booking_attendee.rebooked_attendee_id, which schema 53 does
-// not have, so that route would fail (42703) on 53.
-export const SUPPORTED_SCHEMA = { min: 54, latest: 54 } as const;
+// M9-02: `min` and `latest` move to 54. Every custom-field change writes platform.business_event.data and the
+// workflow consumer reads it for every event, so this build fails (42703) on schema 53.
+// M9-04: both move to 55. The attendee link route writes booking_attendee.rebooked_attendee_id, and `addAttendee`
+// clears it when a person comes back, which schema 54 does not have, so this build would fail (42703) on 54.
+export const SUPPORTED_SCHEMA = { min: 55, latest: 55 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

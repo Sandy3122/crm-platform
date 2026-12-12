@@ -3,8 +3,9 @@
 // `publishDraft`), so a person whose rights shrank since the last publish cannot republish what they could once.
 //
 // Built here: the action-permission half (M6-08) and the field-read half for CONDITIONS (M6-04) and for the date fields
-// a wait is ANCHORED on (M9-01): the publisher can read every field a condition or an anchor names. Templates carry no
-// field references yet (they arrive with the message action, M6-10).
+// a wait is ANCHORED on (M9-01) and for the field a trigger FILTER names (M9-02): the publisher can read every field a
+// condition, an anchor or a filter names. Templates carry no field references yet (they arrive with the message
+// action, M6-10).
 //
 // Scope is tenant-wide on purpose: a run acts at every Location its trigger fires for, so a publisher who holds a
 // permission at one Location only would gain reach they do not have. This reads 05d 135 strictly; it is a reading of
@@ -61,7 +62,10 @@ export async function assertPublisherMayPublish(
   tx: TenantTx,
   access: Access,
   actor: Actor,
-  definition: { steps: readonly { type: string; action?: string }[] },
+  definition: {
+    steps: readonly { type: string; action?: string }[];
+    triggerFilter?: { changedField: string };
+  },
   automation: AutomationRegistry,
   triggerEvent: string,
 ): Promise<void> {
@@ -71,7 +75,32 @@ export async function assertPublisherMayPublish(
   }
   await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
   await assertAnchorsPublishable(tx, access, definition, automation, triggerEvent);
+  await assertTriggerFilterPublishable(tx, access, definition, automation, triggerEvent);
   await assertActionParamsPublishable(tx, definition, automation);
+}
+
+/**
+ * The field a trigger filter names (M9-02, "only when field X changed") must be one the publisher may name, by the
+ * SAME rule as a condition's or an anchor's field (`publishableField`): of the trigger's own record type, there and
+ * active, readable by the publisher tenant-wide. A field the publisher cannot read, one that is not there, an archived
+ * one and another tenant's all answer `unknown_field`. An index is not needed: the filter matches the event's list of
+ * changed field ids and never reads a value. Checked again at every publish and resume.
+ */
+export async function assertTriggerFilterPublishable(
+  tx: TenantTx,
+  access: Access,
+  definition: { triggerFilter?: { changedField: string } },
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<void> {
+  const ref = definition.triggerFilter?.changedField;
+  if (ref === undefined) return;
+  const trigger = automation.triggers().find((t) => t.eventType === triggerEvent);
+  const def = await publishableField(tx, access, ref, trigger?.entityType);
+  // `not_indexed` is accepted here, which is safe ONLY because `publishableField` checks readability BEFORE the index:
+  // a field the publisher cannot read answers `unknown_field` first. Keep that order.
+  if (def === 'wrong_entity' || def === 'unknown_field')
+    throw new ProblemError('bad_request', { errors: [{ field: 'triggerFilter.changedField', code: def }] });
 }
 
 /**

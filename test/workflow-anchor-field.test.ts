@@ -294,6 +294,33 @@ describe('M9-01 a workflow anchored on a date field fires at the field value, no
   });
 });
 
+// M9-02 criterion 2: the relative offset is symmetric. The same field, the same distance, before and after.
+describe('M9-02 a wait relative to a date field is the same forward and backward from its value', () => {
+  it('-2h acts two hours BEFORE the value and +2h two hours AFTER it, never at the value itself', async () => {
+    const fx = await fixture('symmetric');
+    const def = await newDateField(fx, 'visit_on');
+    const rec = uuidv7();
+    const value = inDays(4);
+    await setField(fx, def, rec, value.toISOString());
+    const before = await publish(fx, followUpAfter(def, -2 * HOUR));
+    const after = await publish(fx, followUpAfter(def, 2 * HOUR));
+    await startRun(fx, rec);
+    const count = (id: string) => acted.filter((x) => x.workflowId === id && x.entityId === rec).length;
+
+    await advanceTo(plus(value, -2 * HOUR - MIN));
+    expect([count(before.id), count(after.id)]).toEqual([0, 0]);
+    await advanceTo(plus(value, -2 * HOUR + MIN)); // the backward wait ends first
+    expect([count(before.id), count(after.id)]).toEqual([1, 0]);
+    expect(acted.find((x) => x.workflowId === before.id)?.at.getTime()).toBeLessThan(value.getTime());
+    await advanceTo(plus(value, 2 * HOUR - MIN)); // the value itself passed: still only the backward one
+    expect([count(before.id), count(after.id)]).toEqual([1, 0]);
+    await advanceTo(plus(value, 2 * HOUR + MIN));
+    expect([count(before.id), count(after.id)]).toEqual([1, 1]);
+    await advanceTo(plus(value, 10 * DAY)); // nothing acts twice
+    expect([count(before.id), count(after.id)]).toEqual([1, 1]);
+  });
+});
+
 // ---- criterion 2 ------------------------------------------------------------------------------------------------------
 
 describe('M9-01 changing the anchor field before the timer fires re-anchors the wait', () => {
