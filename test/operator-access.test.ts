@@ -436,13 +436,77 @@ describe('approve, deny, revoke and expiry', () => {
     expect((await call(op, 'GET', '/v1/locations')).status).toBe(401);
   });
 
-  it('joinOperator: an identity that is already staff here cannot also be an operator (refused, nothing changes)', async () => {
+  const requestCount = (tenant: Tenant) =>
+    t.db.withTenant(tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('iam.operator_access_request' as never)
+        .select('id' as never)
+        .execute(),
+    ) as Promise<unknown[]>;
+  const issuerOf = (identityId: string) =>
+    t.db.withPlatform(async ({ db }) => {
+      const row = await db
+        .selectFrom('iam.identity')
+        .select('issuer')
+        .where('id', '=', identityId)
+        .executeTakeFirstOrThrow();
+      return row.issuer;
+    });
+
+  it('the operator-issuer allow-list: a staff identity and an identity from an unlisted issuer cannot even ask (refused at the request step, no row stored); a listed operator can', async () => {
     const A = await newTenant();
+    const fn = requestFn();
     const staff = await addStaffMember(t.db, testKeys(), {
       tenantId: A.tenantId,
       email: 'nurse@example.com',
     });
-    const req = await ask(A, { identityId: staff.identityId });
+    const outsider = await t.db.withPlatform(async ({ db }) => {
+      const row = await db
+        .insertInto('iam.identity')
+        .values({
+          issuer: 'https://idp.example.invalid/realms/other',
+          subject: `other-${crypto.randomUUID()}`,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return row.id;
+    });
+    const before = (await requestCount(A)).length;
+    for (const [who, identityId] of [
+      ['staff identity', staff.identityId],
+      ['identity from an unlisted issuer', outsider],
+    ] as const) {
+      await expect(
+        fn(t.db, {
+          tenantId: A.tenantId,
+          identityId,
+          reasonCode: 'support_ticket',
+          ticketCode: 'OPS-1001',
+        }),
+        who,
+      ).rejects.toThrow();
+    }
+    expect((await requestCount(A)).length).toBe(before);
+    expect((await membershipOf(A, staff.membershipId))?.kind).toBe('staff');
+    // control: an identity from the operator issuer is accepted, so the refusals above are about the issuer
+    const ok = await ask(A);
+    expect((await rowOf(A, ok.id))?.status).toBe('pending');
+  });
+
+  it('joinOperator, second safeguard: even if a staff identity got a request past the allow-list, approving it is refused and nothing changes', async () => {
+    const A = await newTenant();
+    const staff = await addStaffMember(t.db, testKeys(), {
+      tenantId: A.tenantId,
+      email: 'nurse2@example.com',
+    });
+    // the list is widened on purpose for this one call, to reach the approval-time check
+    const req = await requestFn()(t.db, {
+      tenantId: A.tenantId,
+      identityId: staff.identityId,
+      reasonCode: 'support_ticket',
+      ticketCode: 'OPS-1002',
+      operatorIssuers: [await issuerOf(staff.identityId)],
+    });
     const res = await act(await adminCookie(A), req.id, 'approve');
     expect([409, 422]).toContain(res.status);
     expect((await membershipOf(A, staff.membershipId))?.kind).toBe('staff');
