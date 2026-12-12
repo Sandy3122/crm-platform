@@ -524,6 +524,17 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     yet refuse an explicit but wrong value (e.g. `0` behind a real load balancer) — still a go-live checklist item.
     (d) `CRM_ERASURE_FINGERPRINT_KEY` must be set for the worker (`src/platform/config/index.ts:194`; `docs/build/TASKS-M9-HOTFIX.md` owner decision 1). Without it, the Unite sync skips the erasure check (fail open) and cannot catch an erased patient returning on an unmatched appointment; the worker logs `unite.erasure_check_disabled` at start. Still open — no startup refusal built for this one, by the hotfix's own owner-approved trade-off (failing closed here would make the worker throw on every unmatched appointment for a tenant with no key).
     Recommendation: fold (b), (c) and (d) into the go-live checklist before any AWS deployment. Also: `PROOFS.md:14` still shows A4 as plain PARTIAL though `STAGE17.md:467` already moved its gaps to M9 — cosmetic, fix at the next `/sync-knowledge`.
+45. **M9 closed 2026-12-12 (PR #186); M10 approved the same day (owner: "go ahead").** M9's own close is recorded in
+    `docs/status/M9-CLOSE.md`. The originally planned "M9 — Tenant admin and settings"
+    (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md:161`) was never built under that name (M9 was repurposed by
+    item 38 above); it starts now as **M10** (`docs/build/TASKS-M10.md`, approved, build pending in a new
+    session). The knowledge snapshot's own "M10 — Signup, plans, usage, lifecycle" is renumbered to **M11**, and
+    every later milestone in that snapshot's list shifts down by one from there. This is a build-sequencing note,
+    not a PADR. Also recorded this session: a near-miss MEDIUM finding (M9-02's `automation.filter_no_data` log
+    line is a no-op in the real wired runtime — `buildRuntime` has no logger; safety behavior itself is correct) —
+    named as a near-term follow-up task, not yet scheduled; and a knowledge-snapshot gap (`docs/knowledge/claude/`
+    10b/08b/14 are stuck at the Stage 17/October 2026 snapshot, 8+ milestones behind `docs/status/`) — recommend a
+    dedicated `/sync-knowledge` session covering M1 through M10 together, not a patch per milestone.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
