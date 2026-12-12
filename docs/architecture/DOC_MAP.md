@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (280 KB, 2665 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (293 KB, 2826 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1281,6 +1281,20 @@
     - 2638: Future Migration Path
     - 2645: Sources (read 2026-12-13)
     - 2659: Classification
+  - 2665: 27. PADR-093 — Per-tenant default classification for new free-text custom fields; an explicit classification always wins (REFINEMENT AND AME
+    - 2678: Exact text that changes
+    - 2702: Decision
+    - 2747: Five layers
+    - 2754: Problem/Context
+    - 2762: Alternatives
+    - 2778: Reason
+    - 2783: Trade-offs
+    - 2789: Risks
+    - 2796: Operational Impact
+    - 2800: Security/Scalability Impact
+    - 2805: Future Migration Path
+    - 2810: Sources
+    - 2818: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
