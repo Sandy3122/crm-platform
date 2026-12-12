@@ -77,6 +77,7 @@ import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
@@ -110,6 +111,7 @@ import { fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
+import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
@@ -364,6 +366,11 @@ export function composeApi(deps: {
     secrets: deps.secrets,
   });
   const permissions = buildPermissionCatalogue();
+  // M10-05 (PADR-092 Decision 1): service clients get 15-minute tokens from POST /v1/oauth/token, signed by the platform
+  // key; the one bearer verifier trusts the platform's current and previous public keys (a local JWKS), with the same
+  // issuer and audience, and checks expiry against the platform clock. Without the key there is neither (every bearer
+  // call is 401); production refuses to start without it (assertApiProductionConfig).
+  const tokens = config.serviceTokens;
   const server = buildServer({
     db,
     config: config.http,
@@ -371,6 +378,17 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    ...(tokens
+      ? {
+          serviceTokens: tokens,
+          bearer: createJoseVerifier({
+            issuer: tokens.issuer,
+            audience: tokens.audience,
+            key: platformKeySet(tokens),
+            now: () => clock.now(),
+          }),
+        }
+      : {}),
     // the queues the modules own (the platform's own are built in)
     reports: {
       queueSources: [unresolvedIdentityQueue],

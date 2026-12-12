@@ -45,6 +45,8 @@ const CREDENTIAL_PARAMS = new Set([
   'sid',
   'secret',
   'client_secret',
+  // M10-05 (PADR-092): the token endpoint's signed assertion is a credential too
+  'client_assertion',
   'password',
   'crm_session',
   SESSION_COOKIE.toLowerCase(), // the check lowercases the parameter name
@@ -150,17 +152,29 @@ export function createPipeline(deps: {
   async function authenticate(
     tx: TenantTx,
     cred: Credential,
-    identity: { clientId: string } | undefined,
+    identity: { clientId: string; keyThumbprint: string } | undefined,
   ): Promise<Principal> {
     const now = clock.now();
     if (cred.kind === 'bearer' && identity) {
       const client = await tx.db
         .selectFrom('iam.service_client')
-        .select('id')
+        .select(['id', 'public_key_thumbprint', 'previous_key_thumbprint', 'previous_key_expires_at'])
         .where('client_id', '=', identity.clientId)
         .where('status', '=', 'active')
         .executeTakeFirst();
       if (!client) throw new ProblemError('unauthenticated');
+      // M10-05 (PADR-092 Decision 4): the key that obtained the token must still be valid NOW, on every request: the
+      // current key, or the previous one before its overlap ends. So a rotation's expiry, ending the overlap and
+      // disabling all stop a live token at its next request, not only at the next mint. A client with no key on file
+      // (a row from before M10-05) matches nothing and is refused.
+      const t = identity.keyThumbprint;
+      const current = client.public_key_thumbprint !== null && t === client.public_key_thumbprint;
+      const overlapping =
+        client.previous_key_thumbprint !== null &&
+        client.previous_key_expires_at !== null &&
+        t === client.previous_key_thumbprint &&
+        now.getTime() < new Date(client.previous_key_expires_at).getTime();
+      if (!current && !overlapping) throw new ProblemError('unauthenticated');
       return { kind: 'service_client', id: client.id, tenantId: tx.tenantId };
     }
     if (cred.kind !== 'session') throw new ProblemError('unauthenticated');
@@ -208,13 +222,13 @@ export function createPipeline(deps: {
     {
       const cred = parseCredential(req);
       let tenantId: string;
-      let identity: { clientId: string } | undefined;
+      let identity: { clientId: string; keyThumbprint: string } | undefined;
       if (cred.kind === 'bearer') {
         if (!bearer) throw new ProblemError('unauthenticated');
         try {
           const verified = await bearer.verifyBearer(cred.token);
           tenantId = verified.tenantId;
-          identity = { clientId: verified.clientId };
+          identity = { clientId: verified.clientId, keyThumbprint: verified.keyThumbprint };
         } catch {
           throw new ProblemError('unauthenticated');
         }
