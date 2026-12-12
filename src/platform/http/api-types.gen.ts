@@ -2917,8 +2917,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Link a seat that was given up to the seat the same person took instead
-         * @description Needs `bookings.manage` for the booking's Location. For one person who left a group session that goes on and took a seat in another visit: the seat they left (already taken out with the cancel action, else 400 `bad_request` `not_cancelled`) names their new seat in `rebooked_attendee_id`. That seat alone gets the cancellation reason `rebooked`; the other people in the session and the new seat are not changed. The new seat must be the same person's (400 `bad_request` `other_person`), must not be cancelled or missed (400 `bad_request` `not_booked`) and cannot be the seat itself (400 `bad_request` `invalid`). A new seat that does not exist, belongs to another organisation or sits at a Location the caller cannot see answers 404 `not_found`, all alike. The reason code cannot be set by hand here: any other field is 400 `bad_request`. Naming the same new seat again changes nothing. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         * Link a seat that was given up to the seat the same person took instead, or record who cancelled it
+         * @description Needs `bookings.manage` for the booking's Location. For one person who left a group session that goes on and took a seat in another visit: the seat they left (already taken out with the cancel action, else 400 `bad_request` `not_cancelled`) names their new seat in `rebooked_attendee_id`. That seat alone gets the cancellation reason `rebooked`; the other people in the session and the new seat are not changed. The new seat must be the same person's (400 `bad_request` `other_person`), must not be cancelled or missed (400 `bad_request` `not_booked`) and cannot be the seat itself (400 `bad_request` `invalid`). A new seat that does not exist, belongs to another organisation or sits at a Location the caller cannot see answers 404 `not_found`, all alike. The reason code cannot be set by hand here: any other field is 400 `bad_request`. Naming the same new seat again changes nothing. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored). Or, instead of the link, `cancel_reason_code` (`patient` or `clinic`) records who cancelled a cancelled seat that has no reason yet, typically one an external system (Unite) cancelled, which sends no reason. It is the clinic’s own note, so it is also taken on a Location whose bookings are kept in an external system, and a later sync keeps it while the seat stays cancelled. A seat that is not cancelled is 400 `bad_request` `not_cancelled`; a reason already there (`patient`, `clinic` or `rebooked`) is never replaced (400 `bad_request` `already_set`); `rebooked` or any other value is 400 `bad_request`. Send exactly one of the two fields: none or both is 400 `bad_request`.
          */
         patch: operations["linkBookingAttendeeRebooking"];
         trace?: never;
@@ -5817,10 +5817,16 @@ export interface components {
              */
             reason_code?: "patient" | "clinic";
         };
+        /** @description Exactly one of the two fields. */
         BookingAttendeeRebook: {
             /** @description The seat the same person took instead (an attendee id in another visit). Sets the reason `rebooked` on this seat. */
-            rebooked_attendee_id: string;
-        };
+            rebooked_attendee_id?: string;
+            /**
+             * @description Who cancelled this seat, on a cancelled seat with no reason yet (typically one Unite cancelled). Never replaces a reason already there. `rebooked` is set only by the platform and is refused here.
+             * @enum {string}
+             */
+            cancel_reason_code?: "patient" | "clinic";
+        } & (unknown | unknown);
         BookingAttendeeCreate: {
             contact_id: string;
             overbook?: {
