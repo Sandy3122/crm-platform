@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (266 KB, 2492 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (280 KB, 2665 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1267,6 +1267,20 @@
     - 2465: Sources (read 2026-12-12)
     - 2477: Classification
     - 2483: Exact text changes (once accepted)
+  - 2492: 26. PADR-092 — Service-client credentials: a registered public key, a token endpoint that mints 15-minute tokens, and a 24-hour key-rotation
+    - 2504: Exact text that changes
+    - 2521: Decision
+    - 2572: Five layers
+    - 2580: Problem/Context
+    - 2588: Alternatives (strongest case for each)
+    - 2607: Reason
+    - 2611: Trade-offs
+    - 2615: Risks
+    - 2624: Operational Impact
+    - 2633: Security/Scalability Impact
+    - 2638: Future Migration Path
+    - 2645: Sources (read 2026-12-13)
+    - 2659: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
