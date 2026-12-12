@@ -566,7 +566,8 @@ export async function requestOperatorAccess(
   if (!isUuid(input.identityId)) throw new OperatorAccessInputError('identity must be a uuid');
   if (!OPERATOR_REASON.test(input.reasonCode))
     throw new OperatorAccessInputError('reason must be a short lower-case code');
-  if (!OPERATOR_TICKET.test(input.ticketCode)) throw new OperatorAccessInputError('ticket must be a short code');
+  if (!OPERATOR_TICKET.test(input.ticketCode))
+    throw new OperatorAccessInputError('ticket must be a short code');
   return db.withTenant(input.tenantId, async (tx) => {
     const row = await tx.db
       .insertInto('iam.operator_access_request')
@@ -596,8 +597,10 @@ export async function requestOperatorAccess(
  * here that has not ended (`live`).
  */
 export class OperatorJoinRefused extends Error {
-  constructor(readonly reason: 'staff' | 'live') {
+  readonly reason: 'staff' | 'live';
+  constructor(reason: 'staff' | 'live') {
     super(`operator access refused: ${reason}`);
+    this.reason = reason;
   }
 }
 
