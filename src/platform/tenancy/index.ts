@@ -103,3 +103,16 @@ export async function runnableTenantIds(db: Database): Promise<string[]> {
   );
   return rows.map((r) => r.id);
 }
+
+/**
+ * The ids of every tenant that still exists in any state but `deleted` (provisioning, active, suspended, offboarding),
+ * for a platform operation that must reach a person wherever they still have a Membership (M10-04: the second-factor
+ * reset ends sessions in each). Read as the dispatcher role, the one role that may see every tenant's id and state. Ids
+ * only.
+ */
+export async function existingTenantIds(db: Database): Promise<string[]> {
+  const rows = await db.withDispatcher(({ db: d }) =>
+    d.selectFrom('platform.tenant').select('id').where('state', '!=', 'deleted').execute(),
+  );
+  return rows.map((r) => r.id);
+}
