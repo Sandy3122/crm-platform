@@ -103,21 +103,52 @@ not the role; why operator access is time-boxed and tenant-visible rather than a
   an invisible support account defeats the tenant's trust that only they see their own data.
 
 ## M10-02 Operator access requests: request, approve, revoke
-Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes · Decisions: PADR-023
+Status: done 2026-12-12 (Claude Code) · Depends on: M10-01 · Migration: yes (pending db:commit, see below) · Decisions: PADR-023
 Plan and owner decisions: `.orchestration/M10-02/03-plan.md` (approved 2026-12-12 after 2 plan-approver rounds).
 Owner decisions: (a) the request list itself satisfies "visible to the tenant" for this task; a fuller
-operator-activity view is a follow-up, not built here. (b) operator read access excludes health_data.view and
-clinical_record.view. Implementation note: the "request" step is an internal ops-tool call
+operator-activity view is a follow-up, not built here (see follow-up line below). (b) operator read access
+excludes health_data.view and clinical_record.view, plus contacts/companies/inquiries/tasks.view (owner
+confirmed narrower scope, 2026-12-12). Implementation note: the "request" step is an internal ops-tool call
 (`tools/ops/request-operator-access.ts`), not a public HTTP route — no operator sign-in path exists yet and
 building one is out of scope; approve/deny/revoke are normal tenant-admin HTTP routes.
 Steps: a request table (tenant-scoped, RLS forced); an API for a platform operator to request access naming a
 reason; a tenant-visible list of open and past requests; approve/deny by a tenant admin; auto-expiry at 2h default
 (configurable up to 8h max); revoke before expiry. Every grant and revoke is audited.
-- [ ] A request past 8h is refused server-side regardless of what the client sends.
-- [ ] A denied or revoked request's Membership cannot read tenant data (isolation test: the usual cross-tenant/
-  unknown/hidden triple, applied to an expired or revoked operator Membership).
-- [ ] An approval or denial is visible in the tenant's own activity/audit view.
-Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
+- [x] A request past 8h is refused server-side regardless of what the client sends. Evidence:
+  `test/operator-access.test.ts:224` (requestOperatorAccess refuses 481/1000/0/-5 minutes, stores nothing) and
+  `:245` (DB check refuses 481 minutes and an expiry more than 8h after the decision directly via SQL). The
+  approve route never takes client-supplied minutes; expiry is computed server-side from the stored
+  `requested_minutes` (`src/platform/http/routes/operator-access.ts:199`).
+- [x] A denied or revoked request's Membership cannot read tenant data (isolation test: the usual cross-tenant/
+  unknown/hidden triple, applied to an expired or revoked operator Membership). Evidence:
+  `test/operator-access.test.ts:708-749` (own/unknown/other-tenant/swapped-tenant all answer the same 401 for
+  an expired and a revoked operator Membership; the live session dies on revoke). Also proven independently of
+  the session path: `test/operator-access.test.ts:799` (`loadGrants` called directly on an expired/revoked
+  operator Membership returns no permissions at all — mutation-checked, fails when the liveness check is
+  removed) and `test/operator-assignee.test.ts` (a Deal/Task/Inquiry refuses an operator Membership as
+  assignee — mutation-checked per module).
+- [x] An approval or denial is visible in the tenant's own activity/audit view. Evidence: the request list shows
+  `decided_by`/`decided_at`/`revoked_at` (`test/operator-access.test.ts:600`). **Partial by owner decision
+  (a):** this satisfies M10-02 as scoped; the fuller PADR-023 "all views and actions visible to the tenant"
+  operator-activity view (05b:136) is NOT built here — tracked as a named follow-up, not yet scheduled to a
+  milestone. Also shown via audit rows (`auditOf(...)` assertions, `test/operator-access.test.ts` near :590).
+Migration: in `migrations/current.sql`, PENDING db:commit (would land as schema 56) —
+`iam.operator_access_request`, plus a check that an operator-kind `iam.membership` row always has
+`expires_at`. Both checks proven by test directly on PostgreSQL (`test/operator-access.test.ts:245-290`, real
+SQLSTATE 23514 on violation). Reviewed: isolation-auditor (3 medium findings, all fixed and mutation-confirmed
+— operator-issuer allow-list, `loadGrants` liveness check, staff-only assignees); migration-reviewer's agent
+run did not return (stuck >30 min, abandoned) — the orchestrator reviewed the migration directly instead (RLS,
+grants, FK scoping, the `NOT VALID`/`VALIDATE` pattern, the `ticket_code` regex) and found and the builder
+fixed one real gap, a missing `schema_version()` bump (now 56 once committed). **DECIDED 2026-12-12 (owner:
+"proceed, coverage is enough"):** the isolation-auditor and independent-reviewer's mutation-tested coverage of
+the same migration-backed code, plus the orchestrator's own direct read, stand in for the stuck
+migration-reviewer run on this migration; retry migration-reviewer as a normal agent on the NEXT migration in
+this milestone rather than leaving this as the pattern. independent-reviewer (fresh-eyes, GAPS FOUND then
+re-verified PASS after the two isolation fixes above were proven by test rather than just present in code).
+Reviewers: migration-reviewer (see note above), isolation-auditor, independent-reviewer — all run.
+**Follow-up, not yet scheduled:** build the fuller PADR-023 operator-activity view for tenants (05b:136, "all
+views and actions visible to the tenant") — M10-02 only shows request decisions, not every read an approved
+operator makes.
 
 ## M10-03 Allowed operator access locations (tenant setting)
 Status: todo · Depends on: M10-02 · Migration: maybe (one nullable column or small table) · Decisions: PADR-023
