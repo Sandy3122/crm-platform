@@ -27,6 +27,8 @@ const NON_TENANT_TABLES: Record<string, string> = {
   'iam.login_challenge': 'e-mail one-time codes before any tenant is chosen (PADR-071): code HMAC only',
   'iam.login_attempt':
     'sign-in request and failure counters before any tenant is chosen (PADR-071): hashes only',
+  'iam.identity_credential':
+    'second-factor credentials of a global identity (PADR-091 point 2): one factor works in every tenant the identity belongs to, same reasoning as iam.identity_email; sealed secret',
   'inbound.parked_notification':
     'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
 };
