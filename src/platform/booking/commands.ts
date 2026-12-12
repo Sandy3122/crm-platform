@@ -474,6 +474,41 @@ export async function linkAttendeeRebooking(
 export const STAFF_CANCEL_REASON_CODES = ['patient', 'clinic'] as const;
 export type StaffCancelReasonCode = (typeof STAFF_CANCEL_REASON_CODES)[number];
 
+/**
+ * M9-05 (A4 gap (i), part 2): staff add who cancelled a seat after the fact, typically one Unite cancelled (Unite sends
+ * no reason). Only a cancelled seat, and only while its code is still null: a reason already there (`patient`,
+ * `clinic`, or the platform's `rebooked`) is never replaced (400). The seat is looked up under this booking only
+ * (404 otherwise). The caller has already checked the rights for the booking's Location; the reason is the clinic's
+ * own note, so the Location may be bound to an external system.
+ */
+export async function setAttendeeCancelReason(
+  tx: TenantTx,
+  deps: { clock: Clock },
+  input: { bookingId: string; attendeeId: string; code: StaffCancelReasonCode },
+): Promise<void> {
+  const code = staffReasonCode(input.code);
+  if (code === null)
+    throw new ProblemError('bad_request', { errors: [{ field: 'cancel_reason_code', code: 'invalid' }] });
+  const b = await lockBooking(tx, input.bookingId);
+  const seat = await tx.db
+    .selectFrom('platform.booking_attendee')
+    .select(['id', 'status', 'cancel_reason_code'])
+    .where('id', '=', input.attendeeId)
+    .where('booking_id', '=', b.id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!seat) throw new ProblemError('not_found');
+  if (seat.status !== 'cancelled')
+    throw new ProblemError('bad_request', { errors: [{ field: 'attendee', code: 'not_cancelled' }] });
+  if (seat.cancel_reason_code !== null)
+    throw new ProblemError('bad_request', { errors: [{ field: 'cancel_reason_code', code: 'already_set' }] });
+  await tx.db
+    .updateTable('platform.booking_attendee')
+    .set({ cancel_reason_code: code, updated_at: deps.clock.now() })
+    .where('id', '=', seat.id)
+    .execute();
+}
+
 /** undefined -> null ("not recorded"); anything outside the staff list -> 400, before anything is written */
 function staffReasonCode(code: unknown): StaffCancelReasonCode | null {
   if (code === undefined || code === null) return null;
