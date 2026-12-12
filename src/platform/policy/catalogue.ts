@@ -80,5 +80,10 @@ export function platformPermissions(): PermissionCatalogue {
   p('changes.view', 'Read the change feed');
   p('security.manage', "Change the tenant's security settings, such as the IP allow-list");
   p('operator_access.manage', 'Approve, deny and revoke platform operator access to this tenant');
+  // M10-05 (PADR-092 Decision 8): Tenant admin only (ensureTenantAdminRole picks up every platform permission)
+  p(
+    'service_clients.manage',
+    'Create, rotate the key of, end the key overlap of and disable service clients',
+  );
   return c;
 }

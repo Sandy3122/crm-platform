@@ -92,6 +92,12 @@ tags:
       revokes it here. Access lasts the requested minutes (default 120, at most 480) from the approval and ends by
       itself; while it lasts the operator holds a fixed read-only list of permissions that never includes health
       data, clinical records, sensitive data, revenue or retention holds.
+  - name: Service clients
+    description: >
+      Machine identities of the tenant (PADR-044, 092). A client registers only a public key, signs a short JWT with its
+      private key at the token endpoint and gets a 15-minute access token for its own tenant. What it may do is the roles
+      it is given. Rotating its key keeps the old key valid for 24 hours; ending that overlap or disabling the client
+      stops its tokens at their next request.
   - name: Saved views
     description: >
       A name and a filter spec for one entity type, never materialized rows. Running a saved view means calling
@@ -5194,6 +5200,265 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/oauth/token:
+    post:
+      operationId: issueServiceToken
+      tags: [Service clients]
+      summary: Get an access token for a service client
+      description: >
+        The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2, PADR-092). The
+        client signs a JWT with its own private key: `iss` and `sub` are its `client_id`, `aud` is this endpoint's
+        configured URL, `exp` is at most 5 minutes after `iat`, algorithm ES256, EdDSA or RS256 (2048 bits or more). The
+        answer is a 15-minute access token for the client's own tenant; it names no permission (the client's grants
+        decide, at each request). After a key rotation the previous key also works until its 24-hour overlap ends.
+        An unknown, malformed, disabled or keyless client, another tenant's client and a bad assertion all answer the
+        same 401 `invalid_client`. Credentials in the query string answer 400 `credentials_in_query`. Rate-limited per
+        source and per client (429). Every answer is `Cache-Control: no-store`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/ServiceTokenRequest' }
+      responses:
+        '200':
+          description: The access token.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceToken' }
+        '400': { $ref: '#/components/responses/TokenProblem' }
+        '401': { $ref: '#/components/responses/TokenProblem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients:
+    get:
+      operationId: listServiceClients
+      tags: [Service clients]
+      summary: List the tenant's service clients
+      description: >
+        Needs `service_clients.manage` and a signed-in staff member (a service client is refused 403). Newest first, at
+        most 500. Thumbprints only, never a key.
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClientList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createServiceClient
+      tags: [Service clients]
+      summary: Register a service client with its public key
+      description: >
+        Needs `service_clients.manage`, a signed-in staff member and a second-factor verification on this session within
+        the last 10 minutes (403 `second_factor_required`). The client makes its own key pair and sends only the public
+        JWK (EC P-256, Ed25519 or RSA of 2048 bits or more); a JWK with any private member (`d`, `p`, `q`, `dp`, `dq`,
+        `qi`, `k`) or an unusable key answers 400 `invalid_jwk` and is never stored. The owner is an active staff
+        Membership of this tenant (400 otherwise). Audited as `service_client.created`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceClientCreate' }
+      responses:
+        '201':
+          description: The client. The `ETag` header is its version; send it back as `If-Match` on a change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClient' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}:
+    get:
+      operationId: getServiceClient
+      tags: [Service clients]
+      summary: One service client
+      description: >
+        Needs `service_clients.manage` and a signed-in staff member. Another tenant's client, an unknown and a malformed
+        id all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The client.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClient' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}/rotate-key:
+    post:
+      operationId: rotateServiceClientKey
+      tags: [Service clients]
+      summary: Register a new key for a service client
+      description: >
+        Needs `service_clients.manage`, a signed-in staff member, a second-factor verification on this session within
+        the last 10 minutes and `If-Match` (428 without, 412 `precondition_failed` when stale). The new key works at once;
+        the replaced key keeps working for 24 hours, then never again (tokens it obtained stop at their next request).
+        While a previous key is still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A
+        private or unusable key answers 400 `invalid_jwk`; a disabled client 400 (errors[] code `client_disabled`).
+        Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as
+        `service_client.key_rotated`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The client's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceClientKey' }
+      responses:
+        '200':
+          description: The client after the rotation.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClient' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}/previous-key/revoke:
+    post:
+      operationId: endServiceClientKeyOverlap
+      tags: [Service clients]
+      summary: End a key overlap now
+      description: >
+        The path for a compromised old key. Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no
+        second factor (removing access must be quick). The previous key stops at once, also for tokens it already
+        obtained (at their next request). With no previous key the client is answered unchanged. Another tenant's
+        client, an unknown and a malformed id all answer the same 404. Audited as `service_client.overlap_ended`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The client's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The client after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClient' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}/disable:
+    post:
+      operationId: disableServiceClient
+      tags: [Service clients]
+      summary: Disable a service client
+      description: >
+        One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a
+        signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no
+        new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a
+        malformed id all answer the same 404. Audited as `service_client.disabled`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The client's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The client after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClient' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/service-clients/{id}/grants:
+    get:
+      operationId: listServiceClientGrants
+      tags: [Service clients]
+      summary: The role assignments of a service client
+      description: >
+        Needs `service_clients.manage` and a signed-in staff member. Grants are changed through the role-assignment
+        routes. Another tenant's client, an unknown and a malformed id all answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The client's role assignments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceClientGrantList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -9509,6 +9774,15 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    TokenProblem:
+      description: Problem details (RFC 9457) with the RFC 6749 section 5.2 `error` member, for the token endpoint
+      headers:
+        X-Correlation-Id:
+          description: Identifier to quote when reporting a problem.
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/TokenProblem' }
     Problem:
       description: Problem details (RFC 9457)
       headers:
@@ -9802,6 +10076,85 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/OperatorAccessLocation' } }
+    ServiceTokenRequest:
+      type: object
+      required: [grant_type, client_id, client_assertion_type, client_assertion]
+      properties:
+        grant_type: { type: string, const: client_credentials }
+        client_id: { type: string, description: 'The client id, `sc1.<tenant>.<random>`.' }
+        client_assertion_type: { type: string, const: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer' }
+        client_assertion: { type: string, description: 'The JWT the client signed with its own private key.' }
+    ServiceToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      additionalProperties: false
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: 'Seconds (900).' }
+    ServiceClient:
+      type: object
+      required: [id, client_id, name, purpose, owner_membership_id, status, auth_method, public_key_thumbprint, previous_key_thumbprint, previous_key_expires_at, key_rotated_at, created_at, disabled_at, etag]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, description: '`sc1.<tenant>.<random>`: what the client sends at the token endpoint.' }
+        name: { type: [string, 'null'], description: 'Null only for a client registered before names existed.' }
+        purpose: { type: [string, 'null'] }
+        owner_membership_id: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [active, disabled] }
+        auth_method: { type: string, enum: [private_key_jwt] }
+        public_key_thumbprint: { type: [string, 'null'], description: 'RFC 7638 thumbprint of the current key; null = no key (no token).' }
+        previous_key_thumbprint: { type: [string, 'null'] }
+        previous_key_expires_at: { type: [string, 'null'], format: date-time }
+        key_rotated_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        disabled_at: { type: [string, 'null'], format: date-time }
+        etag: { type: string, description: 'The ETag value (also in the ETag header).' }
+    ServiceClientList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ServiceClient' } }
+    PublicJwk:
+      type: object
+      description: >
+        A public JSON Web Key (RFC 7517): EC P-256, OKP Ed25519 or RSA of 2048 bits or more. Private members are refused.
+      required: [kty]
+      properties:
+        kty: { type: string, enum: [EC, OKP, RSA] }
+    ServiceClientCreate:
+      type: object
+      required: [name, purpose, owner_membership_id, public_jwk]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        purpose: { type: string, minLength: 1, maxLength: 500 }
+        owner_membership_id: { type: string, format: uuid }
+        public_jwk: { $ref: '#/components/schemas/PublicJwk' }
+    ServiceClientKey:
+      type: object
+      required: [public_jwk]
+      additionalProperties: false
+      properties:
+        public_jwk: { $ref: '#/components/schemas/PublicJwk' }
+    ServiceClientGrant:
+      type: object
+      required: [role_id, role_name, scope_type, location_id, expires_at]
+      additionalProperties: false
+      properties:
+        role_id: { type: string, format: uuid }
+        role_name: { type: string }
+        scope_type: { type: string, enum: [tenant, location, treating_doctor] }
+        location_id: { type: [string, 'null'], format: uuid }
+        expires_at: { type: [string, 'null'], format: date-time }
+    ServiceClientGrantList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ServiceClientGrant' } }
     TotpEnrollment:
       type: object
       required: [id, expires_at]
@@ -9965,6 +10318,9 @@ components:
             - preview_stale
             - parameter_change_in_progress
             - inactivity_target_missing
+            - invalid_client
+            - key_overlap_active
+            - invalid_jwk
             - precondition_failed
             - precondition_required
             - slot_conflict
@@ -9985,6 +10341,26 @@ components:
         errors:
           type: array
           description: Field errors, by field name only (never values).
+          items:
+            type: object
+            required: [field, code]
+            additionalProperties: false
+            properties:
+              field: { type: string }
+              code: { type: string }
+    TokenProblem:
+      type: object
+      description: A Problem of the token endpoint, with the OAuth `error` member so a standard OAuth client can read it.
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: 'about:blank' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'A code of Problem.code, such as invalid_client.' }
+        error: { type: string, description: 'RFC 6749 section 5.2: invalid_client, invalid_request or unsupported_grant_type.' }
+        errors:
+          type: array
           items:
             type: object
             required: [field, code]

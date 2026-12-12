@@ -2486,6 +2486,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get an access token for a service client
+         * @description The client-credentials grant (RFC 6749 section 4.4) with a signed assertion (RFC 7523 section 2.2, PADR-092). The client signs a JWT with its own private key: `iss` and `sub` are its `client_id`, `aud` is this endpoint's configured URL, `exp` is at most 5 minutes after `iat`, algorithm ES256, EdDSA or RS256 (2048 bits or more). The answer is a 15-minute access token for the client's own tenant; it names no permission (the client's grants decide, at each request). After a key rotation the previous key also works until its 24-hour overlap ends. An unknown, malformed, disabled or keyless client, another tenant's client and a bad assertion all answer the same 401 `invalid_client`. Credentials in the query string answer 400 `credentials_in_query`. Rate-limited per source and per client (429). Every answer is `Cache-Control: no-store`.
+         */
+        post: operations["issueServiceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tenant's service clients
+         * @description Needs `service_clients.manage` and a signed-in staff member (a service client is refused 403). Newest first, at most 500. Thumbprints only, never a key.
+         */
+        get: operations["listServiceClients"];
+        put?: never;
+        /**
+         * Register a service client with its public key
+         * @description Needs `service_clients.manage`, a signed-in staff member and a second-factor verification on this session within the last 10 minutes (403 `second_factor_required`). The client makes its own key pair and sends only the public JWK (EC P-256, Ed25519 or RSA of 2048 bits or more); a JWK with any private member (`d`, `p`, `q`, `dp`, `dq`, `qi`, `k`) or an unusable key answers 400 `invalid_jwk` and is never stored. The owner is an active staff Membership of this tenant (400 otherwise). Audited as `service_client.created`.
+         */
+        post: operations["createServiceClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One service client
+         * @description Needs `service_clients.manage` and a signed-in staff member. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["getServiceClient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}/rotate-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register a new key for a service client
+         * @description Needs `service_clients.manage`, a signed-in staff member, a second-factor verification on this session within the last 10 minutes and `If-Match` (428 without, 412 `precondition_failed` when stale). The new key works at once; the replaced key keeps working for 24 hours, then never again (tokens it obtained stop at their next request). While a previous key is still valid another rotation answers 409 `key_overlap_active` (end the overlap first). A private or unusable key answers 400 `invalid_jwk`; a disabled client 400 (errors[] code `client_disabled`). Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.key_rotated`.
+         */
+        post: operations["rotateServiceClientKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}/previous-key/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a key overlap now
+         * @description The path for a compromised old key. Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor (removing access must be quick). The previous key stops at once, also for tokens it already obtained (at their next request). With no previous key the client is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.overlap_ended`.
+         */
+        post: operations["endServiceClientKeyOverlap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable a service client
+         * @description One way: there is no route that enables a client again (create a new one). Needs `service_clients.manage`, a signed-in staff member and `If-Match`; no second factor. Its tokens stop at their next request and it gets no new one. A client that is already disabled is answered unchanged. Another tenant's client, an unknown and a malformed id all answer the same 404. Audited as `service_client.disabled`.
+         */
+        post: operations["disableServiceClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-clients/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The role assignments of a service client
+         * @description Needs `service_clients.manage` and a signed-in staff member. Grants are changed through the role-assignment routes. Another tenant's client, an unknown and a malformed id all answer the same 404.
+         */
+        get: operations["listServiceClientGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -4907,6 +5051,83 @@ export interface components {
         OperatorAccessLocationList: {
             data: components["schemas"]["OperatorAccessLocation"][];
         };
+        ServiceTokenRequest: {
+            /** @constant */
+            grant_type: "client_credentials";
+            /** @description The client id, `sc1.<tenant>.<random>`. */
+            client_id: string;
+            /** @constant */
+            client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            /** @description The JWT the client signed with its own private key. */
+            client_assertion: string;
+        };
+        ServiceToken: {
+            access_token: string;
+            /** @constant */
+            token_type: "Bearer";
+            /** @description Seconds (900). */
+            expires_in: number;
+        };
+        ServiceClient: {
+            /** Format: uuid */
+            id: string;
+            /** @description `sc1.<tenant>.<random>`: what the client sends at the token endpoint. */
+            client_id: string;
+            /** @description Null only for a client registered before names existed. */
+            name: string | null;
+            purpose: string | null;
+            /** Format: uuid */
+            owner_membership_id: string | null;
+            /** @enum {string} */
+            status: "active" | "disabled";
+            /** @enum {string} */
+            auth_method: "private_key_jwt";
+            /** @description RFC 7638 thumbprint of the current key; null = no key (no token). */
+            public_key_thumbprint: string | null;
+            previous_key_thumbprint: string | null;
+            /** Format: date-time */
+            previous_key_expires_at: string | null;
+            /** Format: date-time */
+            key_rotated_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            disabled_at: string | null;
+            /** @description The ETag value (also in the ETag header). */
+            etag: string;
+        };
+        ServiceClientList: {
+            data: components["schemas"]["ServiceClient"][];
+        };
+        /** @description A public JSON Web Key (RFC 7517): EC P-256, OKP Ed25519 or RSA of 2048 bits or more. Private members are refused. */
+        PublicJwk: {
+            /** @enum {string} */
+            kty: "EC" | "OKP" | "RSA";
+        };
+        ServiceClientCreate: {
+            name: string;
+            purpose: string;
+            /** Format: uuid */
+            owner_membership_id: string;
+            public_jwk: components["schemas"]["PublicJwk"];
+        };
+        ServiceClientKey: {
+            public_jwk: components["schemas"]["PublicJwk"];
+        };
+        ServiceClientGrant: {
+            /** Format: uuid */
+            role_id: string;
+            role_name: string;
+            /** @enum {string} */
+            scope_type: "tenant" | "location" | "treating_doctor";
+            /** Format: uuid */
+            location_id: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
+        };
+        ServiceClientGrantList: {
+            data: components["schemas"]["ServiceClientGrant"][];
+        };
         TotpEnrollment: {
             /** Format: uuid */
             id: string;
@@ -5005,6 +5226,21 @@ export interface components {
              */
             merged_into?: string;
             /** @description Field errors, by field name only (never values). */
+            errors?: {
+                field: string;
+                code: string;
+            }[];
+        };
+        /** @description A Problem of the token endpoint, with the OAuth `error` member so a standard OAuth client can read it. */
+        TokenProblem: {
+            /** @constant */
+            type: "about:blank";
+            title: string;
+            status: number;
+            /** @description A code of Problem.code, such as invalid_client. */
+            code: string;
+            /** @description RFC 6749 section 5.2: invalid_client, invalid_request or unsupported_grant_type. */
+            error?: string;
             errors?: {
                 field: string;
                 code: string;
@@ -7264,6 +7500,17 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Problem details (RFC 9457) with the RFC 6749 section 5.2 `error` member, for the token endpoint */
+        TokenProblem: {
+            headers: {
+                /** @description Identifier to quote when reporting a problem. */
+                "X-Correlation-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["TokenProblem"];
             };
         };
         /** @description Problem details (RFC 9457) */
@@ -12729,6 +12976,274 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    issueServiceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["ServiceTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The access token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceToken"];
+                };
+            };
+            400: components["responses"]["TokenProblem"];
+            401: components["responses"]["TokenProblem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listServiceClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClientList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createServiceClient: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceClientCreate"];
+            };
+        };
+        responses: {
+            /** @description The client. The `ETag` header is its version; send it back as `If-Match` on a change. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClient"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getServiceClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClient"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    rotateServiceClientKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The client's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceClientKey"];
+            };
+        };
+        responses: {
+            /** @description The client after the rotation. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClient"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    endServiceClientKeyOverlap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The client's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClient"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    disableServiceClient: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The client's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClient"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listServiceClientGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client's role assignments. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceClientGrantList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

@@ -65,6 +65,13 @@ export const PROBLEMS = {
     status: 409,
     title: 'The operator is staff of this tenant or already has access that has not ended',
   },
+  // M10-05 (PADR-092): the token endpoint's one refusal of a client (RFC 6749 section 5.2 `invalid_client`)
+  invalid_client: { status: 401, title: 'Client authentication failed' },
+  key_overlap_active: {
+    status: 409,
+    title: 'The previous key is still valid; end the overlap before registering another key',
+  },
+  invalid_jwk: { status: 400, title: 'The key is not a usable public key' },
   precondition_failed: { status: 412, title: 'The record changed since you read it' },
   precondition_required: { status: 428, title: 'If-Match header required' },
   request_in_progress: { status: 409, title: 'A request with this Idempotency-Key is still running' },
@@ -88,13 +95,15 @@ export interface ProblemBody {
   errors?: { field: string; code: string }[];
   /** record_merged only: the surviving record's id */
   merged_into?: string;
+  /** the token endpoint only: the RFC 6749 section 5.2 error code, so a standard OAuth client can read the refusal */
+  error?: string;
 }
 
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
 export function problemBody(
   code: ProblemCode,
-  extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'>,
+  extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'>,
 ): ProblemBody {
   const { status, title } = PROBLEMS[code];
   return { type: 'about:blank', title, status, code, ...extra };
@@ -103,12 +112,12 @@ export function problemBody(
 /** Thrown inside a handler or the pipeline; the one error handler turns it into a response. */
 export class ProblemError extends Error {
   readonly code: ProblemCode;
-  readonly extra: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'> | undefined;
+  readonly extra: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'> | undefined;
   /** seconds for the Retry-After header (429 and 409 request_in_progress) */
   readonly retryAfterSeconds: number | undefined;
   constructor(
     code: ProblemCode,
-    extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into'>,
+    extra?: Pick<ProblemBody, 'detail' | 'errors' | 'merged_into' | 'error'>,
     retryAfterSeconds?: number,
   ) {
     super(code);

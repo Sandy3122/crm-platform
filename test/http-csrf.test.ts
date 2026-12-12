@@ -209,8 +209,10 @@ function writeRoutes(tree: string): [string, string][] {
 }
 
 describe('every cookie write needs the token', () => {
-  // the only writes that take no session; they are guarded by requireJson instead
-  const UNAUTHENTICATED = new Set(['POST /v1/auth/code', 'POST /v1/auth/session']);
+  // the only writes that take no session; the sign-in routes are guarded by requireJson instead. The token endpoint
+  // (M10-05) is machine to machine: it reads a signed assertion from the form body and never a cookie, so a CSRF check
+  // there would protect nothing
+  const UNAUTHENTICATED = new Set(['POST /v1/auth/code', 'POST /v1/auth/session', 'POST /v1/oauth/token']);
 
   it('walks every registered /v1 write route: a valid cookie without the token is 403 csrf_token_invalid', async () => {
     const { cookie } = await signIn(await newMember(A.tenantId));

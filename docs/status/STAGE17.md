@@ -610,7 +610,43 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     full-suite run hit 2 known template-DB-contention load flakes (`test/task-automation.test.ts`,
     `test/proofs/a1-tenant-isolation.test.ts`) that both passed clean when re-run alone — same family as the
     load flakes already documented elsewhere in this file, not a code regression. Final state: 311 test files,
-    5175 tests, all green, both before and after `db:commit`. Full detail: `docs/build/TASKS-M10.md` M10-04.
+    5175 tests, all green, both before and after `db:commit`. **PR #192 found one real CI-only regression GitHub
+    Actions caught that local runs never did:** `test/support/db.ts`'s `raw()` helper opens a brand-new, never-
+    closed `pg.Client` per call ("for proofs only" — a handful per file by design); wiring the new fresh-factor
+    stamping helper into ~25 call sites inside `test/operator-access.test.ts`'s shared `act()` helper opened
+    50-100+ such connections per file, exhausting CI's `max_connections` under parallelism (14 identical test
+    failures, `error: sorry, too many clients already`, reproduced twice). Fixed by caching one `postgres` client
+    per `TestDb` in `test/support/second-factor.ts` instead of opening a new one per call. All CI checks green
+    after the fix; merged into `main` 2026-12-13; branch retired. Full detail: `docs/build/TASKS-M10.md` M10-04.
+
+51. **PADR-092 accepted 2026-12-13 (M10-05 planning).** M10-05's task text assumed service clients authenticate
+    with a rotatable shared secret; the code has none (`src/platform/http/identity.ts` verifies signed JWTs from
+    one issuer key; `iam.service_client` has no credential column at all). PADR-092 resolves this by completing
+    the signed-assertion mechanism PADR-044/PADR-071 item 7 already accepted but never wired into production: a
+    `POST /v1/oauth/token` client-credentials endpoint (RFC 6749 §4.4 + RFC 7523 `private_key_jwt`), a new
+    platform signing key, a 24-hour key-rotation overlap, step-up (fresh second factor) for create/rotate, and a
+    migration adding name/purpose/owner/key columns to `iam.service_client`. Amends PADR-071 Decisions 4 and 7
+    and its Classification. Drafted by `decision-recorder` as PROPOSED (its standing rule: it never self-marks
+    Accepted); accepted by this session under the owner's direct 2026-12-13 instruction, "Please don't stop for
+    any kind of approvals for M10" — the same authority basis PADR-091 was accepted under on 2026-12-12. Full
+    text: `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §26; task scope updated in `docs/build/TASKS-M10.md`
+    M10-05.
+
+52. **M10-05 done 2026-12-13 (`/orchestrate`, branch `m10-05-service-client-admin`).** Built PADR-092's
+    signed-assertion mechanism: `POST /v1/oauth/token` (RFC 6749 §4.4 + RFC 7523 `private_key_jwt`), admin
+    routes for create/rotate/end-overlap/disable/grants with `service_clients.manage`, migration 000059 (name,
+    purpose, owner, public/previous key columns on `iam.service_client`), the platform signing key wired into
+    production for the first time (`bearer` was previously unwired — every bearer call was 401). All 4
+    acceptance criteria met with passing tests (34/34 admin, 11/11 lifecycle, 39/39 jwt, 28/28 token, 9/9
+    migration). migration-reviewer: COMMIT AFTER FIXES, fixes applied, 000059 committed. isolation-auditor:
+    SAFE TO MERGE, 5 low follow-ups (more timing variance than PADR-092's one accepted gap, no token-endpoint
+    IP allow-list, bearer verifier could require more claims, a known client_id can exhaust its own rate-limit
+    bucket, isolation tests live in `test/http-*` rather than a `test/proofs/` file) — none blocking. Ripple
+    fixes to 2 existing-test groups: 4 files pinning the Problem-code count (61→64) and
+    `src/platform/config/api-production.test.ts`'s own "valid production config" fixture (needed the new
+    required service-token settings). Full suite: 317 files / 5302 tests green after the migration commit.
+    Owner note: the real AWS Secrets Manager secret for the signing key is NOT created by this task — it is the
+    owner's go-live action. Full detail: `docs/build/TASKS-M10.md` M10-05.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first

@@ -239,6 +239,19 @@ export class RateLimiter {
     ]);
   }
 
+  /**
+   * One request to the token endpoint (M10-05, PADR-022), before any database or signature work. The source's bucket is
+   * spent FIRST and on its own, so every attempt from one source counts, even one a client bucket then refuses: a source
+   * trying many client ids is held by the source limit. Then the client's own bucket (a client id of the sc1 shape only,
+   * so attacker-chosen junk cannot add keys beyond the source's own). Source: the pre-auth limit, keyed by `sourceKey`;
+   * client: its partner share.
+   */
+  tokenEndpoint(source: string, clientId: string | null): void {
+    this.#take([[`token-src:${sourceKey(source)}`, this.#cfg.preAuthPerMinute]]);
+    if (clientId !== null)
+      this.#take([[`token-client:${clientId}`, this.#cfg.partnerPerMinute * this.#cfg.clientShare]]);
+  }
+
   /** A signed-in staff user: the tenant's reserved UI bucket. */
   ui(tenantId: string): void {
     this.#take([[`ui:${tenantId}`, this.#cfg.uiPerMinute]]);

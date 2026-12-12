@@ -228,11 +228,11 @@ Unchanged and still binding: PADR-019 (tenant from session), PADR-023, PADR-040,
    - Mail goes through the one mail helper via SES in ap-south-1. Content is a code and the product name only, with no patient or tenant data. SES event destinations that log recipients stay off.
    - Audit events (code requested, verified, failed, locked, session created) carry the identity ID and a reason code, never e-mail, code or IP.
 3. **Session and device controls (Build for launch).** Overall 24 h and inactivity 1 h (PADR-039, unchanged). Front desk: lock screen after 1-2 minutes, one-tap lock-and-switch, and unlock by a device-bound PIN plus the valid session. The PIN is stored hashed per device and attempt-limited. A new device gets an e-mail notice to the member. There is no "remember me" beyond 24 h: a trusted-device cookie may skip the code only inside the 24 h window.
-4. **Step-up for high-risk actions (Build for launch).** Export, role or Membership changes, service-client or key creation, break-glass and platform-operator support access require a fresh code within the last 10 minutes. This does not make the sign-in two-factor. It limits the use of a stolen open session.
+4. **Step-up for high-risk actions (Build for launch).** Export, role or Membership changes, service-client or key creation, break-glass and platform-operator support access require a fresh code within the last 10 minutes. This does not make the sign-in two-factor. It limits the use of a stolen open session. Creating a service client and registering a new key for one need a fresh second factor (TOTP now, passkey later) within the last 10 minutes (PADR-092). Disabling a client and ending a key overlap need no step-up.
 5. **Passkey and authenticator-app seam (Design the seam now).** A platform credential table with `kind` (`email_otp`, `passkey`, `totp`) and the `methods` field in `VerifiedIdentity`. A tenant setting `sign_in.required_methods` (tenant configuration, bounded by platform minimums) lets a tenant require more. Building passkeys later uses a maintained WebAuthn library; no assurance claim is made until then.
 6. **Launch exception (recorded setting, not a legal analysis).** The health-vertical default "MFA required for every staff user" stays in the vertical template. The first tenant is provisioned with `sign_in.required_methods = [email_otp]` by owner decision, recorded in that tenant's configuration history with this PADR as the reason. Recommended (owner question): require a passkey or authenticator app for tenant admins and platform-operator support access at launch. The exception expires when a stronger method ships or when the owner chooses.
 7. **Machine identities.**
-   - Service clients (PADR-044): Build for launch behind the same seam. Client credentials, signed assertion preferred or hashed secret, 15-minute tokens signed by a platform key (`jose`; keys per PADR-041), one tenant and one client per token, identity only. `iam.service_client` already exists.
+   - Service clients (PADR-044): Build for launch behind the same seam. Client credentials; at launch the client authenticates only by signed assertion (`private_key_jwt`, RFC 7523) against its registered public key, and a hashed secret is Design the seam now (PADR-092); 15-minute tokens signed by a platform key (`jose`; keys per PADR-041), one tenant and one client per token, identity only. Registering a new key keeps the previous key valid for 24 hours (PADR-092). `iam.service_client` already exists.
    - Third-party apps (authorization code + PKCE + consent screen): out of launch scope; Design the seam now. Q-040 (which platforms) was never answered, and the first customer's integrations (Unite adapter, hosted form endpoint per PADR-045) need no third-party grant.
    - If the owner prefers, service clients can also leave launch; the public API is then session-only at launch, which conflicts with the PADR-013 launch commitment. I do not recommend it.
 8. **Later Keycloak or OIDC provider.** Added as a second provider. Users are linked by an identity-link record, or imported into Keycloak keeping the existing subject IDs (whether Keycloak's import accepts a chosen user ID is unverified; confirm in that spike). Memberships do not move.
@@ -297,7 +297,7 @@ It meets the owner's launch decision with the smallest custom surface: primitive
 
 ### Classification
 
-- **Build for launch:** the `IdentityProvider` interface; own e-mail one-time-code provider with hashing, expiry, attempt limits, rate limits, enumeration-safe responses; server sessions and audit; device PIN unlock; step-up for high-risk actions; new-device notice; service clients with client credentials.
+- **Build for launch:** the `IdentityProvider` interface; own e-mail one-time-code provider with hashing, expiry, attempt limits, rate limits, enumeration-safe responses; server sessions and audit; device PIN unlock; step-up for high-risk actions; new-device notice; service clients with client credentials (token endpoint, signed assertion, key rotation; PADR-092).
 - **Design the seam now:** passkey and authenticator-app credential kinds; OIDC/Keycloak provider and SSO; third-party apps with PKCE and consent; trusted-device handling beyond 24 h (not planned).
 - **Not needed until measurements justify:** SMS codes; risk scoring or geo-velocity checks; hardware-bound device attestation.
 
@@ -2488,4 +2488,177 @@ SHA-256 TOTP option; hardware-key-only policies.
   steps, done as part of M10-04's build with the standing authorization already in place.
 - Knowledge index and locator: `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` gets a PADR-091 row at the
   next knowledge sync; run `node tools/knowledge/build-index.ts` after this file settles.
+
+## 26. PADR-092 — Service-client credentials: a registered public key, a token endpoint that mints 15-minute tokens, and a 24-hour key-rotation overlap (AMENDMENT)
+
+Status: **ACCEPTED 2026-12-13**, under the owner's direct instruction of 2026-12-13, "Please don't stop for
+any kind of approvals for M10" — the same authority basis PADR-091 was accepted under (the owner's standing
+instruction of 2026-12-12, §25 above). This decision was drafted by `decision-recorder` as PROPOSED, per its
+own standing rule that it never marks a decision Accepted itself; this session applies ACCEPTED on the basis
+of the owner's instruction above, since a decision record is exactly the kind of approval that instruction
+covers. Refines PADR-044 (05c 252-277) and amends PADR-071 Decisions 4 and 7 and its Classification (05f 231,
+235, 300). Reuses PADR-091 point 5's `requireFreshSecondFactor`. Consistent with PADR-041 (05c:189: "clients
+authenticating with signed assertions register a public key"). Under 05f > 05e > Part 2 > 05a–05d it governs
+where it differs.
+
+### Exact text that changes
+- PADR-071 Decision 4 (05f:231): append "Creating a service client and registering a new key for one need a
+  fresh second factor (TOTP now, passkey later) within the last 10 minutes (PADR-092). Disabling a client and
+  ending a key overlap need no step-up."
+- PADR-071 Decision 7, first bullet (05f:235): "Client credentials, signed assertion preferred or hashed
+  secret," becomes "Client credentials; at launch the client authenticates only by signed assertion
+  (`private_key_jwt`, RFC 7523) against its registered public key, and a hashed secret is Design the seam now
+  (PADR-092);". Append "Registering a new key keeps the previous key valid for 24 hours (PADR-092)."
+- PADR-071 Classification (05f:300): "service clients with client credentials" becomes "service clients with
+  client credentials (token endpoint, signed assertion, key rotation; PADR-092)".
+- PADR-044 (snapshot, owner refresh only): 05c:261 reads "at launch signed assertion only (PADR-092)"; 05c:272
+  "key rotation" reads "key rotation with a 24-hour overlap (PADR-092)". Nothing else changes.
+- `docs/build/TASKS-M10.md` lines 58, 86 and 239-248, as applied in this same change.
+- `AGENTS.md` "Next number" becomes **PADR-093**.
+- Unchanged: 15-minute tokens; identity-only tokens; scopes as permissions; disable takes effect at the next
+  request; tenant comes from the credential (PADR-019); third-party PKCE apps stay Design the seam now.
+
+### Decision
+1. **One mechanism: the accepted one.** A service client gets an access token from `POST /v1/oauth/token`
+   using the client credentials grant (RFC 6749 §4.4). It authenticates with
+   `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a JWT signed with its
+   own private key (RFC 7523 §2.2). The assertion must have `iss = sub = client_id` and `aud` = the token
+   endpoint URL. It must have `exp` at most 5 minutes after `iat`, and an allowed algorithm (ES256, EdDSA, RS256
+   with at least 2048 bits). The platform answers with a 15-minute access token signed by a platform key held
+   in the secret store (PADR-041), with a `kid`. The existing `createJoseVerifier`
+   (`src/platform/http/identity.ts`) verifies these tokens against a local JWKS of the current and previous
+   platform public keys. `src/app/compose.ts` wires it as `bearer`; today it passes none, so every bearer
+   request in production gets 401. No shared secret is built.
+2. **Tenant comes from the credential.** New clients get `client_id = sc1.<tenant-uuid>.<random>`, the same
+   shape as the session cookie's `s1.<tenant>.<secret>`. The token endpoint reads the tenant from it, opens
+   `withTenant` and looks up the client. An unknown client, another tenant's client, a bad signature and a
+   disabled client all get the same `invalid_client` answer. The error body follows RFC 9457 and also carries
+   the RFC 6749 §5.2 `error` member, so standard OAuth clients can parse it.
+3. **Credential storage: public key only.** The client makes its own key pair and submits only the public JWK.
+   A JWK with private members (`d`, `p`, `q`, `dp`, `dq`, `qi`, `k`) is refused. The kid is the RFC 7638
+   thumbprint. The server never handles private key material for a client.
+4. **Rotation: 24-hour overlap, then permanent refusal.** Registering a new key moves the current key to
+   `previous_*` with `previous_key_expires_at = now + 24 h` (platform constant, not a tenant setting). While a
+   previous key exists, another rotation gets 409. `POST /v1/service-clients/{id}/previous-key/revoke` ends
+   the overlap at once and is the path for a compromised key. Every access token carries the thumbprint of the
+   client key that obtained it (a credential reference, not a permission). The per-request check in `auth.ts`
+   (`status = 'active'`) also requires that thumbprint to be the current key, or the previous key before its
+   expiry. So ending an overlap or a rotation's expiry stops live tokens at their next request, like disable.
+5. **Disable** sets `status = 'disabled'` and `disabled_at`. It is one-way at launch: a new client is created
+   instead of re-enabling. The existing per-request check already makes it effective at the next request
+   (PADR-044:262). Writes use ETag/If-Match and one change at a time, as in
+   `src/platform/http/routes/members.ts`.
+6. **Step-up.** Create and rotate call `requireFreshSecondFactor` (10 minutes, PADR-091). Disable and ending
+   the overlap do not, because removing access must be quick.
+7. **Grants.** `GET /v1/service-clients/{id}/grants` reads `iam.role_assignment` rows by `service_client_id`
+   (migration 000006); no new storage. Grant edits go through the existing role-assignment command in
+   `src/platform/policy/roles.ts`, which already accepts a service-client target and applies the escalation
+   guard. Role changes keep PADR-071 Decision 4's step-up.
+8. **Permission.** A new platform permission, `service_clients.manage`, in the Tenant admin template.
+9. **Migration (expand only)** on `iam.service_client`: `name` text (1-100) and `purpose` text (1-500);
+   `owner_membership_id` uuid with a composite foreign key `(tenant_id, owner_membership_id)` to
+   `iam.membership`; `auth_method` text, default and check `'private_key_jwt'`; `public_jwk` jsonb and
+   `public_key_thumbprint` text; `previous_public_jwk`, `previous_key_thumbprint`, `previous_key_expires_at`
+   (all null or all set); `key_rotated_at`, and a row version for ETags. The columns are nullable for existing
+   rows; the application requires them on create. A row without a key cannot get a token (fails closed). NOT
+   NULL comes in a later contract step.
+
+Tests (security, always tested): wrong-key assertion refused; old key accepted during the overlap and refused
+after it, at the token endpoint and for an already-issued token at its next request; ending the overlap takes
+effect at once; disabled client refused at its next call; another tenant's client gets the same answer as an
+unknown one; create and rotate refused without a fresh second factor; a JWK with private members refused;
+isolation test for the new columns and routes.
+
+### Five layers
+- **Core platform:** token endpoint, assertion check, platform signing key, per-request status and thumbprint
+  check, table columns.
+- **Reusable platform:** `requireFreshSecondFactor`; JWK validation; the token issuer behind PADR-071's seam.
+- **Tenant configuration:** which clients exist, their name, owner, purpose and grants.
+- **Domain logic:** none. **Vertical module:** none.
+- **Not dynamic on purpose:** overlap length, token and assertion lifetimes, allowed algorithms, `auth_method`.
+
+### Problem/Context
+TASKS-M10 M10-05 assumed a rotatable shared secret. The code has none: `identity.ts` verifies signed JWTs from
+one issuer key, `auth.ts:156-165` checks `status = 'active'`, and the table (000001:124-134) has no name,
+owner, purpose or credential. No token endpoint exists, and production wires no bearer verifier. PADR-044
+requires a name, an owner and a purpose, prefers signed assertions, and leaves the rotation behaviour open.
+PADR-071 Decision 4 requires step-up for service-client and key creation. Owner decision 4 in TASKS-M10 says
+"no new authentication mechanism".
+
+### Alternatives (strongest case for each)
+- **A. Hashed client secret (`client_secret_basic`).** Every integration tool supports it, and it is the
+  simplest for partners. Not chosen for launch: RFC 9700 §2.5 recommends asymmetric client authentication, and
+  a bearer secret is replayable wherever it leaks. Kept open by the `auth_method` column.
+- **B. The client's self-signed JWT used directly as the bearer, with `identity.ts` changed to look up keys
+  per client.** Least code, and no platform signing key. Rejected: it contradicts PADR-044/071 item 7 (client
+  credentials grant, platform-signed tokens), so it would be the actual "new mechanism". Integrators would
+  have to change when an OIDC or Keycloak issuer arrives. Token lifetime would be the client's choice. The
+  tenant would be read from an unverified token before the key lookup.
+- **C. Immediate invalidation on rotation.** Simplest, and closes a compromise at once. Not the default,
+  because a planned rotation would break the integration until it redeploys. Ending the overlap and disable
+  cover the compromise case.
+- **D. Many active keys or a client `jwks_uri`.** Zero-downtime rotation managed by the client. Not needed
+  until a partner needs it; `jwks_uri` adds outbound fetches (SSRF risk).
+- **E. Overlap length as a tenant setting.** Lets a tenant choose. Rejected: it is a security constant
+  (five-layer rule).
+- **F. Owner as a free-text e-mail.** No join needed. Rejected: it copies personal data and goes stale; a
+  Membership reference keeps one source of truth.
+
+### Reason
+It builds exactly the mechanism PADR-044 and PADR-071 already accepted, reuses the verifier and the
+second-factor check, and gives rotation and revocation the same "next request" behaviour as disable.
+
+### Trade-offs
+Partners must sign JWTs, which some low-code tools cannot do (the hashed secret is the later answer). M10-05
+grows by a token endpoint and platform-key handling. There is one extra column comparison per request.
+
+### Risks
+- Captured assertions can be replayed within their 5-minute life, because `jti` is not tracked (RFC 7523 §3
+  makes this a MAY). Accepted with the short lifetime and TLS; trigger to revisit below.
+- Platform signing key leak would let someone mint tokens for any tenant. Mitigated: secret store with logged
+  use (PADR-041), rotation with `kid`, and the per-request client and key checks still apply.
+- An admin cannot create clients before enrolling TOTP. Fails closed; the enrolment screen comes with M10-04.
+- Token-endpoint brute force. Covered by per-client and per-source limits (PADR-022).
+- New Problem codes trip the GitHub oasdiff gate; an owner-approved ignore line is needed.
+
+### Operational Impact
+- One new PADR-041 secret (platform token key) and its rotation runbook, with an overlap of at least 15
+  minutes.
+- Issuer and audience in configuration.
+- One expand-only migration (migration-reviewer, then the owner's `db:commit`).
+- Test harness tokens gain the thumbprint claim.
+- Admin runbook entry: "client key compromised": end the overlap or disable.
+- No work kind, no AWS change beyond the secret.
+
+### Security/Scalability Impact
+Isolation unchanged: the tenant comes from the client ID or the token, all reads run under `withTenant`, and
+another tenant's client looks unknown. There is no private key material on the server for clients. Cost per
+request is unchanged apart from one extra comparison on the row already read.
+
+### Future Migration Path
+1. Hashed secret as a second `auth_method` if a launch partner cannot sign.
+2. `jti` tracking when token-endpoint volume or a partner's risk justifies it.
+3. Client `jwks_uri` or multiple keys.
+4. Sender-constrained tokens or mTLS (PADR-044).
+5. An OIDC or Keycloak issuer takes over minting behind the same verifier; partners keep the same flow.
+
+### Sources (read 2026-12-13)
+- RFC 7523 §2.2 and §3 (rfc-editor.org/rfc/rfc7523.html): `client_assertion_type` value; `iss`, `sub`, `aud`,
+  `exp` required; `jti` replay tracking is a MAY.
+- RFC 9700 §2.5, January 2025 (rfc-editor.org/rfc/rfc9700.html): asymmetric client authentication RECOMMENDED;
+  read the first 100,000 characters only.
+- RFC 6749 §4.4 and §5.2, and RFC 7638: established standards, not re-fetched.
+- jose: repository pins 6.2.12; npm registry latest is 6.3.1 (read 2026-12-13). That `importJWK`,
+  `createLocalJWKSet` and `calculateJwkThumbprint` exist in 6.2.12 is unverified; confirm at build.
+- That some cloud providers accept self-signed service-account JWTs (Alternative B): unverified.
+- Repository: 05c 189, 252-277; 05f 231, 235, 300, §25 (PADR-091); TASKS-M10.md 46-48, 58, 86, 239-248;
+  `src/platform/http/identity.ts` 1-50; `src/platform/http/auth.ts` 113-165, 212-215; `src/app/compose.ts`
+  367; `test/support/api.ts` 82-88; migrations 000001:123-134 and 000006:19, 46-63;
+  `src/platform/policy/roles.ts`; `src/platform/identity/second-factor.ts` 117.
+
+### Classification
+- **Build for launch:** token endpoint, signed assertion, platform signing key and wiring, key columns,
+  24-hour overlap, end-overlap and disable actions, step-up, grants read view, `service_clients.manage`.
+- **Design the seam now:** hashed-secret `auth_method`; contract step to NOT NULL.
+- **Not needed until measurements justify:** `jti` replay store; multiple keys or `jwks_uri`; mTLS.
 

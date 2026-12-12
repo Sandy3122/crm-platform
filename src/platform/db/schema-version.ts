@@ -23,7 +23,9 @@
 // iam.operator_access_request.requested_location, which schema 56 does not have (42P01 / 42703).
 // M10-04: both move to 58. The operator-approval gate reads iam.session.second_factor_verified_at and
 // iam.identity_credential (PADR-091), which schema 57 does not have, so this build would fail (42703 / 42P01) on 57.
-export const SUPPORTED_SCHEMA = { min: 58, latest: 58 } as const;
+// M10-05: both move to 59. The bearer check and the token endpoint read iam.service_client's key columns (PADR-092),
+// which schema 58 does not have, so this build would fail (42703) on 58.
+export const SUPPORTED_SCHEMA = { min: 59, latest: 59 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

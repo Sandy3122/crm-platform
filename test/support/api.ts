@@ -1,6 +1,6 @@
 // Helpers for API tests: a running server, sessions, service clients and signed bearer tokens.
 import { randomBytes } from 'node:crypto';
-import { generateKeyPair, SignJWT } from 'jose';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import type { Database } from '../../src/platform/db/index.ts';
@@ -16,6 +16,13 @@ import type { PermissionCatalogue } from '../../src/platform/policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../../src/platform/reporting/index.ts';
 import type { MembershipRemovedNotice } from '../../src/platform/runtime/index.ts';
 import type { WorkRegistry } from '../../src/platform/work/index.ts';
+import {
+  keyOfClient,
+  makeKey,
+  rememberClientKey,
+  THUMBPRINT_CLAIM,
+  TOKEN_ENDPOINT_URL,
+} from './service-client-keys.ts';
 import { recordLog } from './telemetry-capture.ts';
 
 export const AUDIENCE = 'crm-api';
@@ -40,6 +47,11 @@ export interface ApiHarness {
     issuer?: string;
     audience?: string;
     ttlSeconds?: number;
+    /**
+     * M10-05 (PADR-092): the key thumbprint claim every bearer token now carries. Default: the thumbprint of the key
+     * makeServiceClient() registered for this client; `null` leaves the claim out (the token must then be refused).
+     */
+    thumbprint?: string | null;
   }): Promise<string>;
   stop(): Promise<void>;
 }
@@ -79,7 +91,8 @@ export async function startApi(
   clock = new TestClock(),
   opts: StartOptions = {},
 ): Promise<ApiHarness> {
-  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const { publicKey, privateKey } = await generateKeyPair('ES256', { extractable: true });
+  const signingKey = await exportJWK(privateKey);
   const bearer = createJoseVerifier({
     issuer: ISSUER,
     audience: AUDIENCE,
@@ -111,6 +124,15 @@ export async function startApi(
     log,
     clock,
     bearer,
+    // M10-05: the token endpoint signs with the same key the bearer verifier above trusts (the config shape is described
+    // at the top of service-client-keys.ts); the endpoint URL is deliberately not the listener's address
+    serviceTokens: {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      endpointUrl: TOKEN_ENDPOINT_URL,
+      signingKey,
+      signingKid: 'test-platform-key-1',
+    },
     ...(opts.registry ? { registry: opts.registry } : {}),
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
@@ -126,9 +148,14 @@ export async function startApi(
     server,
     clock,
     base: `http://127.0.0.1:${port}`,
-    async token({ tenantId, clientId, issuer = ISSUER, audience = AUDIENCE, ttlSeconds = 900 }) {
+    async token({ tenantId, clientId, issuer = ISSUER, audience = AUDIENCE, ttlSeconds = 900, thumbprint }) {
       const iat = Math.floor(clock.now().getTime() / 1000);
-      return new SignJWT({ tenant_id: tenantId, client_id: clientId })
+      const claim = thumbprint === undefined ? keyOfClient(clientId)?.thumbprint : (thumbprint ?? undefined);
+      return new SignJWT({
+        tenant_id: tenantId,
+        client_id: clientId,
+        ...(claim ? { [THUMBPRINT_CLAIM]: claim } : {}),
+      })
         .setProtectedHeader({ alg: 'ES256' })
         .setIssuer(issuer)
         .setAudience(audience)
@@ -172,8 +199,20 @@ export async function makeServiceClient(
   permissions: string[] = ['locations.view'],
 ): Promise<void> {
   const id = uuidv7();
+  // M10-05 (PADR-092): a client without a registered key can never be used, so the harness registers one and remembers it
+  // for api.token(); a test that needs a keyless (legacy) row inserts it itself
+  const key = makeKey('ES256');
+  rememberClientKey(clientId, key);
   await db.withTenant(tenantId, async ({ db: tx }) => {
-    await tx.insertInto('iam.service_client').values({ id, client_id: clientId }).execute();
+    await tx
+      .insertInto('iam.service_client')
+      .values({
+        id,
+        client_id: clientId,
+        public_jwk: key.publicJwk,
+        public_key_thumbprint: key.thumbprint,
+      } as never)
+      .execute();
   });
   await grantPermissions(db, tenantId, { kind: 'service_client', id }, permissions);
 }
