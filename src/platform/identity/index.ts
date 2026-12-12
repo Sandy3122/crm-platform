@@ -15,9 +15,10 @@ import {
   randomInt,
   timingSafeEqual,
 } from 'node:crypto';
+import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
-import { uuidv7 } from '../ids.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
 
 export const LOCAL_ISSUER = 'crm-local';
@@ -525,4 +526,135 @@ export async function isMembershipActive(
     row.removed_at === null &&
     (row.expires_at === null || new Date(row.expires_at).getTime() > now.getTime())
   );
+}
+
+// ---------- operator access (M10-02, PADR-023) ----------
+
+/** The default length of an operator's access when the request names none (2 hours). */
+export const OPERATOR_ACCESS_DEFAULT_MINUTES = 120;
+/** The hard cap (8 hours): a longer request is refused, never shortened. The table checks the same bounds. */
+export const OPERATOR_ACCESS_MAX_MINUTES = 480;
+
+const OPERATOR_REASON = /^[a-z][a-z0-9_]{0,63}$/;
+const OPERATOR_TICKET = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** An operator access request with a value the rules refuse (nothing was stored). Codes only, never the value. */
+export class OperatorAccessInputError extends Error {}
+
+/**
+ * The only way to ask for operator access (the ops tool calls it; there is no HTTP route): stores ONE pending request
+ * in the named tenant and writes one audit row by the operator. The tenant's admin decides it later. `requestedMinutes`
+ * defaults to 120; outside 1..480 the request is refused (thrown), not shortened. Reason and ticket are short codes
+ * (they reach the tenant's list and its audit log): never a name, an e-mail address or free text. Opens its own
+ * tenant transaction: call it outside any other.
+ */
+export async function requestOperatorAccess(
+  db: Database,
+  input: {
+    tenantId: string;
+    identityId: string;
+    reasonCode: string;
+    ticketCode: string;
+    requestedMinutes?: number;
+    correlationId?: string;
+  },
+): Promise<{ id: string }> {
+  const minutes = input.requestedMinutes ?? OPERATOR_ACCESS_DEFAULT_MINUTES;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > OPERATOR_ACCESS_MAX_MINUTES)
+    throw new OperatorAccessInputError(`requested minutes must be 1 to ${OPERATOR_ACCESS_MAX_MINUTES}`);
+  if (!isUuid(input.tenantId)) throw new OperatorAccessInputError('tenant must be a uuid');
+  if (!isUuid(input.identityId)) throw new OperatorAccessInputError('identity must be a uuid');
+  if (!OPERATOR_REASON.test(input.reasonCode))
+    throw new OperatorAccessInputError('reason must be a short lower-case code');
+  if (!OPERATOR_TICKET.test(input.ticketCode)) throw new OperatorAccessInputError('ticket must be a short code');
+  return db.withTenant(input.tenantId, async (tx) => {
+    const row = await tx.db
+      .insertInto('iam.operator_access_request')
+      .values({
+        requested_by: input.identityId,
+        reason_code: input.reasonCode,
+        ticket_code: input.ticketCode,
+        requested_minutes: minutes,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await audit(tx, {
+      actorType: 'operator',
+      actorId: input.identityId,
+      action: 'operator_access.requested',
+      entityType: 'operator_access_request',
+      entityId: row.id,
+      correlationId: input.correlationId ?? uuidv7(),
+      data: { reason_code: input.reasonCode, ticket_code: input.ticketCode, requested_minutes: minutes },
+    });
+    return { id: row.id };
+  });
+}
+
+/**
+ * Operator access cannot be given: the identity is staff of this tenant (`staff`), or already has operator access
+ * here that has not ended (`live`).
+ */
+export class OperatorJoinRefused extends Error {
+  constructor(readonly reason: 'staff' | 'live') {
+    super(`operator access refused: ${reason}`);
+  }
+}
+
+/**
+ * Gives the identity a live operator Membership ending at `expiresAt`, inside the caller's tenant transaction (the
+ * approval), holding the Membership's row lock until commit. One Membership per identity and tenant, so:
+ *  - none yet: a new operator Membership;
+ *  - a staff Membership (any status): refused (`staff`), a person is never both;
+ *  - an operator Membership that has ended (expired or removed): the SAME row comes back with the new end date, with
+ *    no roles, and any session it still had is ended (an old cookie must not wake up with the new access);
+ *  - an operator Membership still live: refused (`live`).
+ * An operator's permissions never come from roles (loadGrants gives the fixed Support list), but leftover role rows
+ * are dropped anyway.
+ */
+export async function joinOperator(
+  tx: TenantTx,
+  identityId: string,
+  expiresAt: Date,
+  now: Date,
+): Promise<string> {
+  const find = () =>
+    tx.db
+      .selectFrom('iam.membership')
+      .select(['id', 'kind', 'status', 'removed_at', 'expires_at'])
+      .where('identity_id', '=', identityId)
+      .forUpdate()
+      .executeTakeFirst();
+  let m = await find();
+  if (!m) {
+    const made = await tx.db
+      .insertInto('iam.membership')
+      .values({ identity_id: identityId, kind: 'operator', status: 'active', expires_at: expiresAt })
+      .onConflict((oc) => oc.columns(['tenant_id', 'identity_id']).doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (made) return made.id;
+    m = await find(); // made at the same moment by another request
+    if (!m) throw new Error('membership vanished during insert');
+  }
+  if (m.kind !== 'operator') throw new OperatorJoinRefused('staff');
+  const live =
+    m.status === 'active' &&
+    m.removed_at === null &&
+    m.expires_at !== null &&
+    new Date(m.expires_at).getTime() > now.getTime();
+  if (live) throw new OperatorJoinRefused('live');
+  await tx.db.deleteFrom('iam.role_assignment').where('membership_id', '=', m.id).execute();
+  await tx.db
+    .updateTable('iam.session')
+    .set({ ended_at: now, end_reason: 'revoked' })
+    .where('membership_id', '=', m.id)
+    .where('ended_at', 'is', null)
+    .execute();
+  await tx.db
+    .updateTable('iam.membership')
+    .set({ status: 'active', removed_at: null, expires_at: expiresAt })
+    .where('id', '=', m.id)
+    .execute();
+  return m.id;
 }
