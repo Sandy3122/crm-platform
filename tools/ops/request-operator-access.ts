@@ -3,11 +3,13 @@
 // it in the app (Settings), and approved access ends by itself after the requested minutes.
 //
 //   node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <your operator identity uuid> \
-//     --reason <reason code> --ticket <ticket ref> [--minutes <1..480, default 120>]
+//     --reason <reason code> --ticket <OPS-1234> [--minutes <1..480, default 120>]
 //
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/request-operator-access.ts ...
-// Exactly one tenant per run. Reason and ticket are short codes (letters, digits, . _ : -), never a name, an e-mail
-// address or free text: the tenant sees them in its list and its audit log. More than 480 minutes is refused.
+// Exactly one tenant per run. The reason is a short lower-case code (support_ticket), the ticket a reference like
+// OPS-1234 (capitals, a hyphen, digits): never a name, an e-mail address or free text, as the tenant sees both in its
+// list and its audit log. More than 480 minutes is refused, and so is an identity that is not a platform operator
+// (its issuer must be in CRM_OPERATOR_ISSUERS).
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
@@ -15,7 +17,7 @@ import { OperatorAccessInputError, requestOperatorAccess } from '../../src/platf
 import { uuidv7 } from '../../src/platform/ids.ts';
 
 const USAGE =
-  'usage: node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <operator identity uuid> --reason <code> --ticket <ticket ref> [--minutes <1..480>]';
+  'usage: node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <operator identity uuid> --reason <code> --ticket <OPS-1234> [--minutes <1..480>]';
 
 function fail(message: string): never {
   console.error(message);
@@ -42,7 +44,7 @@ try {
 if (!args.tenant) fail('--tenant is required (one tenant id)');
 if (!args.identity) fail('--identity is required (your operator identity id)');
 if (!args.reason) fail('--reason is required (a short code, for example support_ticket)');
-if (!args.ticket) fail('--ticket is required (the support ticket that asked for this)');
+if (!args.ticket) fail('--ticket is required (the support ticket that asked for this, like OPS-1234)');
 let minutes: number | undefined;
 if (args.minutes !== undefined) {
   if (!/^\d+$/.test(args.minutes)) fail('--minutes must be a whole number of minutes (1 to 480)');

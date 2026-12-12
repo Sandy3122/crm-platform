@@ -183,6 +183,36 @@ export function isProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV === 'production';
 }
 
+/** The synthetic operator sign-in issuer for development and tests (a reserved `.invalid` name, never real). */
+export const DEV_OPERATOR_ISSUER = 'https://ops.example.invalid/realms/support';
+
+/**
+ * M10-02 (PADR-023): the sign-in issuers whose identities are platform operators (CRM_OPERATOR_ISSUERS, comma-separated
+ * https URLs). Only an identity from one of them may ask for operator access, so a staff identity pasted by mistake is
+ * refused (the platform's own e-mail sign-in issuer is not an https URL, so it can never be listed). Unset: nobody in
+ * production (fails closed), the synthetic DEV_OPERATOR_ISSUER in development and test. Read at call time.
+ */
+export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.CRM_OPERATOR_ISSUERS;
+  if (raw === undefined || raw.trim() === '')
+    return env.NODE_ENV === 'development' || env.NODE_ENV === 'test' ? [DEV_OPERATOR_ISSUER] : [];
+  const list = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  for (const issuer of list) {
+    let url: URL | undefined;
+    try {
+      url = new URL(issuer);
+    } catch {
+      url = undefined;
+    }
+    if (url?.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+      throw new Error('CRM_OPERATOR_ISSUERS must be https URLs without credentials, query or fragment');
+  }
+  return list;
+}
+
 /**
  * Settings the API process (not the worker, not a tool) must be given on purpose in production; throws naming the
  * setting, never its value. Called once at API start, after `loadConfig`.

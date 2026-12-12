@@ -17,6 +17,7 @@ import {
 } from 'node:crypto';
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
+import { operatorIssuers } from '../config/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
@@ -536,7 +537,8 @@ export const OPERATOR_ACCESS_DEFAULT_MINUTES = 120;
 export const OPERATOR_ACCESS_MAX_MINUTES = 480;
 
 const OPERATOR_REASON = /^[a-z][a-z0-9_]{0,63}$/;
-const OPERATOR_TICKET = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** a support-ticket reference such as `OPS-1234`: never a bare number (a phone) or free text; the table checks the same */
+const OPERATOR_TICKET = /^[A-Z]{2,10}-[0-9]{1,10}$/;
 
 /** An operator access request with a value the rules refuse (nothing was stored). Codes only, never the value. */
 export class OperatorAccessInputError extends Error {}
@@ -545,8 +547,9 @@ export class OperatorAccessInputError extends Error {}
  * The only way to ask for operator access (the ops tool calls it; there is no HTTP route): stores ONE pending request
  * in the named tenant and writes one audit row by the operator. The tenant's admin decides it later. `requestedMinutes`
  * defaults to 120; outside 1..480 the request is refused (thrown), not shortened. Reason and ticket are short codes
- * (they reach the tenant's list and its audit log): never a name, an e-mail address or free text. Opens its own
- * tenant transaction: call it outside any other.
+ * (they reach the tenant's list and its audit log): never a name, an e-mail address or free text. The identity must
+ * come from a platform operator issuer (`operatorIssuers`, config CRM_OPERATOR_ISSUERS), so a staff identity of any
+ * tenant is refused. Opens its own tenant transaction: call it outside any other.
  */
 export async function requestOperatorAccess(
   db: Database,
@@ -557,6 +560,8 @@ export async function requestOperatorAccess(
     ticketCode: string;
     requestedMinutes?: number;
     correlationId?: string;
+    /** the operator issuers allowed; default: the configured list (`operatorIssuers()`) */
+    operatorIssuers?: readonly string[];
   },
 ): Promise<{ id: string }> {
   const minutes = input.requestedMinutes ?? OPERATOR_ACCESS_DEFAULT_MINUTES;
@@ -567,8 +572,17 @@ export async function requestOperatorAccess(
   if (!OPERATOR_REASON.test(input.reasonCode))
     throw new OperatorAccessInputError('reason must be a short lower-case code');
   if (!OPERATOR_TICKET.test(input.ticketCode))
-    throw new OperatorAccessInputError('ticket must be a short code');
+    throw new OperatorAccessInputError('ticket must look like OPS-1234');
+  const allowed = input.operatorIssuers ?? operatorIssuers();
   return db.withTenant(input.tenantId, async (tx) => {
+    // iam.identity is global (no tenant column): read here so the check and the insert share one transaction
+    const who = await tx.db
+      .selectFrom('iam.identity')
+      .select('issuer')
+      .where('id', '=', input.identityId)
+      .executeTakeFirst();
+    if (!who || !allowed.includes(who.issuer))
+      throw new OperatorAccessInputError('the identity is not a platform operator');
     const row = await tx.db
       .insertInto('iam.operator_access_request')
       .values({
