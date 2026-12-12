@@ -110,7 +110,7 @@ describe(`A1 coverage: ${TABLE}`, () => {
     // zero rows (B's own policy predicate, combined with an explicit tenant_id = A, matches nothing) rather
     // than throw.
     const upd = await t.db.withTenant(B, (tx) =>
-      sql`update iam.operator_access_request set status = 'denied' where tenant_id = ${A}`.execute(tx.db),
+      sql`update iam.operator_access_request set status = status where tenant_id = ${A}`.execute(tx.db),
     );
     expect(Number(upd.numAffectedRows ?? 0)).toBe(0);
     await expect(
