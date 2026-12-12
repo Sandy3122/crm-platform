@@ -55,7 +55,7 @@ assumed from the plan:
 - **M10-04** — Second factor (passkey or TOTP) for tenant admins and for approving operator access (PADR-039).
   `docs/build/TASKS-M1.md:25` already recorded "yes, before go-live, with M9" — this is that commitment, now under
   M10's name.
-- **M10-05** — Service-client admin: create, rotate secret, disable, and view/edit a client's grants
+- **M10-05** — Service-client admin: create, rotate key (PADR-092), disable, and view/edit a client's grants
   (PADR-044). Today a compromised service-client credential has no rotation or disable path — a real gap, not
   cosmetic.
 - **M10-06** — Per-tenant data classification setting ("health data by default" at the tenant level, distinct from
@@ -83,7 +83,8 @@ assumed from the plan:
 3. **DECIDED 2026-12-12 (owner: "go ahead", recommendation taken).** Tenant-to-tenant configuration copy and field
    promotion defer out of M10.
 4. **DECIDED 2026-12-12 (owner: "go ahead", recommendation taken).** Service-client admin scope: admin CRUD +
-   secret rotation + grant viewing only — no new authentication mechanism (M10-05 confirms the existing
+   key rotation (PADR-092: signed assertion, the accepted PADR-044 mechanism, built for the first time; no
+   shared secret) + grant viewing only — no new authentication mechanism (M10-05 confirms the existing
    `auth.ts` check before building, not assumes it).
 
 ## M10-01 Own-words check: RBAC and operator access
@@ -237,15 +238,26 @@ enrolment/challenge UI in `apps/web`.
 Reviewers: isolation-auditor, independent-reviewer, ui-reviewer.
 
 ## M10-05 Service-client admin: create, rotate, disable, grants
-Status: todo · Depends on: M10-01 · Migration: maybe (secret-rotation history) · Decisions: PADR-044
-Steps: confirm first how `src/platform/http/auth.ts` currently authenticates a service-client token (the context-
-scout brief flagged this as unverified); then build create, secret rotation (old secret keeps working for a short
-overlap window or is invalidated immediately — decide and record which), disable, and a read view of a client's
-current grants. No new authentication mechanism.
-- [ ] A rotated secret's old value stops authenticating (or, if an overlap window is chosen, stops after it ends) —
-  test both the refusal and the overlap behavior, whichever is chosen.
+Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092) · Decisions: PADR-044, 071, 091, 092
+Steps (per PADR-092, accepted 2026-12-13 — the task's original "rotate a secret" premise did not match the code,
+which has no shared secret; see PADR-092 for the full resolution): build a `POST /v1/oauth/token` client-credentials
+endpoint (RFC 6749 §4.4) that verifies a `private_key_jwt` assertion (RFC 7523) against a client's registered public
+key and mints a 15-minute token signed by a new platform key (PADR-041), wiring `bearer` into `src/app/compose.ts`
+(currently unwired — every bearer request is 401 in production today); admin routes for create (submits only a
+public JWK, step-up required), rotate-key (new key with a 24-hour overlap on the old one, step-up required), end-
+overlap-now, disable (one-way, no step-up), and a grants read view over existing `iam.role_assignment` rows; a
+`service_clients.manage` permission; the migration adding `name`, `purpose`, `owner_membership_id`, `auth_method`,
+`public_jwk`/`public_key_thumbprint`, `previous_public_jwk`/`previous_key_thumbprint`/`previous_key_expires_at`,
+`key_rotated_at` to `iam.service_client`. No new authentication mechanism — this completes the signed-assertion
+mechanism PADR-044/071 already accepted but never wired into production.
+- [ ] An old key is accepted during its 24-hour overlap and refused after it, both at the token endpoint and for an
+  already-issued token at its next request (thumbprint check in `auth.ts`); ending the overlap early takes effect
+  at once.
 - [ ] A disabled service client is refused on its next call, not just blocked from new grants.
-Reviewers: isolation-auditor, independent-reviewer.
+- [ ] Create and rotate are refused without a fresh second factor within 10 minutes (PADR-091/092); disable and
+  end-overlap need no step-up.
+- [ ] A JWK with private key members submitted at create or rotate is refused.
+Reviewers: isolation-auditor, independent-reviewer, migration-reviewer (new migration).
 
 ## M10-06 Per-tenant data classification setting
 Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-042, `05e` §4 line 104
