@@ -10,6 +10,11 @@
 //   8. registry declarations are checked
 // Plus isolation: another tenant's workflows and runs answer like unknown ones, and its events start nothing.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type ContactCtx, createContact, updateContact } from '../../src/modules/contact/index.ts';
+import {
+  registerSchedulingPermissions,
+  registerSchedulingRoutes,
+} from '../../src/modules/scheduling/index.ts';
 import {
   type ActionExecutor,
   createWorkflowEngine,
@@ -30,24 +35,45 @@ import {
 } from '../../src/platform/automation/lifecycle.ts';
 import { AutomationRegistry } from '../../src/platform/automation/registry.ts';
 import {
+  createExternalBooking,
+  type ExternalBookingState,
+  updateExternalBooking,
+} from '../../src/platform/booking/external.ts';
+import {
   type BookingEvents,
   cancelBooking,
   createBooking,
+  linkAttendeeRebooking,
   linkRebooking,
   recordAttendance,
   rescheduleBooking,
+  setAttendeeCancelReason,
 } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../../src/platform/db/index.ts';
 import { EventBus } from '../../src/platform/events/index.ts';
+import { feedSequencerKind } from '../../src/platform/feed/index.ts';
+import {
+  catalogueFor,
+  catalogueId,
+  createFieldDefinition,
+  type FieldDefinition,
+} from '../../src/platform/fields/index.ts';
 import { IDEMPOTENCY_EXPIRE_KIND, idempotencyExpireKind } from '../../src/platform/http/idempotency.ts';
 import type { ProblemError } from '../../src/platform/http/problems.ts';
 import { addStaffMember } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
-import { createAccess, platformPermissions } from '../../src/platform/policy/index.ts';
+import { createAccess, Grants, platformPermissions } from '../../src/platform/policy/index.ts';
 import { enqueue, WorkerPool, WorkRegistry } from '../../src/platform/work/index.ts';
-import { type ApiHarness, csrfOf, grantPermissions, makeSession, startApi } from '../support/api.ts';
+import {
+  type ApiHarness,
+  csrfOf,
+  grantPermissions,
+  makeSession,
+  startApi,
+  withSession,
+} from '../support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testEvents } from '../support/events.ts';
 import { testKeys } from '../support/identity.ts';
@@ -61,6 +87,7 @@ const DAY = 24 * HOUR;
 const BREAKER_CAP = 5;
 const clock = new TestClock('2026-06-01T06:00:00Z');
 const catalogue = platformPermissions();
+const schedulingPermissions = registerSchedulingPermissions(platformPermissions());
 const keys = testKeys();
 const registry = new WorkRegistry();
 const bus = new EventBus(registry, clock);
@@ -81,7 +108,10 @@ for (const eventType of TRIGGER_EVENTS)
     name: eventType,
     module: 'scheduling',
     eventType,
-    guards: ['record_state'],
+    // M9-06: `booking.created` carries the production guards (src/app/workflow-triggers.ts), so the M9-03 fast path
+    // (it judges only `booking_active` and `not_rebooked`) is really exercised here; every other trigger keeps the
+    // declaration-only `record_state`.
+    guards: eventType === 'booking.created' ? ['booking_active', 'not_rebooked'] : ['record_state'],
     expiry: { dropAfterMs: 30 * DAY },
     idempotencyKey: 'run_step_anchor',
     // `booking.rescheduled` is a transition ("time changed"): a late one starts nothing. Every other trigger here
@@ -91,6 +121,36 @@ for (const eventType of TRIGGER_EVENTS)
     // a cancellation notice is about a seat that IS cancelled; the seat check in `stepStillValid` needs to know that
     ...(eventType === 'booking.cancelled' ? { seatStates: ['cancelled'] } : {}),
   });
+// M9-06: the attendance moves the M9-01 attended-time anchor and the M9-04 seat link are about, declared as production
+// declares them (src/app/workflow-triggers.ts): about the visit, `not_rebooked` only, the seat state the move left.
+for (const [eventType, seat] of [
+  ['attendance.attended', 'attended'],
+  ['attendance.seat_cancelled', 'cancelled'],
+] as const)
+  automation.registerTrigger({
+    name: eventType,
+    module: 'scheduling',
+    eventType,
+    entityType: 'booking',
+    guards: ['not_rebooked'],
+    seatStates: [seat],
+    expiry: { dropAfterMs: 30 * DAY },
+    idempotencyKey: 'run_step_anchor',
+    onLateEvent: 'skip',
+  });
+// M9-06: the Contact field-changed event (M9-01 date-field anchor, M9-02 trigger filter). Production guards it with the
+// contacts module's `contact_not_merging`, a module guard this harness does not register (an unknown guard fails
+// closed), so it keeps the fixture's declaration-only `record_state`; everything else is as production declares it.
+automation.registerTrigger({
+  name: 'contact.field_changed',
+  module: 'contacts',
+  eventType: 'contact.field_changed',
+  entityType: 'contact',
+  guards: ['record_state'],
+  expiry: { dropAfterMs: 30 * DAY },
+  idempotencyKey: 'run_step_anchor',
+  onLateEvent: 'skip',
+});
 
 for (const [name, kind] of [
   ['send_reminder', 'send_message'],
@@ -203,9 +263,19 @@ beforeAll(async () => {
     log: engineLog,
   });
   registry.register(idempotencyExpireKind(clock, () => registry));
+  // M9-06: the booking routes and the Contact commands write the change feed, which enqueues its sequencer
+  registry.register(feedSequencerKind(clock, () => registry));
   api = await startApi(t.db, clock, {
     registry,
+    permissions: schedulingPermissions,
     configure: (server) => {
+      // M9-06: the real attendee route (PATCH /v1/bookings/:id/attendees/:attendeeId), publishing on this file's bus
+      registerSchedulingRoutes(server.app, server.pipeline, {
+        clock,
+        registry,
+        permissions: schedulingPermissions,
+        bus,
+      });
       server.app.post<{ Body: { bookingId: string } }>(
         '/v1/test-cancel',
         {
@@ -1999,13 +2069,19 @@ describe('A4.(i) — the attendee-level cancellation reason decides a patient me
       );
       expect(await stillValid(fx, ky), `code ${code}: notice goes`).toBe(true);
     }
-    // The seat of a person who moved to another booking. No real path sets `rebooked` on a seat of a visit that goes
-    // on today, so the seat state is WRITTEN DIRECTLY here, standing in for a future attendee-level link; this proves
-    // what the send does with the state, not how the state is reached.
-    await (await owner()).query(
-      `update platform.booking_attendee set cancel_reason_code = 'rebooked' where id = $1`,
-      [g.seats[0]],
+    // The seat of a person who moved to another booking. M9-06: the state is reached through the real attendee-level
+    // link (M9-04, `linkAttendeeRebooking`, the command behind PATCH /v1/bookings/:id/attendees/:attendeeId), no
+    // longer written directly: x takes a seat in another visit and the seat x left is linked to it.
+    expect(await stillValid(fx, kx), 'before the link, the seat x left is owed its notice').toBe(true);
+    const moved = await groupBook(fx, [x], at(54));
+    await inTenant(fx, (tx) =>
+      linkAttendeeRebooking(
+        tx,
+        { clock, canSee: async () => true },
+        { bookingId: g.id, attendeeId: g.seats[0] as string, newAttendeeId: moved.seats[0] as string },
+      ),
     );
+    expect(await codeOf(fx, g.seats[0] as string)).toBe('rebooked');
     expect(await stillValid(fx, kx), 'the moved seat: no notice').toBe(false);
     expect(await stillValid(fx, ky), 'another seat: notice goes').toBe(true);
     expect(await stillValid(fx, kz), 'a seat that never moved: notice goes').toBe(true);
@@ -2079,5 +2155,393 @@ describe('A4.(i) — the attendee-level cancellation reason decides a patient me
       state: 'exited',
       reason: 'rebooked',
     });
+  });
+
+  // ---- M9-06: gap (i) on product code (M9-04 attendee link through the real route, M9-05 reason on a Unite seat) ----
+
+  /** a visit `days` ahead of the shared clock, at 10:00 UTC (the clock only moves forward, so never a fixed date) */
+  const ahead = (days: number) => {
+    const d = new Date(clock.now().getTime() + days * DAY);
+    d.setUTCHours(10, 0, 0, 0);
+    return d;
+  };
+  /** the first run of the named workflow about this booking */
+  const runOfWorkflow = (fx: Fx, name: string, bookingId: string) =>
+    t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      const r = await sql<{ id: string; state: string; reason: string | null }>`
+        select r.id, r.state, r.reason from platform.workflow_run r
+          join platform.workflow w on w.id = r.workflow_id
+         where w.name = ${name} and r.entity_id = ${bookingId}
+         order by r.created_at, r.id limit 1`.execute(tx.db);
+      return r.rows[0] as { id: string; state: string; reason: string | null };
+    });
+  const DESK = ['bookings.view', 'bookings.manage', 'scheduling.view', 'scheduling.manage', 'locations.view'];
+
+  it('M9-04 through the real route: in a session that goes on, the person linked to a new seat gets no cancellation notice, one who left without moving still does, and the session reminder still goes to the person who stayed', async () => {
+    const fx = await fixture('seat-route');
+    // the "you cancelled your seat" notice, about the seat that moved (`attendance.seat_cancelled`, seat state cancelled)
+    await publish(fx, 'seat-notice', 'attendance.seat_cancelled', {
+      steps: [{ id: 'send', type: 'action', action: 'send_message', guards: ['not_rebooked'] }],
+    });
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const [x, w, y] = [
+      await newContact(fx, 'Route Moved X'),
+      await newContact(fx, 'Route Left W'),
+      await newContact(fx, 'Route Stayed Y'),
+    ] as [string, string, string];
+    const start = ahead(6);
+    const startIso = start.toISOString();
+    const g = await groupBook(fx, [x, w, y], start);
+    const [xSeat, wSeat, ySeat] = g.seats as [string, string, string];
+    await drain();
+    const leave = (seat: string) =>
+      inTenant(fx, (tx) =>
+        recordAttendance(
+          tx,
+          { clock, sourceOf: () => ({ kind: 'scheduling' }) as never, events: events('user') },
+          { bookingId: g.id, attendeeId: seat, action: 'cancel', reasonCode: 'patient' } as never,
+        ),
+      );
+    await leave(xSeat);
+    await drain();
+    await leave(wSeat);
+    await drain();
+    const noticeRun = await runOfWorkflow(fx, 'seat-notice', g.id);
+    expect(noticeRun).toMatchObject({ state: 'completed' });
+    const noticeKey = (seat: string) => `${noticeRun.id}|send|-|${seat}@${startIso}`;
+    // control, before the link: both people who left are owed the notice
+    expect(await stillValid(fx, noticeKey(xSeat)), 'x before the link').toBe(true);
+    expect(await stillValid(fx, noticeKey(wSeat)), 'w before the link').toBe(true);
+
+    // x took a seat in another visit; the front desk links it through PATCH /v1/bookings/:id/attendees/:attendeeId
+    const later = await groupBook(fx, [x], ahead(9));
+    const desk = await addStaffMember(t.db, keys, {
+      tenantId: fx.tenant.tenantId,
+      email: `a4-desk-${++seq}.example@example.invalid`,
+    });
+    const cookie = await makeSession(t.db, fx.tenant.tenantId, desk.membershipId, clock.now(), DESK);
+    const res = await fetch(`${api.base}/v1/bookings/${g.id}/attendees/${xSeat}`, {
+      method: 'PATCH',
+      ...withSession(cookie, { 'content-type': 'application/json', 'idempotency-key': uuidv7() }),
+      body: JSON.stringify({ rebooked_attendee_id: later.seats[0] }),
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    expect(JSON.parse(text)).toMatchObject({ id: xSeat, status: 'cancelled' });
+
+    // `rebooked` on x's seat only; the session goes on and is not itself rebooked
+    expect([await codeOf(fx, xSeat), await codeOf(fx, wSeat), await codeOf(fx, ySeat)]).toEqual([
+      'rebooked',
+      'patient',
+      null,
+    ]);
+    const session = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.booking')
+        .select(['status', 'rebooked_booking_id'])
+        .where('id', '=', g.id)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(session).toEqual({ status: 'booked', rebooked_booking_id: null });
+    expect(await stillValid(fx, noticeKey(xSeat)), 'x moved: no notice').toBe(false);
+    expect(await stillValid(fx, noticeKey(wSeat)), 'w left without moving: the notice goes').toBe(true);
+
+    // the session's own reminder is not touched by a seat link: it fires for the visit, and the per-seat send goes to
+    // the person who stayed (x's seat is cancelled, so it gets no reminder either way)
+    expect(await runOfWorkflow(fx, 'reminder', g.id)).toMatchObject({ state: 'waiting' });
+    await advanceTo(new Date(start.getTime() - DAY + MIN));
+    const rem = await runOfWorkflow(fx, 'reminder', g.id);
+    expect(rem).toMatchObject({ state: 'completed' });
+    const sent = deliveredFor(g.id).filter((k) => k.startsWith(`${rem.id}|`));
+    expect(sent).toEqual([`${rem.id}|send|${startIso}`]);
+    expect(await stillValid(fx, `${sent[0]}|${ySeat}@${startIso}`), 'y stayed: the reminder goes').toBe(true);
+    expect(await stillValid(fx, `${sent[0]}|${xSeat}@${startIso}`), 'x left: no reminder').toBe(false);
+  });
+
+  it('M9-05: staff add a reason to a seat Unite cancelled; a later Unite poll never clears it, and the notice still goes after the grace hold', async () => {
+    const fx = await fixture('seat-unite-reason');
+    await publish(fx, 'cancel-notice', 'booking.cancelled', notice);
+    const person = await newContact(fx, 'Reason Unite');
+    const start = ahead(7);
+    const booked: ExternalBookingState = {
+      locationId: fx.location,
+      serviceId: fx.service,
+      resourceId: await resource(fx),
+      startsAt: start,
+      endsAt: new Date(start.getTime() + 30 * MIN),
+      bookingStatus: 'booked',
+      attendeeStatus: 'booked',
+    };
+    const made = await t.db.withTenant(fx.tenant.tenantId, (tx) =>
+      createExternalBooking(tx, { clock, events: events('sync') }, booked, person),
+    );
+    const poll = (want: ExternalBookingState) =>
+      t.db.withTenant(fx.tenant.tenantId, (tx) =>
+        updateExternalBooking(tx, { clock, events: events('sync') }, made.bookingId, want),
+      );
+    // Unite cancels the appointment in a later poll; Unite sends no reason
+    const cancelled: ExternalBookingState = {
+      ...booked,
+      bookingStatus: 'cancelled',
+      attendeeStatus: 'cancelled',
+    };
+    expect((await poll(cancelled)).changed).toBe(true);
+    await drain();
+    expect(await codeOf(fx, made.attendeeId)).toBeNull();
+    expect(await runsOf(fx)).toMatchObject([{ state: 'waiting', origin: 'sync' }]); // held by the grace
+
+    // staff record who cancelled, through the command behind the attendee PATCH (M9-05)
+    const setReason = (code: string) =>
+      inTenant(fx, (tx) =>
+        setAttendeeCancelReason(
+          tx,
+          { clock },
+          { bookingId: made.bookingId, attendeeId: made.attendeeId, code: code as never },
+        ),
+      );
+    await setReason('clinic');
+    expect(await codeOf(fx, made.attendeeId)).toBe('clinic');
+
+    // the next poll reports the same cancelled appointment: nothing is written, the staff reason stays
+    expect((await poll(cancelled)).changed).toBe(false);
+    await drain();
+    expect(await codeOf(fx, made.attendeeId)).toBe('clinic');
+
+    // a reason already there is never replaced, and `rebooked` can never be set by hand
+    const refusal = async (code: string) =>
+      ((await setReason(code).catch((e: unknown) => e)) as ProblemError).extra?.errors?.[0];
+    expect(await refusal('patient')).toEqual({ field: 'cancel_reason_code', code: 'already_set' });
+    expect(await refusal('rebooked')).toMatchObject({ code: 'invalid' });
+    expect(await codeOf(fx, made.attendeeId)).toBe('clinic');
+
+    // the grace is over: the notice goes, once. `clinic` never silences a send (only `rebooked` does)
+    await advanceTo(new Date(clock.now().getTime() + GRACE + MIN));
+    expect(deliveredFor(made.bookingId)).toHaveLength(1);
+    expect(await runsOf(fx)).toMatchObject([{ state: 'completed' }]);
+    expect(await stillValid(fx, await keyFor(fx, made.bookingId, made.attendeeId))).toBe(true);
+
+    // a later poll that moves the cancelled appointment's time still leaves the reason alone
+    const moved: ExternalBookingState = {
+      ...cancelled,
+      startsAt: new Date(start.getTime() + HOUR),
+      endsAt: new Date(start.getTime() + HOUR + 30 * MIN),
+    };
+    expect((await poll(moved)).changed).toBe(true);
+    await drain();
+    expect(await codeOf(fx, made.attendeeId)).toBe('clinic');
+    expect(deliveredFor(made.bookingId)).toHaveLength(1);
+  });
+});
+
+// ---- M9-06: gap (a) on product code (M9-01 anchors, M9-02 trigger filter, M9-03 fast-path exit) ----------------------
+// Last in the file: like the blocks above, it moves the shared clock forward, so its dates are relative to the clock.
+
+describe('A4.(a) M9 — attended-time and date-field anchors, the field filter, the fast-path exit (M9-01/02/03)', () => {
+  const ahead = (days: number) => {
+    const d = new Date(clock.now().getTime() + days * DAY);
+    d.setUTCHours(10, 0, 0, 0);
+    return d;
+  };
+  const plus = (d: Date, ms: number) => new Date(d.getTime() + ms);
+  const runRows = (fx: Fx) =>
+    t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+      const r = await sql<{ id: string; state: string; reason: string | null; anchor_value: Date | null }>`
+        select id, state, reason, anchor_value from platform.workflow_run order by created_at, id`.execute(
+        tx.db,
+      );
+      return r.rows;
+    });
+  const pendingTimers = (fx: Fx, runId: string) =>
+    t.db.withTenant(fx.tenant.tenantId, async (tx) =>
+      (
+        await sql<{ not_before: Date }>`
+          select not_before from platform.work_item
+           where kind = ${WORKFLOW_TIMER_KIND} and ref_id = ${runId} and state in ('ready', 'claimed')`.execute(
+          tx.db,
+        )
+      ).rows.map((r) => new Date(r.not_before).toISOString()),
+    );
+  const contactCtx = (fx: Fx, tx: TenantTx): ContactCtx => ({
+    tx,
+    clock,
+    registry,
+    actor: { actorType: 'membership', actorId: fx.admin.id, correlationId: uuidv7() },
+    origin: 'user',
+    events: { bus },
+  });
+
+  it('M9-01: a reminder anchored on the attended time fires at the time the seat was marked attended, not at the visit start', async () => {
+    const fx = await fixture('anchor-attended');
+    // "a follow-up one hour after the patient was seen"
+    await publish(fx, 'after-visit', 'attendance.attended', {
+      steps: [
+        { id: 'wait', type: 'wait_anchor', anchor: 'booking_attendee.attended_at', offsetMs: HOUR },
+        { id: 'send', type: 'action', action: 'send_message' },
+      ],
+    });
+    const contact = await t.db.withTenant(fx.tenant.tenantId, (tx) =>
+      createContact(contactCtx(fx, tx), { name: 'Attended Ottilie', locationId: fx.location }),
+    );
+    const start = ahead(2);
+    const res = await resource(fx);
+    const b = await inTenant(
+      fx,
+      async (tx, access) =>
+        (
+          await createBooking(
+            tx,
+            { clock, access, events: events() },
+            {
+              locationId: fx.location,
+              serviceId: fx.service,
+              startsAt: start,
+              resourceIds: [res],
+              contactIds: [contact.id],
+            },
+          )
+        ).id,
+    );
+    await drain();
+    const seat = await t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+      db
+        .selectFrom('platform.booking_attendee')
+        .select('id')
+        .where('booking_id', '=', b)
+        .executeTakeFirstOrThrow(),
+    );
+    // the patient is marked attended forty minutes after the visit began, through the real attendance command
+    const attendedAt = plus(start, 40 * MIN);
+    clock.set(attendedAt);
+    await inTenant(fx, (tx) =>
+      recordAttendance(
+        tx,
+        { clock, sourceOf: () => ({ kind: 'scheduling' }) as never, events: events() },
+        { bookingId: b, attendeeId: seat.id, action: 'attended' },
+      ),
+    );
+    await drain();
+    const [run, ...rest] = await runRows(fx);
+    expect(rest).toHaveLength(0);
+    expect(run?.state).toBe('waiting');
+    expect(new Date(run?.anchor_value as Date).toISOString()).toBe(attendedAt.toISOString());
+    expect(await pendingTimers(fx, run?.id as string)).toEqual([plus(attendedAt, HOUR).toISOString()]);
+    // the visit start + one hour passes: a start-anchored follow-up would send now; this one does not
+    await advanceTo(plus(start, HOUR + MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(plus(attendedAt, HOUR + MIN));
+    const sent = deliveredFor(b);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(attendedAt.toISOString()); // the key carries the attended time it was anchored on
+    expect((await runRows(fx)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('M9-01 + M9-02: "only when the date field changed" plus a wait on that date — another field starts nothing, the date field starts a run that waits for the date, and a new date re-anchors it', async () => {
+    const fx = await fixture('anchor-date-filter');
+    const field = (key: string, type: 'datetime' | 'number'): Promise<FieldDefinition> =>
+      t.db.withTenant(fx.tenant.tenantId, (tx) =>
+        createFieldDefinition(
+          tx,
+          clock,
+          catalogue,
+          { actorType: 'system', actorId: null, correlationId: uuidv7() },
+          { entityType: 'contact', key, label: key, type, permission: null, filterable: true },
+        ),
+      );
+    const recallDate = await field('recall_due', 'datetime');
+    const visits = await field('visit_count', 'number');
+    // "remind the patient one day before their recall date, whenever the recall date is set or changed"
+    await publish(fx, 'recall', 'contact.field_changed', {
+      triggerFilter: { changedField: catalogueId(recallDate) },
+      steps: [
+        { id: 'wait', type: 'wait_anchor', anchor: catalogueId(recallDate) as never, offsetMs: -DAY },
+        { id: 'send', type: 'action', action: 'send_message' },
+      ],
+    } as WorkflowDefinition);
+    const contact = await t.db.withTenant(fx.tenant.tenantId, (tx) =>
+      createContact(contactCtx(fx, tx), { name: 'Recall Peregrine', locationId: fx.location }),
+    );
+    /** one real update command writing these custom values */
+    const write = (changes: [FieldDefinition, unknown][]) =>
+      t.db.withTenant(fx.tenant.tenantId, async (tx) => {
+        await updateContact(contactCtx(fx, tx), contact.id, {
+          custom: {
+            changes: Object.fromEntries(changes.map(([d, v]) => [d.id, v])),
+            grants: new Grants([{ permission: 'locations.view', scope: { type: 'tenant' } }]),
+            catalogue: await catalogueFor(tx, catalogue, 'contact'),
+          },
+        });
+      });
+    const fieldEvents = () =>
+      t.db.withTenant(fx.tenant.tenantId, ({ db }) =>
+        db
+          .selectFrom('platform.business_event')
+          .select('id')
+          .where('entity_id', '=', contact.id)
+          .where('type', '=', 'contact.field_changed')
+          .execute(),
+      );
+
+    // (a) a different field on the same contact: the event IS published, and the filtered workflow starts no run at all
+    await write([[visits, 3]]);
+    await drain();
+    expect(await fieldEvents()).toHaveLength(1);
+    expect(await runRows(fx)).toEqual([]);
+
+    // (b) the recall date is set: a run starts and waits for the date minus a day, not now
+    const first = ahead(12);
+    await write([[recallDate, first.toISOString()]]);
+    const startedAt = clock.now();
+    await drain();
+    expect(await fieldEvents()).toHaveLength(2);
+    const [run, ...rest] = await runRows(fx);
+    expect(rest).toHaveLength(0);
+    expect(run?.state).toBe('waiting');
+    expect(new Date(run?.anchor_value as Date).toISOString()).toBe(first.toISOString());
+    expect(await pendingTimers(fx, run?.id as string)).toEqual([plus(first, -DAY).toISOString()]);
+    expect(clock.now()).toEqual(startedAt);
+    expect(deliveredFor(contact.id)).toHaveLength(0);
+
+    // (c) the date is moved EARLIER before the wait fires: the sleeping wait follows it (the timer alone would only
+    // have looked again at the old, later time)
+    const second = ahead(7);
+    await write([[recallDate, second.toISOString()]]);
+    await drain();
+    const [again, ...more] = await runRows(fx);
+    expect(more).toHaveLength(0); // the same run, re-anchored; no second run
+    expect(again?.id).toBe(run?.id);
+    expect(new Date(again?.anchor_value as Date).toISOString()).toBe(second.toISOString());
+    expect(await pendingTimers(fx, run?.id as string)).toEqual([plus(second, -DAY).toISOString()]);
+    await advanceTo(plus(second, -DAY - MIN));
+    expect(deliveredFor(contact.id)).toHaveLength(0);
+    await advanceTo(plus(second, -DAY + MIN));
+    const sent = deliveredFor(contact.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(second.toISOString());
+    // the old time passes: nothing more
+    await advanceTo(plus(first, -DAY + MIN));
+    expect(deliveredFor(contact.id)).toHaveLength(1);
+    expect((await runRows(fx)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('M9-03: a booking cancelled before its booking.created event is consumed exits at once, with no wait scheduled', async () => {
+    const fx = await fixture('fast-path-exit');
+    await publish(fx, 'reminder', 'booking.created', reminder);
+    const start = ahead(5);
+    const b = await book(fx, start);
+    await inTenant(fx, (tx) =>
+      cancelBooking(tx, { clock, events: events() }, { bookingId: b, reason: 'patient asked' }),
+    );
+    const before = clock.now().getTime();
+    await drain(); // the booking.created event is consumed now; the clock does NOT move
+    expect(clock.now().getTime()).toBe(before);
+    const [run, ...rest] = await runRows(fx);
+    expect(rest).toHaveLength(0);
+    // exited at start, not merely asleep until a wake-up that would find the booking cancelled
+    expect(run).toMatchObject({ state: 'exited', reason: 'guard_failed' });
+    expect(await pendingTimers(fx, run?.id as string)).toEqual([]);
+    expect(deliveredFor(b)).toHaveLength(0);
+    await advanceTo(plus(start, -DAY + MIN));
+    expect(deliveredFor(b)).toHaveLength(0);
+    expect((await runRows(fx)).map((r) => r.state)).toEqual(['exited']);
   });
 });
