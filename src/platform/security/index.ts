@@ -17,6 +17,22 @@ export {
   validateEntry,
   validateSettings,
 } from './ip-allowlist.ts';
+// The tenant's optional list of allowed operator access locations (M10-03): self-declared labels, not verified.
+export {
+  insertOperatorAccessLocation,
+  isLocationLabel,
+  listOperatorAccessLocationRows,
+  listOperatorAccessLocations,
+  locationAllowedBy,
+  MAX_ENTRIES as MAX_OPERATOR_ACCESS_LOCATIONS,
+  type OperatorAccessLocationEntry,
+  type OperatorAccessLocationRow,
+  type OperatorAccessLocationSettings,
+  OperatorAccessLocationValidationError,
+  removeOperatorAccessLocation,
+  validateEntry as validateOperatorAccessLocation,
+  validateSettings as validateOperatorAccessLocations,
+} from './operator-access-location.ts';
 export {
   type ClearIpAllowlistInput,
   ClearIpAllowlistInputError,

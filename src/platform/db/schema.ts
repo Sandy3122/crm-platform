@@ -46,6 +46,15 @@ export interface TenantIpAllowlistTable {
   created_at: Timestamp;
 }
 
+// M10-03 (PADR-023): the tenant's optional allow-list of SELF-DECLARED operator access location labels (unverified
+// policy labels, not a network control). An empty list means unrestricted. Select, insert and delete only.
+export interface TenantOperatorAccessLocationTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  label: string;
+  created_at: Timestamp;
+}
+
 export interface RoleTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -573,6 +582,8 @@ export interface OperatorAccessRequestTable {
   expires_at: Timestamp | null;
   revoked_at: Timestamp | null;
   created_at: Generated<Date>;
+  /** M10-03: the location label the operator SELF-DECLARED (unverified); null when none was given */
+  requested_location: string | null;
 }
 
 // Scheduling configuration (M2-02, PADR-061). Times are local wall-clock 'HH:MM:SS' (no zone, no offset); the zone is
@@ -1922,6 +1933,7 @@ export interface DB {
   'platform.notification_type_location': NotificationTypeLocationTable;
   'platform.notification_duplicate_flag': NotificationDuplicateFlagTable;
   'platform.tenant_ip_allowlist': TenantIpAllowlistTable;
+  'platform.tenant_operator_access_location': TenantOperatorAccessLocationTable;
   'platform.rv_workflow_run_fact': WorkflowRunFactView;
   'platform.rv_contact_visit': ContactVisitView;
   'platform.referrer': ReferrerTable;

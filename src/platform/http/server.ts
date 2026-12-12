@@ -28,6 +28,7 @@ import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
+import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
@@ -203,6 +204,8 @@ export function buildServer(deps: {
     clock,
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
+  // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
+  registerOperatorAccessLocationRoutes(app, { pipeline, clock });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,

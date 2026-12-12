@@ -559,6 +559,27 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     workflows.view only (no contacts/companies/inquiries/tasks/clinical/health data). Full detail:
     `docs/build/TASKS-M10.md` M10-02.
 
+48. **M10-03 done 2026-12-12 (`/orchestrate`, branch `m10-03-operator-access-locations`).** Allowed operator
+    access locations (PADR-023): an optional per-tenant allow-list of self-declared location/country labels
+    (e.g. "ae"), off by default — owner-resolved scope: this is a policy label an operator types, not a
+    verified network check (no operator sign-in path exists to capture a real IP yet). Migration schema 57
+    (new `platform.tenant_operator_access_location` table, mirrors M9's IP allowlist; nullable
+    `requested_location` on `iam.operator_access_request`). Two plan-approver rounds (CHANGES both times —
+    round 1 dropped a Problem code that had no route to come from and added the missed `schema_version` bump;
+    round 2 fixed two documentation/completeness nits). migration-reviewer: APPROVE/COMMIT, no findings.
+    isolation-auditor: no HIGH/MEDIUM findings, 3 LOW notes accepted (same shape as existing accepted risk on
+    `reason_code`). Caught during the build: adding `requested_location` to an already-merged response schema
+    tripped the oasdiff gate even as an *optional* field, because every response in this API uses
+    `additionalProperties: false` — fixed with 4 owner-approved `api/oasdiff-ignore.txt` lines, same pattern
+    already used for M9's `product_id` addition. **Local dev-database incident:** the first `db:commit`
+    attempt failed on `crm_dev` with a migration-hash-chain mismatch — traced to `crm_dev` still holding the
+    FIRST, pre-fix version of M10-02's migration 000056 from earlier in this session (deleted and redone with
+    `rm -f`, which left the real local database's history out of sync with the committed files; the shadow
+    database and committed files were always correct). Fixed by dropping and rebuilding `crm_dev` from scratch
+    (`setup:dev` + `seed:dev`); no production or committed-file impact. Lesson recorded in `docs/build/TASKS-M10.md`
+    M10-03: the supported recovery after deleting a committed migration is `npx graphile-migrate uncommit`, not
+    a bare `rm -f`. Full detail: `docs/build/TASKS-M10.md` M10-03.
+
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.

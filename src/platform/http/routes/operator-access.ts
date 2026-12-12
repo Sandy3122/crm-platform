@@ -41,6 +41,7 @@ const COLUMNS = [
   'expires_at',
   'revoked_at',
   'created_at',
+  'requested_location',
 ] as const;
 
 const TS = { type: ['string', 'null'] } as const;
@@ -61,6 +62,8 @@ const requestSchema = {
     expires_at: TS,
     revoked_at: TS,
     created_at: { type: 'string' },
+    // M10-03: the operator's SELF-DECLARED location label (unverified); null when none was given
+    requested_location: { type: ['string', 'null'] },
   },
 } as const;
 
@@ -76,6 +79,7 @@ interface RequestRow {
   expires_at: Date | null;
   revoked_at: Date | null;
   created_at: Date;
+  requested_location: string | null;
 }
 /** a request with the operator who asked: the approving admin sees who it is before deciding */
 interface RequestView extends RequestRow {
@@ -98,6 +102,7 @@ const toApi = (r: RequestView) => ({
   expires_at: iso(r.expires_at),
   revoked_at: iso(r.revoked_at),
   created_at: new Date(r.created_at).toISOString(),
+  requested_location: r.requested_location,
 });
 
 type Verb = 'approve' | 'deny' | 'revoke';
@@ -127,6 +132,7 @@ const views = (tx: TenantTx) =>
       'r.expires_at',
       'r.revoked_at',
       'r.created_at',
+      'r.requested_location',
       'i.issuer as operator_issuer',
       'i.subject as operator_subject',
     ]);

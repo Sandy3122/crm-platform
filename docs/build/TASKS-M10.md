@@ -152,13 +152,45 @@ views and actions visible to the tenant") — M10-02 only shows request decision
 operator makes.
 
 ## M10-03 Allowed operator access locations (tenant setting)
-Status: todo · Depends on: M10-02 · Migration: maybe (one nullable column or small table) · Decisions: PADR-023
+Status: done 2026-12-12 (Claude Code) · Depends on: M10-02 · Migration: committed as schema 57
+(`migrations/committed/000057-m10-03-allowed-operator-access-locations.sql`) · Decisions: PADR-023
 Steps: an optional per-tenant setting restricting operator access to a named list of source locations/ranges,
 off by default, following the `locale/settings.ts` validated-settings pattern (same pattern M9 used for IP
 Restrictions — reuse, do not re-invent).
-- [ ] With the setting off, operator access behaves exactly as M10-02 left it (regression test).
-- [ ] With the setting on, a request from outside the allowed list is refused before any tenant data is touched.
-Reviewers: migration-reviewer, isolation-auditor.
+
+**Owner decision (2026-12-12):** "location" here is the operator's own self-declared location/country label
+given at request time (e.g. "ae"), not the tenant's clinic Location entity, and not a verified network check —
+no operator sign-in path exists today to capture a real source IP. The owner chose this (self-declared label,
+buildable now) over also enforcing the existing M9 IP allow-list on operator sessions, or holding the task
+until a verified path exists. Documented plainly in the column comment, CLI help and OpenAPI description.
+
+- [x] With the setting off, operator access behaves exactly as M10-02 left it (regression test) —
+  `test/operator-access-location.test.ts` (empty-list case; existing M10-02 tests in `test/operator-access.test.ts`
+  unaffected, all still green).
+- [x] With the setting on, a request from outside the allowed list is refused before any tenant data is
+  touched — `test/operator-access-location.test.ts` (unlisted/absent location throws `OperatorAccessInputError`,
+  zero rows in `iam.operator_access_request` and zero `operator_access.requested` audit rows, asserted by
+  before/after counts; issuer check still runs first).
+
+Also built: new tenant-scoped settings table `platform.tenant_operator_access_location` with full CRUD routes
+(`GET/POST/DELETE /v1/operator-access-locations`, `operator_access.manage` permission, audited add/remove) —
+`test/http-operator-access-locations.test.ts` (10 tests: permission-before-lookup, isolation, MAX_ENTRIES=20,
+CSRF/idempotency/replay). A1 proof: `test/proofs/a1-m10-operator-access-location.test.ts` (5 tests, RLS forced,
+exact grants, cross-tenant isolation). `requested_location` shown in the GET request list and in the audit data.
+
+Reviewers: migration-reviewer (APPROVE/COMMIT, no findings), isolation-auditor (no HIGH/MEDIUM findings, 3 LOW
+notes accepted as-is — same shape as existing accepted risk on `reason_code`).
+
+**Note for the record:** the migration had to be committed twice. The first `db:commit` failed on the real local
+dev database (`crm_dev`) with a hash-chain mismatch, traced (with an Opus-level advisory agent's help) to
+`crm_dev` still holding the FIRST, pre-fix version of M10-02's migration 000056 from earlier in this session
+(before that commit was deleted and redone with fixes) — `crm_dev` was never reset after that redo, so its
+migration history silently diverged from the committed files and the shadow database. Fixed by dropping and
+rebuilding `crm_dev` from scratch (`npm run setup:dev` + `npm run seed:dev`), confirmed the rebuilt hash chain
+matched, then `db:commit` succeeded cleanly. No production or committed-file impact — purely local dev-database
+state. Lesson: after deleting a committed migration file with `rm -f` to redo it, the supported recovery is
+`npx graphile-migrate uncommit` (moves the body back to `current.sql` and removes the tracking row), not a bare
+`rm -f`, which leaves the real database's history out of sync with the files on disk.
 
 ## M10-04 Second factor for tenant admins and operator approval
 Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-039, 023; `docs/build/TASKS-M1.md:25`

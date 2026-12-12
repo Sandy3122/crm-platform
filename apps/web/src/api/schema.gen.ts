@@ -2362,6 +2362,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/operator-access-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tenant's allowed operator access locations
+         * @description Needs `operator_access.manage`. The location labels an operator may give when asking for access, ordered by label. An empty `data` means any location (or none) is accepted. A label is SELF-DECLARED by the operator and NOT VERIFIED: it is a policy label, not a network control. The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["listOperatorAccessLocations"];
+        put?: never;
+        /**
+         * Add one allowed operator access location
+         * @description Needs `operator_access.manage`. Once the list has an entry, an operator's access request without a listed label is refused and nothing is stored. The label is a short lower-case code (`ae`, `remote_apac`); a malformed one answers 400 `bad_request` with errors[] field `label` code `invalid`, a label already listed code `duplicate`, a list of 20 entries code `too_many_entries`. The label is self-declared by the operator and not verified.
+         */
+        post: operations["addOperatorAccessLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/operator-access-locations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one allowed operator access location
+         * @description Needs `operator_access.manage` (checked before the entry is looked up). Another tenant's entry, an unknown and a malformed id all answer the same 404. Removing the last entry turns the check off again.
+         */
+        delete: operations["removeOperatorAccessLocation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -4766,9 +4810,25 @@ export interface components {
             revoked_at: string | null;
             /** Format: date-time */
             created_at: string;
+            /** @description The location label the operator gave when asking (M10-03), or null when none was given. SELF-DECLARED and NOT VERIFIED: a policy label the operator typed, not a network check; treat it as a claim, never as proof. */
+            requested_location?: string | null;
         };
         OperatorAccessRequestList: {
             data: components["schemas"]["OperatorAccessRequest"][];
+        };
+        OperatorAccessLocation: {
+            /** Format: uuid */
+            id: string;
+            /** @description A short lower-case code such as ae or remote_apac. */
+            label: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        OperatorAccessLocationList: {
+            data: components["schemas"]["OperatorAccessLocation"][];
+        };
+        OperatorAccessLocationCreate: {
+            label: string;
         };
         IpAllowlistEntryCreate: {
             cidr: string;
@@ -12315,6 +12375,99 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OperatorAccessRequest"];
                 };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listOperatorAccessLocations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAccessLocationList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    addOperatorAccessLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorAccessLocationCreate"];
+            };
+        };
+        responses: {
+            /** @description Added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAccessLocation"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    removeOperatorAccessLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];

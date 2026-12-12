@@ -4988,6 +4988,83 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-locations:
+    get:
+      operationId: listOperatorAccessLocations
+      tags: [Operator access]
+      summary: List the tenant's allowed operator access locations
+      description: >
+        Needs `operator_access.manage`. The location labels an operator may give when asking for access, ordered by
+        label. An empty `data` means any location (or none) is accepted. A label is SELF-DECLARED by the operator and
+        NOT VERIFIED: it is a policy label, not a network control. The answer is never cached
+        (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessLocationList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: addOperatorAccessLocation
+      tags: [Operator access]
+      summary: Add one allowed operator access location
+      description: >
+        Needs `operator_access.manage`. Once the list has an entry, an operator's access request without a listed
+        label is refused and nothing is stored. The label is a short lower-case code (`ae`, `remote_apac`); a
+        malformed one answers 400 `bad_request` with errors[] field `label` code `invalid`, a label already listed
+        code `duplicate`, a list of 20 entries code `too_many_entries`. The label is self-declared by the operator
+        and not verified.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OperatorAccessLocationCreate' }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAccessLocation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/operator-access-locations/{id}:
+    delete:
+      operationId: removeOperatorAccessLocation
+      tags: [Operator access]
+      summary: Remove one allowed operator access location
+      description: >
+        Needs `operator_access.manage` (checked before the entry is looked up). Another tenant's entry, an unknown and
+        a malformed id all answer the same 404. Removing the last entry turns the check off again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/auth/logout:
     post:
       operationId: endSession
@@ -9570,12 +9647,38 @@ components:
         expires_at: { type: [string, 'null'], format: date-time, description: 'When approved access ends.' }
         revoked_at: { type: [string, 'null'], format: date-time }
         created_at: { type: string, format: date-time }
+        requested_location:
+          type: [string, 'null']
+          pattern: '^[a-z][a-z0-9_]{0,63}$'
+          description: >
+            The location label the operator gave when asking (M10-03), or null when none was given. SELF-DECLARED and
+            NOT VERIFIED: a policy label the operator typed, not a network check; treat it as a claim, never as proof.
     OperatorAccessRequestList:
       type: object
       required: [data]
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/OperatorAccessRequest' } }
+    OperatorAccessLocation:
+      type: object
+      required: [id, label, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', description: 'A short lower-case code such as ae or remote_apac.' }
+        created_at: { type: string, format: date-time }
+    OperatorAccessLocationList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/OperatorAccessLocation' } }
+    OperatorAccessLocationCreate:
+      type: object
+      required: [label]
+      additionalProperties: false
+      properties:
+        label: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
     IpAllowlistEntryCreate:
       type: object
       required: [cidr]
