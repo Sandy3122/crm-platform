@@ -21,6 +21,7 @@ import { operatorIssuers } from '../config/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
+import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
 
 export const LOCAL_ISSUER = 'crm-local';
 export const CODE_TTL_MS = 10 * 60_000;
@@ -550,6 +551,9 @@ export class OperatorAccessInputError extends Error {}
  * (they reach the tenant's list and its audit log): never a name, an e-mail address or free text. The identity must
  * come from a platform operator issuer (`operatorIssuers`, config CRM_OPERATOR_ISSUERS), so a staff identity of any
  * tenant is refused. Opens its own tenant transaction: call it outside any other.
+ * M10-03: `requestedLocation` is the operator's SELF-DECLARED location label (unverified, a policy label, not a network
+ * control). When the target tenant lists allowed locations, an absent or unlisted label is refused in the same
+ * transaction, after the issuer check, so nothing is stored. An empty list (the default) changes nothing.
  */
 export async function requestOperatorAccess(
   db: Database,
@@ -562,6 +566,8 @@ export async function requestOperatorAccess(
     correlationId?: string;
     /** the operator issuers allowed; default: the configured list (`operatorIssuers()`) */
     operatorIssuers?: readonly string[];
+    /** M10-03: a short lower-case code the operator declares (`ae`, `remote_apac`); self-declared, never verified */
+    requestedLocation?: string;
   },
 ): Promise<{ id: string }> {
   const minutes = input.requestedMinutes ?? OPERATOR_ACCESS_DEFAULT_MINUTES;
@@ -573,6 +579,9 @@ export async function requestOperatorAccess(
     throw new OperatorAccessInputError('reason must be a short lower-case code');
   if (!OPERATOR_TICKET.test(input.ticketCode))
     throw new OperatorAccessInputError('ticket must look like OPS-1234');
+  const location = input.requestedLocation;
+  if (location !== undefined && !isLocationLabel(location))
+    throw new OperatorAccessInputError('location must be a short lower-case code');
   const allowed = input.operatorIssuers ?? operatorIssuers();
   return db.withTenant(input.tenantId, async (tx) => {
     // iam.identity is global (no tenant column): read here so the check and the insert share one transaction
@@ -583,6 +592,9 @@ export async function requestOperatorAccess(
       .executeTakeFirst();
     if (!who || !allowed.includes(who.issuer))
       throw new OperatorAccessInputError('the identity is not a platform operator');
+    // the TARGET tenant's own list (row level security): another tenant's list never counts. Empty = unrestricted.
+    if (!locationAllowedBy(await listOperatorAccessLocations(tx.db), location))
+      throw new OperatorAccessInputError('the location is not allowed by this tenant');
     const row = await tx.db
       .insertInto('iam.operator_access_request')
       .values({
@@ -590,6 +602,7 @@ export async function requestOperatorAccess(
         reason_code: input.reasonCode,
         ticket_code: input.ticketCode,
         requested_minutes: minutes,
+        requested_location: location ?? null,
       })
       .returning('id')
       .executeTakeFirstOrThrow();
@@ -600,7 +613,12 @@ export async function requestOperatorAccess(
       entityType: 'operator_access_request',
       entityId: row.id,
       correlationId: input.correlationId ?? uuidv7(),
-      data: { reason_code: input.reasonCode, ticket_code: input.ticketCode, requested_minutes: minutes },
+      data: {
+        reason_code: input.reasonCode,
+        ticket_code: input.ticketCode,
+        requested_minutes: minutes,
+        requested_location: location ?? null,
+      },
     });
     return { id: row.id };
   });
