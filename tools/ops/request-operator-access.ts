@@ -1,0 +1,71 @@
+// Operator command (M10-02, PADR-023): ask ONE tenant for time-limited, read-only access. Not an HTTP route; run on an
+// operations host with the API's database settings. It stores a pending request; the tenant's admin approves or denies
+// it in the app (Settings), and approved access ends by itself after the requested minutes.
+//
+//   node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <your operator identity uuid> \
+//     --reason <reason code> --ticket <ticket ref> [--minutes <1..480, default 120>]
+//
+// To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/request-operator-access.ts ...
+// Exactly one tenant per run. Reason and ticket are short codes (letters, digits, . _ : -), never a name, an e-mail
+// address or free text: the tenant sees them in its list and its audit log. More than 480 minutes is refused.
+import { parseArgs } from 'node:util';
+import { loadConfig } from '../../src/platform/config/index.ts';
+import { Database } from '../../src/platform/db/index.ts';
+import { OperatorAccessInputError, requestOperatorAccess } from '../../src/platform/identity/index.ts';
+import { uuidv7 } from '../../src/platform/ids.ts';
+
+const USAGE =
+  'usage: node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <operator identity uuid> --reason <code> --ticket <ticket ref> [--minutes <1..480>]';
+
+function fail(message: string): never {
+  console.error(message);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+let args: { tenant?: string; identity?: string; reason?: string; ticket?: string; minutes?: string };
+try {
+  args = parseArgs({
+    options: {
+      tenant: { type: 'string' },
+      identity: { type: 'string' },
+      reason: { type: 'string' },
+      ticket: { type: 'string' },
+      minutes: { type: 'string' },
+    },
+    strict: true,
+    allowPositionals: false,
+  }).values;
+} catch (e) {
+  fail(e instanceof Error ? e.message : 'unreadable arguments');
+}
+if (!args.tenant) fail('--tenant is required (one tenant id)');
+if (!args.identity) fail('--identity is required (your operator identity id)');
+if (!args.reason) fail('--reason is required (a short code, for example support_ticket)');
+if (!args.ticket) fail('--ticket is required (the support ticket that asked for this)');
+let minutes: number | undefined;
+if (args.minutes !== undefined) {
+  if (!/^\d+$/.test(args.minutes)) fail('--minutes must be a whole number of minutes (1 to 480)');
+  minutes = Number(args.minutes);
+}
+
+// the database settings come only from the environment it is given (the API's), never from a local file
+const db = new Database(loadConfig().db);
+const correlationId = uuidv7();
+try {
+  const { id } = await requestOperatorAccess(db, {
+    tenantId: args.tenant,
+    identityId: args.identity,
+    reasonCode: args.reason,
+    ticketCode: args.ticket,
+    ...(minutes === undefined ? {} : { requestedMinutes: minutes }),
+    correlationId,
+  });
+  console.log(`Request ${id} stored in tenant ${args.tenant}; it waits for the tenant's admin to decide.`);
+  console.log(`Audit row: action operator_access.requested, correlation id ${correlationId}`);
+} catch (e) {
+  if (e instanceof OperatorAccessInputError) fail(e.message);
+  throw e;
+} finally {
+  await db.close();
+}
