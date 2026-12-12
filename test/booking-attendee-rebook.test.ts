@@ -309,6 +309,34 @@ describe('M9-04 link one seat to its replacement', () => {
     expect(JSON.stringify(row.data)).not.toContain('Synthetic Person');
   });
 
+  it('naming the same new seat again changes nothing; a link that lost its code is stamped again (audited); adding the person back clears code and link together', async () => {
+    const s = await scene('2026-12-14');
+    await leave(s.session, s.seats.x);
+    const body = { rebooked_attendee_id: s.seats.xNew };
+    const linked = { status: 'cancelled', code: 'rebooked', link: s.seats.xNew };
+    const before = await auditCount(A, s.session);
+    await ok(await link(front, s.session, s.seats.x, body), 200);
+    expect(await auditCount(A, s.session)).toBe(before + 1);
+    // 1. the same link again: 200, nothing written, nothing audited
+    await ok(await link(front, s.session, s.seats.x, body), 200);
+    expect(await auditCount(A, s.session)).toBe(before + 1);
+    expect(await stored(A, s.seats.x)).toEqual(linked);
+    // 2. a link left behind without its code (an older build cleared only the code): the same link stamps it again,
+    // and that write is audited (the engine's not_rebooked guard reads the code, not the link)
+    await t.db.withTenant(A.tenantId, (tx) =>
+      sql`update platform.booking_attendee set cancel_reason_code = null where id = ${s.seats.x}`.execute(
+        tx.db,
+      ),
+    );
+    expect(await stored(A, s.seats.x)).toEqual({ status: 'cancelled', code: null, link: s.seats.xNew });
+    await ok(await link(front, s.session, s.seats.x, body), 200);
+    expect(await stored(A, s.seats.x)).toEqual(linked);
+    expect(await auditCount(A, s.session)).toBe(before + 2);
+    // 3. the person comes back to the session: the seat is live again, with neither the code nor the link
+    await ok(await send('POST', front, `/v1/bookings/${s.session}/attendees`, { contact_id: s.x }), 201);
+    expect(await stored(A, s.seats.x)).toEqual({ status: 'booked', code: null, link: null });
+  });
+
   it("refuses a link that makes no sense, and stores nothing: itself, a seat still held, a cancelled new seat, someone else's seat, a body that sets the code directly", async () => {
     const s = await scene('2026-12-11');
     const url = (seat: string) => `/v1/bookings/${s.session}/attendees/${seat}`;
