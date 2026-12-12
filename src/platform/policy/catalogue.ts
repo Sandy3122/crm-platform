@@ -79,5 +79,6 @@ export function platformPermissions(): PermissionCatalogue {
   p('referral_report.close', 'Close a month of the referral report');
   p('changes.view', 'Read the change feed');
   p('security.manage', "Change the tenant's security settings, such as the IP allow-list");
+  p('operator_access.manage', 'Approve, deny and revoke platform operator access to this tenant');
   return c;
 }
