@@ -77,3 +77,8 @@ begin
   end if;
 end
 $operator_expires$;
+
+-- M10-02: the schema this migration leaves behind, the next after 000055. Its own statement.
+-- SUPPORTED_SCHEMA {min: 56, latest: 56}: operator-access routes need iam.operator_access_request to exist.
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 56';
