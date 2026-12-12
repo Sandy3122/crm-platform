@@ -156,7 +156,7 @@ wake-up. The reopen path already emits no event today, so this is a pre-existing
 rather than something it introduces; left as a known limitation for a later task if reopen-and-still-remind is
 wanted.
 
-## M9-04 Attendee-level `rebooked` for one seat of a group session (A4 gap i, part 1)
+## M9-04 Attendee-level `rebooked` for one seat of a group session (A4 gap i, part 1) — BUILT 2026-12-12 (branch m9-04-attendee-rebooked, migration 000055)
 Depends on: none · Migration: yes — a link from one attendee row to its rebooked replacement (mirrors the existing
 whole-booking `rebooked_booking_id`, at attendee grain) · Decisions: PADR-051, A4 gap (i), owner decision 3
 Steps: (1) migration: `booking_attendee.rebooked_attendee_id` (nullable, self-referencing, same tenant); (2) a staff
@@ -164,11 +164,38 @@ action (`PATCH` on the attendee, `scheduling.manage`) that links an attendee who
 their new seat, audited like the existing booking-level link; (3) the engine's `not_rebooked` guard reads this link
 at attendee grain instead of standing in with a direct write (today's A4 test fakes this state — this task makes it
 real).
-- [ ] Linking one attendee's replacement seat stamps `rebooked` on that attendee only; the other attendees in the
+- [x] Linking one attendee's replacement seat stamps `rebooked` on that attendee only; the other attendees in the
   same group session are unaffected.
-- [ ] The engine's `not_rebooked` guard drops a send for the rebooked attendee and still sends to the others.
-- [ ] Another tenant's attendee can never be named as the replacement.
+- [x] The engine's `not_rebooked` guard drops a send for the rebooked attendee and still sends to the others (proven
+  in two halves: the route stores exactly the seat-grain state the guard reads, and the A4 proof shows the guard on
+  that state; the one end-to-end test through the route is M9-06's, which replaces A4's stand-in write).
+- [x] Another tenant's attendee can never be named as the replacement.
 Isolation: cross-tenant link attempt answers like an unknown attendee. Reviewers: migration-reviewer, isolation-auditor.
+
+**Built as (2026-12-12):** migration 000055 adds `platform.booking_attendee.rebooked_attendee_id` (nullable uuid,
+metadata-only), a composite foreign key `(tenant_id, rebooked_attendee_id) -> (tenant_id, id)` (the same shape as
+`booking.rebooked_booking_id` in 000008, so a seat can never point at another tenant's seat even when written
+directly), a CHECK that a seat never names itself, and a partial index `(tenant_id, rebooked_attendee_id) where not
+null`. No grant change: `crm_app` has held UPDATE on the whole table since 000007. The table is small before launch,
+so the key is added NOT VALID and validated in the same transaction (as 000053); on a large table both constraints
+would be validated in a later migration. Schema `{min: 55, latest: 55}`: the new route writes the column and
+`addAttendee` now clears it (with `cancel_reason_code`) when a person comes back, so this build fails (42703) on 54.
+Route: `PATCH /v1/bookings/{id}/attendees/{attendeeId}` with `{ rebooked_attendee_id }` only (the code is never set
+by hand), in `src/modules/scheduling/bookings.ts`; command `linkAttendeeRebooking` in
+`src/platform/booking/commands.ts`. It needs manage rights on the leaving seat's Scheduling-owned Location; the seat
+must be cancelled; the new seat must be the same person's, still live, and at a Location the caller can see. An
+unknown seat, another tenant's seat and a hidden seat all answer the same 404. Linking stamps `rebooked` on that seat
+only and is audited once (`booking.attendee_rebooked`, the seat id only). Repeating the same link is a no-op only when
+both the link and the code are already there, so a link left behind by an older build cannot stop the code being
+stamped again. Tests: `test/booking-attendee-rebook.test.ts` (7), including a direct write of another tenant's seat
+id that the database refuses (23503).
+
+**Reviews:** migration-reviewer: COMMIT, after the renumber from 54 to 55 once M9-02 took 54. Its fixable lows were
+then fixed by the same agent in `d102035f` (the no-op guard and the database-level key test), so that agent is no
+longer independent on that commit: **a fresh reviewer (isolation-auditor or independent-reviewer) should look at
+`d102035f` before this task is called closed.** Deploy note: during the rolling deploy an older copy that re-adds a
+person keeps a stale link on the seat; nothing reads the link except the route, and the engine reads only the code,
+so the worst case is a send that goes, never one that is silenced.
 
 ## M9-05 Reason on a Unite-cancelled seat (A4 gap i, part 2)
 Depends on: M9-04 · Migration: no (reuses `cancel_reason_code`) · Decisions: A4 gap (i), owner decision 4

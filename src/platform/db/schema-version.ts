@@ -15,7 +15,9 @@
 // where nothing read the new table yet.
 // M9-02: `min` and `latest` move to 54. Every custom-field change writes platform.business_event.data and the
 // workflow consumer reads it for every event, so this build fails (42703) on schema 53.
-export const SUPPORTED_SCHEMA = { min: 54, latest: 54 } as const;
+// M9-04: both move to 55. The attendee link route writes booking_attendee.rebooked_attendee_id, and `addAttendee`
+// clears it when a person comes back, which schema 54 does not have, so this build would fail (42703) on 54.
+export const SUPPORTED_SCHEMA = { min: 55, latest: 55 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

@@ -2903,6 +2903,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bookings/{id}/attendees/{attendeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Link a seat that was given up to the seat the same person took instead
+         * @description Needs `bookings.manage` for the booking's Location. For one person who left a group session that goes on and took a seat in another visit: the seat they left (already taken out with the cancel action, else 400 `bad_request` `not_cancelled`) names their new seat in `rebooked_attendee_id`. That seat alone gets the cancellation reason `rebooked`; the other people in the session and the new seat are not changed. The new seat must be the same person's (400 `bad_request` `other_person`), must not be cancelled or missed (400 `bad_request` `not_booked`) and cannot be the seat itself (400 `bad_request` `invalid`). A new seat that does not exist, belongs to another organisation or sits at a Location the caller cannot see answers 404 `not_found`, all alike. The reason code cannot be set by hand here: any other field is 400 `bad_request`. Naming the same new seat again changes nothing. `422 field_owned_by_external_system` when the Location’s bookings are kept in an external system (nothing is stored).
+         */
+        patch: operations["linkBookingAttendeeRebooking"];
+        trace?: never;
+    };
     "/v1/bookings/{id}/attendees/{attendeeId}/confirm": {
         parameters: {
             query?: never;
@@ -5796,6 +5816,10 @@ export interface components {
              * @enum {string}
              */
             reason_code?: "patient" | "clinic";
+        };
+        BookingAttendeeRebook: {
+            /** @description The seat the same person took instead (an attendee id in another visit). Sets the reason `rebooked` on this seat. */
+            rebooked_attendee_id: string;
         };
         BookingAttendeeCreate: {
             contact_id: string;
@@ -13603,6 +13627,45 @@ export interface operations {
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    linkBookingAttendeeRebooking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                attendeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingAttendeeRebook"];
+            };
+        };
+        responses: {
+            /** @description The attendee’s state and the booking’s version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingAttendance"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
