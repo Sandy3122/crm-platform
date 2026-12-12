@@ -75,7 +75,7 @@ Facts the owner must supply: none to start M9-01.
 ---
 
 ## M9-01 Date-field and attendee-status anchors (A4 gap a, part 1) — DONE (merged PR #167, before this session)
-Depends on: none · Migration: no (new trigger logic, no new column) · Decisions: PADR-051, A4 gap (a)
+Status: done 2026-12-10 (branch, merged PR #167) · Depends on: none · Migration: no (new trigger logic, no new column) · Decisions: PADR-051, A4 gap (a)
 Steps: (1) a trigger anchor kind that reads a date-typed custom field's value (or `attended_at`, the one
 attendee-status timestamp that exists on `booking_attendee`) instead of the booking's start time; (2) the timer
 computes the wait from that anchor the same way it does for a booking start, including re-anchoring when the field
@@ -95,7 +95,7 @@ PR #167 (`src/platform/automation/engine.ts`'s `wait_anchor` step, `conditions.t
 this checkbox update is the only thing this session did for M9-01; the code itself predates this session's work.
 
 ## M9-02 "Time relative to a date field" trigger and the field-changed filter (A4 gap a, part 2)
-Depends on: M9-01 · Migration: yes — 000054, `platform.business_event.data` (nullable jsonb, ids only) ·
+Status: done 2026-12-12 (branch m9-02-field-changed-filter, merged PR #181) · Depends on: M9-01 · Migration: yes — 000054, `platform.business_event.data` (nullable jsonb, ids only) ·
 Decisions: PADR-051, A4 gap (a)
 Steps: (1) a trigger kind that starts when a named date field is set or changes, offset by a signed duration (before
 or after); (2) a trigger filter "only when field X changed" so an unrelated field update on the same record does not
@@ -136,7 +136,7 @@ schema in `src/platform/automation/routes.ts` and `WorkflowDefinition` in `api/o
 Exposing it is an optional request property (not a breaking change for oasdiff); it needs its own task.
 
 ## M9-03 Fast-path exit on a new booking (A4 gap a, part 3)
-Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
+Status: done 2026-12-12 (branch m9-03-fast-path-exit, merged PR #182) · Depends on: M9-01 · Migration: no · Decisions: PADR-051, A4 gap (a)
 Steps: when a `booking.created` event is the trigger that started a run, evaluate the run's exit guards immediately
 at start (today they are only checked again at wake-up), so a booking cancelled or rebooked in the gap between
 trigger and the first wait is caught at once instead of waiting for the timer. This is a performance/correctness
@@ -157,7 +157,7 @@ rather than something it introduces; left as a known limitation for a later task
 wanted.
 
 ## M9-04 Attendee-level `rebooked` for one seat of a group session (A4 gap i, part 1) — BUILT 2026-12-12 (branch m9-04-attendee-rebooked, migration 000055)
-Depends on: none · Migration: yes — a link from one attendee row to its rebooked replacement (mirrors the existing
+Status: done 2026-12-12 (branch m9-04-attendee-rebooked, merged PR #183) · Depends on: none · Migration: yes — a link from one attendee row to its rebooked replacement (mirrors the existing
 whole-booking `rebooked_booking_id`, at attendee grain) · Decisions: PADR-051, A4 gap (i), owner decision 3
 Steps: (1) migration: `booking_attendee.rebooked_attendee_id` (nullable, self-referencing, same tenant); (2) a staff
 action (`PATCH` on the attendee, `scheduling.manage`) that links an attendee who left an ongoing group session to
@@ -200,7 +200,7 @@ person keeps a stale link on the seat; nothing reads the link except the route, 
 so the worst case is a send that goes, never one that is silenced.
 
 ## M9-05 Reason on a Unite-cancelled seat (A4 gap i, part 2)
-Depends on: M9-04 · Migration: no (reuses `cancel_reason_code`) · Decisions: A4 gap (i), owner decision 4
+Status: done 2026-12-12 (branch m9-05-unite-cancel-reason, merged PR #184) · Depends on: M9-04 · Migration: no (reuses `cancel_reason_code`) · Decisions: A4 gap (i), owner decision 4
 Steps: a staff-only route to set `cancel_reason_code` on an attendee whose cancellation came from Unite (which never
 supplies a reason); refuses to overwrite a reason the clinic already set; a later Unite sync never clears or
 replaces a staff-set reason.
@@ -224,7 +224,7 @@ visibility, matching the existing per-seat cancel route's same gap; a body-schem
 by `maxProperties` has no direct test).
 
 ## M9-06 A4 proof re-run on product code
-Depends on: M9-01 to M9-05 · Migration: no · Decisions: PADR-073
+Status: done 2026-12-12 (branch m9-06-a4-proof-rerun, merged PR #185) · Depends on: M9-01 to M9-05 · Migration: no · Decisions: PADR-073
 Steps: extend `test/proofs/a4-workflow.test.ts` for the three closed gap-(a) parts and the two gap-(i) parts; re-run
 A4 five times in a row; update `docs/status/PROOFS.md`'s A4 row to say which gap-(a) and gap-(i) items are now
 CLOSED (none of A4's other seven criteria are touched by this milestone, so they are not expected to move).
@@ -250,7 +250,7 @@ cancel-then-reopen losing its reminder, the funnel not yet reading the attendee-
 not relabelled PASS, since criteria outside M9's scope were never touched.
 
 ## M9-07 Migration: IP allow-list table — DONE 2026-12-11 (branch m9-07-ip-allowlist)
-Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 5
+Status: done 2026-12-11 (branch m9-07-ip-allowlist) · Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 5
 Steps: `platform.tenant_ip_allowlist` (tenant_id, cidr, label, created_at; RLS forced, standard policy, unique on
 (tenant_id, cidr)); a small validated-settings module (`src/platform/security/ip-allowlist.ts`, following
 `locale/settings.ts`'s pattern: typed shape, `validateSettings`, never a free-text CIDR reaching the enforcement
@@ -265,7 +265,7 @@ never the address. A1 proof: `test/proofs/a1-m9-ip-allowlist.test.ts`. Migration
 with M9-08/M9-09's additions on the same table). Not wired to any route by this task — that is M9-08.
 
 ## M9-08 IP allow-list enforcement — DONE 2026-12-11 (branch m9-08-ip-enforcement, merged PR #171)
-Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
+Status: done 2026-12-11 (branch m9-08-ip-enforcement, merged PR #171) · Depends on: M9-07 · Migration: no · Decisions: PADR-017, owner decision 5
 Steps: a request-pipeline check, placed after `req.ip` is made trustworthy by `trustProxyHops` (`server.ts:93-98`,
 not a second IP-reading path), that refuses an authenticated request from an address outside the tenant's allow-list
 when the tenant has at least one entry; an empty list means unrestricted (opt-in); the health-check and webhook
@@ -301,7 +301,7 @@ of the app before any tenant turns this feature on — set too low, the allow-li
 for everyone; set too high, a client can spoof an allowed address via `x-forwarded-for`.
 
 ## M9-09 IP Restrictions settings screen — DONE 2026-12-11 (branch m9-09-ip-restrictions-ui)
-Depends on: M9-08 · Migration: no (plus one small grant, see below) · Decisions: PADR-070 staff UI
+Status: done 2026-12-11 (branch m9-09-ip-restrictions-ui, merged PR #174) · Depends on: M9-08 · Migration: no (plus one small grant, see below) · Decisions: PADR-070 staff UI
 Steps: Settings > Profile > IP Restrictions (`security.manage` or the equivalent tenant-admin permission): list,
 add, remove CIDR entries; a clear warning before saving a list that would exclude the current user's own address
 (so an admin cannot accidentally lock themselves out); all states; strings through i18n; run `modern-web-guidance`
@@ -358,7 +358,7 @@ for the ops tool, since it deletes real tenant data outside the normal request p
 Medium findings.
 
 ## M9-10 Migration: product entity
-Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 6
+Status: done 2026-12-11 (branch, merged PR #177) · Depends on: none · Migration: yes · Decisions: PADR-017, owner decision 6
 Steps: `platform.product` or a module-owned table (tenant_id, name, sku, price, currency, active; RLS forced,
 standard policy; unique on (tenant_id, sku) when sku is set) under whichever module owns Deal line items today
 (read `src/modules/deal/` first to place it correctly, per PADR-017's "configuration lives with the module it
@@ -382,7 +382,7 @@ found the RLS policy runs before the unique index, so a cross-tenant SKU-probe i
 tests, 0 failures. PR #177.
 
 ## M9-11 Product CRUD and optional Deal line-item reference
-Depends on: M9-10 · Migration: yes (corrected 2026-12-11 — see note) · Decisions: owner decision 6
+Status: done 2026-12-11 (branch, merged PR #178) · Depends on: M9-10 · Migration: yes (corrected 2026-12-11 — see note) · Decisions: owner decision 6
 Steps: create/read/update/deactivate routes for products (staff permission on the owning module); `deal.deal` gains
 an optional `product_id` reference (additive column, no breaking change to the API); referencing a deactivated or
 another tenant's product is refused.
@@ -421,7 +421,7 @@ Location-scoped-manager-refused test, now added — 10/10 in `test/product-api.t
 tests, 0 failures. PR #178.
 
 ## M9-12 Product Catalogue settings screen
-Depends on: M9-11 · Migration: no · Decisions: PADR-070 staff UI
+Status: done 2026-12-11 (branch, merged PR #179) · Depends on: M9-11 · Migration: no · Decisions: PADR-070 staff UI
 Steps: Settings > Customization > Products: list, add, edit, deactivate; all states; strings through i18n; run
 `modern-web-guidance` first.
 - [x] Playwright: accessibility in light theme, keyboard (one sample screen, per the testing budget).
@@ -446,7 +446,7 @@ blocking, not actioned. Full checks clean: typecheck, lint, boundaries, bundle b
 JS 538.54 kB/550 kB). PR #179.
 
 ## M9-13 Exit: review, close
-Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
+Status: in progress 2026-12-12 · Depends on: M9-01 to M9-12 · Migration: no · Decisions: STAGE17.md item 38, LEDSAK_COMPARISON.md items 1-2
 Steps: `docs/status/M9-CLOSE.md` (readiness table, any named gaps, owner list); independent milestone review;
 `/stage-close M9`.
 - [ ] `node tools/orchestrate/run.ts milestone M9` has no FAIL; `npm run ci` green except named known reds.
