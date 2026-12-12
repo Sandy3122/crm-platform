@@ -130,10 +130,18 @@ export async function loadGrants(
   if (actor.kind === 'membership') {
     const m = await tx.db
       .selectFrom('iam.membership')
-      .select('kind')
+      .select(['kind', 'status', 'removed_at', 'expires_at'])
       .where('id', '=', actor.id)
       .executeTakeFirst();
     if (m?.kind === 'operator') {
+      // an operator has no role rows for a removal to delete, so it fails closed here instead: a Membership that is
+      // removed, revoked or past its end grants nothing, whoever asks (a live session, a job, a re-check at delivery)
+      const live =
+        m.status === 'active' &&
+        m.removed_at === null &&
+        m.expires_at !== null &&
+        new Date(m.expires_at).getTime() > now.getTime();
+      if (!live) return new Grants([], actor.id);
       return new Grants(
         OPERATOR_SUPPORT_PERMISSIONS.filter((p) => catalogue.has(p)).map((permission) => ({
           permission,
