@@ -132,20 +132,21 @@ reason; a tenant-visible list of open and past requests; approve/deny by a tenan
   (a):** this satisfies M10-02 as scoped; the fuller PADR-023 "all views and actions visible to the tenant"
   operator-activity view (05b:136) is NOT built here — tracked as a named follow-up, not yet scheduled to a
   milestone. Also shown via audit rows (`auditOf(...)` assertions, `test/operator-access.test.ts` near :590).
-Migration: in `migrations/current.sql`, PENDING db:commit (would land as schema 56) —
+Migration: committed as schema 56 (`migrations/committed/000056-m10-02-operator-access-requests.sql`) —
 `iam.operator_access_request`, plus a check that an operator-kind `iam.membership` row always has
 `expires_at`. Both checks proven by test directly on PostgreSQL (`test/operator-access.test.ts:245-290`, real
 SQLSTATE 23514 on violation). Reviewed: isolation-auditor (3 medium findings, all fixed and mutation-confirmed
 — operator-issuer allow-list, `loadGrants` liveness check, staff-only assignees); migration-reviewer's agent
-run did not return (stuck >30 min, abandoned) — the orchestrator reviewed the migration directly instead (RLS,
-grants, FK scoping, the `NOT VALID`/`VALIDATE` pattern, the `ticket_code` regex) and found and the builder
-fixed one real gap, a missing `schema_version()` bump (now 56 once committed). **DECIDED 2026-12-12 (owner:
-"proceed, coverage is enough"):** the isolation-auditor and independent-reviewer's mutation-tested coverage of
-the same migration-backed code, plus the orchestrator's own direct read, stand in for the stuck
-migration-reviewer run on this migration; retry migration-reviewer as a normal agent on the NEXT migration in
-this milestone rather than leaving this as the pattern. independent-reviewer (fresh-eyes, GAPS FOUND then
-re-verified PASS after the two isolation fixes above were proven by test rather than just present in code).
-Reviewers: migration-reviewer (see note above), isolation-auditor, independent-reviewer — all run.
+run was slow, not stuck (55 minutes, running the full suite) — it was abandoned early on a wrong assumption,
+and db:commit ran before it returned. **It then came back with two real findings** — HIGH, the new table had
+no A1 isolation-proof coverage; MEDIUM, the `iam.membership` ALTER had no `lock_timeout` (that table is read on
+every authenticated request). With the owner's approval the just-run db:commit was undone (nothing had been
+pushed), both fixes applied (`test/proofs/a1-m10-operator-access.test.ts` added; `set local lock_timeout =
+'5s'` added to the migration), re-verified, and db:commit redone cleanly. Lesson for later tasks: don't
+abandon a slow reviewer agent just because it's past the usual time — ask it to report based on what it has
+checked so far before giving up on it. independent-reviewer (fresh-eyes, GAPS FOUND then re-verified PASS
+after the two isolation fixes above were proven by test rather than just present in code).
+Reviewers: migration-reviewer, isolation-auditor, independent-reviewer — all run, all findings fixed.
 **Follow-up, not yet scheduled:** build the fuller PADR-023 operator-activity view for tenants (05b:136, "all
 views and actions visible to the tenant") — M10-02 only shows request decisions, not every read an approved
 operator makes.

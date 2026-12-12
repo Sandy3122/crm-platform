@@ -547,10 +547,13 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     operator-issuer allow-list, a fixed read-only Support template in `loadGrants`, routes, and
     `tools/ops/request-operator-access.ts` (the "request" step is deliberately not an HTTP route — no operator
     sign-in exists yet). Two review rounds on the plan (CHANGES both times, real gaps — a broken 8h-cap, an
-    undefined auth path), then isolation-auditor found 3 medium findings (all fixed), the orchestrator itself
-    caught a missing `schema_version()` bump migration-reviewer would normally catch (its agent run stuck >30
-    min and was abandoned), and independent-reviewer's mutation testing caught 2 isolation fixes that had
-    landed in code but had no test actually proving them — both added and confirmed. Owner decisions: audit
+    undefined auth path), then isolation-auditor found 3 medium findings (all fixed), and independent-reviewer's
+    mutation testing caught 2 isolation fixes that had landed in code but had no test actually proving them —
+    both added and confirmed. **migration-reviewer ran slow (55 minutes, a full test run), was wrongly abandoned
+    as stuck, and db:commit went ahead before it returned**: it then came back with a real HIGH (the new table
+    had no A1 isolation-proof coverage) and MEDIUM (no `lock_timeout` on an `iam.membership` ALTER, a table read
+    on every request). The just-run db:commit was undone with the owner's approval (nothing pushed yet), both
+    fixed, re-verified, and db:commit redone cleanly — committed as schema 56. Owner decisions: audit
     criterion satisfied by the request list alone (fuller PADR-023 activity view deferred as a named
     follow-up, not yet scheduled); operator read scope narrowed to changes/locations/referral_report/reports/
     workflows.view only (no contacts/companies/inquiries/tasks/clinical/health data). Full detail:
