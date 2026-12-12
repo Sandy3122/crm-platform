@@ -21,7 +21,9 @@
 // does not have, so this build would fail (42P01) on 55.
 // M10-03: both move to 57. requestOperatorAccess reads platform.tenant_operator_access_location and writes
 // iam.operator_access_request.requested_location, which schema 56 does not have (42P01 / 42703).
-export const SUPPORTED_SCHEMA = { min: 57, latest: 57 } as const;
+// M10-04: both move to 58. The operator-approval gate reads iam.session.second_factor_verified_at and
+// iam.identity_credential (PADR-091), which schema 57 does not have, so this build would fail (42703 / 42P01) on 57.
+export const SUPPORTED_SCHEMA = { min: 58, latest: 58 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
