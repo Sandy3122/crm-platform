@@ -193,15 +193,23 @@ state. Lesson: after deleting a committed migration file with `rm -f` to redo it
 `rm -f`, which leaves the real database's history out of sync with the files on disk.
 
 ## M10-04 Second factor for operator approval (TOTP, approval gate only)
-Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes · Decisions: PADR-039, 023, 091;
+Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (000058) · Decisions: PADR-039, 023, 091;
 `docs/build/TASKS-M1.md:25`
 Steps: TOTP second factor (PADR-091), required for approving an operator access request; sign-in-time
 enforcement is M10-04b and passkeys are M10-04c, both before go-live (build order amended by PADR-091 —
 TOTP first, through the credential seam PADR-071 Decision 5 already names, because passkeys need a new
 dependency, per-tenant relying-party config and browser-ceremony UI that don't exist yet).
-- [ ] A Tenant admin without the second factor enrolled cannot approve an operator access request.
-- [ ] Enrollment and verification have their own tests (security-critical, always tested per AGENTS.md).
-Reviewers: isolation-auditor, independent-reviewer, migration-reviewer (new migration).
+- [x] A Tenant admin without the second factor enrolled cannot approve an operator access request —
+  `test/http-second-factor.test.ts` (no-credential, pending-only-credential, revoked-after-stamp,
+  stale-stamp, wrong-session/tenant-stamp cases, all 403 `second_factor_required`), gate in
+  `src/platform/http/routes/operator-access.ts:196`.
+- [x] Enrollment and verification have their own tests (security-critical, always tested per AGENTS.md) —
+  `test/totp.test.ts` (15, RFC 6238/4648 vectors), `test/http-second-factor.test.ts` (29, enrollment,
+  confirm, verify, replay, rate-limit, cross-identity 404s, audit events), `test/proofs/a1-m10-identity-credential.test.ts`
+  (7, non-tenant classification/grants/CHECKs/FK), `test/ops-reset-second-factor.test.ts` (5, including the
+  `createTenant`-only and offboarding-tenant reach cases). Full suite: 311 files / 5175 tests pass.
+Reviewers: isolation-auditor (ran, 2 medium fixed, 3 low — 2 fixed, 1 accepted), independent-reviewer,
+migration-reviewer (ran, 1 medium + 2 low fixed, verdict: safe to commit after fixes).
 
 **Owner answer (2026-12-12, AskUserQuestion, direct):** asked whether the 2026-12-12 standing M10
 build-autonomy instruction ("you don't ask anything for this milestone... proceed without any approvals")
@@ -209,9 +217,10 @@ extends to owner-gated release-file edits (`tools/checks/`, CI, `infra/`, `.clau
 ordinary task checkpoints, since AGENTS.md lists those as "stop and ask, never automatic." Owner answered
 **"Yes, covers this too"** — selecting the recommended option over "No, ask me each time." This covers the
 `tools/checks/db-catalog.ts` `NON_TENANT_TABLES` entry this task needs for `iam.identity_credential`.
-`npm run db:commit` itself remains its own separate ask, per the plan-approver's correct distinction — that
-specific standing authorization line doesn't name `db:commit`, so it stays a per-task checkpoint like M10-02
-and M10-03's were.
+
+**Owner instruction (2026-12-13, direct, mid-task):** "Please Don't stop for any kind of approvals for M10."
+This is a further, direct instruction (not a subagent claim) and supersedes the narrower distinction above:
+`npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
 Status: todo · Depends on: M10-04 · Migration: maybe · Decisions: PADR-091
