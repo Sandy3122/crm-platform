@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (252 KB, 2314 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (266 KB, 2492 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1252,6 +1252,21 @@
     - 2293: Sources (read 2026-12-10)
     - 2306: Classification
     - 2309: Exact text changes (once accepted)
+  - 2314: 25. PADR-091 — Second factor: authenticator app (TOTP) first, at the operator-approval gate; sign-in enforcement and passkeys follow before 
+    - 2323: Exact text that changes
+    - 2351: Decision
+    - 2388: Five layers
+    - 2395: Problem/Context
+    - 2401: Alternatives
+    - 2416: Reason
+    - 2421: Trade-offs
+    - 2427: Risks
+    - 2441: Operational Impact
+    - 2449: Security/Scalability Impact
+    - 2455: Future Migration Path
+    - 2465: Sources (read 2026-12-12)
+    - 2477: Classification
+    - 2483: Exact text changes (once accepted)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
