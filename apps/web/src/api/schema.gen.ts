@@ -4734,11 +4734,15 @@ export interface components {
         OperatorAccessRequest: {
             /** Format: uuid */
             id: string;
+            /** @description The sign-in issuer of the operator who asked (a platform operator issuer). */
+            operator_issuer: string;
+            /** @description The operator's id at that issuer, so the admin can see who asks before deciding. */
+            operator_subject: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied" | "revoked";
             /** @description A short code, never free text. */
             reason_code: string;
-            /** @description The operator's support ticket reference (a short code). */
+            /** @description The operator's support ticket reference, such as OPS-1234. */
             ticket_code: string;
             requested_minutes: number;
             /**
