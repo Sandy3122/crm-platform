@@ -632,6 +632,22 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     text: `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §26; task scope updated in `docs/build/TASKS-M10.md`
     M10-05.
 
+52. **M10-05 done 2026-12-13 (`/orchestrate`, branch `m10-05-service-client-admin`).** Built PADR-092's
+    signed-assertion mechanism: `POST /v1/oauth/token` (RFC 6749 §4.4 + RFC 7523 `private_key_jwt`), admin
+    routes for create/rotate/end-overlap/disable/grants with `service_clients.manage`, migration 000059 (name,
+    purpose, owner, public/previous key columns on `iam.service_client`), the platform signing key wired into
+    production for the first time (`bearer` was previously unwired — every bearer call was 401). All 4
+    acceptance criteria met with passing tests (34/34 admin, 11/11 lifecycle, 39/39 jwt, 28/28 token, 9/9
+    migration). migration-reviewer: COMMIT AFTER FIXES, fixes applied, 000059 committed. isolation-auditor:
+    SAFE TO MERGE, 5 low follow-ups (more timing variance than PADR-092's one accepted gap, no token-endpoint
+    IP allow-list, bearer verifier could require more claims, a known client_id can exhaust its own rate-limit
+    bucket, isolation tests live in `test/http-*` rather than a `test/proofs/` file) — none blocking. Ripple
+    fixes to 2 existing-test groups: 4 files pinning the Problem-code count (61→64) and
+    `src/platform/config/api-production.test.ts`'s own "valid production config" fixture (needed the new
+    required service-token settings). Full suite: 317 files / 5302 tests green after the migration commit.
+    Owner note: the real AWS Secrets Manager secret for the signing key is NOT created by this task — it is the
+    owner's go-live action. Full detail: `docs/build/TASKS-M10.md` M10-05.
+
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.

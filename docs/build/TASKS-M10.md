@@ -238,7 +238,7 @@ enrolment/challenge UI in `apps/web`.
 Reviewers: isolation-auditor, independent-reviewer, ui-reviewer.
 
 ## M10-05 Service-client admin: create, rotate, disable, grants
-Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092) · Decisions: PADR-044, 071, 091, 092
+Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-092, migration 000059) · Decisions: PADR-044, 071, 091, 092
 Steps (per PADR-092, accepted 2026-12-13 — the task's original "rotate a secret" premise did not match the code,
 which has no shared secret; see PADR-092 for the full resolution): build a `POST /v1/oauth/token` client-credentials
 endpoint (RFC 6749 §4.4) that verifies a `private_key_jwt` assertion (RFC 7523) against a client's registered public
@@ -250,14 +250,24 @@ overlap-now, disable (one-way, no step-up), and a grants read view over existing
 `public_jwk`/`public_key_thumbprint`, `previous_public_jwk`/`previous_key_thumbprint`/`previous_key_expires_at`,
 `key_rotated_at` to `iam.service_client`. No new authentication mechanism — this completes the signed-assertion
 mechanism PADR-044/071 already accepted but never wired into production.
-- [ ] An old key is accepted during its 24-hour overlap and refused after it, both at the token endpoint and for an
+- [x] An old key is accepted during its 24-hour overlap and refused after it, both at the token endpoint and for an
   already-issued token at its next request (thumbprint check in `auth.ts`); ending the overlap early takes effect
-  at once.
-- [ ] A disabled service client is refused on its next call, not just blocked from new grants.
-- [ ] Create and rotate are refused without a fresh second factor within 10 minutes (PADR-091/092); disable and
-  end-overlap need no step-up.
-- [ ] A JWK with private key members submitted at create or rotate is refused.
-Reviewers: isolation-auditor, independent-reviewer, migration-reviewer (new migration).
+  at once. Evidence: `test/http-service-client-lifecycle.test.ts` (11/11), `test/http-service-client-admin.test.ts`
+  (34/34, rotation/overlap/409-vs-412 cases).
+- [x] A disabled service client is refused on its next call, not just blocked from new grants. Evidence:
+  `test/http-service-client-lifecycle.test.ts` (mint-then-disable-then-refused-at-next-request case).
+- [x] Create and rotate are refused without a fresh second factor within 10 minutes (PADR-091/092); disable and
+  end-overlap need no step-up. Evidence: `test/http-service-client-admin.test.ts` step-up cases.
+- [x] A JWK with private key members submitted at create or rotate is refused (all 7 private-member cases).
+  Evidence: `test/security-jwt.test.ts` (39/39), `test/http-service-client-admin.test.ts`.
+Reviewers: isolation-auditor (SAFE TO MERGE, 5 low follow-ups, no blockers), independent-reviewer (pending at
+PR time), migration-reviewer (COMMIT AFTER FIXES — fixes applied, migration 000059 committed).
+
+Full suite: 317 files / 5302 tests passing after the migration commit. Two existing-test ripples fixed: 4 files
+pinning the total Problem-code count (61→64 for `invalid_client`, `key_overlap_active`, `invalid_jwk`) and
+`src/platform/config/api-production.test.ts` (needed the new required service-token settings in its own fixture).
+Owner note: the real AWS Secrets Manager secret for the platform signing key is NOT created by this task — it
+stays the owner's go-live action, per PADR-092 and the plan's explicit scope.
 
 ## M10-06 Per-tenant data classification setting
 Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-042, `05e` §4 line 104
