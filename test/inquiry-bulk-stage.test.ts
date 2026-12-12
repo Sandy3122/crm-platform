@@ -488,8 +488,8 @@ describe('the contract', () => {
     }
   });
 
-  it('no new Problem code: the suite still pins 60 (a 61st trips the oasdiff gate in GitHub CI and needs the owner)', () => {
-    expect(Object.keys(PROBLEMS)).toHaveLength(60); // M10-02 added operator_access_not_open and operator_access_conflict
+  it('no new Problem code: the suite still pins 61 (a 62nd trips the oasdiff gate in GitHub CI and needs the owner)', () => {
+    expect(Object.keys(PROBLEMS)).toHaveLength(61); // M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required
     for (const code of [
       'forbidden',
       'not_found',

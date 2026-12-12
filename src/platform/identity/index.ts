@@ -7,14 +7,7 @@
 // live in PostgreSQL (every API copy sees them). "Request a code" answers the same, with the same work,
 // whether or not the address is known. The address is encrypted at rest and found by HMAC; it never
 // appears in logs, URLs, audit rows or the change feed.
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHmac,
-  randomBytes,
-  randomInt,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import { operatorIssuers } from '../config/index.ts';
@@ -22,6 +15,7 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
 import { isLocationLabel, listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
+import { open, seal } from '../security/seal.ts';
 
 export const LOCAL_ISSUER = 'crm-local';
 export const CODE_TTL_MS = 10 * 60_000;
@@ -84,22 +78,21 @@ const mac = (keys: IdentityKeys, label: string, value: string): Buffer =>
   createHmac('sha256', keys.hmacKey).update(`${label}:${value}`).digest();
 
 const emailHash = (keys: IdentityKeys, email: string) => mac(keys, 'email', email);
+/**
+ * M10-04 (PADR-091 point 3): the iam.login_attempt key of a person's wrong second-factor codes. The same table and window
+ * as the e-mail code's counter, in its own HMAC domain, so the two counts never mix.
+ */
+export const secondFactorAttemptKey = (hmacKey: Buffer, identityId: string): Buffer =>
+  mac({ hmacKey, encryptionKey: Buffer.alloc(0) }, 'second_factor', identityId);
 const sourceHash = (keys: IdentityKeys, source: string) => mac(keys, 'source', source);
 const codeHash = (keys: IdentityKeys, emailH: Buffer, code: string) =>
   mac(keys, 'code', `${emailH.toString('hex')}:${code}`);
 
-function encryptAddress(keys: IdentityKeys, email: string): Buffer {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', keys.encryptionKey, iv);
-  const body = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), body]);
-}
-
-function decryptAddress(keys: IdentityKeys, stored: Buffer): string {
-  const decipher = createDecipheriv('aes-256-gcm', keys.encryptionKey, stored.subarray(0, 12));
-  decipher.setAuthTag(stored.subarray(12, 28));
-  return Buffer.concat([decipher.update(stored.subarray(28)), decipher.final()]).toString('utf8');
-}
+// the stored address: the one seal helper (src/platform/security/seal.ts) under the identity's own key, no AAD (the
+// layout is unchanged from before the helper existed, so addresses already stored still open)
+const encryptAddress = (keys: IdentityKeys, email: string): Buffer => seal(keys.encryptionKey, email);
+const decryptAddress = (keys: IdentityKeys, stored: Buffer): string =>
+  open(keys.encryptionKey, stored).toString('utf8');
 
 /**
  * The one reviewed reader of sign-in addresses (UI1-13): the address of each given STAFF Membership of the tenant,
@@ -499,6 +492,25 @@ export async function removeMembership(tx: TenantTx, membershipId: string, now: 
     .where('used_at', 'is', null)
     .where('voided_at', 'is', null)
     .execute();
+}
+
+/**
+ * Ends every live session of the identity's Membership in this tenant (end_reason `revoked`), inside the caller's tenant
+ * transaction; row level security keeps it to this tenant. Answers how many were ended. M10-04: the second-factor reset
+ * tool calls it once per tenant the person belongs to.
+ */
+export async function endIdentitySessions(tx: TenantTx, identityId: string, now: Date): Promise<number> {
+  const r = await tx.db
+    .updateTable('iam.session')
+    .set({ ended_at: now, end_reason: 'revoked' })
+    .where('ended_at', 'is', null)
+    .where(
+      'membership_id',
+      'in',
+      tx.db.selectFrom('iam.membership').select('id').where('identity_id', '=', identityId),
+    )
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows);
 }
 
 /**

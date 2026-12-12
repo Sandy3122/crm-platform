@@ -325,6 +325,9 @@ export interface SessionTable {
   last_seen_at: Timestamp;
   ended_at: Timestamp | null;
   end_reason: 'logout' | 'idle' | 'overall' | 'switched' | 'revoked' | null;
+  /** M10-04 (PADR-091): when this session last passed a second-factor check; null = never */
+  second_factor_verified_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  second_factor_kind: ColumnType<'totp' | null, 'totp' | null | undefined, 'totp' | null>;
 }
 
 export interface MembershipInviteTable {
@@ -499,6 +502,25 @@ export interface IdentityEmailTable {
   email_hash: Buffer;
   email_ciphertext: Buffer;
   created_at: Generated<Date>;
+}
+
+/** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */
+export interface IdentityCredentialTable {
+  id: Generated<string>;
+  identity_id: string;
+  kind: 'totp';
+  status: Generated<'pending' | 'active' | 'revoked'>;
+  /** AES-256-GCM sealed secret, the row id as additional data */
+  secret_ciphertext: Buffer;
+  algorithm: Generated<'sha1' | 'sha256' | 'sha512'>;
+  digits: Generated<number>;
+  period_seconds: Generated<number>;
+  /** bigint: read as a string by the driver */
+  last_accepted_step: ColumnType<string, string | number | bigint | undefined, string | number | bigint>;
+  created_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  confirmed_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+  revoked_reason: string | null;
 }
 
 export interface IdentityTenantTable {
@@ -1988,6 +2010,7 @@ export interface DB {
   'iam.identity': IdentityTable;
   'iam.identity_email': IdentityEmailTable;
   'iam.identity_tenant': IdentityTenantTable;
+  'iam.identity_credential': IdentityCredentialTable;
   'iam.login_challenge': LoginChallengeTable;
   'iam.login_attempt': LoginAttemptTable;
   'iam.membership': MembershipTable;

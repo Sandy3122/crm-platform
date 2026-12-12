@@ -13,6 +13,12 @@ export interface Config {
    */
   identity: { hmacKey: Buffer; encryptionKey: Buffer } | undefined;
   /**
+   * M10-04 (PADR-091, 041): the 32-byte AES-256-GCM key that seals stored TOTP secrets (CRM_SECOND_FACTOR_ENCRYPTION_KEY,
+   * base64). Its OWN key, never the address key above. Absent: development and tests use a random per-process key (a
+   * restart makes enrolled factors unusable, which the reset tool recovers); production refuses to start the API.
+   */
+  secondFactorKey?: Buffer | undefined;
+  /**
    * DEVELOPMENT ONLY: the file a sign-in code is written to instead of an e-mail (git-ignored, local, mode 0600).
    * Accepted only when NODE_ENV is `development` or `test`; every other value (unset, production, staging) refuses it.
    */
@@ -114,6 +120,23 @@ function identityKeys(env: NodeJS.ProcessEnv): Config['identity'] {
   if (encryptionKey.length !== 32)
     throw new Error('CRM_IDENTITY_ENCRYPTION_KEY must be exactly 32 bytes, base64');
   return { hmacKey, encryptionKey };
+}
+
+function secondFactorKey(env: NodeJS.ProcessEnv): Buffer | undefined {
+  const k = key(env.CRM_SECOND_FACTOR_ENCRYPTION_KEY, 'CRM_SECOND_FACTOR_ENCRYPTION_KEY');
+  // AES-256-GCM takes exactly 32 bytes
+  if (k && k.length !== 32)
+    throw new Error('CRM_SECOND_FACTOR_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  return k;
+}
+
+/** PADR-041: the second factor has its OWN key; the same bytes as the address key are refused at start. */
+function secondFactorKeyApart(env: NodeJS.ProcessEnv): Buffer | undefined {
+  const k = secondFactorKey(env);
+  const addressKey = identityKeys(env)?.encryptionKey;
+  if (k && addressKey && k.equals(addressKey))
+    throw new Error('CRM_SECOND_FACTOR_ENCRYPTION_KEY must differ from CRM_IDENTITY_ENCRYPTION_KEY');
+  return k;
 }
 
 function devMailFile(env: NodeJS.ProcessEnv): string | undefined {
@@ -233,6 +256,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
     identity: identityKeys(env),
+    secondFactorKey: secondFactorKeyApart(env),
     devMailFile: devMailFile(env),
     devSecrets: devSecrets(env),
     unite: {

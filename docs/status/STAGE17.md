@@ -578,7 +578,39 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     database and committed files were always correct). Fixed by dropping and rebuilding `crm_dev` from scratch
     (`setup:dev` + `seed:dev`); no production or committed-file impact. Lesson recorded in `docs/build/TASKS-M10.md`
     M10-03: the supported recovery after deleting a committed migration is `npx graphile-migrate uncommit`, not
+
+49. **M10-04 planning, owner answer recorded 2026-12-12.** PADR-091 accepted (05f §25): TOTP first at the
+    operator-approval gate, passkeys and sign-in enforcement follow as M10-04c/M10-04b before go-live.
+    Asked the owner directly whether the standing M10 build-autonomy instruction extends to owner-gated
+    release files (`tools/checks/`, CI, `infra/`, `.claude/`), separately from ordinary task checkpoints —
+    answer: **yes, covers this too**. Full detail in `docs/build/TASKS-M10.md` M10-04. `db:commit` itself
+    stays its own per-task ask. Plan went through 3 plan-approver rounds: round 1 found a real enrollment-
+    bypass bug (adding/removing a credential needs a fresh second-factor check, not just an authenticated
+    session), a wrong-attempt-counter design that would miscount under a `return`-based refusal, a second
+    AES-256-GCM code path that should have been one, and a reset tool that couldn't reach every tenant
+    (`createTenant`-only admins have no `identity_tenant` row); round 2 fixed all four plus smaller nits and
+    added `migration-reviewer`; round 3: APPROVE.
     a bare `rm -f`. Full detail: `docs/build/TASKS-M10.md` M10-03.
+
+50. **M10-04 done 2026-12-13 (`/orchestrate`, branch `m10-04-second-factor-approval`).** TOTP second factor at
+    the operator-approval gate (PADR-091). Migration schema 58 committed (`iam.identity_credential`,
+    platform-scoped, no RLS, select/insert/update grants only; two new nullable `iam.session` columns). Built
+    by backend-builder against test-writer's suite (4 new test files, 51 tests, written red before the code).
+    Owner gave a further, direct instruction mid-task (2026-12-13): "Please Don't stop for any kind of
+    approvals for M10" — this superseded the narrower M10-04 carve-out that had kept `db:commit` as its own
+    per-task ask; `db:commit` for schema 58 ran without a separate stop. Reviews: `migration-reviewer` found
+    one medium (the new `iam.session.second_factor_kind` CHECK would table-scan under ACCESS EXCLUSIVE lock —
+    fixed with `not valid`, matching migrations/committed/000011.sql and 000018.sql) and two lows (lock_timeout
+    scope, a non-concurrency-safe credential-cap check — both fixed); `isolation-auditor` found two mediums (the
+    reset tool's `resetSecondFactor` skipped tenants in `provisioning`/`offboarding` state for a
+    `createTenant`-only admin — fixed with a new `existingTenantIds` helper and a new test case; the reset
+    wasn't atomic across tenants on partial failure — fixed with per-tenant tracking, a `failedTenantIds`
+    report and a non-zero exit so a partial run is visibly incomplete and safely re-runnable) and a low (nothing
+    refused startup when the second-factor encryption key equalled the e-mail encryption key — fixed). One
+    full-suite run hit 2 known template-DB-contention load flakes (`test/task-automation.test.ts`,
+    `test/proofs/a1-tenant-isolation.test.ts`) that both passed clean when re-run alone — same family as the
+    load flakes already documented elsewhere in this file, not a code regression. Final state: 311 test files,
+    5175 tests, all green, both before and after `db:commit`. Full detail: `docs/build/TASKS-M10.md` M10-04.
 
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first

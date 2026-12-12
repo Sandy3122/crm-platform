@@ -1,6 +1,7 @@
 // HTTP server (PADR-055 F, 069 item 3: Fastify). Health routes sit outside /v1 and carry no tenant, token
 // or cookie. Shutdown order: readiness goes down, the listener stops, in-flight requests finish (bounded),
 // then the database pools close. There is no HTTP shutdown endpoint.
+import { randomBytes } from 'node:crypto';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { type Clock, systemClock } from '../clock/index.ts';
 import { type Config, isProductionEnv } from '../config/index.ts';
@@ -30,9 +31,26 @@ import { registerMemberRoutes } from './routes/members.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
+import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
+
+/**
+ * The second factor's keys: the given ones, or (outside production only) a random per-process key for each missing one,
+ * so development and tests run without configuration. A restart then makes enrolled factors unusable (the reset tool
+ * recovers that). Production refuses to start without both: a per-process key would differ between API copies.
+ */
+function secondFactorKeys(given: { sealKey?: Buffer; attemptKey?: Buffer } | undefined) {
+  if (isProductionEnv() && (!given?.sealKey || !given.attemptKey))
+    throw new Error(
+      'second factor keys required in production: CRM_SECOND_FACTOR_ENCRYPTION_KEY and the identity HMAC key',
+    );
+  return {
+    sealKey: given?.sealKey ?? randomBytes(32),
+    attemptKey: given?.attemptKey ?? randomBytes(32),
+  };
+}
 export const READINESS_PATH = '/readyz';
 
 export interface ApiServer {
@@ -83,6 +101,12 @@ export function buildServer(deps: {
     adNames?: AdNameLookup;
     referrerNames?: ReferrerNameLookup;
   };
+  /**
+   * M10-04 (PADR-091): the second factor's keys and its e-mail notice. `sealKey` seals TOTP secrets (its own key);
+   * `attemptKey` keys the wrong-attempt counter (the identity HMAC key). In production both are required (the API refuses
+   * to start); in development and tests a missing key is a random per-process one, as with the send recipient key.
+   */
+  secondFactor?: { sealKey?: Buffer; attemptKey?: Buffer; notices?: SecondFactorNotices };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -203,6 +227,15 @@ export function buildServer(deps: {
     pipeline,
     clock,
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
+  });
+  // The signed-in person's second factor (M10-04, PADR-091); the approval of operator access reads its stamp
+  registerSecondFactorRoutes(app, {
+    pipeline,
+    clock,
+    db,
+    keys: secondFactorKeys(deps.secondFactor),
+    log,
+    ...(deps.secondFactor?.notices ? { notices: deps.secondFactor.notices } : {}),
   });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });

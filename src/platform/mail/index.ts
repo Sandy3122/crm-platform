@@ -12,13 +12,25 @@ export interface InviteMail {
   link: string;
 }
 
+/**
+ * M10-04 (PADR-091 point 4): a security notice that a second factor of the person's account changed. It holds the product
+ * name and what changed only: never a secret, a code, a tenant or who did it.
+ */
+export interface SecondFactorChangedMail {
+  to: string;
+  change: 'enrolled' | 'removed' | 'reset_by_operator';
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   sendInvite(mail: InviteMail): Promise<void>;
+  /** The security notice for a changed second factor; a failed send is an event code, never an address. */
+  sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void>;
 }
 
 /** Used until a real sender is configured: failing loudly beats silently never sending a code. */
 export const unconfiguredMailer: Mailer = {
   sendLoginCode: () => Promise.reject(new Error('no mail sender configured')),
   sendInvite: () => Promise.reject(new Error('no mail sender configured')),
+  sendSecondFactorChanged: () => Promise.reject(new Error('no mail sender configured')),
 };

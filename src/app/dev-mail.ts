@@ -6,7 +6,7 @@
 // accident in a deployment and never holds a real person's address.
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { InviteMail, LoginCodeMail, Mailer } from '../platform/mail/index.ts';
+import type { InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from '../platform/mail/index.ts';
 
 /** Reserved or example domains only (RFC 2606 / 6761): a real person's address is never written to the file. */
 const RESERVED = /(\.invalid|\.test|\.example|(^|[.@])example\.(com|org|net))$/i;
@@ -21,5 +21,7 @@ export function createDevFileMailer(file: string): Mailer {
   return {
     sendLoginCode: ({ to, code }: LoginCodeMail) => write(to, `to: ${to}\ncode: ${code}\n`),
     sendInvite: ({ to, link }: InviteMail) => write(to, `to: ${to}\ninvite: ${link}\n`),
+    sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
+      write(to, `to: ${to}\nsecond factor: ${change}\n`),
   };
 }

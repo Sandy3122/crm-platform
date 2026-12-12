@@ -2311,3 +2311,181 @@ Build for launch, as development tooling only. It is small (one config setting a
 - The "Next number" line in `AGENTS.md` becomes **PADR-091** (an owner-approved edit, not done here).
 - Optional: `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` is a snapshot and is not edited here. The claude.ai Project Knowledge index gets a PADR-090 row at the next knowledge sync.
 
+## 25. PADR-091 — Second factor: authenticator app (TOTP) first, at the operator-approval gate; sign-in enforcement and passkeys follow before go-live (AMENDMENT, ACCEPTED under the owner's standing M10 build-autonomy instruction, 2026-12-12)
+
+Status: ACCEPTED 2026-12-12, under the owner's explicit instruction of the same date to proceed on all of M10
+without a further approval round, with Opus consulted on the design (recorded in this session's conversation,
+not reproduced here). Amends 05f §7.2 (build order and rollout switch only; the target is unchanged). Refines
+PADR-071 Decisions 4 and 5 (05f §4), its Classification and Future Migration Path. Touches PADR-039 (05c
+115-141; 05e §4 row 039), PADR-041 (05c 168-191) and PADR-023 (05b 128-160; 05e §4 row 023), and changes none
+of their text. Under 05f > 05e > Part 2 > 05a–05d it governs where it differs.
+
+### Exact text that changes
+- 05f §7.2 Decision, after "...before production go-live, planned with M9 (tenant settings and admin)." add:
+  "Build order (PADR-091): the authenticator app (TOTP) is built first, in M10-04, at the operator-approval
+  gate only. Sign-in-time enforcement (M10-04b) and passkeys (M10-04c) follow, both before production go-live.
+  Once built, the passkey is the preferred method and TOTP the fallback. 'M9' reads 'M10' (TASKS-M10.md
+  naming note)."
+- 05f §7.2 Trade-offs: "admins enrol a passkey or app" becomes "admins enrol an authenticator app now and a
+  passkey when M10-04c ships".
+- 05f §7.2 Risks: "...a per-tenant switch during rollout" becomes "...for sign-in-time enforcement, the tenant
+  setting `sign_in.required_methods` (PADR-071 Decision 5) is the rollout switch. The approval-time gate has
+  no switch: it fails closed for every tenant, and lockouts are recovered with the operator reset tool
+  (PADR-091 point 6)."
+- PADR-071 Decision 4 (05f:231): add "For approving operator support access, the fresh factor is a
+  second-factor verification (TOTP now, passkey later) within the last 10 minutes, not an e-mail code
+  (PADR-091)." The other step-up actions are unchanged.
+- PADR-071 Classification (05f:301): "Design the seam now: passkey and authenticator-app credential kinds"
+  becomes "Design the seam now: passkey credential kind (authenticator app: Build for launch, PADR-091)".
+- PADR-071 Future Migration Path step 1 (05f:286): "Add passkeys, then authenticator app" becomes "Add
+  authenticator app (M10-04), then passkeys (M10-04c)".
+- PADR-071 Risks (05f:270): after "no custom MFA" add "(a standard verifier such as RFC 6238 built on
+  `node:crypto` and passing the RFC's test vectors is not custom MFA; PADR-091 point 3)".
+- `docs/build/TASKS-M10.md` M10-04 Steps: "passkey or TOTP second factor, required for a Tenant admin's
+  sign-in and for approving an operator access request" becomes "TOTP second factor (PADR-091), required for
+  approving an operator access request; sign-in-time enforcement is M10-04b and passkeys are M10-04c, both
+  before go-live".
+- Unchanged: TASKS-M1.md:25 ("before go-live"), the health-vertical MFA default and the first-tenant exception
+  (PADR-071 Decision 6), PADR-039's AAL2 target, PADR-023.
+
+### Decision
+1. **Build order (amends §7.2).** TOTP is the first `kind` built in the credential seam PADR-071 Decision 5
+   already names (`email_otp`, `passkey`, `totp`). Passkeys are their own task, M10-04c, using a maintained
+   WebAuthn library as Decision 5 already requires, before production go-live. The target is unchanged:
+   passkey preferred, TOTP fallback.
+2. **Storage: platform-scoped, per identity.** A new table `iam.identity_credential`, keyed to `iam.identity`,
+   no `tenant_id` — one enrolled factor works in every tenant the admin belongs to. Needs a reasoned
+   `NON_TENANT_TABLES` entry in `tools/checks/db-catalog.ts` and a committed migration (owner gates, pending).
+   The freshness stamp is two expand-only columns on the tenant-scoped `iam.session`:
+   `second_factor_verified_at`, `second_factor_kind` — deliberately does not carry across a tenant switch.
+3. **TOTP verifier: protocol code on `node:crypto`, not hand-written cryptography** (05f:211). HMAC from
+   `node:crypto`; our code does only RFC 4226 truncation and RFC 6238 time stepping, tested against RFC 6238
+   Appendix B vectors. Fixed: SHA-1, 6 digits, 30s period, ±1 step window, 20-byte secret, AES-256-GCM at rest
+   under its own PADR-041 key, one-time acceptance (`last_step < step`), wrong attempts count against
+   PADR-039's 10-per-15-minutes limit.
+4. **Enrolment (M10-04).** Secret returned once as `otpauth://`/Base32, `cache-control: no-store`, never
+   logged. Confirm-before-active. At most 2 active TOTP credentials per identity (the "two registered
+   factors" from §7.2). Adding/removing a credential needs a fresh verification of an existing one. Every
+   enrolment/removal sends an e-mail notice. Audit rows carry ids and reason codes only, never the secret.
+5. **Scope of M10-04: the approval-time gate only.** `POST /v1/operator-access-requests/{id}/approve`
+   additionally needs an active TOTP credential AND a `second_factor_verified_at` within the last 10 minutes.
+   Otherwise 403 `second_factor_required`, nothing stored. No per-tenant switch — fails closed the same way
+   for every tenant. Sign-in-time enforcement is M10-04b, out of this scope; the M10-04 criteria test only the
+   approval gate, and this decision makes that line binding.
+6. **Recovery ships in M10-04: `tools/ops/reset-second-factor.ts`**, following
+   `tools/ops/request-operator-access.ts`'s pattern. `--identity --operator --ticket --reason`. Refuses a
+   non-operator caller or actor-equals-target. Revokes all the target's TOTP credentials, ends their live
+   sessions in every tenant (via `withPlatform` to list tenants, then `withTenant` per tenant — no BYPASSRLS),
+   audits with operator id + ticket + reason in each affected tenant, e-mails the target. No second approver
+   (accepted risk at the current 1-2 person team size; revisit per PADR-023's two-approver pattern later).
+7. **Later sign-in rollout uses the existing setting** — `sign_in.required_methods` (PADR-071 Decisions 5/6),
+   no new boolean.
+8. **Tests (security, always tested):** RFC 6238 vectors; approval gate refused with no credential / stale
+   stamp / another tenant's stamp, passes with a fresh stamp; enrolment confirm-before-active, replay refused,
+   rate limit, 2-credential cap; reset tool refuses self-reset and non-operators, revokes + ends sessions
+   everywhere; isolation test for the new session columns.
+
+### Five layers
+Core platform: credential table, verifier, session stamp, fail-closed gate. Reusable platform:
+`requireFreshSecondFactor(maxAge)` (reused later by PADR-071 Decision 4's other step-up actions, and by the
+reset tool). Tenant configuration: none yet (later, `sign_in.required_methods`). Domain logic: none. Vertical:
+health-default MFA unchanged. Not dynamic on purpose: TOTP parameters, the 10-minute window, the credential
+cap, the gate itself.
+
+### Problem/Context
+§7.2 orders "passkey first, TOTP fallback", both before go-live. Passkeys need a new dependency, relying-party
+ID/origin config and browser ceremony screens that don't exist in `apps/web` yet — several days on their own.
+TOTP needs neither. Enforcing a factor at sign-in before enrolment screens, a rollout switch and a tested
+recovery path exist risks locking out every tenant admin.
+
+### Alternatives
+- **A. Passkey first, as §7.2 orders.** Phishing-resistant, meets NIST AAL2's phishing-resistant-option
+  requirement, no shared secret server-side. Not chosen for M10-04 given the scope above; still required
+  before go-live (M10-04c).
+- **B. TOTP through a maintained library** (e.g. otplib). Fits "no custom MFA" (05f:270) most literally.
+  Not chosen: the verifier is ~40 lines over `node:crypto`, proven by the RFC vectors, avoiding a dependency
+  in the sign-in path. Fallback if the owner later reads 05f:270 strictly.
+- **C. TOTP enforced at sign-in now.** Meets §7.2 in full at once. Rejected: no enrolment screen, rollout
+  switch or tested recovery yet — a bug or lost phone locks out admins tenant-wide.
+- **D. A per-tenant switch for the approval gate.** Matches §7.2's rollout mitigation. Rejected: a tenant
+  must not be able to turn off a control protecting its own data; the gate blocks only approval (not
+  sign-in), so a bug costs delayed support, not lockout, and the reset tool recovers it.
+- **E. Store the credential per tenant.** Follows the standard RLS pattern. Rejected: the factor belongs to
+  the person (identity is global, PADR-071 Decision 1); per-tenant storage would mean re-enrolling per tenant.
+
+### Reason
+TOTP gives the risky approval action a real second factor now, at small cost, through the seam PADR-071
+already designed. The narrow scope (approval gate only, recovery included) cannot lock anyone out of sign-in.
+Passkeys and sign-in enforcement keep their place before go-live.
+
+### Trade-offs
+TOTP is not phishing-resistant (NIST SP 800-63B-4); e-mail code + TOTP is not AAL2 (e-mail isn't an
+authenticator, and AAL2 also requires a phishing-resistant option) — PADR-039's AAL2 holds only once passkeys
+ship. The server now holds reversible encrypted TOTP secrets and owns a small verifier plus its tests. Admins
+enrol again when passkeys arrive (TOTP stays as the fallback).
+
+### Risks
+- First enrolment protected only by the e-mail code (mailbox compromise could enrol an attacker's app) —
+  mitigated by the enrolment e-mail notice and a tenant-visible audit row; closed further once passkeys ship.
+- The reset tool is a social-engineering target (one operator, no second approver) — mitigated by the ticket
+  requirement, self-reset refusal, target notice and visible audit; accepted at the current team size.
+- Without an enrolment screen, no admin can approve operator access — ship the screen with or immediately
+  after M10-04's backend.
+- SHA-1 is being phased out by NIST (by 2030) — mitigated by storing algorithm per credential.
+- Replay/guessing — covered by one-time acceptance, rate limiting, tests.
+- Secret leakage via logs/responses — covered by `no-store`, the logger allow-list, and extending the A11
+  privacy scan to the new table.
+- Step-up for PADR-071 Decision 4's other actions remains unbuilt; this decision doesn't close that gap, but
+  the reusable check makes closing it smaller later.
+
+### Operational Impact
+One new PADR-041 config key (TOTP encryption key). One expand-only migration (new table + two session
+columns) — pending migration-reviewer and owner `db:commit`. A `db-catalog.ts` `NON_TENANT_TABLES` entry,
+pending owner approval. New `second_factor_required` Problem code — additive but trips the GitHub oasdiff
+gate, needs an owner-approved `api/oasdiff-ignore.txt` line (same pattern as M10-02/M10-03). A runbook entry:
+"second factor lost" — who may ask, how the operator verifies identity, running the reset tool. No work kind,
+no AWS change.
+
+### Security/Scalability Impact
+Isolation unchanged: credential is platform-scoped, read only through `src/platform/identity`; the stamp
+lives on the tenant-scoped session, so one tenant's stamp never satisfies another. The reset tool crosses
+tenants only through `withPlatform` + `withTenant` per tenant, never BYPASSRLS. Scale: trivial (few admins per
+tenant, rare approvals).
+
+### Future Migration Path
+1. M10-04b: sign-in-time enforcement for tenant admins and operator Memberships — needs the enrolment screen,
+   `sign_in.required_methods` rollout, and the tested reset tool; before go-live.
+2. M10-04c: passkeys via a maintained WebAuthn library and browser ceremony — becomes the preferred method,
+   before go-live; relying-party ID moves per-tenant once subdomains/custom domains arrive.
+3. PADR-071 Decision 4's other step-up actions (export, role changes, keys, break-glass) reuse
+   `requireFreshSecondFactor`.
+4. Later: staff-wide MFA per tenant via `sign_in.required_methods`; a SHA-256 TOTP option; a second approver
+   for resets once the team grows.
+
+### Sources (read 2026-12-12)
+RFC 6238 (rfc-editor.org/rfc/rfc6238.html) — X=30/T0=0 defaults, one-time acceptance, Appendix B vectors. NIST
+SP 800-63B-4 authenticators and AAL pages (pages.nist.gov/800-63-4/sp800-63b/) — OTP not phishing-resistant,
+AAL2 needs a phishing-resistant option, e-mail excluded as out-of-band. Google Authenticator Key URI format
+(github.com/google/google-authenticator/wiki/Key-Uri-Format) — algorithm/period ignored by common apps. NIST
+SHA-1 transition notice (csrc.nist.gov/News/2022/nist-transitioning-away-from-sha-1-for-all-apps). otplib and
+@simplewebauthn/server version references — secondary sources, unverified, named only as alternatives.
+Repository: 05f §4 185-306 (PADR-071) and §7.2 528-555; 05f:211, 05f:270; 05c 115-141 (PADR-039), 168-191
+(PADR-041); 05e §4 rows 023/039/041; TASKS-M10.md 52-57 and 195-201; TASKS-M1.md:25;
+`src/platform/identity/index.ts` 42-43, 60-100; `src/platform/http/routes/operator-access.ts` 174-224;
+`src/platform/db/schema.ts` 301-328; `tools/checks/db-catalog.ts` 20-32; `tools/ops/request-operator-access.ts`.
+
+### Classification
+Build for launch: TOTP credential kind, verifier, enrolment, approval-time gate, reset tool (M10-04);
+sign-in enforcement (M10-04b); passkeys (M10-04c, before go-live). Design the seam now: per-tenant
+relying-party ID for custom domains; a second approver for resets. Not needed until measurements justify: a
+SHA-256 TOTP option; hardware-key-only policies.
+
+### Exact text changes (once accepted)
+- The "Next number" line in `AGENTS.md` becomes **PADR-092**.
+- Apply the text changes listed above to 05f §7.2 and §4, and to `docs/build/TASKS-M10.md` (done alongside
+  this build; see M10-04/M10-04b/M10-04c in TASKS-M10.md and STAGE17.md).
+- `tools/checks/db-catalog.ts`'s `NON_TENANT_TABLES` entry and `npm run db:commit` remain pending, owner-gated
+  steps, done as part of M10-04's build with the standing authorization already in place.
+- Knowledge index and locator: `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md` gets a PADR-091 row at the
+  next knowledge sync; run `node tools/knowledge/build-index.ts` after this file settles.
+

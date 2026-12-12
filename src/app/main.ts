@@ -21,12 +21,13 @@ const db = new Database(config.db);
 
 // Person sign-in (PADR-071) is served only when its keys are configured. Until the real mail sender exists (first
 // deployment) the mailer is the loud-failing one; in development CRM_DEV_MAIL_FILE writes the code to a local file.
+const mailer = config.devMailFile ? createDevFileMailer(config.devMailFile) : unconfiguredMailer;
 const identity = config.identity
   ? createEmailCodeProvider({
       db,
       clock: systemClock,
       keys: config.identity,
-      mailer: config.devMailFile ? createDevFileMailer(config.devMailFile) : unconfiguredMailer,
+      mailer,
       // an event code only: never the address or the code
       onMailFailure: () => log.error('identity.mail_failed', { error_code: 'mail_failed' }),
     })
@@ -56,6 +57,7 @@ const { server } = composeApi({
   clock: systemClock,
   ...(identity ? { identity } : {}),
   ...(secrets ? { secrets } : {}),
+  mailer,
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
