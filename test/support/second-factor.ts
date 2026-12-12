@@ -8,6 +8,22 @@ import { uuidv7 } from '../../src/platform/ids.ts';
 import { csrfOf } from './api.ts';
 import type { TestDb } from './db.ts';
 
+/**
+ * One owner-role client per TestDb for every helper in this file. `t.raw()` opens a new connection that stays open
+ * until the file ends; the helpers run before many calls (for example every `approve` in the operator-access suite),
+ * so opening one each time exhausts the server's connection limit when files run in parallel. Statements on one
+ * client queue, and the helpers only run single statements. `t.dispose()` closes it with the other raw clients.
+ */
+const rootClients = new WeakMap<TestDb, ReturnType<TestDb['raw']>>();
+function rootOf(t: TestDb): ReturnType<TestDb['raw']> {
+  let c = rootClients.get(t);
+  if (!c) {
+    c = t.raw('postgres');
+    rootClients.set(t, c);
+  }
+  return c;
+}
+
 export const STEP_SECONDS = 30;
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -164,7 +180,7 @@ export async function freshFactor(api: Api, cookie: string, secret: Uint8Array):
 export async function sessionStamp(t: TestDb, cookie: string) {
   const [, tenantId, secret] = /^s1\.([0-9a-f-]{36})\.(.+)$/.exec(cookie) ?? [];
   if (!tenantId || !secret) throw new Error('not a session cookie');
-  const root = await t.raw('postgres');
+  const root = await rootOf(t);
   const r = await root.query(
     `select second_factor_verified_at, second_factor_kind, ended_at, end_reason
        from iam.session where token_hash = $1`,
@@ -183,7 +199,7 @@ export async function sessionStamp(t: TestDb, cookie: string) {
 /** sets (or clears with null) the second-factor stamp of one session directly, to build a stale or fresh case */
 export async function setStamp(t: TestDb, cookie: string, at: Date | null): Promise<void> {
   const [, , secret] = /^s1\.([0-9a-f-]{36})\.(.+)$/.exec(cookie) ?? [];
-  const root = await t.raw('postgres');
+  const root = await rootOf(t);
   const r = await root.query(
     `update iam.session set second_factor_verified_at = $2, second_factor_kind = $3 where token_hash = $1`,
     [hashSecret(secret as string), at, at === null ? null : 'totp'],
@@ -203,7 +219,7 @@ export interface CredentialRow {
   revoked_reason: string | null;
 }
 export async function credentialsOf(t: TestDb, identityId: string): Promise<CredentialRow[]> {
-  const root = await t.raw('postgres');
+  const root = await rootOf(t);
   const r = await root.query(`select * from iam.identity_credential where identity_id = $1 order by id`, [
     identityId,
   ]);
@@ -231,7 +247,7 @@ export async function makeSecondFactorFresh(
   identityId: string,
   at: Date,
 ): Promise<void> {
-  const root = await t.raw('postgres');
+  const root = await rootOf(t);
   await root.query(
     `insert into iam.identity_credential
        (id, identity_id, kind, status, secret_ciphertext, algorithm, digits, period_seconds, created_at, confirmed_at)
@@ -245,7 +261,7 @@ export async function makeSecondFactorFresh(
 /** makeSecondFactorFresh for the person behind a session cookie (the identity is read from the session's Membership) */
 export async function makeCookieSecondFactorFresh(t: TestDb, cookie: string, at: Date): Promise<void> {
   const [, , secret] = /^s1\.([0-9a-f-]{36})\.(.+)$/.exec(cookie) ?? [];
-  const root = await t.raw('postgres');
+  const root = await rootOf(t);
   const r = await root.query(
     `select m.identity_id from iam.session s join iam.membership m on m.id = s.membership_id where s.token_hash = $1`,
     [hashSecret(secret as string)],
