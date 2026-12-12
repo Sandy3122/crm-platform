@@ -103,7 +103,13 @@ not the role; why operator access is time-boxed and tenant-visible rather than a
   an invisible support account defeats the tenant's trust that only they see their own data.
 
 ## M10-02 Operator access requests: request, approve, revoke
-Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-023
+Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes · Decisions: PADR-023
+Plan and owner decisions: `.orchestration/M10-02/03-plan.md` (approved 2026-12-12 after 2 plan-approver rounds).
+Owner decisions: (a) the request list itself satisfies "visible to the tenant" for this task; a fuller
+operator-activity view is a follow-up, not built here. (b) operator read access excludes health_data.view and
+clinical_record.view. Implementation note: the "request" step is an internal ops-tool call
+(`tools/ops/request-operator-access.ts`), not a public HTTP route — no operator sign-in path exists yet and
+building one is out of scope; approve/deny/revoke are normal tenant-admin HTTP routes.
 Steps: a request table (tenant-scoped, RLS forced); an API for a platform operator to request access naming a
 reason; a tenant-visible list of open and past requests; approve/deny by a tenant admin; auto-expiry at 2h default
 (configurable up to 8h max); revoke before expiry. Every grant and revoke is audited.
