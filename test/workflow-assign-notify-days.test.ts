@@ -82,11 +82,10 @@ async function member(
     email: `m610b-${++seq}.example@example.invalid`,
   });
   if (kind !== 'staff' || status !== 'active')
-    await (await root()).query('update iam.membership set kind = $1, status = $2 where id = $3', [
-      kind,
-      status,
-      m.membershipId,
-    ]);
+    await (await root()).query(
+      "update iam.membership set kind = $1, status = $2, expires_at = case when $1 = 'operator' then '2099-01-01T00:00:00Z'::timestamptz end where id = $3",
+      [kind, status, m.membershipId],
+    );
   return m.membershipId;
 }
 async function role(tn: Tenant, name: string): Promise<string> {

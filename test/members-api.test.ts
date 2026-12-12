@@ -422,7 +422,7 @@ describe('GET /v1/members', () => {
     });
     const raw = await t.raw('postgres');
     const op = await raw.query<{ id: string }>(
-      `insert into iam.membership (tenant_id, identity_id, kind) values ($1, $2, 'operator') returning id`,
+      `insert into iam.membership (tenant_id, identity_id, kind, expires_at) values ($1, $2, 'operator', '2099-01-01T00:00:00Z') returning id`,
       [A.tenantId, opIdentity],
     );
     const operatorId = op.rows[0]?.id as string;
@@ -605,7 +605,7 @@ describe('PATCH /v1/members/{id}: preconditions, permissions and unknown ids', (
         .execute();
     });
     const op = await raw.query<{ id: string }>(
-      `insert into iam.membership (tenant_id, identity_id, kind) values ($1, $2, 'operator') returning id`,
+      `insert into iam.membership (tenant_id, identity_id, kind, expires_at) values ($1, $2, 'operator', '2099-01-01T00:00:00Z') returning id`,
       [A.tenantId, opIdentity],
     );
     const operatorId = op.rows[0]?.id as string;

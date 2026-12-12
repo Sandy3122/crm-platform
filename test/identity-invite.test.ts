@@ -221,7 +221,12 @@ describe('M1-16 staff invite', () => {
     await t.db.withTenant(A.tenantId, ({ db }) =>
       db
         .insertInto('iam.membership')
-        .values({ identity_id: identityId, kind: 'operator', status: 'removed' })
+        .values({
+          identity_id: identityId,
+          kind: 'operator',
+          status: 'removed',
+          expires_at: new Date('2099-01-01T00:00:00Z'), // M10-02: an operator Membership always has an end date
+        })
         .execute(),
     );
     expect((await invite(adminA(), email)).status).toBe(403);

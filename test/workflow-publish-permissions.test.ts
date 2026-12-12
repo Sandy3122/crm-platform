@@ -263,7 +263,11 @@ describe('M6-08: operator support Memberships are read-only (05d 136)', () => {
   async function operator(): Promise<Actor> {
     const op = await member(A, ['workflows.publish', 'tasks.manage']);
     await t.db.withTenant(A.tenantId, ({ db }) =>
-      db.updateTable('iam.membership').set({ kind: 'operator' }).where('id', '=', op.id).execute(),
+      db
+        .updateTable('iam.membership')
+        .set({ kind: 'operator', expires_at: new Date('2099-01-01T00:00:00Z') })
+        .where('id', '=', op.id)
+        .execute(),
     );
     return op;
   }
