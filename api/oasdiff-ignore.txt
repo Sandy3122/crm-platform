@@ -44,3 +44,7 @@ POST /v1/integrations/unite/attention/{id}/resolve added the new `erased_patient
 GET /v1/contacts/{id}/deals added the required property `data/items/product_id` to the response with the `200` status
 GET /v1/deals added the required property `data/items/product_id` to the response with the `200` status
 GET /v1/deals/{id} added the required property `product_id` to the response with the `200` status
+GET /v1/operator-access-requests added the optional property `data/items/requested_location` to the response with the `200` status
+POST /v1/operator-access-requests/{id}/approve added the optional property `requested_location` to the response with the `200` status
+POST /v1/operator-access-requests/{id}/deny added the optional property `requested_location` to the response with the `200` status
+POST /v1/operator-access-requests/{id}/revoke added the optional property `requested_location` to the response with the `200` status
