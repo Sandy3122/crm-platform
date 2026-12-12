@@ -27,6 +27,7 @@ import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
+import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
@@ -195,6 +196,12 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(deps.invites ? { invites: deps.invites } : {}),
     ...(deps.publisherRemoved ? { publisherRemoved: deps.publisherRemoved } : {}),
+  });
+  // Operator access requests (M10-02, PADR-023): the tenant's admin decides; the request itself is the ops tool's
+  registerOperatorAccessRoutes(app, {
+    pipeline,
+    clock,
+    ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
