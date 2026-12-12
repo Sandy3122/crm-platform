@@ -25,6 +25,7 @@ import { loadGrants, platformPermissions } from '../src/platform/policy/index.ts
 import { type ApiHarness, csrfOf, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { addStaffMember, testKeys } from './support/identity.ts';
+import { makeCookieSecondFactorFresh } from './support/second-factor.ts';
 
 declare global {
   interface Response {
@@ -150,8 +151,13 @@ const call = (
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-const act = (cookie: string, id: string, verb: 'approve' | 'deny' | 'revoke') =>
-  call(cookie, 'POST', `${BASE}/${id}/${verb}`);
+// M10-04 (PADR-091): approving needs an active second factor and a stamp under 10 minutes old on the calling session.
+// Every approval below is about something else, so the caller is given the factor (stamped at the platform clock, which
+// several tests move) right before it approves; deny and revoke are not gated and get nothing.
+const act = async (cookie: string, id: string, verb: 'approve' | 'deny' | 'revoke') => {
+  if (verb === 'approve') await makeCookieSecondFactorFresh(t, cookie, clock.now());
+  return call(cookie, 'POST', `${BASE}/${id}/${verb}`);
+};
 const list = async (cookie: string): Promise<Json[]> => {
   const res = await call(cookie, 'GET', BASE);
   expect(res.status).toBe(200);
