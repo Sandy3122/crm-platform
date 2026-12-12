@@ -270,10 +270,14 @@ Owner note: the real AWS Secrets Manager secret for the platform signing key is 
 stays the owner's go-live action, per PADR-092 and the plan's explicit scope.
 
 ## M10-06 Per-tenant data classification setting
-Status: todo · Depends on: M10-01 · Migration: yes · Decisions: PADR-042, `05e` §4 line 104
-Steps: a tenant-level "health data by default" setting distinct from the existing per-field classification in
-`fields.ts`; decide and record how the two interact (tenant default vs. a field's own override) before building.
-- [ ] A field's explicit classification always wins over the tenant default (test the override direction both ways).
+Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes
+Decisions: PADR-093 (refines PADR-004 Stage 04, PADR-024 Stage 04 note, 05e:104; replaces the earlier, wrong
+PADR-042 citation — PADR-042 is "Retention and erasure roles", unrelated)
+Steps (per PADR-093): a per-tenant `free_text_default` ('normal'|'health') in a new `platform.field_settings`
+table, applied only to new free-text (`text`) custom fields created without an explicit classification, via one
+resolver called from both the create route and `createFieldDefinition`, before the existing tier-permission check.
+- [ ] A field's explicit classification always wins over the tenant default (test the override direction both
+  ways); a non-text field ignores the default; existing fields keep their classification after the setting changes.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M10-07 Tenant admin screen: field visibility

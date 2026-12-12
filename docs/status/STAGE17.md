@@ -648,6 +648,20 @@ each with the milestone that needs it, are in 05f §7.3; none blocks M1. The ite
     Owner note: the real AWS Secrets Manager secret for the signing key is NOT created by this task — it is the
     owner's go-live action. Full detail: `docs/build/TASKS-M10.md` M10-05.
 
+53. **PADR-093 accepted 2026-12-13 (M10-06 planning).** M10-06's task text cited PADR-042 ("Retention and erasure
+    roles"), which has nothing to do with data classification. The real prior reference was a single unactioned
+    line at `05e:104` under PADR-024 (itself superseded by PADR-060 for hosting). PADR-093 supplies the missing
+    mechanism: a new `platform.field_settings` tenant table holding one `free_text_default` value
+    ('normal'|'health'), applied only to new free-text custom fields created without an explicit classification,
+    via one resolver called before the existing tier-permission check in both the create route and
+    `createFieldDefinition`. An explicit classification always wins; code-defined catalogue fields are unaffected;
+    nothing existing is reclassified. Drafted PROPOSED by `decision-recorder`; accepted by this session under the
+    owner's 2026-12-13 "don't stop for any kind of approvals for M10" instruction, the same basis as PADR-091 and
+    PADR-092. The owner question it raised ("turn health-by-default on now for existing dental tenants?") was
+    resolved the same way: yes, as a recorded tenant-admin `PATCH` once M10-06 merges, not a migration backfill.
+    Full text: `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §27; task scope corrected in `docs/build/TASKS-M10.md`
+    M10-06.
+
 
 11. Stage close result (2026-10-24): close Stage 17 as BUILT, NOT READY. Recommendation: yes; finish the gaps below as the first
     tasks of M1 planning, no AWS needed. If no: say which PARTIAL proofs must close before the stage is called closed.
