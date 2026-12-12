@@ -191,9 +191,11 @@ stamped again. Tests: `test/booking-attendee-rebook.test.ts` (7), including a di
 id that the database refuses (23503).
 
 **Reviews:** migration-reviewer: COMMIT, after the renumber from 54 to 55 once M9-02 took 54. Its fixable lows were
-then fixed by the same agent in `d102035f` (the no-op guard and the database-level key test), so that agent is no
-longer independent on that commit: **a fresh reviewer (isolation-auditor or independent-reviewer) should look at
-`d102035f` before this task is called closed.** Deploy note: during the rolling deploy an older copy that re-adds a
+then fixed by the same agent in `d102035f` (the no-op guard and the database-level key test), so that agent was no
+longer independent on that commit. **Done:** an independent-reviewer gave `d102035f` a fresh look and found the
+logic correct with no regression, but flagged a MEDIUM gap — the re-stamp, no-op and clear-on-re-add behaviours had
+no test, proven by three passing mutations. A test-writer closed it with one test (`75e43104`) that fails on all
+three mutations; the PR merged with that fix included. Deploy note: during the rolling deploy an older copy that re-adds a
 person keeps a stale link on the seat; nothing reads the link except the route, and the engine reads only the code,
 so the worst case is a send that goes, never one that is silenced.
 
