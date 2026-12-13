@@ -510,9 +510,6 @@ describe('GET and PUT /v1/sign-in-policy', () => {
     ['email_otp mixed with totp', { required_methods: ['email_otp', 'totp'] }],
     ['email_otp mixed with passkey', { required_methods: ['email_otp', 'passkey'] }],
     ['email_otp mixed with both', { required_methods: ['email_otp', 'totp', 'passkey'] }],
-    // passkey enrolment does not exist until M10-04c: a policy that only a passkey satisfies would lock every admin out
-    ['passkey alone (no passkey enrolment yet)', { required_methods: ['passkey'] }],
-    ['totp with passkey (no passkey enrolment yet)', { required_methods: ['totp', 'passkey'] }],
     ['a duplicated value', { required_methods: ['totp', 'totp'] }],
     ['a string instead of a list', { required_methods: 'totp' }],
     ['no required_methods at all', {}],
@@ -528,8 +525,8 @@ describe('GET and PUT /v1/sign-in-policy', () => {
     expect(await auditCount(tenant)).toBe(before);
   });
 
-  it.each([[['email_otp']], [['totp']]])(
-    'accepts %j (email_otp alone, or totp), one audit row each',
+  it.each([[['email_otp']], [['totp']], [['passkey']], [['totp', 'passkey']]])(
+    'accepts %j (email_otp alone, or totp and/or passkey), one audit row each',
     async (methods) => {
       const tenant = await newTenant();
       const cookie = await adminSession(tenant);
