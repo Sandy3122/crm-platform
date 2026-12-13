@@ -2238,6 +2238,30 @@ export interface paths {
         patch: operations["updateCustomFieldDefinition"];
         trace?: never;
     };
+    "/v1/custom-field-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the tenant's custom-field settings
+         * @description Needs `custom_fields.manage`. `free_text_default` is the classification a new `text` custom field gets when it is created without an explicit one (PADR-093). A tenant that never wrote a setting reads `normal`, version 0, ETag `"0"`. Never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getCustomFieldSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the default classification of new free-text custom fields (JSON Merge Patch)
+         * @description Needs `custom_fields.manage` (no other permission). Changes `free_text_default` (`normal` or `health`); it applies only to fields created afterwards: no existing field is reclassified. `If-Match` is required, also for the first write (`"0"`): 428 without, 412 when stale, with the current ETag. If-Match is compared before anything else, so a stale one is 412 even when the body repeats the current value. An empty patch or the current value changes nothing (200, same version). A body that is not an object, an unknown member or another value answers 400 `bad_request`. Each real change is audited (old and new value, as codes).
+         */
+        patch: operations["updateCustomFieldSettings"];
+        trace?: never;
+    };
     "/v1/security/ip-allowlist": {
         parameters: {
             query?: never;
@@ -4970,10 +4994,24 @@ export interface components {
             /** @default false */
             filterable: boolean;
             /**
-             * @default normal
+             * @description An explicit value always wins. Left out, a `text` field takes the tenant's `free_text_default` (`GET /v1/custom-field-settings`; `normal` for a tenant that never set it) and every other type is `normal`. The tier permission is checked on that resolved value.
              * @enum {string}
              */
-            classification: "normal" | "sensitive" | "health";
+            classification?: "normal" | "sensitive" | "health";
+        };
+        CustomFieldSettings: {
+            /**
+             * @description The classification a new `text` custom field gets when it is created without one.
+             * @enum {string}
+             */
+            free_text_default: "normal" | "health";
+            /** @description 0 while the tenant has never written a setting; the ETag is this number, quoted. */
+            version: number;
+        };
+        /** @description JSON Merge Patch. An empty object, or the current value, changes nothing (200, same version, no audit row). */
+        CustomFieldSettingsPatch: {
+            /** @enum {string} */
+            free_text_default?: "normal" | "health";
         };
         /** @description Key, field_type, entity_type, classification and permission are refused with errors[] code `immutable_field`. `status` stands alone in its request. */
         CustomFieldDefinitionPatch: {
@@ -12513,6 +12551,73 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getCustomFieldSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings; the ETag is in the header. */
+            200: {
+                headers: {
+                    /** @description The settings' version, quoted (`"0"` before the first write). */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldSettings"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateCustomFieldSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFieldSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Changed (or nothing to change); the ETag is in the header. */
+            200: {
+                headers: {
+                    /** @description The settings' new version, quoted. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFieldSettings"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
