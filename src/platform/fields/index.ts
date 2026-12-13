@@ -197,6 +197,25 @@ const bad = (fieldId?: string): never => {
   throw new FieldRejected('invalid_definition', fieldId);
 };
 
+/**
+ * The classification a NEW custom field gets (PADR-093): an explicit one always wins; a field that is not free text is
+ * normal; a free-text field takes the tenant's `platform.field_settings.free_text_default`, and a tenant without a row
+ * is normal (the behaviour before M10-06). Read in the caller's transaction, so it is the tenant's own row (RLS).
+ */
+export async function resolveNewFieldClassification(
+  tx: TenantTx,
+  fieldType: FieldType,
+  explicit: Classification | undefined,
+): Promise<Classification> {
+  if (explicit !== undefined) return explicit;
+  if (fieldType !== 'text') return 'normal';
+  const row = await tx.db
+    .selectFrom('platform.field_settings')
+    .select('free_text_default')
+    .executeTakeFirst();
+  return row?.free_text_default ?? 'normal';
+}
+
 export async function createFieldDefinition(
   tx: TenantTx,
   clock: Clock,
@@ -204,7 +223,8 @@ export async function createFieldDefinition(
   actor: Actor,
   input: NewFieldDefinition,
 ): Promise<FieldDefinition> {
-  const classification = input.classification ?? 'normal';
+  // the pairing check below runs on the RESOLVED value: a health default needs the health tier permission
+  const classification = await resolveNewFieldClassification(tx, input.type, input.classification);
   const tierPermission = TIER_PERMISSION[classification];
   if (input.permission === null) {
     if (classification !== 'normal') bad();

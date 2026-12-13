@@ -9,7 +9,15 @@
 // The data tier of a definition decides who sees and changes it (PADR-036): a sensitive or health definition is left
 // out of the list for a caller without its data permission (omitted, not blanked), and a PATCH of it is 403 after the
 // lookup, so another tenant's id still answers 404 first.
+// The tenant's custom-field settings (M10-06, PADR-093): GET and PATCH /v1/custom-field-settings, behind the same
+// `custom_fields.manage` (no new permission). `free_text_default` decides the classification of a NEW free-text field
+// created without an explicit one; nothing existing is reclassified. A tenant without a row reads normal, version 0,
+// ETag "0". PATCH is JSON Merge Patch with If-Match always required (also for the first write); If-Match is compared
+// BEFORE a no-op is recognised, so a stale one is 412 even when the body repeats the current value. The first write is
+// `insert ... on conflict do nothing` and a later one a conditional update on the version, so two racing writes give
+// one 200 and one 412, never a 500. A real change writes one audit row with the old and the new value (codes only).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { audit } from '../../audit/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import {
   type Actor,
@@ -19,6 +27,7 @@ import {
   FieldRejected,
   getFieldDefinition,
   listFieldDefinitions,
+  resolveNewFieldClassification,
   updateFieldDefinition,
 } from '../../fields/index.ts';
 import { isUuid } from '../../ids.ts';
@@ -30,6 +39,10 @@ import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts'
 
 const MANAGE = 'custom_fields.manage';
 const BASE = '/v1/custom-field-definitions';
+const SETTINGS = '/v1/custom-field-settings';
+/** what a tenant may choose as the default of a new free-text field; sensitive is left out on purpose (PADR-093) */
+const FREE_TEXT_DEFAULTS = ['normal', 'health'] as const;
+type FreeTextDefault = (typeof FREE_TEXT_DEFAULTS)[number];
 /** what the routes accept; the fields module supports more (datetime, reference), the UI does not yet */
 const ENTITY_TYPES = ['contact', 'inquiry', 'company', 'deal'] as const;
 const FIELD_TYPES = ['text', 'number', 'date', 'choice', 'boolean'] as const;
@@ -135,7 +148,7 @@ const toApi = (d: FieldDefinition): DefinitionOut => ({
   etag: etagOf(d.version),
 });
 
-/** A stale If-Match: answered 412 with the current ETag. */
+/** A stale If-Match (a definition's or the settings'): answered 412 with the current ETag. */
 class StaleDefinition extends Error {
   readonly current: string;
   constructor(current: string) {
@@ -192,6 +205,7 @@ export function registerCustomFieldRoutes(
 ): void {
   const { pipeline, clock } = deps;
   const catalogue = deps.permissions ?? platformPermissions();
+  registerFieldSettingsRoutes(app, pipeline, clock);
 
   app.get<{ Querystring: { entity_type: (typeof ENTITY_TYPES)[number] } }>(
     BASE,
@@ -264,7 +278,9 @@ export function registerCustomFieldRoutes(
         await p.access.require(MANAGE);
         if (req.validationError) throw invalid(req.validationError);
         const b = req.body;
-        const classification = b.classification ?? 'normal';
+        // resolved once per request (PADR-093: explicit wins, then the tenant's free-text default) and passed down as an
+        // explicit value; the tier permission is checked on the resolved value before anything is written
+        const classification = await resolveNewFieldClassification(p.tx, b.field_type, b.classification);
         const tier = TIER_PERMISSION[classification];
         // defining a sensitive or health field needs that data permission tenant-wide
         if (tier !== null) await p.access.require(tier);
@@ -384,6 +400,104 @@ export function registerCustomFieldRoutes(
         });
         if (r.replayed) reply.header('idempotent-replayed', 'true');
         return reply.code(200).header('cache-control', 'no-store').header('etag', r.body.etag).send(r.body);
+      } catch (e) {
+        if (e instanceof StaleDefinition) return stale(reply, e.current);
+        throw e;
+      }
+    },
+  );
+}
+
+const settingsSchema = {
+  type: 'object',
+  required: ['free_text_default', 'version'],
+  properties: { free_text_default: { type: 'string' }, version: { type: 'integer' } },
+} as const;
+
+interface SettingsOut {
+  free_text_default: FreeTextDefault;
+  version: number;
+}
+
+/** The tenant's own row (row level security); none yet reads as normal at version 0, the behaviour before M10-06. */
+async function readSettings(tx: PipelineContext['tx'], lock: boolean): Promise<SettingsOut> {
+  let q = tx.db.selectFrom('platform.field_settings').select(['free_text_default', 'version']);
+  if (lock) q = q.forUpdate();
+  const row = await q.executeTakeFirst();
+  return row ?? { free_text_default: 'normal', version: 0 };
+}
+
+function registerFieldSettingsRoutes(app: FastifyInstance, pipeline: Pipeline, clock: Clock): void {
+  app.get(SETTINGS, { schema: { response: { 200: settingsSchema } } }, async (req, reply) => {
+    const body = await pipeline.run(req, async ({ tx, access }) => {
+      await access.require(MANAGE);
+      return readSettings(tx, false);
+    });
+    return reply.header('cache-control', 'no-store').header('etag', etagOf(body.version)).send(body);
+  });
+
+  app.patch<{ Body: { free_text_default?: FreeTextDefault } }>(
+    SETTINGS,
+    {
+      // checked inside the pipeline, after the permission, so a caller without it learns nothing from the body
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: NOTHING,
+          // no `type`, so the validator cannot coerce null or true into a string
+          properties: { free_text_default: { enum: [...FREE_TEXT_DEFAULTS] } },
+        },
+        response: { 200: settingsSchema },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const r = await pipeline.runWrite(req, async (p) => {
+          await p.access.require(MANAGE);
+          if (req.validationError) throw invalid(req.validationError);
+          const expected = ifMatch(req);
+          // locks the row when there is one, so a racing change waits and then sees the new version
+          const cur = await readSettings(p.tx, true);
+          if (etagOf(cur.version) !== `"${expected}"`) throw new StaleDefinition(etagOf(cur.version));
+          const next = req.body.free_text_default ?? cur.free_text_default;
+          // nothing changes: no write, no version bump, no audit row
+          if (next === cur.free_text_default) return { status: 200, body: cur };
+
+          const now = clock.now();
+          if (cur.version === 0) {
+            const ins = await p.tx.db
+              .insertInto('platform.field_settings')
+              .values({ free_text_default: next, updated_at: now })
+              .onConflict((oc) => oc.column('tenant_id').doNothing())
+              .returning('version')
+              .executeTakeFirst();
+            // another first write won the race: its row is committed and visible to this new statement
+            if (!ins) throw new StaleDefinition(etagOf((await readSettings(p.tx, false)).version));
+          } else {
+            const upd = await p.tx.db
+              .updateTable('platform.field_settings')
+              .set((eb) => ({ free_text_default: next, version: eb('version', '+', 1), updated_at: now }))
+              .where('version', '=', cur.version)
+              .returning('version')
+              .executeTakeFirst();
+            if (!upd) throw new StaleDefinition(etagOf((await readSettings(p.tx, false)).version));
+          }
+          await audit(p.tx, {
+            ...actorOf(p, req),
+            action: 'field_settings.free_text_default_changed',
+            entityType: 'field_settings',
+            // codes only; jsonb stores keys shortest first, then by bytes, so `previous` reads before `selected`
+            data: { previous: cur.free_text_default, selected: next },
+          });
+          return { status: 200, body: { free_text_default: next, version: cur.version + 1 } };
+        });
+        if (r.replayed) reply.header('idempotent-replayed', 'true');
+        return reply
+          .code(200)
+          .header('cache-control', 'no-store')
+          .header('etag', etagOf(r.body.version))
+          .send(r.body);
       } catch (e) {
         if (e instanceof StaleDefinition) return stale(reply, e.current);
         throw e;
