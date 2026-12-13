@@ -19,7 +19,9 @@ export {
   scrubBreakGlassGrantsOfContacts,
 } from './break-glass.ts';
 export {
+  ADMIN_TIER_PERMISSIONS,
   FIELD_VISIBILITY_PERMISSIONS,
+  isAdminTierMembership,
   PermissionCatalogue,
   type PermissionDef,
   platformPermissions,

@@ -27,7 +27,9 @@
 // which schema 58 does not have, so this build would fail (42703) on 58.
 // M10-06: both move to 60. Provisioning and the create-field route read and write platform.field_settings (PADR-093),
 // which schema 59 does not have, so this build would fail (42P01) on 59.
-export const SUPPORTED_SCHEMA = { min: 60, latest: 60 } as const;
+// M10-04b: both move to 61. The sign-in second-factor gate reads platform.tenant_sign_in_policy on every gated request
+// (PADR-091, PADR-071 D5/D6), which schema 60 does not have, so this build would fail (42P01) on 60.
+export const SUPPORTED_SCHEMA = { min: 61, latest: 61 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

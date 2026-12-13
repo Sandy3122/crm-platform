@@ -79,7 +79,9 @@ tags:
     description: >
       The tenant's security settings (PADR-017). First: the tenant-wide IP allow-list. An empty list means every
       address may call the API; a non-empty one refuses an authenticated request from any other address with 403
-      `ip_not_allowed`. Responses and errors never echo an address the caller sent.
+      `ip_not_allowed`. Responses and errors never echo an address the caller sent. Second: the sign-in policy, which
+      second factor the tenant's admins must have verified on their session (answers 403 `second_factor_required`
+      until they have).
   - name: Second factor
     description: >
       The signed-in person's own second factor (PADR-091): an authenticator app (TOTP). Needed today to approve operator
@@ -5322,6 +5324,61 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/sign-in-policy:
+    get:
+      operationId: getSignInPolicy
+      tags: [Security]
+      summary: Read the tenant's sign-in policy
+      description: >
+        Needs `sign_in_policy.manage`. The methods a tenant-admin identity (a Membership holding `roles.manage`,
+        `operator_access.manage`, `service_clients.manage` or `sign_in_policy.manage` tenant-wide) must have verified on
+        its session; any one of them is enough. A tenant that never set it answers `["email_otp"]`: the e-mail code
+        alone, as before. Until a session satisfies the policy, every request except `/v1/me/second-factor/*`,
+        `GET /v1/auth/session` and `POST /v1/auth/logout` answers 403 `second_factor_required`, this route included.
+        A platform operator's session always needs a verified second factor, whatever this says. Ordinary staff and
+        service clients are never held by it. The answer is never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignInPolicy' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: setSignInPolicy
+      tags: [Security]
+      summary: Change the tenant's sign-in policy
+      description: >
+        Needs `sign_in_policy.manage` and a signed-in Membership: a service client answers 403 even with the
+        permission. Replaces the list. Accepted today: `["email_otp"]` or `["totp"]`. Any list naming `passkey` is
+        refused until passkey enrolment exists (it would hold every admin with no way to satisfy it). Any other value,
+        a duplicate, an empty list or a list mixing `email_otp` with a stronger method answers 400 `bad_request` with
+        errors[] field `required_methods` and nothing is stored. Every accepted change is audited (codes only). Tightening it holds
+        the caller's own session too, unless that session has already verified a matching second factor.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInPolicy' }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignInPolicy' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/oauth/token:
     post:
       operationId: issueServiceToken
@@ -10368,6 +10425,20 @@ components:
       properties:
         kind: { type: string, enum: [totp] }
         verified_at: { type: string, format: date-time }
+    SignInPolicy:
+      type: object
+      required: [required_methods]
+      additionalProperties: false
+      properties:
+        required_methods:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: { type: string, enum: [email_otp, totp, passkey] }
+          description: >
+            Any one of these must be verified on the session. `["email_otp"]` alone means no extra factor; otherwise
+            only `totp` and `passkey` may be listed.
     OperatorAccessLocationCreate:
       type: object
       required: [label]

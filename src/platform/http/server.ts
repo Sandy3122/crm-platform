@@ -34,6 +34,7 @@ import { registerOperatorAccessLocationRoutes } from './routes/operator-access-l
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
+import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
 import { registerWebhookRoutes } from './routes/webhooks.ts';
 
 export const LIVENESS_PATH = '/livez';
@@ -258,6 +259,8 @@ export function buildServer(deps: {
   registerServiceClientRoutes(app, { pipeline, clock, db, limiter, log, tokens });
   // The tenant's allowed operator access locations (M10-03): self-declared labels the request step checks
   registerOperatorAccessLocationRoutes(app, { pipeline, clock });
+  // The tenant's sign-in policy (M10-04b); the pipeline's sign-in second-factor gate enforces it on every request
+  registerSignInPolicyRoutes(app, { pipeline, clock });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,

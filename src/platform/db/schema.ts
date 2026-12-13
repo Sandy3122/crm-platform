@@ -496,6 +496,14 @@ export interface FieldSettingsTable {
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
+/** M10-04b (PADR-071 D5/D6): the methods a tenant-admin identity must have verified; one row per tenant, no row = email_otp */
+export interface TenantSignInPolicyTable {
+  tenant_id: TenantId;
+  required_methods: ColumnType<string[], string[] | undefined, string[]>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  updated_by_membership_id: string | null;
+}
+
 export interface AuditLogTable {
   tenant_id: TenantId;
   id: Generated<string>;
@@ -2055,6 +2063,7 @@ export interface DB {
   'platform.erasure_fingerprint': ErasureFingerprintTable;
   'platform.feed_state': FeedStateTable;
   'platform.field_settings': FieldSettingsTable;
+  'platform.tenant_sign_in_policy': TenantSignInPolicyTable;
   'platform.audit_log': AuditLogTable;
   'platform.idempotency_record': IdempotencyRecordTable;
   'inbound.route': InboundRouteTable;

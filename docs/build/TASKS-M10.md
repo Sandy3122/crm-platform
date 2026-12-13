@@ -224,7 +224,8 @@ This is a further, direct instruction (not a subagent claim) and supersedes the 
 `npm run db:commit` for this migration is run without a separate stop-and-ask, for the rest of M10.
 
 ## M10-04b Second factor at sign-in (follow-up, before go-live)
-Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-091
+Status: done (Claude Code), branch `m10-04b-sign-in-second-factor`, not yet merged · Depends on: M10-04, M10-09 ·
+Migration: yes (000061) · Decisions: PADR-091
 Steps: enforce the second factor at Tenant-admin sign-in (not only at approval), via the already-decided
 `sign_in.required_methods` tenant setting (PADR-071 Decisions 5/6) as the rollout switch; scoped to tenant-admin
 identities (any Membership holding one of a named admin-tier permission set, not just the bootstrap system role)
@@ -232,8 +233,49 @@ only, not every staff session (recommended option taken per the owner's standing
 instruction — this follows PADR-091's own Future Migration Path and §7.2 directly, so it needs no new PADR).
 Operator Memberships are gated unconditionally by a separate check, regardless of the tenant's setting (§7.2
 requires this; plan-approver round 2). Depends on M10-09 so the enrolment screen exists before enforcement can
-ship (PADR-091 Risks). Plan: `.orchestration/M10-04b-04c-ui/03-plan.md` (v3, plan-approver APPROVE pending).
+ship (PADR-091 Risks). Plan: `.orchestration/M10-04b-04c-ui/03-plan.md` (v3, plan-approver APPROVE).
 Reviewers: isolation-auditor, migration-reviewer, independent-reviewer.
+
+Acceptance (plan lines 88-101):
+- [x] Default/absent policy is a no-op for a tenant-admin identity (regression). Evidence:
+  `test/http-sign-in-second-factor.test.ts` "default or absent policy" describe block (2 tests).
+- [x] A tightened policy (`['totp']`, `['totp','passkey']`) gates a tenant-admin identity with no fresh stamp
+  outside the allow-list, with no lock-out (enroll/confirm/verify and session/logout stay reachable while
+  restricted). Evidence: same file, "tightened policy gates..." describe block (7 tests, incl. live policy
+  re-read and per-session stamp isolation).
+- [x] Only identities holding an admin-tier permission tenant-wide are gated; a custom role with the same
+  permission is gated the same as the bootstrap role; a Location-only grant is not. Evidence: "only identities
+  holding an admin-tier permission..." describe block (3 tests, one `it.each` over all 4 admin-tier codes).
+- [x] An operator Membership session is gated unconditionally, any policy value, including default/absent;
+  the stamp never crosses tenants. Evidence: "an operator Membership session is gated unconditionally" describe
+  block (2 tests); existing `test/operator-access.test.ts` (35 tests) and `test/proofs/a2-identity.test.ts` (33
+  tests, incl. release proof A2) updated to stamp operator sessions and still green.
+- [x] A bearer/service-client call is never gated by the sign-in check, but also cannot itself loosen a
+  tenant's policy (added after isolation-auditor's review: a service client holding `sign_in_policy.manage`
+  gets 200 on GET, 403 on PUT). Evidence: "a bearer (service-client) call is never gated" describe block, plus
+  the added PUT-refusal test at `test/http-sign-in-second-factor.test.ts:470`.
+- [x] `/v1/auth/switch` starts the new tenant's session restricted; a stamp from tenant A does not satisfy
+  tenant B. Evidence: "`/v1/auth/switch` starts the new tenant restricted" describe block (1 test, 3 tenants).
+- [x] `GET`/`PUT /v1/sign-in-policy` need `sign_in_policy.manage`; cross-tenant isolation; invalid values
+  (outside the three, or mixing `email_otp` with a stronger method, or a duplicate, or `passkey` until M10-04c
+  ships) are refused with 400 and nothing written; every accepted PUT writes exactly one audit row. Evidence:
+  "GET and PUT /v1/sign-in-policy" describe block (12 tests); `test/proofs/a1-m10-sign-in-policy.test.ts` (6
+  tests: RLS forced, no DELETE grant, tenant isolation, CHECK constraint); `test/proofs/a1-pending-tables.test.ts`
+  now also passes (the new table is named there).
+- [x] Reviewed by isolation-auditor, migration-reviewer and independent-reviewer. Round 1 found one real
+  lock-out risk (MEDIUM: `['passkey']` alone could be set with nothing yet able to produce a passkey stamp) and
+  two LOW items (duplicate values accepted; a service client could loosen a tenant's policy) — all three fixed;
+  migration-reviewer's one HIGH finding (no A1 proof named the new table) fixed with the new proof file above.
+  independent-reviewer verdict: PASS, no high/medium findings, ran the suite itself and confirmed scope and the
+  additive OpenAPI change directly.
+- [x] `npm run ci` green except the browser gate's 1 failure (`nav.spec.ts` command-palette test), confirmed to
+  pass standalone (32/32) at lower concurrency — the same documented full-run load flakiness as M10-09, not a
+  regression.
+- [x] Migration 000061 committed (`npm run db:commit`) after migration-reviewer's fixes landed.
+
+Note for M10-04c: this task's gate reads `required_methods` and refuses any list naming `'passkey'` with 400
+`method_not_available`, since nothing can verify one yet — M10-04c must remove that refusal once passkey
+verification exists, and should add a test that a tenant can then set `['passkey']` or `['totp','passkey']`.
 
 ## M10-04c Passkeys (follow-up, before go-live)
 Status: todo · Depends on: M10-04, M10-09 · Migration: yes · Decisions: PADR-071, 091

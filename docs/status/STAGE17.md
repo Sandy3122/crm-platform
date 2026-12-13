@@ -816,3 +816,19 @@ Owner decisions recorded:
     green except the 6 pre-existing browser-gate flakes in files this branch never touched (documented pattern,
     not a regression). Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-09. Not yet merged to
     `main` or released; M10-04b and M10-04c still have zero implementation, only an approved plan.
+58. **M10-04b built, 2026-12-13 (`/orchestrate`, branch `m10-04b-sign-in-second-factor`, not yet merged).**
+    Enforces a second factor at sign-in for tenant-admin identities (via the new tenant setting
+    `required_methods`, migration 000061, committed) and unconditionally for operator Memberships, per PADR-091.
+    One central gate added to `src/platform/http/auth.ts`, reusing the existing `second_factor_required` Problem
+    code. Test-writer wrote 39 tests before the code existed (`test/http-sign-in-second-factor.test.ts`); 7
+    older tests (`test/operator-access.test.ts`, `test/proofs/a2-identity.test.ts`) needed a one-line fix each
+    (stamp the operator session) since they predate the new unconditional operator gate. Three reviewers ran:
+    isolation-auditor found a real lock-out risk (a tenant could set `required_methods: ['passkey']` with
+    nothing yet able to verify one, since M10-04c isn't built) plus two low items (duplicate values accepted; a
+    service client could loosen a tenant's policy); migration-reviewer found the new table wasn't named in any
+    A1 proof file (would have failed the full suite); independent-reviewer passed outright. All fixed in one
+    round: passkey and duplicate values now refused with 400 until M10-04c ships, service-client PUT refused,
+    new `test/proofs/a1-m10-sign-in-policy.test.ts` added. `npm run ci` green except one browser-gate flake
+    (`nav.spec.ts` command palette), confirmed to pass standalone — the same documented load-flakiness pattern
+    as M10-09. Full detail and acceptance evidence: `docs/build/TASKS-M10.md` M10-04b. Not yet merged; M10-04c
+    still has zero implementation, only the approved plan.

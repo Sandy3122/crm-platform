@@ -8,8 +8,15 @@ import type { FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
-import { type Access, createAccess, type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
+import {
+  type Access,
+  createAccess,
+  isAdminTierMembership,
+  type PermissionCatalogue,
+  platformPermissions,
+} from '../policy/index.ts';
 import { ipAllowedBy, listIpAllowlist } from '../security/ip-allowlist.ts';
+import { policySatisfied, readRequiredMethods } from '../security/sign-in-policy.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import {
   fingerprint,
@@ -64,6 +71,26 @@ export interface PipelineContext {
 }
 
 type Credential = { kind: 'session'; tenantId: string; secret: string } | { kind: 'bearer'; token: string };
+
+/** What the sign-in second-factor gate needs to know about a session, read with the session itself (no extra query). */
+interface SessionFacts {
+  membershipKind: 'staff' | 'operator';
+  /** the kind of the second-factor stamp on THIS session, or null when it has none (or one dated in the future) */
+  stampKind: string | null;
+}
+
+/**
+ * Routes a session restricted by the sign-in second-factor gate may still reach (M10-04b), so it is never locked out: the
+ * second-factor routes (to enrol and verify), "am I signed in?", and sign-out. Matched on the route's pattern, never on
+ * the raw URL. Everything else answers 403 second_factor_required until the session satisfies the gate.
+ */
+const SECOND_FACTOR_PREFIX = '/v1/me/second-factor/';
+function allowedWhileRestricted(req: FastifyRequest): boolean {
+  const route = req.routeOptions.url ?? '';
+  if (route.startsWith(SECOND_FACTOR_PREFIX)) return true;
+  if (req.method === 'GET' && route === '/v1/auth/session') return true;
+  return req.method === 'POST' && route === '/v1/auth/logout';
+}
 
 export function hashSecret(secret: string): Buffer {
   return createHash('sha256').update(secret).digest();
@@ -153,7 +180,7 @@ export function createPipeline(deps: {
     tx: TenantTx,
     cred: Credential,
     identity: { clientId: string; keyThumbprint: string } | undefined,
-  ): Promise<Principal> {
+  ): Promise<{ principal: Principal; session?: SessionFacts }> {
     const now = clock.now();
     if (cred.kind === 'bearer' && identity) {
       const client = await tx.db
@@ -175,7 +202,7 @@ export function createPipeline(deps: {
         t === client.previous_key_thumbprint &&
         now.getTime() < new Date(client.previous_key_expires_at).getTime();
       if (!current && !overlapping) throw new ProblemError('unauthenticated');
-      return { kind: 'service_client', id: client.id, tenantId: tx.tenantId };
+      return { principal: { kind: 'service_client', id: client.id, tenantId: tx.tenantId } };
     }
     if (cred.kind !== 'session') throw new ProblemError('unauthenticated');
     const row = await tx.db
@@ -185,7 +212,10 @@ export function createPipeline(deps: {
         's.id as session_id',
         's.authenticated_at',
         's.last_seen_at',
+        's.second_factor_verified_at',
+        's.second_factor_kind',
         'm.id as membership_id',
+        'm.kind as membership_kind',
         'm.status',
         'm.removed_at',
         'm.expires_at',
@@ -209,13 +239,47 @@ export function createPipeline(deps: {
         .where('id', '=', row.session_id)
         .execute();
     }
+    // a stamp dated more than a minute ahead of the clock is not trusted (the same rule as the step-up check)
+    const stamped =
+      row.second_factor_verified_at !== null &&
+      new Date(row.second_factor_verified_at).getTime() - t <= 60_000;
     return {
-      kind: 'membership',
-      id: row.membership_id,
-      tenantId: tx.tenantId,
-      sessionId: row.session_id,
-      authenticatedAt: new Date(row.authenticated_at),
+      principal: {
+        kind: 'membership',
+        id: row.membership_id,
+        tenantId: tx.tenantId,
+        sessionId: row.session_id,
+        authenticatedAt: new Date(row.authenticated_at),
+      },
+      session: {
+        membershipKind: row.membership_kind,
+        stampKind: stamped ? row.second_factor_kind : null,
+      },
     };
+  }
+
+  /**
+   * The sign-in second-factor gate (M10-04b, PADR-091 Future Migration Path 1, PADR-071 D5/D6), the one place it is
+   * enforced. Only for Membership sessions: a bearer (service-client) call never reaches it. An operator Membership needs
+   * a second-factor stamp on this session whatever the tenant's policy says (a platform rule, 05f section 7.2). Any other
+   * Membership is gated only when it holds an admin-tier permission tenant-wide AND the tenant's required methods share
+   * nothing with the session's verified methods ('email_otp' plus the stamp's kind). A stamp lives on one tenant's session,
+   * so it never crosses tenants (a switch starts a new session without one). Policy and grants are read in the request's
+   * own tenant transaction; the grants are the request's own, loaded once and reused by the handler.
+   */
+  async function checkSignInSecondFactor(
+    req: FastifyRequest,
+    tx: TenantTx,
+    session: SessionFacts,
+    access: Access,
+  ) {
+    if (allowedWhileRestricted(req)) return;
+    if (session.membershipKind === 'operator') {
+      if (session.stampKind === null) throw new ProblemError('second_factor_required');
+      return;
+    }
+    if (policySatisfied(await readRequiredMethods(tx.db), session.stampKind)) return;
+    if (await isAdminTierMembership(access)) throw new ProblemError('second_factor_required');
   }
 
   async function run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T> {
@@ -242,7 +306,7 @@ export function createPipeline(deps: {
       if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');
 
       return db.withTenant(tenantId, async (tx) => {
-        const principal = await authenticate(tx, cred, identity);
+        const { principal, session } = await authenticate(tx, cred, identity);
         const tenant = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
         if (tenant.state !== 'active') throw new ProblemError('tenant_suspended');
@@ -258,6 +322,9 @@ export function createPipeline(deps: {
           actor: { kind: principal.kind, id: principal.id },
           clock,
         });
+        // M10-04b: right after the IP allow-list, in the same tenant transaction; Membership sessions only (never bearer)
+        if (principal.kind === 'membership' && session)
+          await checkSignInSecondFactor(req, tx, session, access);
         return fn({ tx, principal, access });
       });
     }
