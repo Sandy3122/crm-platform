@@ -4,13 +4,10 @@
 // activates the app with its first code, `DELETE totp/{id}` removes one, and `verify` stamps THIS session as verified
 // for ten minutes, which approving operator access and some other actions need. Passkeys are at the end of this file.
 
-import {
-  browserSupportsWebAuthn,
-  type PublicKeyCredentialCreationOptionsJSON,
-  type PublicKeyCredentialRequestOptionsJSON,
-  startAuthentication,
-  startRegistration,
-  WebAuthnError,
+// the library is loaded only when a passkey step is started (a separate chunk), never with the screen
+import type {
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
@@ -92,7 +89,7 @@ export function useVerifySecondFactor() {
 export const PASSKEY_KEY = ['second-factor', 'passkey'] as const;
 
 /** Whether this browser can do WebAuthn at all (so the screen shows a plain message instead of a button that fails). */
-export const passkeysSupported = (): boolean => browserSupportsWebAuthn();
+export const passkeysSupported = (): boolean => typeof globalThis.PublicKeyCredential === 'function'; // the same test the library makes
 
 /** What went wrong inside the browser's ceremony (not the server): the person closed or timed out the prompt, the device
  * already holds a passkey for this account, or anything else the browser refused. */
@@ -107,7 +104,7 @@ export class PasskeyCeremonyError extends Error {
 
 function ceremonyError(error: unknown): PasskeyCeremonyError {
   const name = error instanceof Error ? error.name : '';
-  const code = error instanceof WebAuthnError ? error.code : '';
+  const code = (error as { code?: unknown } | null)?.code ?? ''; // WebAuthnError carries a `code`
   if (name === 'NotAllowedError' || name === 'AbortError' || code === 'ERROR_CEREMONY_ABORTED') {
     return new PasskeyCeremonyError('cancelled');
   }
@@ -138,6 +135,7 @@ export function useRegisterPasskey() {
           body: {},
         }),
       );
+      const { startRegistration } = await import('@simplewebauthn/browser');
       let response: Awaited<ReturnType<typeof startRegistration>>;
       try {
         response = await startRegistration({
@@ -171,6 +169,7 @@ export function useVerifyWithPasskey() {
           body: {},
         }),
       );
+      const { startAuthentication } = await import('@simplewebauthn/browser');
       let response: Awaited<ReturnType<typeof startAuthentication>>;
       try {
         response = await startAuthentication({
