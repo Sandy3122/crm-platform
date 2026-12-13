@@ -290,13 +290,44 @@ the field type is text, or by leaving `classification` out of the request unless
 separate small UI fix, not part of M10-07 (which is the field-VISIBILITY-per-role screen, unrelated scope).
 
 ## M10-07 Tenant admin screen: field visibility
-Status: todo · Depends on: M10-01 · Migration: no · Decisions: PADR-040
-Steps: a settings screen reading the existing field catalogue (`fields.ts`) and letting a Tenant admin grant or
-remove a field's visibility permission per role — no new policy engine, this screen only edits existing
-`iam.role_permission` rows for field-visibility permissions.
-- [ ] One route test (works) and one permission-refusal test (wrong caller), per the "test once, move on" rule.
-- [ ] Screenshots: light, dark, right-to-left (one sample screen, per the UI test budget).
-Reviewers: ui-reviewer, independent-reviewer.
+Status: done (Claude Code) · Depends on: M10-01 · Migration: no · Decisions: PADR-040
+Steps: `fields.ts` holds the classification/tier rule, not a flat field list (PADR-036/040 forbid a per-field
+permission), so this screen works by TIER: it lets a Tenant admin grant or remove exactly the 3 field-visibility
+tier permissions (`sensitive_data.view`, `health_data.view`, `clinical_record.view`, now a dedicated exported
+`FIELD_VISIBILITY_PERMISSIONS` constant in `src/platform/policy/catalogue.ts`) per role via a new
+`POST /v1/roles/{id}/field-visibility` route — no new policy engine, this screen only edits existing
+`iam.role_permission` rows for those three permissions, never any other catalogue permission, and never the
+Tenant admin system role (locked for everyone, for both grant and remove — taken as recommended by
+plan-approver, owner to confirm; a code guard, not a change to an accepted decision, so no new decision record).
+- [x] One route test (works) and one permission-refusal test (wrong caller), per the "test once, move on" rule.
+  `test/role-field-visibility-api.test.ts`: 6 tests — contract, grant+revoke with audit rows (and a no-op case
+  that adds no audit row), refusals (no `roles.manage`, escalation, locked system role on grant and revoke with
+  its own audited denial, closed enum 400), cross-tenant 404 isolation, idempotency replay. 6/6 pass.
+- [x] Screenshots: light, dark, right-to-left (one sample screen, per the UI test budget).
+  `apps/web/tests/settings-field-visibility.spec.ts`: 9 browser tests, 9/9 pass, axe clean in all 4
+  light/dark × ltr/rtl samples. Screenshots viewed by both frontend-builder and ui-reviewer (not committed,
+  per this project's screenshot rule).
+Reviewers: ui-reviewer (SHIP, two earlier findings fixed — a keyboard-focus bug that dropped focus to `<body>`
+on toggle, and the locked Tenant-admin row not being distinguishable from an ordinary disabled checkbox — plus
+a real correctness bug independent-reviewer caught, the locked row always showing every box ticked regardless
+of the role's actual permissions; all confirmed fixed on re-review), independent-reviewer (PASS on both
+criteria), isolation-auditor (one medium fixed — an audit row was written even on a no-op grant/revoke — plus
+two low findings fixed — denial audits now record the role id; the route now uses its own
+`FIELD_VISIBILITY_PERMISSIONS` constant instead of reusing an unrelated search-module constant; confirmed safe
+to merge on re-audit). Run manually since the reviewer-selection script doesn't flag `routes/members.ts` for
+isolation-auditor.
+Not fixed, for the owner (cosmetic, non-blocking): the locked-row note's wording doesn't account for the case
+where the system role is genuinely missing a permission until its next repair cycle; the lock icon's vertical
+alignment on a two-line note; `onMutate` doesn't `cancelQueries` before an optimistic update (low-severity
+race with a background refetch); checkbox size is 16px against the design system's 24px guidance (shared
+across all settings screens); the pre-existing "1 people" plural bug (`roles.tsx`'s member-count string, reused
+here, not introduced by this task).
+Note: `api/oasdiff-ignore.txt` got one new line for `GET /v1/roles`'s added required `is_system` property (same
+category and format as the existing M10-03 lines in that file) — added under the 2026-12-13 "don't stop for
+approvals on M10" authority, since it is not a change to `tools/checks/`, `.github/`, `infra/` or `.claude/`.
+Independent-reviewer corrected the wording here: this is breaking for an external client that validates
+strictly against the schema (not "additive"), though our own regenerated web client is unaffected — confirmed
+by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
 ## M10-08 Exit: verify, close
 Status: todo · Depends on: M10-02 to M10-07 · Migration: no · Decisions: none
