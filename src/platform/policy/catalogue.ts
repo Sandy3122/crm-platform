@@ -59,6 +59,30 @@ export const FIELD_VISIBILITY_PERMISSIONS = [
   'clinical_record.view',
 ] as const;
 
+/**
+ * The admin-tier permissions (M10-04b, PADR-091 Future Migration Path 1): a Membership holding ANY of these tenant-wide is a
+ * tenant-admin identity, so the tenant's sign-in policy (`required_methods`) applies to its sessions. One named list, read
+ * from resolved grants (never a role name), so a custom role built with the same powers is caught too.
+ */
+export const ADMIN_TIER_PERMISSIONS = [
+  'roles.manage',
+  'operator_access.manage',
+  'service_clients.manage',
+  'sign_in_policy.manage',
+] as const;
+
+/**
+ * Whether the caller's resolved grants hold an admin-tier permission tenant-wide (a grant at one Location does not count).
+ * Used only by the sign-in second-factor gate in the request pipeline. Takes the request's `Access` (structurally, so this
+ * file needs no import of the enforcement point), whose grants are loaded once per request and reused by the handler.
+ */
+export async function isAdminTierMembership(access: {
+  grants(): Promise<{ has(permission: string): boolean }>;
+}): Promise<boolean> {
+  const grants = await access.grants();
+  return ADMIN_TIER_PERMISSIONS.some((p) => grants.has(p));
+}
+
 /** Permissions the platform itself owns. Modules and verticals register their own on top. */
 export function platformPermissions(): PermissionCatalogue {
   const c = new PermissionCatalogue();
@@ -95,5 +119,7 @@ export function platformPermissions(): PermissionCatalogue {
     'service_clients.manage',
     'Create, rotate the key of, end the key overlap of and disable service clients',
   );
+  // M10-04b (PADR-071 D5/D6): Tenant admin only (ensureTenantAdminRole picks up every platform permission)
+  p('sign_in_policy.manage', "Change the tenant's sign-in policy: which second factor its admins must use");
   return c;
 }
