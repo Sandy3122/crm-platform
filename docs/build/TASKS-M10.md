@@ -329,6 +329,11 @@ Low follow-ups recorded, none blocking (per isolation-auditor and independent-re
   the passkey stamp and re-gates an admin who still has an open session. Both fail closed (no security hole); note
   for the owner's sign-in-policy documentation, not a code change.
 
+`@simplewebauthn/browser` is dynamically imported (loads only when a passkey step actually starts), but still
+pushed the "all JavaScript chunks" bundle budget 3.11 kB over 550 kB. Owner approved raising it to 560 kB
+(2026-12-14), same move as M3's earlier raise to 420 kB for a similar reason — dropping the library or trimming
+elsewhere were the alternatives offered; the owner chose the smallest change.
+
 Full set (9 files): 199/199 passing (`http-second-factor-passkey[-list]`, `http-sign-in-second-factor`,
 `http-second-factor[-list]`, `a1-m10-identity-credential`, `a1-pending-tables`, `operator-access`, `a2-identity`).
 Browser: `settings-operator-access.spec.ts` 11/11. `npm run typecheck`/`lint`: clean (same 51 pre-existing
