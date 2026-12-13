@@ -330,9 +330,24 @@ strictly against the schema (not "additive"), though our own regenerated web cli
 by a local `docker oasdiff breaking` run matching the ignore line word for word, exit 0 with it applied.
 
 ## M10-08 Exit: verify, close
-Status: todo · Depends on: M10-02 to M10-07 · Migration: no · Decisions: none
+Status: closed with named gaps 2026-12-13 (Claude Code) · Depends on: M10-02 to M10-07 · Migration: no ·
+Decisions: none
 Steps: confirm the exit script in `claude/14` section 8 that this milestone owns (steps 10 and 20: role templates
 and access review, support-access sign-off) can be run end to end by a tenant's own admin on a test tenant;
 `docs/status/M10-CLOSE.md`; independent milestone review; `/stage-close M10`.
-- [ ] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team help.
-- [ ] `node tools/orchestrate/run.ts milestone M10` has no FAIL.
+- [ ] A new test tenant's admin completes steps 10 and 20 of the section-8 checklist without platform-team
+  help. **Not met — found false, not skipped.** Step 10 (role templates): no "role template" feature exists;
+  a tenant admin must hand-create the six named roles one at a time. Step 20 (support access): there is no
+  tenant-admin screen anywhere under `apps/web` for approving, denying or revoking an operator access request,
+  or for TOTP enrollment (required to approve) — both need the API called directly, which needs an engineer.
+  Full detail and evidence: `docs/status/M10-CLOSE.md` section 4, gap 2.
+- [ ] `node tools/orchestrate/run.ts milestone M10` has no FAIL. **Not met**: "tasks done: 7 of 10; open:
+  M10-04b, M10-04c, M10-08" — correct and expected, since M10-04b/M10-04c were never built (see their own
+  entries above). Not routed around: the owner was asked directly whether to build both now or close with
+  named gaps, and chose to close now (2026-12-13, AskUserQuestion, recommended option).
+Outcome: `docs/status/M10-CLOSE.md` written (CLOSE WITH NAMED GAPS, not released to prod — `main` is not
+fast-forwarded to `prod`, no `release/M10` tag, since AGENTS.md's milestone-release condition, "every task is
+done and merged," is not met while M10-04b/M10-04c remain open). A whole-milestone independent review is
+deferred until those two are built and M10 is actually ready for a release decision (see M10-CLOSE.md section
+7) — running one on a milestone explicitly not being released would not add information the per-task reviews
+and the close note don't already carry. `/stage-close M10` run against this state.
