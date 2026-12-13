@@ -270,15 +270,24 @@ Owner note: the real AWS Secrets Manager secret for the platform signing key is 
 stays the owner's go-live action, per PADR-092 and the plan's explicit scope.
 
 ## M10-06 Per-tenant data classification setting
-Status: in progress (Claude Code) · Depends on: M10-01 · Migration: yes
+Status: done (Claude Code) · Depends on: M10-01 · Migration: yes (PADR-093, migration 000060)
 Decisions: PADR-093 (refines PADR-004 Stage 04, PADR-024 Stage 04 note, 05e:104; replaces the earlier, wrong
 PADR-042 citation — PADR-042 is "Retention and erasure roles", unrelated)
 Steps (per PADR-093): a per-tenant `free_text_default` ('normal'|'health') in a new `platform.field_settings`
 table, applied only to new free-text (`text`) custom fields created without an explicit classification, via one
 resolver called from both the create route and `createFieldDefinition`, before the existing tier-permission check.
-- [ ] A field's explicit classification always wins over the tenant default (test the override direction both
+- [x] A field's explicit classification always wins over the tenant default (test the override direction both
   ways); a non-text field ignores the default; existing fields keep their classification after the setting changes.
-Reviewers: migration-reviewer, isolation-auditor.
+  Evidence: `test/field-settings-api.test.ts` (34/34), `test/field-settings-migration.test.ts` (15/15),
+  `test/proofs/a1-m10-field-settings.test.ts` (5/5).
+Reviewers: migration-reviewer (COMMIT, no high/medium findings), isolation-auditor (safe; one non-blocking UI
+follow-up recorded below).
+Full suite: 320 files / 5356 tests passing after the migration commit.
+Follow-up (isolation-auditor, not blocking, not in this task's criteria): `apps/web/src/screens/settings/
+custom-fields.tsx` always sends an explicit `classification`, starting at `'normal'`, so the UI never benefits
+from a tenant's `'health'` default. Fix later by pre-filling the form from `GET /v1/custom-field-settings` when
+the field type is text, or by leaving `classification` out of the request unless the user changes it. This is a
+separate small UI fix, not part of M10-07 (which is the field-VISIBILITY-per-role screen, unrelated scope).
 
 ## M10-07 Tenant admin screen: field visibility
 Status: todo · Depends on: M10-01 · Migration: no · Decisions: PADR-040
