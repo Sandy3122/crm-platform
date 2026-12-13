@@ -350,4 +350,5 @@ fast-forwarded to `prod`, no `release/M10` tag, since AGENTS.md's milestone-rele
 done and merged," is not met while M10-04b/M10-04c remain open). A whole-milestone independent review is
 deferred until those two are built and M10 is actually ready for a release decision (see M10-CLOSE.md section
 7) — running one on a milestone explicitly not being released would not add information the per-task reviews
-and the close note don't already carry. `/stage-close M10` run against this state.
+and the close note don't already carry. `/stage-close M10` is reserved for the owner's own invocation (the
+Skill tool refuses it for an agent) and was not run by this session.
