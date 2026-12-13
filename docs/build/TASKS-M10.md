@@ -279,7 +279,7 @@ shipped, and added the test that a tenant can set `['passkey']` or `['totp','pas
 `test/http-sign-in-second-factor.test.ts`.)
 
 ## M10-04c Passkeys (follow-up, before go-live)
-Status: done (Claude Code), branch `m10-04c-passkeys`, not yet merged · Depends on: M10-04, M10-09 · Migration: yes
+Status: done (Claude Code), branch `m10-04c-passkeys` · Depends on: M10-04, M10-09 · Migration: yes
 (000062) · Decisions: PADR-071, 091
 Steps: passkey (WebAuthn) as an additional second-factor method alongside TOTP, via a maintained WebAuthn
 library (`@simplewebauthn/server`/`browser` 14.2.0, PADR-071 Decision 5), with relying-party ID/origin from config
